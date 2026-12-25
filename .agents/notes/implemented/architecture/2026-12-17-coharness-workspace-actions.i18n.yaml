@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-17-coharness-workspace-actions.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-17-coharness-workspace-actions.md
+document:
+  en: 8d9817d2dec5064355508ebc241e0578088f6c21
+  zh: 4f1dc6960a67e02dca5adb8e5416c73de0bf2e51
+/agent-note-coharness-checks-workspace-actions-against-their-current-owner:
+  en: 5800d3d5a4a0ac5a
+  zh: 6ec22ce5262168e9
+/agent-note-coharness-checks-workspace-actions-against-their-current-owner/problem:
+  en: 2d94d071f80a3f64
+  zh: 835bf06d1f0d72a2
+/agent-note-coharness-checks-workspace-actions-against-their-current-owner/decision:
+  en: 467feb4089c4e445
+  zh: e680689f63484d07
+/agent-note-coharness-checks-workspace-actions-against-their-current-owner/alternatives-considered:
+  en: f27490578d0950c5
+  zh: c9a3adbfb4004edd
+/agent-note-coharness-checks-workspace-actions-against-their-current-owner/consequences:
+  en: bede7e69bdbe32e0
+  zh: 192591a91373f7ef

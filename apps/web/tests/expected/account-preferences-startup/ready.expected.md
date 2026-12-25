@@ -13,6 +13,9 @@
     - button "Agent presets":
       - img
       - text: Agent presets
+    - button "Cross-chat messaging":
+      - img
+      - text: Cross-chat messaging
     - button "Archived sessions":
       - img
       - text: Archived sessions
@@ -60,7 +63,7 @@
     - text: On completion
     - img
   - text: Show coding view Shows the trajectory and this turn’s code diff
-  - switch "Show coding view" [checked]
+  - switch "Show coding view"
   - text: Open links in Choose where http(s) links in conversations open
   - button "Built-in browser":
     - text: Built-in browser
@@ -80,4 +83,9 @@
   - button "Detailed":
     - text: Detailed
     - img
-  - text: "Current version: {{version}}"
+  - text: "Current version: {{version}} Desktop and mobile apps Use CoHarness on macOS, Windows, Linux, or Android — connect to any CoHarness server."
+  - link "Download":
+    - /url: https://github.com/jsjm1986/CoHarness/releases?q=desktop&expanded=true
+  - button "Export settings (.json)":
+    - img
+    - text: Export settings (.json)

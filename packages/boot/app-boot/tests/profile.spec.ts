@@ -295,6 +295,14 @@ it('composes current files from profile data and retains launch overlay and tele
   const patches = readProfilePatches('test', enabled)
   patches.at(-1)!.disabled = true
   expect(context.overlays[0]?.disabled).toBe(false)
+  const file = join(home, 'command-line.yml')
+  const dynamic = { ...enabled, overlayPaths: [file] }
+  writeFileSync(file, '- id: session-telemetry-otel\n  disabled: true\n')
+  expect(composeEntries([readProfilePatches('test', dynamic)])[0]?.disabled).toBe(true)
+  writeFileSync(file, '- id: session-telemetry-otel\n  disabled: false\n')
+  expect(composeEntries([readProfilePatches('test', dynamic)])[0]?.disabled).toBe(false)
+  unlinkSync(file)
+  expect(() => readProfilePatches('test', dynamic)).toThrow('failed to read overlay')
   writeFileSync(join(home, PROFILE_PATCH_FILENAME), '- id: session-telemetry-otel\n  disabled: true\n')
   expect(composeEntries([readProfilePatches('test', { ...enabled, overlays: [] })])[0]?.disabled).toBe(true)
   writeFileSync(join(home, PROFILE_PATCH_FILENAME), '[]\n')
@@ -461,6 +469,9 @@ describe('loadProfile', () => {
     })
     expect(PROFILE_TEMPLATES.sdk).toEqual({
       bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app'],
+    })
+    expect(PROFILE_TEMPLATES['sdk-preset']).toEqual({
+      bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app', '@deepseek-ai/dsh-sdk-preset'],
     })
     expect(PROFILE_TEMPLATES['sdk-minimal']).toEqual({
       bundles: ['@deepseek-ai/dsh-sdk-minimal'],

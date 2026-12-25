@@ -22,6 +22,10 @@ interface ManagedModelProfile {
   id: string
   /** Display name shown by model selectors. */
   name: string
+  /** What the model is called for; absent means `chat`. */
+  kind?: ManagedModelKind
+  /** Request format of an image model; absent recognizes it from the endpoint and the model name. */
+  imageApi?: ManagedModelImageApi
   /** Maximum combined request and response context. */
   contextWindow?: number
   /** Maximum output tokens. */
@@ -167,7 +171,11 @@ type Message = MessageRoleMap[keyof MessageRoleMap]
  * producer's kind, and consumers fall through unknown kinds.
  */
 interface MessageSourceMap {
-  user: { kind: 'user' }
+  user: {
+    kind: 'user'
+    /** Canonical client-reported IANA name or UTC. */
+    clientTimeZone?: string
+  }
   model: ModelMessageSource
   tool: ToolMessageSource
   'system-prompt': SystemPromptMessageSource
@@ -368,14 +376,14 @@ interface LlmFailure {
 ```ts type-equiv
 /**
  * Request price of one ordered image occurrence under one exact model route's
- * request projection. Every occurrence resolves to the pair the wire actually
- * carries: provider visual tokens for a retained image, plus the model-visible
+ * request projection. The adapter estimates the visual tokens for a retained
+ * image from provider rules or a heuristic and supplies the model-visible
  * text sent with or instead of it (request-preview handle, offload placeholder,
- * or text-only substitution). The caller prices `text` with its own text
- * estimator so provider pricing never fixes a text tokenization.
+ * or text-only substitution). The caller adds its own estimate for this text
+ * to the estimated visual tokens.
  */
 interface LlmImageRequestPrice {
-  /** Provider visual tokens for the retained request image; 0 when only text represents this occurrence. */
+  /** Estimated visual tokens for a retained image, or 0 when only text represents this occurrence. */
   visualTokens: number
   /** Model-visible text sent for this occurrence, to be priced by the caller's text estimator. */
   text: string
@@ -633,6 +641,16 @@ interface LlmConfigurableProvider {
 ```
 
 ```ts type-equiv
+/**
+ * What a model is called for. A `chat` model answers conversation requests; an
+ * `image-generation` model answers only the `image-generation` operation.
+ */
+type LlmModelKind = 'chat' | 'image-generation'
+```
+
+`ctx.llm.listModels()` 每次只返回一种用途的模型，调用方不指定时返回 `chat`，因此生图模型不会出现在对话模型选择器中。用生图模型发起对话请求会以 `MODEL_KIND_UNSUPPORTED` 失败。另一种用途见[图片生成](image-generation.zh.md)。
+
+```ts type-equiv
 /** One adapter-discovered model; catalog membership is advisory, not request validation. */
 interface LlmModelInfo {
   /** Provider route that owns this model entry. */
@@ -643,6 +661,8 @@ interface LlmModelInfo {
   name: string
   /** Optional user-facing distinction from otherwise similar models. */
   description?: string
+  /** What the model is called for; absent means `chat`. */
+  kind?: LlmModelKind
   /** Accepted request modalities; absent means unknown, while an explicit omission is negative capability. */
   inputModalities?: readonly ModelModality[]
   /** Declared mid-conversation system prompt handling; absent means only a leading system message is read. */
@@ -699,6 +719,8 @@ interface LlmResolvedModelInfo extends LlmModelInfo {
   context?: LlmModelContext
   /** Adapter-configured per-request output cap materialized when callers omit one. */
   defaultMaxTokens?: number
+  /** Whether the adapter lowers each request's output cap to the room its input leaves; absent means the cap is sent unchanged. */
+  outputFitsContext?: true
   /** Adapter-owned selectable reasoning levels when exposed. */
   reasoning?: LlmModelReasoningInfo
   /** Declared mid-conversation system prompt handling; absent means only a leading system message is read. */
@@ -755,7 +777,7 @@ interface GenerateOptions {
    * map the purpose to model-hidden transport metadata or purpose-specific
    * generation policy. Ordinary conversation requests leave it unset.
    */
-  purpose?: 'compaction' | 'session-title' | 'auto-review' | 'memory' | 'session-handoff' | 'web-search' | 'translation'
+  purpose?: 'compaction' | 'session-title' | 'auto-review' | 'memory' | 'session-handoff' | 'web-search' | 'image-generation' | 'translation' | 'timeline-report'
 }
 ```
 
@@ -841,6 +863,8 @@ interface LlmModelDiscoveryRequest {
 interface LlmDiscoveredModel {
   /** Model id the endpoint accepts. */
   id: string
+  /** What the model is called for, as disclosed or as its name shows; absent means nothing identifies it as other than a chat model. */
+  kind?: LlmModelKind
   /** Human-readable name when the endpoint supplies one. */
   name?: string
   /** Maximum combined request and response context, when disclosed. */
@@ -849,6 +873,10 @@ interface LlmDiscoveredModel {
   maxTokens?: number
   /** Accepted input types when disclosed by the catalog or endpoint; absent means unknown. */
   inputModalities?: readonly ModelModality[]
+  /** Whether the model reasons, when disclosed; `true` without {@link reasoningEfforts} means no selectable level is known. */
+  reasoning?: boolean
+  /** Selectable reasoning levels when disclosed, each mapped to the value the endpoint accepts. Never includes `off`. */
+  reasoningEfforts?: Readonly<Record<string, string>>
 }
 ```
 
@@ -994,6 +1022,15 @@ declare abstract class LlmAdapter {
      */
   imageRequestPricing(_provider: string, _model: string): import('./types.ts').LlmImageRequestPricing | undefined;
   /**
+     * Resolve the maximum image dimensions and byte budgets this adapter uses for the model.
+     * The default preserves normalized images; adapters that resize must override it.
+     * @param _provider - registered provider route.
+     * @param _model - exact model id.
+     * @param image - normalized image whose request projection is being resolved.
+     * @returns the target used by request serialization; encoded images can be smaller to satisfy the hard byte limit.
+     */
+  imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget;
+  /**
      * List models this adapter can currently advertise for one owned provider.
      * Core routing accepts unlisted model ids; catalog-driven entry points such
      * as the GUI may require membership. Adapters used there must advertise
@@ -1001,9 +1038,11 @@ declare abstract class LlmAdapter {
      * @param _provider - one provider route owned by this adapter.
      * @param _signal - optional cancellation; asynchronous adapters observe it
      * and settle only after their cleanup finishes.
+     * @param _kind - kind the caller will keep; an adapter may return other
+     * kinds, which {@link LlmRuntime.listModels} leaves out.
      * @returns discoverable models in adapter-preferred order.
      */
-  listModels(_provider: string, _signal?: AbortSignal): Promise<readonly LlmModelInfo[]>;
+  listModels(_provider: string, _signal?: AbortSignal, _kind?: LlmModelKind): Promise<readonly LlmModelInfo[]>;
   /**
      * Resolve all metadata available for one exact model. This query is
      * independent of the advisory catalog and does not validate request routing.
@@ -1189,6 +1228,15 @@ providerRetryPolicy(provider: string): ResolvedRetryPolicy
 imageRequestPricing(provider: string, model: string): import('./types.ts').LlmImageRequestPricing | undefined
 
 /**
+ * Resolve the image projection for an exact registered model route.
+ * @param provider - registered provider route.
+ * @param model - exact model id.
+ * @param image - normalized image reference.
+ * @returns maximum dimensions and byte budgets used by the request serializer; readImageRequest returns the actual encoded dimensions.
+ */
+imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget
+
+/**
  * Resolve the exact text one durable file occurrence contributes to every
  * provider request in the current execution environment.
  * @param ref - durable verbatim file reference from model history.
@@ -1202,9 +1250,10 @@ fileRequestText(ref: FileAttachmentRef): string
  * selection and submission to the advertised models.
  * @param provider - registered provider route to inspect.
  * @param signal - optional cancellation for this catalog read.
+ * @param kind - what the listed models are called for; conversation models by default.
  * @returns detached model metadata in adapter-preferred order.
  */
-async listModels(provider: string, signal?: AbortSignal): Promise<LlmModelInfo[]>
+async listModels(provider: string, signal?: AbortSignal, kind: LlmModelKind = 'chat'): Promise<LlmModelInfo[]>
 
 /**
  * Resolve and validate all metadata from the adapter that owns one exact
@@ -1277,7 +1326,7 @@ async prepareDelegatedOperation<Name extends keyof LlmOperationMap>( config: Llm
 stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 ```
 
-Types: [FileAttachmentRef](attachment.zh.md)
+Types: [FileAttachmentRef](attachment.zh.md) · [ImageAttachmentRef](attachment.zh.md) · [ImageRequestTarget](attachment.zh.md)
 
 Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
 
@@ -1313,6 +1362,25 @@ abstract snapshot(): ModelProviderConfigSnapshot
 ```
 
 Source: [`packages/llm/model-provider-config/src/index.ts`](../../packages/llm/model-provider-config/src/index.ts)
+
+<a id="ctxpiaiproviders--piaiproviders"></a>
+
+### `ctx.piAiProviders` — `PiAiProviders`
+
+Service through which provider rows add their routes to the pi-ai adapter.
+
+```ts cordis-catalog
+/**
+ * Register one provider route for the calling plugin; the registration is withdrawn with that plugin.
+ * @param provider - route key.
+ * @param profile - the route's profile. Catalog defects are kept as diagnostics on the route; any other
+ * invalid field throws.
+ * @returns the registration handle.
+ */
+register(provider: string, profile: PiAiProviderProfile): PiAiProviderRegistration
+```
+
+Source: [`packages/llm/llm-pi-ai/src/registry.ts`](../../packages/llm/llm-pi-ai/src/registry.ts)
 
 <a id="llm-events"></a>
 

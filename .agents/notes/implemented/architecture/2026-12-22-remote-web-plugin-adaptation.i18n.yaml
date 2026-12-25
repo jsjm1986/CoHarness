@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-22-remote-web-plugin-adaptation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-22-remote-web-plugin-adaptation.md
+document:
+  en: 2507c156a07f60647b2ae4d210884ffae2955f2c
+  zh: e8b1390c97c3ae145294bb8de8cfb89befcbe697
+/agent-note-remote-web-ui-plugin-adaptation-workspace-file-transfer-and-save-to-my-documents:
+  en: 4c3b949b604a3bb3
+  zh: d56ed475d65b2803
+/agent-note-remote-web-ui-plugin-adaptation-workspace-file-transfer-and-save-to-my-documents/problem:
+  en: 76211d154714a09a
+  zh: 3fb50c47955ea953
+/agent-note-remote-web-ui-plugin-adaptation-workspace-file-transfer-and-save-to-my-documents/decision:
+  en: 38a1542aa5675992
+  zh: 03453c91e1d028a7
+/agent-note-remote-web-ui-plugin-adaptation-workspace-file-transfer-and-save-to-my-documents/alternatives-considered:
+  en: 36c6394cc3f1a7e0
+  zh: efb5f929a5dbd741
+/agent-note-remote-web-ui-plugin-adaptation-workspace-file-transfer-and-save-to-my-documents/consequences:
+  en: e8233a506188d245
+  zh: bf1fa1ac77f4a886

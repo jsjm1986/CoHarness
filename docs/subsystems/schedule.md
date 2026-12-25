@@ -455,6 +455,17 @@ Shared management service; reads, deletion, and timing edits never activate a Se
 
 ```ts cordis-catalog
 /**
+ * Deliver an observation to an existing task without consuming its scheduled occurrence.
+ * @param id - Task to deliver to.
+ * @param candidate - Observed text to send alongside the stored instruction; its JSON string must fit in 10 MiB of UTF-8.
+ * @returns Resolves when the Session inbox and task receipt are both persisted, not when the model responds.
+ * @throws SOURCE_INPUT_TOO_LARGE before delivery if the encoded text exceeds the limit.
+ * Submission also rejects if the caller is disposed, the runtime or task is unavailable, or delivery fails.
+ * A receipt write can fail after the inbox is persisted; submission does not retry.
+ */
+async submit(id: ScheduleIdType, candidate: AutomationCandidate): Promise<void>
+
+/**
  * Create a reminder bound to the caller-selected Session without activating it.
  *
  * The request must supply a title; a missing, blank-after-trim, or over-long

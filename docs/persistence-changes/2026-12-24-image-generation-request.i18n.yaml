@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for 2026-12-24-image-generation-request.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-24-image-generation-request.md
+document:
+  en: 7926ac28e11f3b2a886e3744acac38bd9b48ae29
+  zh: 4876886445ba5de5377be25e97cd3ce31c43eb40
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-24-image-generation-request:
+  en: fa948196521f3d9a
+  zh: d91a77304242e097
+/2026-12-24-image-generation-request/summary:
+  en: 27e95670cc08dbe6
+  zh: 876573649dbc6213
+/2026-12-24-image-generation-request/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-24-image-generation-request/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-24-image-generation-request/compatibility:
+  en: 3abe7f8679fa5bee
+  zh: c25d44ca465a7e8b
+/2026-12-24-image-generation-request/verification:
+  en: 40cd35ff06565f0d
+  zh: 50570a695459fc2a
+/2026-12-24-image-generation-request/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

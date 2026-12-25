@@ -34,6 +34,8 @@
 
 Windows 节点先把发布包放入最终目录，再从该目录运行 `pnpm exec tsx scripts/gateway-runtime-packages.ts`，为发布包内已构建的工作区包创建目录联接。在 Windows 上按锁文件安装依赖，由 pnpm 为目标平台创建原生依赖链接。记录该平台的 Runtime 指纹后，在切换前从同一目录运行 `pnpm run build:production --verify-only`。
 
+Gateway 目录不是 pnpm 工作区成员，其外部运行时依赖（`ws`、`argon2`、`better-sqlite3`、`pg`、`koffi`）由目录内的 `npm install` 提供。npm 会把 `node_modules/@deepseek-ai/*` 目录联接当作外来条目清除，因此须先运行 `npm install` 再执行 `gateway-runtime-packages.ts`，或在安装后重跑该链接脚本；不能假设联接在安装后仍然存在。重启计划任务前，把 Gateway 环境文件中的 `HGW_RELEASE_ROOT` 更新为新发布包；启动会拒绝位于配置的发布根之外的 Gateway 目录。
+
 1. 复制构建完成的 `gateway/` 目录，以及 `scripts/gateway-runtime-packages.ts` 中 `GATEWAY_RUNTIME_PACKAGES` 列出的每个相邻包，并保留各自相对于仓库根目录的位置；`build:production` 会在 `gateway/lib/` 生成 Gateway 入口及其本地模块，并创建编译 ESM 图所需的相对链接 `gateway/node_modules/@deepseek-ai/*`——对应 `GATEWAY_RUNTIME_PACKAGES` 中的每个 workspace 包；缺任一条链接的编译 release 会被 `validate_release` 拒绝。使用生产 Node 在 Gateway 目录执行 `npm install && npm rebuild better-sqlite3 argon2`，然后由纯 Node 启动 `lib/index.js`。编译后的 Gateway 保留 `@deepseek-ai/dsh-llm/discovery` 包导入，因此相邻包的构建 `lib/` 与生成的链接都必须包含在 release 中；新激活不使用源码 `tsx` loader，release controller 仍允许把只有源码的旧 release 作为回滚目标。`public/admin` 已被 gitignore，因此只能在 `build:production` 生成该目录后再从 checkout 复制。同样要把 `native/system/` 复制到 `/srv/harness/native/system`：flock 绑定与 Landlock launcher 的 `bin/` 产物都被 gitignore，源码归档本身无法提供它们，宿主平台载荷缺失的编译 release 会被 `validate_release` 拒绝。
 2. 把构建完成的 `plugins/dsh-directory-guard/` 目录复制到 `/srv/harness/plugins/dsh-directory-guard`，把 `plugins/dsh-model-governance/` 复制到 `/srv/harness/plugins/dsh-model-governance`。钉死的 npm dsh 以纯 Node 运行插件 `lib/`，不使用 tsx。即使 `HGW_GUARD_PATCH=off`，模型治理仍是强制项。
 3. 把公司默认凭据写入 `/srv/harness/gateway-data/company.env`（`DEEPSEEK_API_KEY=...`，权限 600）。每次运行时启动都会把它复制到 `$DSH_HOME/.env`；用户在 Settings 里设置的个人 key 存放于 `.credentials.yaml`，优先级更高，共享项目运行时则把凭据设置暴露为只读并使用公司来源。
@@ -43,7 +45,7 @@ Windows 节点先把发布包放入最终目录，再从该目录运行 `pnpm ex
 
 Admin 归档频道由 PostgreSQL migration 015 启用。可通过 `HGW_ARCHIVE_RETENTION_DAYS`（默认 `30`）设置回收站保留窗口。运行时归档快照通过私有 Gateway API 对账；运行时 home 与 Gateway 归档索引必须纳入同一套备份方案。个人正文仍保存在运行时自己的存储中，由管理员阅读器按需读取。
 
-托管桌面按节点选择启用。在宿主机上安装 Cua Driver 应用并授予其操作系统桌面权限，配置已发布的 `@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp` 包目录（将构建产物复制到发布根下的 `packages/experimental/computer-use-cua-driver-mcp`，或用 `HGW_DESKTOP_DRIVER_PACKAGE` 指向绝对包目录），并把 `HGW_DESKTOP_ID` 设为本节点的桌面标识。之后每个启动的运行时都会挂载 computer-use 服务与该提供者，并发布托管桌面策略；部署需要固定路径或 `--direct` 时，可用 `HGW_DESKTOP_DRIVER_COMMAND` 和 `HGW_DESKTOP_DRIVER_ARGS` 替换 `cua-driver` 查找与 `mcp` 参数。管理员随后在桌面协调页授权用户与项目，每位参与者在作曲器中对活动根会话和桌面完成确认后，驱动调用才会执行。`HGW_DESKTOP_ID` 未设置时，运行时不挂载驱动，也不会读取驱动包。
+托管桌面按节点选择启用。在宿主机上安装 Cua Driver 应用并授予其操作系统桌面权限，配置已发布的 `@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp` 包目录（将构建产物复制到发布根下的 `packages/experimental/computer-use-cua-driver-mcp`，或用 `HGW_DESKTOP_DRIVER_PACKAGE` 指向绝对包目录），并把 `HGW_DESKTOP_ID` 设为本节点的桌面标识。之后每个启动的运行时都会挂载 computer-use 服务与该提供者，并发布托管桌面策略；部署需要固定路径或 `--direct` 时，可用 `HGW_DESKTOP_DRIVER_COMMAND` 和 `HGW_DESKTOP_DRIVER_ARGS` 替换 `cua-driver` 查找与 `mcp` 参数。管理员随后在桌面协调页授权用户与项目，每位参与者在作曲器中对活动根会话和桌面完成申请后，驱动调用才会执行；申请只记录同意，第一次驱动操作获取租约，竞争的对话按到达顺序排队，`HGW_DESKTOP_IDLE_TTL_MS`（默认三十分钟）过期未使用的申请并释放闲置桌面。`HGW_DESKTOP_PREVIEW` 向发起任务的账号展示其 Agent 观察到的窗口画面。`HGW_DESKTOP_ID` 未设置时，运行时不挂载驱动，也不会读取驱动包。
 
 面向用户的 VNC 访问通过 `HGW_REMOTE_DESKTOP=on|off` 单独配置，默认为 `on`。不提供已配置 VNC 端点的节点设为 `off`：新启动的受管 Runtime 禁用 VNC 提供方与流，不引用 Gateway 的私有桌面文件。控制器保留通过鉴权的空目标列表和结构化不可用响应，桌面环境元数据继续启用。即使宿主机没有 GUI，明确配置外部 VNC 服务器时仍应保持 `on`。此设置可在节点部署配置中管理；保存不会直接应用，应用要求已完成停写的维护状态。不要通过放宽文件权限或停止活动任务绕过缺失的桌面配置。
 
@@ -69,7 +71,7 @@ Android 应用 id 是 `com.coharness`。在 JPush，以及需要使用时的 Fir
 
 Gateway 发送端需要把 JPush Master Secret 和 Firebase service-account JSON 以 `0600` 权限保存到主机。启用 JPush 时同时设置 `HGW_JPUSH_APP_KEY` 与 `HGW_JPUSH_MASTER_SECRET`；启用 FCM 时还要设置 `HGW_FCM_PROJECT_ID` 与 `HGW_FCM_SERVICE_ACCOUNT_FILE`。Gateway 正常启动会应用 PostgreSQL migration 010，使 FCM 与 JPush Token 在各自 provider 内保持唯一。
 
-使用 Java/Android SDK 工具链并指向已部署 Web UI 构建薄壳。当前部署使用 `DSH_ANDROID_WEB_URL=https://harness.maycran.com/ pnpm --dir apps/android-shell run build`、`DSH_ANDROID_WEB_URL=https://harness.maycran.com/ pnpm --dir apps/android-shell run cap:sync`，然后执行 `cd apps/android-shell/android && ./gradlew assembleRelease`。发布普通 Web UI 资源不需要再次构建 APK；只有原生工程、权限、包名、图标或通知处理逻辑变化时才重建。AI turn 完成后，Gateway 会向会话创建者的设备发送包含会话 id 和事件序号的通知，点击后打开现有 Web UI 会话。
+使用 Java/Android SDK 工具链并指向已部署 Web UI 构建薄壳。例如使用 `DSH_ANDROID_WEB_URL=https://harness.example.com/ pnpm --dir apps/android-shell run build`、`DSH_ANDROID_WEB_URL=https://harness.example.com/ pnpm --dir apps/android-shell run cap:sync`，然后执行 `cd apps/android-shell/android && ./gradlew assembleRelease`。发布普通 Web UI 资源不需要再次构建 APK；只有原生工程、权限、包名、图标或通知处理逻辑变化时才重建。AI turn 完成后，Gateway 会向会话创建者的设备发送包含会话 id 和事件序号的通知，点击后打开现有 Web UI 会话。
 
 ## TLS 入口与切流
 
@@ -89,7 +91,7 @@ upstream harness_gateway {
 server {
   listen 443 ssl;
   http2 on;
-  server_name harness.maycran.com;
+  server_name harness.example.com;
   gzip on;
   gzip_types application/json application/javascript text/javascript text/css image/svg+xml text/plain;
   location / {
@@ -110,7 +112,7 @@ server {
 
 登录失败只会让该用户名在产生失败的客户端来源上被锁定；同一来源跨用户名累计 20 次失败会锁定该来源；IPv6 来源按 /64 归组。Gateway 从 `X-Forwarded-For` 中最右侧且不在 `HGW_TRUSTED_PROXIES`（默认 `127.0.0.1,::1`）内的一跳读取客户端地址，因此入口必须像上面那样追加该请求头；Cloudflare Tunnel 已自带该请求头。缺少该请求头时，所有请求共用回环来源，只有按用户名的锁定生效。
 
-切流清单：设置 `HGW_PUBLIC_ORIGINS=https://harness.maycran.com`（Secure Cookie 随之开启），把入口上游改为 `127.0.0.1:8899`，然后**停掉此前直接暴露的单个 dsh 实例**（或改绑回环）——切流后除 TLS 入口外任何来源都不得触达主机端口。
+切流清单：设置 `HGW_PUBLIC_ORIGINS=https://harness.example.com`（Secure Cookie 随之开启），把入口上游改为 `127.0.0.1:8899`，然后**停掉此前直接暴露的单个 dsh 实例**（或改绑回环）——切流后除 TLS 入口外任何来源都不得触达主机端口。
 
 ## 验收
 
@@ -197,11 +199,15 @@ RELEASE_NAME=coharness-REVISION
 "$CONTROL" status
 ```
 
+`launchctl disable` 只对将来的 bootstrap 生效，不会改变当前已加载的任务：`launchctl stop` 之后，仍然加载的 KeepAlive 任务会在节流窗口内重生，激活检查会拒绝正在运行的 Gateway。此时把 plist 复制一份并改为 `KeepAlive` 与 `RunAtLoad` 均为 false，`bootout` 原任务后用修改过的副本 bootstrap，任务保持注册但不运行。完成激活后恢复原始 plist，再执行一次 `bootout`/`bootstrap`，让候选版本在正常 KeepAlive 监督下运行。
+
 维护期间，数据库写入纪元一致时，Gateway 接收持有额度的 Runtime 代次发来的已认证资源完成回执。Runtime 可在退出前结算预留额度。
 
 升级会保留已删除账户中没有归属的数据，不将其分配给任何 Runtime。无法确认所属计算机的归档清理保持暂停。活跃账户或项目缺少归属时仍会阻止升级。治理迁移 158 将个人文档摘要的时区固定为 UTC。若既有批准使用其他时区，请在原时区执行迁移，以便逐份核对保留的来源。校验失败时升级会停止，原批准保持不变。
 
 激活会拒绝仍在运行的 Gateway、留存的 release Runtime 进程或无法读取的进程清单。控制器持有激活锁，对照候选携带的迁移文件核对治理库的实时版本和校验和，再切换 `current`。已应用的记录与迁移序列前缀一致时，候选可在启动时执行后续向前迁移。配置的[节点内容卷](node-content/README.zh.md)须事先与其单独的迁移序列完全一致。通过检查后启用并启动已注册的 Gateway，再核对精确 release、PID 和 cwd。
+
+治理库停在任一版本的 160 时，激活前须在[维护窗口内显式升级](postgres/README.zh.md)。回退包也必须能核验相同的 163 账本。
 
 使用[仅含推送迁移的治理库](../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/push-migration-lineage/guide.zh.md)的部署须在激活前完成协调迁移。
 

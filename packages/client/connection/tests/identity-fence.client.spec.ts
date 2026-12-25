@@ -589,3 +589,88 @@ it.each([false, true])('reports a terminal IndexedDB failure and releases the wi
     vi.unstubAllGlobals()
   }
 })
+
+it('propagates dshShare on /api, /share/api, sockets, and private URLs without reloading on 401 or fencing /account/api', async () => {
+  const SHARE_ID = '33333333-3333-4333-8333-333333333333'
+  const reload = vi.fn()
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+    const url = requestedUrl(input)
+    if (url.pathname === '/api/host.describe') {
+      return new Response('{}', { headers: { 'x-dsh-principal-id': '42' } })
+    }
+    if (url.pathname === '/share/api/context') {
+      return new Response(null, { status: 401 })
+    }
+    return new Response('{}', { headers: { 'x-dsh-principal-id': '99' } })
+  })
+  const fence = createBrowserIdentityFence(
+    fetcher,
+    ORIGIN,
+    reload,
+    `?dshShare=${SHARE_ID}&dshRuntime=${ADVISORY_RUNTIME}&dshTarget=personal`,
+  )
+  try {
+    // privateUrl works in share mode even before principal is confirmed
+    const earlyDownload = new URL(fence.privateUrl('/api/workspaceFiles.download?sessionId=s1&path=a.txt'), ORIGIN)
+    expect(earlyDownload.searchParams.get('dshShare')).toBe(SHARE_ID)
+    expect(earlyDownload.searchParams.get('dshRuntime')).toBe(ADVISORY_RUNTIME)
+    expect(earlyDownload.searchParams.get('dshPrincipal')).toBeNull()
+
+    await fence.fetch(`${ORIGIN}/api/host.describe`, { method: 'POST' })
+    fence.setRuntimeTarget({ kind: 'personal', runtimeId: ADVISORY_RUNTIME })
+    const pinnedDownload = new URL(fence.privateUrl('/api/workspaceFiles.download?sessionId=s1&path=a.txt'), ORIGIN)
+    expect(pinnedDownload.searchParams.get('dshShare')).toBe(SHARE_ID)
+    expect(pinnedDownload.searchParams.get('dshPrincipal')).toBe('42')
+
+    const socket = await fence.socketUrl(new URL('wss://gateway.example/api/events.mux'), new AbortController().signal)
+    expect(socket.searchParams.get('dshShare')).toBe(SHARE_ID)
+    expect(socket.searchParams.get('dshRuntime')).toBe(ADVISORY_RUNTIME)
+    expect(socket.searchParams.get('dshPrincipal')).toBe('42')
+
+    // 401 on /share/api/context in share mode does NOT trigger reload loop
+    const expiredRes = await fence.fetch(`${ORIGIN}/share/api/context`)
+    expect(expiredRes.status).toBe(401)
+    expect(requestedUrl(fetcher.mock.calls.at(-1)![0]).searchParams.get('dshShare')).toBe(SHARE_ID)
+    expect(reload).not.toHaveBeenCalled()
+
+    // /account/api/* passes through untouched in share mode (no principal mismatch with named user #99)
+    const prefsRes = await fence.fetch(`${ORIGIN}/account/api/preferences`)
+    expect(prefsRes.status).toBe(200)
+    expect(reload).not.toHaveBeenCalled()
+  } finally {
+    fence.dispose()
+  }
+})
+
+it('pins dshRuntime/dshTarget onto session-share account endpoints so project-space shares hit their owning Runtime', async () => {
+  const PROJECT_TARGET = 'project:44'
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'))
+  const fence = createBrowserIdentityFence(fetcher, ORIGIN, vi.fn(), `?dshRuntime=${ADVISORY_RUNTIME}&dshTarget=${encodeURIComponent(PROJECT_TARGET)}`)
+  try {
+    fence.setRuntimeTarget({ kind: 'project', projectId: 44, projectName: 'qa', runtimeId: ADVISORY_RUNTIME } as never)
+    fence.confirm(7)
+    for (const path of [
+      '/account/api/session-shares/summary',
+      '/account/api/session-shares?sessionId=session-abc',
+      '/account/api/session-shares/11111111-1111-4111-8111-111111111111/revoke',
+    ]) {
+      await fence.fetch(`${ORIGIN}${path}`, { method: 'POST' })
+      const url = requestedUrl(fetcher.mock.calls.at(-1)![0])
+      expect(url.searchParams.get('dshRuntime'), path).toBe(ADVISORY_RUNTIME)
+      expect(url.searchParams.get('dshTarget'), path).toBe(PROJECT_TARGET)
+    }
+    await fence.fetch(`${ORIGIN}/account/api/session-shares`, { method: 'POST' })
+    const createUrl = requestedUrl(fetcher.mock.calls.at(-1)![0])
+    expect(createUrl.searchParams.get('dshRuntime')).toBe(ADVISORY_RUNTIME)
+    expect(createUrl.searchParams.get('dshTarget')).toBe(PROJECT_TARGET)
+
+    // The cross-runtime incoming inbox stays unpinned: it is aggregated across every Runtime.
+    const before = fetcher.mock.calls.length
+    await fence.fetch(`${ORIGIN}/account/api/session-shares/incoming`)
+    const inboxUrl = requestedUrl(fetcher.mock.calls.at(-1)![0])
+    expect(fetcher.mock.calls.length).toBe(before + 1)
+    expect(inboxUrl.searchParams.has('dshRuntime')).toBe(false)
+  } finally {
+    fence.dispose()
+  }
+})

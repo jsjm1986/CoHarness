@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-23-desktop-withdrawal-without-access-invalidation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-desktop-withdrawal-without-access-invalidation.md
+document:
+  en: 4263abd3d142add70d1683b0c4f1ecbe174f6ccd
+  zh: ac05ec86d212add7248782ace6fcd01b3750c2ec
+/agent-note-desktop-withdrawal-does-not-invalidate-the-account-s-access:
+  en: a218bf8fa4efb22e
+  zh: 9594a2c55605b53f
+/agent-note-desktop-withdrawal-does-not-invalidate-the-account-s-access/problem:
+  en: bc63beb09e1cf478
+  zh: 30706bf075f3ca6d
+/agent-note-desktop-withdrawal-does-not-invalidate-the-account-s-access/decision:
+  en: 8ce8e17ea0494be3
+  zh: 3e63bd26f4aaf870
+/agent-note-desktop-withdrawal-does-not-invalidate-the-account-s-access/alternatives-considered:
+  en: a6dba0a4cc06de09
+  zh: a8385cb2274f2d8d
+/agent-note-desktop-withdrawal-does-not-invalidate-the-account-s-access/related-decisions:
+  en: c3bd3d01f536e3eb
+  zh: 8c4a5b3325dfc26a
+/agent-note-desktop-withdrawal-does-not-invalidate-the-account-s-access/consequences:
+  en: ff041d2350cab165
+  zh: 021cd4ff2fd7d937

@@ -25,9 +25,9 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-[Web bundle](../../bundle/web-app/README.zh.md)和 [SDK bundle](../../bundle/sdk-app/README.zh.md)在 Desktop、普通 `dsh web` 和 SDK 中随 `office-kit` 挂载此插件；Web bundle 中由 `standard` 和 `ptc` Agent 预设包含它，`minimal` 预设不包含。加载任一配置的 [Office 技能](../../skill/skill-office/README.zh.md)后，三个工具从模型的下一步起全部激活，无论技能由模型调用 `skill`、PTC 嵌套调用，还是用户以 `/office` 等方式直接调用。加载失败或加载其他技能不会激活工具。激活前调用返回 `UNKNOWN_TOOL`。
+调用 `office_render`、`office_convert` 或 `office_recalculate` 的现有脚本和配置可继续使用本插件。新配置可配合 `office` 技能挂载 [tool-document](../tool-document/README.zh.md)。每个 Agent 选择一套工具即可，避免同一操作出现两个名称。
 
-激活只匹配 `activationSkills` 中列出的技能名，因此须同时挂载 [`@deepseek-ai/dsh-skill-office`](../../skill/skill-office/README.zh.md)，或其他注册了同名技能的 provider；否则三个工具永远不会出现。
+在 [skill-office](../../skill/skill-office/README.zh.md) 中设置 `legacySkills: true`，可保留原来的七项技能。成功加载激活列表内的技能后，下一步即可调用工具。提前调用返回 `UNKNOWN_TOOL`。
 
 工具在每次调用时读取 Office 套件服务。Kit 缺失时，调用以该服务的 `unavailable` 消息失败；服务不存在时，调用以 `The document converter is unavailable.` 失败。每个 `unavailable` 失败都提示模型告知用户；原因可能是暂时的（例如输出存储已满或服务正在卸载）时稍后重试，并且不改用系统 soffice、npx 或其他转换工具。
 
@@ -66,7 +66,7 @@ kind: "package-reference"
 
 每个工具分别声明参数和结果 schema。受支持的 schema 子集无法表达页码唯一性、数值范围和跨参数规则，因此这些渲染选择以及依赖输入类型的转换格式在运行时检查。Office 套件的错误报告为 `cannot <operation> "<path>": <message>`，其中 `<path>` 为解析后的输入路径，服务缺失时为调用给出的路径；`unavailable` 附带告知用户、或在其原因可能是暂时的时候稍后重试且不改用其他转换器的提示，`busy` 附带重试提示，渲染过大时附带缩小选择的提示。PTC 嵌套调用重新进入同一执行管线，因此策略和日志同样适用；嵌套渲染的图片在程序运行结束后附加。
 
-成功的 `tools/result` 通知将调用方 Agent 记入插件拥有的 WeakSet。提交后的 `session/event` 事件流也会标记用户直接调用的技能，不依赖 pre-step 监听器顺序。`agent/disposed` 清除标记。三个工具共用一个 `when`：Agent 已被标记，或 Session 最新的公开 `requestHeader()` 中列出了任一 Office 工具。不注册额外的 projection 或 Session 事件。
+[共享实现](../tool-document/README.zh.md) 对新旧名称采用相同的授权检查、渲染限制、错误码、附件归属和清理规则。恢复时，新旧任一组已保存的工具声明都能激活当前配置的名称。
 
 原生请求头在恢复和分叉后保留 Office 声明，包括还原后的首次请求；压缩只替换对话内容，不删除请求头。PTC 的请求头只记录 `run_code`，因此恢复或分叉后的 PTC Agent 必须重新加载 Office 技能。如果 Agent 在原生 Office 声明落盘前丢失内存，激活状态也会丢失；再次调用 `skill` 即可在下一步恢复。
 

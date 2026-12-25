@@ -106,6 +106,7 @@ function kitFor(snapshot: ConversationSnapshot, injected: Partial<QueueDockInjec
     session: snapshot,
     input: INPUT_STATE,
     updateQueue: vi.fn(() => Promise.resolve()),
+    appendToDraft: vi.fn(() => true),
     notify: vi.fn(),
     loadImage: vi.fn(() => Promise.resolve('blob:unused')),
     ...injected,
@@ -151,6 +152,18 @@ describe('QueueDock', () => {
     })
     expect(view.getAllByText('等待上传')).toHaveLength(1)
     expect(view.container.querySelector('[data-submission-echo]')).toBeNull()
+  })
+
+  it('names the author of each attributed row', () => {
+    const participant = { userId: 7, username: 'lin', displayName: 'Lin', role: 'user' }
+    const snap = snapshotWith([
+      { ...row('own', '分享人消息'), participant },
+      { ...row('guest', '访客消息'), participant: { ...participant, share: { audience: 'guest', actorDisplayName: '外部访客' } } },
+      row('plain', '无署名'),
+    ])
+    const view = render(<QueueDock {...kitFor(snap)} useSession={liveSession(snap).useSession} />)
+    fireEvent.click(view.getByRole('button', { name: /3/ }))
+    expect(view.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Lin分享人消息', '外部访客访客消息', '无署名'])
   })
 
   it('leaves pending steering to the conversation flow', () => {
@@ -359,6 +372,76 @@ describe('QueueDock', () => {
       await Promise.resolve()
     })
     expect(loadImage).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers unsaved edits once when the queued item leaves', () => {
+    const snap = snapshotWith([row('i-edit', 'before')])
+    const source = liveSession(snap)
+    const props = kitFor(snap)
+    const view = render(<QueueDock {...props} useSession={source.useSession} />)
+    fireEvent.click(view.getByLabelText('编辑排队消息'))
+    fireEvent.change(view.getByLabelText('编辑排队消息'), { target: { value: '  after  ' } })
+    act(() => { source.push(snapshotWith([])) })
+    act(() => { source.push(snapshotWith([row('other', 'new')])) })
+    expect(props.appendToDraft).toHaveBeenCalledExactlyOnceWith('  after  ')
+    expect(props.updateQueue).not.toHaveBeenCalled()
+  })
+
+  it('refuses to recover an edit across a Session switch or removal', () => {
+    const snap = snapshotWith([row('i-edit', 'before')])
+    const source = liveSession(snap)
+    const props = kitFor(snap)
+    const view = render(<QueueDock {...props} useSession={source.useSession} />)
+    fireEvent.click(view.getByLabelText('编辑排队消息'))
+    fireEvent.change(view.getByLabelText('编辑排队消息'), { target: { value: 'private' } })
+    view.rerender(<QueueDock {...props} sessionId={'other' as SessionId} useSession={source.useSession} />)
+    expect(view.queryByRole('textbox')).toBeNull()
+    fireEvent.click(view.getByLabelText('编辑排队消息'))
+    fireEvent.change(view.getByLabelText('编辑排队消息'), { target: { value: 'new private' } })
+    act(() => { source.push({ ...snapshotWith([]), removed: true }) })
+    expect(props.appendToDraft).not.toHaveBeenCalled()
+  })
+
+  it('reports an edit that the captured composer can no longer accept', () => {
+    const snap = snapshotWith([row('i-edit', 'before')])
+    const source = liveSession(snap)
+    const props = kitFor(snap, { appendToDraft: () => false })
+    const view = render(<QueueDock {...props} useSession={source.useSession} />)
+    fireEvent.click(view.getByLabelText('编辑排队消息'))
+    fireEvent.change(view.getByLabelText('编辑排队消息'), { target: { value: 'after' } })
+    act(() => { source.push(snapshotWith([])) })
+    expect(props.notify).toHaveBeenCalledExactlyOnceWith('error', t('queue.editFailed'))
+  })
+
+  it.each(['before', '   '])('skips unchanged or empty edits %j on retirement', (text) => {
+    const snap = snapshotWith([row('i-edit', 'before')])
+    const source = liveSession(snap)
+    const props = kitFor(snap)
+    const view = render(<QueueDock {...props} useSession={source.useSession} />)
+    fireEvent.click(view.getByLabelText('编辑排队消息'))
+    fireEvent.change(view.getByLabelText('编辑排队消息'), { target: { value: text } })
+    act(() => { source.push(snapshotWith([])) })
+    expect(props.appendToDraft).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('waits for the edit receipt before recovering a retired row (accepted = %s)', async (accepted) => {
+    const snap = snapshotWith([row('i-edit', 'before')])
+    const source = liveSession(snap)
+    const pending = Promise.withResolvers<undefined>()
+    const props = kitFor(snap, { updateQueue: () => pending.promise })
+    const view = render(<QueueDock {...props} useSession={source.useSession} />)
+    fireEvent.click(view.getByLabelText('编辑排队消息'))
+    const editor = view.getByLabelText('编辑排队消息')
+    fireEvent.change(editor, { target: { value: 'after' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    act(() => { source.push(snapshotWith([])) })
+    expect(props.appendToDraft).not.toHaveBeenCalled()
+    await act(async () => {
+      if (accepted) pending.resolve(undefined)
+      else pending.reject(new Error('retired before edit'))
+      await Promise.resolve()
+    })
+    expect(props.appendToDraft).toHaveBeenCalledTimes(accepted ? 0 : 1)
   })
 
   it('edits text inline with save and cancel controls, then saves with the same item identity', async () => {

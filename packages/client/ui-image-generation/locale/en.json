@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Image generation interface",
+    "description": "Shows generated images in the conversation and selects the image model."
+  }
+}

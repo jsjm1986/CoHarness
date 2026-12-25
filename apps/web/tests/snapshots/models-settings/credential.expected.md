@@ -1,0 +1,60 @@
+- dialog "设置":
+  - navigation:
+    - text: 设置
+    - button "通用设置":
+      - img
+      - text: 通用设置
+    - button "模型":
+      - img
+      - text: 模型
+    - button "内置插件":
+      - img
+      - text: 内置插件
+    - button "Agent 预设":
+      - img
+      - text: Agent 预设
+    - button "跨对话通信":
+      - img
+      - text: 跨对话通信
+    - button "已归档会话":
+      - img
+      - text: 已归档会话
+  - button "打开配置文件"
+  - button "关闭":
+    - img
+    - text: 关闭
+  - heading "模型" [level=2]
+  - paragraph: 使用组织分配的模型，或通过自己的 API 密钥添加个人提供方。
+  - list:
+    - listitem:
+      - text: minimax-cn
+      - img "API 密钥已配置"
+      - button "编辑 minimax-cn": 编辑
+      - button "删除 minimax-cn": 删除
+      - text: minimax-cn API 密钥
+      - button "认证说明": "?"
+      - text: 新密钥待保存
+      - button "替换 API 密钥"
+      - button "清除 API 密钥"
+      - group: 自定义设置
+      - button "取消"
+      - button "保存"
+  - button "添加提供方":
+    - img
+    - text: 添加提供方
+  - region "图片生成":
+    - heading "图片生成" [level=3]
+    - paragraph: 对话中生成和修改图片时使用的模型。
+    - paragraph: 还没有可用的生图模型。在上方添加或编辑服务商，拉取模型，或在模型的“容量”里把用途改为“生成图片”。
+    - text: 生图模型
+    - combobox "生图模型":
+      - option "自动（—）" [selected]
+    - text: 默认尺寸
+    - combobox "默认尺寸"
+    - paragraph: 可以写比例（16:9）、清晰度（2K）、两者一起（16:9 2K），或像素（1536x1024）。留空由模型决定，对话中也可以另外指定。
+    - text: 默认质量
+    - combobox "默认质量":
+      - option "自动" [selected]
+      - option "低（更快）"
+      - option "中"
+      - option "高（更慢）"

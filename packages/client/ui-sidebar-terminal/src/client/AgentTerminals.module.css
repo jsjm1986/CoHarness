@@ -1,0 +1,12 @@
+.body { display: flex; flex-direction: column; min-width: 0; gap: 8px; overflow-wrap: anywhere; }
+.body :is(input, select) {
+  min-width: 0;
+  min-height: var(--dsw-touch-target);
+  font: inherit;
+  color: inherit;
+  background: var(--dsw-alias-card-fill);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.output { margin: 0; max-height: 36dvh; overflow: auto; white-space: pre-wrap; user-select: text; }

@@ -33,6 +33,8 @@ Schema 21 uses an integer internal session key plus the stable external `session
 
 Serialized `data` smaller than 4 KiB stays as SQLite `TEXT`. At or above that threshold, the writer uses Zstandard level 3 with a fixed dictionary and stores a `BLOB` only when it is smaller than the original text. Each row decompresses independently. Tagged varints preserve the complete ordered `source_event_seqs` array using consecutive ranges or deltas.
 
+The single-file Python runtime includes the same dictionary and SQL files under the SQLite package’s resource directory. Both use filesystem paths resolved from the module URL.
+
 An append uses `BEGIN IMMEDIATE` to validate the schema and bounded event tail, insert the new batch, and increment the Session revision. The transaction rejects a stale tail or first append that finds another owner’s header before mutation. The default 200 ms write-behind interval groups new events into a batch.
 
 Reads scan events in sequence order. `readFrom(id, fromSeq)` starts at the requested sequence and avoids decoding the earlier prefix. Corruption in the committed prefix rejects the read. Mutating recovery can remove a torn final suffix after rechecking its start sequence under the write lock.

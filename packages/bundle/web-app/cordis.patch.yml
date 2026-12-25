@@ -65,6 +65,12 @@
     - id: memory
       name: '@deepseek-ai/dsh-memory'
 
+    - id: thread-messaging
+      name: '@deepseek-ai/dsh-thread-messaging'
+      config:
+        maxRounds: 8
+        waitCheckMs: 10000
+
     - id: workspace
       name: '@deepseek-ai/dsh-workspace'
 
@@ -151,12 +157,6 @@
 
     - id: cordis-host-runner
       name: '@deepseek-ai/dsh-cordis-host-runner'
-
-    # The Host inspect providers are process-global: the registry rejects a
-    # duplicate id, so they register here once and every preset's `tool-cordis`
-    # row reads them.
-    - id: cordis-inspect-providers
-      name: '@deepseek-ai/dsh-tool-cordis/host'
 
     # Ordinary provider for the parsed Web flags. Its plugin-level injection
     # waits for cmdlineArgs; no launcher metadata or special row kind is needed.
@@ -320,6 +320,9 @@
     - id: ui-conversation
       name: '@deepseek-ai/dsh-client-ui-conversation'
 
+    - id: ui-thread-messaging
+      name: '@deepseek-ai/dsh-client-ui-thread-messaging'
+
     - id: ui-sidebar-right
       name: '@deepseek-ai/dsh-client-ui-sidebar-right'
     - id: ui-sidebar-browser
@@ -407,6 +410,15 @@
     # Goal surface: GoalBar in the input dock over the goal session projection.
     - id: ui-goal
       name: '@deepseek-ai/dsh-client-ui-goal'
+
+    # Generated images in the conversation, and the image-model choice on the
+    # Models and Plugins pages.
+    - id: ui-image-generation
+      name: '@deepseek-ai/dsh-client-ui-image-generation'
+
+    # Automatic-compaction position: slider and tick in the composer's context panel.
+    - id: ui-compaction-threshold
+      name: '@deepseek-ai/dsh-client-ui-compaction-threshold'
 
     # Shared-project activity feed: member messages and chosen answers in the
     # right Sidebar; the tab type registers only while project scope is active.
@@ -573,6 +585,9 @@
 - id: tool-web
   disabled: true
 
+- id: tool-image-generation
+  disabled: true
+
 # The preset roster. `config/agent-presets/` ships with the deployment and is
 # read-only (its entries carry `system` trust); `$DSH_HOME/.agent-presets` is
 # where a person — or an agent — authors their own, and carries the same trust
@@ -584,8 +599,21 @@
 # `dsh-agent-preset-registry`' own default (`includeUserRoot`), so a composition that
 # never reaches that patch still finds a person's presets.
 - insert:
+    # The compaction POSITION sits beside the token meter for the same reason
+    # `goals` does: the Gateway serves it as Remote endpoints, and every preset's
+    # `compaction-basic` reads the one instance through `ctx.get`.
+    - id: compaction-threshold
+      name: '@deepseek-ai/dsh-compaction-threshold'
+
     - id: office-kit
       name: '@deepseek-ai/dsh-office-kit'
+
+    # Authoring stays opt-in on Web. Existing previews only require Office Kit.
+    - id: skill-office
+      name: '@deepseek-ai/dsh-skill-office'
+      disabled: true
+      config:
+        pythonEnvironment: user
 
     - id: agent-preset-registry
       name: '@deepseek-ai/dsh-agent-preset-registry'

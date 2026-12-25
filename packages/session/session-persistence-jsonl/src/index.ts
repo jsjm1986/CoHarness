@@ -415,6 +415,8 @@ class JsonlSessionPersistence extends SessionPersistence {
     // line encoder enforces at materialization.
     toHeaderLine(snapshot, options?.inheritedEventCount)
     const inheritedEventCount = SessionLogOffset(options?.inheritedEventCount ?? 0)
+    if (options?.parentSource !== undefined) await this.verifyParentSource(snapshot, options)
+    options?.signal?.throwIfAborted()
     await this.ensureRootEncoding()
     options?.signal?.throwIfAborted()
     if (this.tracker.hasPending(snapshot.id) || await this.findLog(snapshot.id, options?.signal) !== undefined) {

@@ -40,6 +40,8 @@ A shipping web-tool deployment sets the provider backstop above the tool budget,
 <a id="transport-hygiene"></a>
 ## Transport hygiene
 
+Transport errors distinguish DNS, TLS, refusal, interruption, timeout and unreachable networks. Cancellation and the caller’s deadline take precedence. An HTTP response retains its status, including a non-success status.
+
 - Accepts only `http:` and `https:` URLs; rejects credentials in URLs (`WEB_BLOCKED_URL`) and over-long/malformed URLs (`WEB_INVALID_URL`).
 - Enforces a max URL length, response byte cap (`WEB_FETCH_TOO_LARGE`), decoded body character cap, timeout (`WEB_FETCH_TIMEOUT`), and redirect hop cap. Byte and text limits leave out an incomplete trailing character.
 - Propagates the caller's abort signal (`WEB_ABORTED`) into the network request and the streaming read.

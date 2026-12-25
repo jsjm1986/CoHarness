@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-23-guest-share-view-timing-and-isolation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-guest-share-view-timing-and-isolation.md
+document:
+  en: 22789c05ed4c391cbd8b5680b3e3aada13af6549
+  zh: 9695ec807467946d3b41f4a45ba937bad87aaa07
+/agent-note-guest-share-view-timing-isolation-and-noise:
+  en: 45c094f953fd4568
+  zh: 6c506b641c9820e6
+/agent-note-guest-share-view-timing-isolation-and-noise/problem:
+  en: 6f49ee412dfc8067
+  zh: 6b87ef929b477124
+/agent-note-guest-share-view-timing-isolation-and-noise/decision:
+  en: 28f1a9020a2cb50e
+  zh: 542c6384c18e5b32
+/agent-note-guest-share-view-timing-isolation-and-noise/alternatives-considered:
+  en: e12cb73871b8958e
+  zh: 8e193b79b1cc3dd9
+/agent-note-guest-share-view-timing-isolation-and-noise/consequences:
+  en: 82ed38858b39b30b
+  zh: e9a00edad03705e1

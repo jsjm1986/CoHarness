@@ -3,9 +3,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import * as yaml from 'js-yaml'
 import { describe, expect, it } from 'vitest'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 
 describe('dsh-sdk-app bundle', () => {
   it('enables plugin management while keeping JSON-RPC dependencies stable until restart', () => {
@@ -16,10 +15,7 @@ describe('dsh-sdk-app bundle', () => {
     }
     expect(manifest.dsh?.bundle?.patch).toBe('./cordis.patch.yml')
     expect(manifest.dependencies).toHaveProperty('@deepseek-ai/dsh-sdk-jsonrpc-server')
-    const patches = yaml.load(
-      readFileSync(resolve(root, manifest.dsh!.bundle!.patch!), 'utf8'),
-      { schema: entryListSchema },
-    ) as Array<{ id?: string; disabled?: boolean; insert?: Array<{ id?: string; inject?: string[]; name?: string }> }>
+    const patches = parseEntryYaml(readFileSync(resolve(root, manifest.dsh!.bundle!.patch!), 'utf8')) as Array<{ id?: string; disabled?: boolean; insert?: Array<{ id?: string; inject?: string[]; name?: string }> }>
     expect(patches.find(patch => patch.id === 'hmr')).toMatchObject({ disabled: true })
     expect(patches.find(patch => patch.id === 'tool-plugin-manager')).toMatchObject({ disabled: false })
     expect(patches.find(patch => patch.id === 'session-title-llm')).toMatchObject({ disabled: true })
@@ -28,6 +24,13 @@ describe('dsh-sdk-app bundle', () => {
     })
     const rows = patches.flatMap(patch => patch.insert ?? [])
     expect(rows.find(row => row.id === 'sdk-app-startup')?.name).toBe('@deepseek-ai/dsh-sdk-app')
-    expect(rows.find(row => row.id === 'sdk-jsonrpc-server')?.inject).toEqual(['sdkAppStartup', 'loader'])
+    expect(rows.find(row => row.id === 'sdk-jsonrpc-server')).toMatchObject({
+      inject: ['sdkAppStartup', 'loader'], config: { startupWaitMs: 5000 },
+    })
+    expect(rows.find(row => row.id === 'mcp-manager')).toMatchObject({
+      name: '@deepseek-ai/dsh-mcp-manager', inject: ['credentials'],
+    })
+    expect(rows.find(row => row.id === 'cordis-host-runner')?.name).toBe('@deepseek-ai/dsh-cordis-host-runner')
+    expect(rows.find(row => row.id === 'tool-cordis')?.name).toBe('@deepseek-ai/dsh-tool-cordis')
   })
 })

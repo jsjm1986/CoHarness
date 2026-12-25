@@ -152,7 +152,7 @@ export function apply(ctx: ClientContext): void {
     const source = key === 'base' || target === undefined ? catalog.source : createTaskPageCatalog(ctx, target, catalog.source)
     const face = { catalog: source, actions: {
       ...detailFor({ ...catalog, source }),
-      onNewTask: (signal?: AbortSignal) => {
+      onNewTask: (signal?: AbortSignal, prompt?: string) => {
         signal?.throwIfAborted()
         const target = key === 'base'
           ? environments.getSnapshot().choices.find(item => item.key === 'base')?.target : choice.target
@@ -162,7 +162,8 @@ export function apply(ctx: ClientContext): void {
           if (key !== 'base' || description === undefined || description.executionAuthorityRequired === true) {
             throw new Error('Task Runtime identity is unavailable')
           }
-          ctx.uiWorkspace.startSession()
+          if (prompt === undefined) ctx.uiWorkspace.startSession()
+          else ctx.uiWorkspace.startSession(undefined, { prompt })
           return
         }
         const current = ctx.sessions.list.getSnapshot().current
@@ -172,7 +173,10 @@ export function apply(ctx: ClientContext): void {
         // Opening the draft unmounts this page. The editor owns cancellation and retry
         // after the handoff. Direct creation still belongs to the task page.
         const editor = ctx.sessions.preparedOperationsAvailable?.(target) && ctx.get('conversationIntents') !== undefined
-        return ctx.uiWorkspace.startRuntimeSession(target, workspace?.workspaceId, editor ? undefined : signal)
+        const caller = editor ? undefined : signal
+        return prompt === undefined
+          ? ctx.uiWorkspace.startRuntimeSession(target, workspace?.workspaceId, caller)
+          : ctx.uiWorkspace.startRuntimeSession(target, workspace?.workspaceId, caller, prompt)
       },
     } }
     pageSources.set(key, face)
@@ -212,7 +216,7 @@ export function apply(ctx: ClientContext): void {
       taskActionsForRuntime: key => pageFor(key).actions,
       refreshTaskEnvironments: () => ctx.workspaces.refreshPersonalDirectory?.() ?? Promise.resolve(),
       // The page has no creation form: a new reminder starts in a Session.
-      onNewTask: signal => pageFor('base').actions.onNewTask(signal),
+      onNewTask: (signal, prompt) => pageFor('base').actions.onNewTask(signal, prompt),
     }),
   }, TaskManagerPage))
   ctx.slots.inject('shell.mobile.header.title', () => ctx.slots.register({

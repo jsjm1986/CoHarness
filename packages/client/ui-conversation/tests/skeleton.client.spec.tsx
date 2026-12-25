@@ -241,6 +241,7 @@ function mount(
       const bar = owner as ComposerBarOwnerProps
       return (
         <InputBar
+          renderSlotChain={() => null}
           sessionId={SID}
           SessionProvider={({ children }) => children(SID)}
           useSession={useSession}

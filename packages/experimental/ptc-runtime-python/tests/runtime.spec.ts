@@ -97,12 +97,14 @@ describe('PythonPtcRuntime — seam descriptors and misuse', () => {
       expect(() => runtime.resolve({ ...request, cwd: 'relative' })).toThrow('cwd must be absolute')
       expect(() => runtime.resolve({ ...request, timeoutMs: 1 })).toThrow('per-call timeout is unsupported')
       expect(() => runtime.resolve({ ...request, timeoutMs: null })).toThrow('per-call timeout is unsupported')
+      expect(() => runtime.resolve({ ...request, discardCompletion: true })).toThrow('discardCompletion is unsupported')
       const sandboxPolicy = { mode: 'danger-full-access' as const, workspaceRoot: cwd }
       expect(runtime.resolve({ ...request, sandboxPolicy }).sandboxPolicy).toBe(sandboxPolicy)
       await expect(runtime.run({ ...request, cwd, timeoutMs: 30_000 })).rejects.toThrow('run requires a resolved sandbox policy')
       await expect(runtime.run({ ...spec, cwd: 'relative' })).rejects.toThrow('cwd must be absolute')
       await expect(runtime.run({ ...spec, timeoutMs: 1 })).rejects.toThrow('unsupported execution timeout')
       await expect(runtime.run({ ...spec, timeoutMs: null })).rejects.toThrow('unsupported execution timeout')
+      await expect(runtime.run({ ...spec, discardCompletion: true })).rejects.toThrow('discardCompletion is unsupported')
       const result = await runtime.run(runtime.resolve({ ...request, cwd, program: 'import os\nreturn os.getcwd()' }))
       expect(result.error).toBeUndefined()
       expect(result.value).toBe(realpathSync(cwd))
@@ -5118,6 +5120,7 @@ describe('PythonPtcRuntime — hostile peer', () => {
     // frame beats the deadline, which instrumented coverage partitions cannot
     // promise — aborting after the binding is provably in-flight does.
     let resolvedLate = false
+    let bindingSignal: AbortSignal | undefined
     let invoked!: () => void
     const bindingCall = new Promise<void>((accept) => { invoked = accept })
     const controller = new AbortController()
@@ -5127,7 +5130,8 @@ describe('PythonPtcRuntime — hostile peer', () => {
       bindings: [{
         global: 'tools',
         functions: {
-          slow: async () => {
+          slow: async (_args, signal) => {
+            bindingSignal = signal
             invoked()
             await new Promise(resolve => setTimeout(resolve, 2_500))
             resolvedLate = true
@@ -5138,8 +5142,10 @@ describe('PythonPtcRuntime — hostile peer', () => {
       signal: controller.signal,
     }))
     await bindingCall
+    expect(bindingSignal?.aborted).toBe(false)
     controller.abort(new Error('settle now'))
     const result = await run
+    expect(bindingSignal?.aborted).toBe(true)
     expect(result.error?.kind).toBe('abort')
     expect(result.value).toBeUndefined()
     // Pin that the late path actually ran, so the assertion above is not vacuous.

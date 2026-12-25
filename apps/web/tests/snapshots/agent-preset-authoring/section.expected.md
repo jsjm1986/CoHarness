@@ -13,10 +13,12 @@
     - button "Agent 预设":
       - img
       - text: Agent 预设
+    - button "跨对话通信":
+      - img
+      - text: 跨对话通信
     - button "已归档会话":
       - img
       - text: 已归档会话
-  - button "打开配置文件"
   - button "关闭":
     - img
     - text: 关闭

@@ -5,6 +5,7 @@
  * @module @deepseek-ai/dsh-session-persistence
  */
 
+import { isDeepStrictEqual } from 'node:util'
 import { Context, Service } from '@deepseek-ai/cordis'
 import {
   SessionAlreadyExistsError,
@@ -20,8 +21,8 @@ import type {
   SessionAccess as SessionAccessType,
   SessionHandle as SessionHandleType,
 } from './handle.ts'
-import { hasConversationContent, SessionLogOffset, SessionPreparation } from '@deepseek-ai/dsh-session'
-import type { Session, SessionDraftId, SessionEvent, SessionId, SessionHeader } from '@deepseek-ai/dsh-session'
+import { hasConversationContent, SessionForkError, SessionLogOffset, SessionPreparation } from '@deepseek-ai/dsh-session'
+import type { Session, SessionDraftId, SessionEvent, SessionId, SessionHeader, SessionParentSource } from '@deepseek-ai/dsh-session'
 import { SessionPersistenceRevision } from './revision.ts'
 
 export {
@@ -151,6 +152,8 @@ export interface SessionHandleInspection extends SessionStorageMetadata {
 
 /** Immutable logical session prepared from persistence or a live owner. */
 export interface SessionInspection extends SessionStorageMetadata {
+  /** Durable prefix before synthetic recovery events. Omitted if the complete cut can be verified. */
+  readonly persistedEventCount?: SessionLogOffset
   /** Validated contiguous logical event log. */
   readonly events: readonly SessionEvent[]
 }
@@ -323,6 +326,10 @@ export type {
 
 /** Options for {@link SessionPersistence.create}. */
 export interface SessionPersistenceCreateOptions {
+  /** Copied prefix to check against a stored parent before acquiring the child writer. */
+  readonly parentSource?: SessionParentSource
+  /** Frozen child seed used only for parent verification. The writer still appends it after setup. */
+  readonly seed?: readonly SessionEvent[] | undefined
   /** Optional cancellation observed before backend work starts. */
   readonly signal?: AbortSignal
   /**
@@ -368,8 +375,45 @@ export abstract class SessionPersistence extends Service {
   /** An asynchronous open owns its claim through inspection. A legacy handle owns its claim until close. */
   private readonly writeClaims = new Map<SessionId, 'opening' | LegacySessionHandle>()
 
+  private readonly lifetime = new AbortController()
+
   constructor(ctx: Context) {
     super(ctx, 'sessionPersistence')
+    ctx.effect(() => () => { this.lifetime.abort(new Error('session persistence service is closed')) }, 'sessionPersistence.lifetime()')
+  }
+
+  /**
+   * Validate a declared parent against durable storage. The inherited cut
+   * may extend beyond the copied prefix when cold repair supplied closers.
+   * @param header - child identity and lineage.
+   * @param options - child seed, source prefix, and optional cancellation.
+   * @returns once every event through the exclusive parent cut is verified.
+   */
+  protected async verifyParentSource(header: SessionHeader, options: SessionPersistenceCreateOptions): Promise<void> {
+    this.lifetime.signal.throwIfAborted()
+    const { parentSource, seed, inheritedEventCount, signal } = options
+    if (parentSource === undefined) return
+    const { sessionId, endSeq } = parentSource
+    if (!header.isSeeded || sessionId === header.id || (header.parentSession !== undefined && header.parentSession !== sessionId)
+      || seed === undefined || inheritedEventCount === undefined || inheritedEventCount > seed.length
+      || SessionLogOffset(endSeq) > inheritedEventCount) {
+      throw new SessionForkError('session parent source conflicts with the inherited seed', 'INVALID_BOUNDARY')
+    }
+    const sessions = this.ctx.get('sessions')
+    const live = sessions?.get(sessionId)
+    if (sessions !== undefined && live !== undefined) await sessions.flush(live)
+    this.lifetime.signal.throwIfAborted()
+    signal?.throwIfAborted()
+    await using parent = await this.open(sessionId, 'read', options)
+    const { events } = await parent.read(0, endSeq, options)
+    this.lifetime.signal.throwIfAborted()
+    signal?.throwIfAborted()
+    if (events.length !== endSeq || !events.every((event, index) => isDeepStrictEqual(event, seed[index]))) {
+      throw new SessionForkError(
+        `session "${header.id}" does not match the stored parent prefix from "${sessionId}" through offset ${endSeq}`,
+        'SESSION_FORK_PREFIX_NOT_PERSISTED',
+      )
+    }
   }
 
   // --- upstream handle contract (coordinator-adapted) ---
@@ -386,6 +430,7 @@ export abstract class SessionPersistence extends Service {
    */
   async create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandleType> {
     options?.signal?.throwIfAborted()
+    this.lifetime.signal.throwIfAborted()
     assertVersion(header, this.locate(header))
     const inherited = options?.inheritedEventCount
     if (header.isSeeded && inherited === undefined) {
@@ -394,22 +439,29 @@ export abstract class SessionPersistence extends Service {
     if (!header.isSeeded && inherited !== undefined && inherited !== 0) {
       throw new TypeError(`unseeded session "${header.id}" must not carry inheritedEventCount`)
     }
+    if (options?.parentSource !== undefined) await this.verifyParentSource(header, options)
+    this.lifetime.signal.throwIfAborted()
+    options?.signal?.throwIfAborted()
     if (this.writeHandles.has(header.id)) throw new SessionAlreadyExistsError(header.id)
     if ((await this.stat(header.id, options)) !== undefined) {
       throw new SessionAlreadyExistsError(header.id)
     }
+    this.lifetime.signal.throwIfAborted()
+    options?.signal?.throwIfAborted()
     const stored = materializeCreateHeader(header)
     // A Session registered through session/created already owns this id in the
     // coordinator; create then claims write ownership of that live state
     // instead of duplicating the registration.
     const live = await this.liveStorage(stored.id)
+    this.lifetime.signal.throwIfAborted()
+    options?.signal?.throwIfAborted()
     if (this.writeHandles.has(stored.id)) throw new SessionAlreadyExistsError(stored.id)
     if (live !== undefined) {
-      const adopted = new ContractSessionHandle(this, stored.id, live.meta, live.inheritedEventCount, 'write')
+      const adopted = new ContractSessionHandle(this, this.lifetime.signal, stored.id, live.meta, live.inheritedEventCount, 'write')
       this.writeHandles.set(stored.id, adopted)
       return adopted
     }
-    const handle = new ContractSessionHandle(this, stored.id, stored, inherited ?? (0 as SessionLogOffset), 'write')
+    const handle = new ContractSessionHandle(this, this.lifetime.signal, stored.id, stored, inherited ?? (0 as SessionLogOffset), 'write')
     this.writeHandles.set(stored.id, handle)
     try {
       await this.createStored(stored, inherited)
@@ -456,18 +508,25 @@ export abstract class SessionPersistence extends Service {
    * {@link openHandle}.
    */
   protected async openInner(id: SessionId, access: SessionAccessType, options?: SessionPersistenceOpenOptions): Promise<SessionHandleType> {
+    this.lifetime.signal.throwIfAborted()
     const pending = this.pendingStorage(id)
     if (pending !== undefined) {
-      const handle = new ContractSessionHandle(this, id, pending.meta, pending.inheritedEventCount, access)
+      const handle = new ContractSessionHandle(this, this.lifetime.signal, id, pending.meta, pending.inheritedEventCount, access)
       if (access === 'write') this.writeHandles.set(id, handle)
       return handle
     }
     const snapshot = await this.stat(id, options)
     if (snapshot === undefined) throw new SessionPersistenceNotFoundError(id)
+    this.lifetime.signal.throwIfAborted()
+    options?.signal?.throwIfAborted()
     const inspection = await this.inspectStored(id, options?.signal)
+    this.lifetime.signal.throwIfAborted()
+    options?.signal?.throwIfAborted()
     if (inspection === undefined) throw new SessionPersistenceNotFoundError(id)
     if (access === 'write' && this.writeHandles.has(id)) throw new SessionAlreadyOwnedError(id)
-    const handle = new ContractSessionHandle(this, id, inspection.meta, inspection.inheritedEventCount, access, inspection.readPrefix)
+    const handle = new ContractSessionHandle(
+      this, this.lifetime.signal, id, inspection.meta, inspection.inheritedEventCount, access, inspection.readPrefix,
+    )
     if (access === 'write') this.writeHandles.set(id, handle)
     return handle
   }
@@ -816,12 +875,14 @@ export abstract class SessionPersistence extends Service {
     if (sessions === undefined) {
       throw new Error('cannot prepare a session: SessionStore is not configured')
     }
-    return SessionPreparation.create(sessions.prepare(id, {
+    const data = this.ctx.get('sessionData')
+    if (data === undefined) throw new Error('cannot prepare a session: SessionDataService is not configured')
+    return SessionPreparation.create(sessions.prepare(data.restore(id, {
       seed: loaded.events.map(event => structuredClone(event)),
       meta: structuredClone(loaded.meta),
       inheritedEventCount: SessionLogOffset(loaded.inheritedEventCount),
       eventState: 'detached',
-    }))
+    })))
   }
 
   /**

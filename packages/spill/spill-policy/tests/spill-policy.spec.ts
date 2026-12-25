@@ -225,8 +225,8 @@ describe('oversized plain-text replacement', () => {
   })
 })
 
-describe('outer PTC mode failure capture', () => {
-  it('spills the bounded output-limit diagnostic through the ordinary outer-result policy', async () => {
+describe('outer PTC mode result capture', () => {
+  it('spills the bounded truncation diagnostic through the ordinary outer-result policy', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
@@ -242,17 +242,18 @@ describe('outer PTC mode failure capture', () => {
       callId: ToolCallId('code-output-limit'),
       name: 'run_code',
       arguments: {
-        code: 'console.log("HEAD-" + "x".repeat(300)); console.log("TAIL-" + "y".repeat(300)); return "unreachable";',
+        code: 'console.log("HEAD-" + "x".repeat(300)); console.log("TAIL-" + "y".repeat(300)); return "completed";',
         description: 'Print oversized head and tail lines',
       },
       agent: agent as never,
     })
 
-    expect(result.isError).toBe(true)
+    expect(result.isError).toBe(false)
+    expect(result.value).toMatchObject({ outputTruncated: true })
     const saved = (ctx.spillStore as StubStore).saves
     expect(saved).toHaveLength(1)
     expect(saved[0]?.source).toMatchObject({ toolName: 'run_code' })
-    expect(saved[0]?.content).toContain('code run failed (output-limit)')
+    expect(saved[0]?.content).toContain('Program completed. Output was truncated.')
     expect(saved[0]?.content).toContain('HEAD-')
     expect(textOf(result.content)).toContain('Full formatted result stored at: /spill/run_code.txt')
     expect(events).toEqual([])
@@ -497,7 +498,7 @@ describe('nested-call skip', () => {
     ctx.tools.register(textTool('nested', body))
     const nested = {
       ...exec('nested'),
-      parent: Symbol('outer') as ToolExecutionToken,
+      parent: { token: Symbol('outer') as ToolExecutionToken, host: undefined },
     }
     const result = await executeToolFixture(ctx, nested)
     expect(textOf(result.content)).toBe(body)

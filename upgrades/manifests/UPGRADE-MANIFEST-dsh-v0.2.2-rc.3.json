@@ -64,7 +64,7 @@
     },
     {
       "phase": "S12",
-      "command": "curl https://harness.maycran.com/",
+      "command": "curl https://harness.example.com/",
       "exitCode": 0,
       "note": "HTTP 502; public deployment unavailable for acceptance until redeployed"
     }

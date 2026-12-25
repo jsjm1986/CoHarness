@@ -13,6 +13,8 @@ Admission accepts at most 20 images and 200 MiB of encoded source bytes per mess
 
 Request versions live under `<DSH_HOME>/cache/attachments/request-images/` with the default cache location. `readImageRequest` accepts the dimensions and byte target selected by the route and scales without enlargement. Its identity includes the attachment id, dimensions, transform version, byte target, and encoder settings. Re-encoding uses the fixed quality ladder, and metadata is checked when reading a cached variant. Concurrent requests for one variant share work within a provider. A caller can cancel its own wait; shared work stops when its last waiter cancels. A cache hit must decode within the selected bounds. If it fails, the provider rebuilds the variant from the original.
 
+Each request variant has a soft encoding target and a hard byte limit. If no quality fits the limit, encoding repeats at a smaller resolution while preserving the aspect ratio. A 1×1 candidate above the limit fails with `IMAGE_REQUEST_TOO_LARGE`.
+
 `DSH_HOME` resolves through the shared path policy: explicit config, `$DSH_HOME`, then `~/.dsh`. Session logs contain only the reference and verified metadata, never this host path. `readImage` forwards optional cancellation into the filesystem read, observes it around verification, and preserves it instead of wrapping it as `ATTACHMENT_READ_FAILED`.
 
 The FIFO compression limiter bounds simultaneous normalization and request transformations per provider. `imageCompressionConcurrency` ranges from 1 through 8 and defaults to 2. Unload refuses new image processing and waits for admitted preparation, publication, and cache work. File attachment reads withhold chunks that would exceed the recorded length and verify the digest at EOF.

@@ -3,7 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { PtcProgramFormat } from '@deepseek-ai/dsh-ptc-runtime'
-import { RUN_CODE_NAME, ToolNotFoundError, projectToolSchema } from '@deepseek-ai/dsh-tools'
+import { RUN_CODE_NAME, ToolNotFoundError, NativeToolRegistry, projectToolSchema } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolExecutor, ToolModelInput, ToolPromptSection, ToolBatchInput, ToolBatchResult } from '@deepseek-ai/dsh-tools'
 import { ToolExecutionPipeline, executeToolBatch, toolErrorMessage } from '@deepseek-ai/dsh-tools/pipeline'
 import { createRunCodeTool, requirePtcRuntime, type PtcSdkLanguage } from './ptc.ts'
@@ -21,7 +21,8 @@ const SDK_RENDERERS = {
 } satisfies Record<PtcSdkLanguage, (schemas: readonly ToolSdkSchema[], programFormat: PtcProgramFormat) => string>
 
 /** Runs programs whose nested tool calls use the shared guarded invocation pipeline. */
-export class PtcExecutor implements ToolExecutor {
+export class PtcExecutor extends NativeToolRegistry implements ToolExecutor {
+  readonly registry = this
   readonly sections: readonly ToolPromptSection[]
   private readonly pipeline: ToolExecutionPipeline
   private readonly config: Config
@@ -29,6 +30,7 @@ export class PtcExecutor implements ToolExecutor {
   private readonly calls: PtcCalls
 
   constructor(private readonly ctx: Context, config: Partial<Config> = {}, private readonly maxParallel: () => number = () => 10) {
+    super()
     this.config = Config(config)
     this.calls = new PtcCalls(ctx)
     const tools = ctx.tools
@@ -42,6 +44,26 @@ export class PtcExecutor implements ToolExecutor {
         ? new ToolNotFoundError(name, `only \`${RUN_CODE_NAME}\` is callable directly — call \`${name}\` from inside a \`${RUN_CODE_NAME}\` program instead`)
         : undefined,
     })
+  }
+
+  override get(name: string): ToolDefinition | undefined {
+    return name === RUN_CODE_NAME ? this.requirePtcTransport() : undefined
+  }
+
+  override getAll(): readonly ToolDefinition[] {
+    return [this.requirePtcTransport()]
+  }
+
+  /**
+   * List the program's SDK bindings.
+   * @param scope - viewing Agent or unscoped catalog.
+   * @param name - optional individual binding for independent execution lookup.
+   * @returns capabilities visible to that program.
+   */
+  bindings(scope?: Parameters<NativeToolRegistry['getAll']>[0], name?: string): readonly ToolDefinition[] {
+    if (name === undefined) return super.getAll(scope)
+    const binding = super.get(name, scope)
+    return binding === undefined ? [] : [binding]
   }
 
   describe(_tools: readonly ToolDefinition[]): ToolModelInput {
@@ -110,5 +132,6 @@ export const inject = ['tools', 'systemPrompt', 'ptcRuntime']
  * @param config - timeout-based subcall allowance and concurrency limits.
  */
 export function apply(ctx: Context, config: Config): void {
-  ctx.tools.setExecutor(new PtcExecutor(ctx, config))
+  const root = new PtcExecutor(ctx, config)
+  ctx.tools.setRoot(root, root)
 }

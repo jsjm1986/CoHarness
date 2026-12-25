@@ -10,14 +10,14 @@ import { pathToFileURL } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { inspect, parseEnv } from 'node:util'
 import { basename, dirname, isAbsolute, resolve } from 'node:path'
-import * as yaml from 'js-yaml'
 import { Context, type Fiber, type FiberState } from '@deepseek-ai/cordis'
 import Loader, { type Entry, type EntryGroup, type EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
-import Include, { applyEntryPatches, entryListSchema, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
+import Include, { applyEntryPatches, parseEntryYaml, stringifyEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import Group from '@deepseek-ai/cordis-plugin-group'
-import { dshHomePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { dshHomePath, dshPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { createLaunchEnvironmentSnapshot, type LaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
-export { readProfilePatches, resolveTelemetryPatch, type ProfileContext, type ProfilePnpmInvocation } from './profile-context.ts'
+export { readConfigLayers, readProfilePatches, resolveTelemetryPatch, type ProfileContext, type ProfilePnpmInvocation } from './profile-context.ts'
+export { assertBundlePlatform, UnsupportedBundlePlatformError } from './bundle-platform.ts'
 export { sanitizeProfile } from './profile-sanitize.ts'
 export { getDshRuntimeVersion, evaluatePluginCompatibility, pluginCompatibilityWarning, type PluginCompatibility } from './plugin-compatibility.ts'
 export {
@@ -48,6 +48,8 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Harness-home path resolver available to Loader `!!js` config expressions. */
     dshHomePath?: typeof dshHomePath
+    /** Harness-home category path resolver available to Loader `!!js` config expressions. */
+    dshPath?: typeof dshPath
   }
 
   interface Events {
@@ -79,6 +81,7 @@ export {
   PROFILE_TEMPLATES,
   PROFILES_DIR,
   readProfileManifest,
+  reportBundlePluginWarnings,
   reportSkippedBundles,
   resolveBundleDir,
   resolveProfileDir,
@@ -90,6 +93,7 @@ export {
   type ProfileModuleFallbackOptions,
   type ProfileResolutionMode,
   type LinkedRoot,
+  type BundlePlugin,
   type RuntimeResolutionOptions,
   type RuntimeResolutionEntry,
   type RuntimeResolution,
@@ -281,13 +285,6 @@ export function loadLayeredEnv(
 }
 
 const bootstrapIncludes = new WeakMap<Context, Entry>()
-
-// The include's YAML dialect (`!!js` scalars become expression nodes the
-// Loader interpolates against each entry's injection-ready context), imported
-// from the include itself so patch parsing and config dumping can never drift
-// from what the include mounts. User patch layers share it so they may
-// reference `process.env`.
-const userPatchesSchema = entryListSchema
 
 /** What a caller of {@link recomposeProfile} already did and requires. */
 export interface ProfileRecompositionOptions {
@@ -511,14 +508,14 @@ function rowIds(patches: readonly PatchOptions[]): Set<string> {
     }
   }
   // Patch warnings are logged when the generation itself is prepared.
-  visit(applyEntryPatches([], patches as PatchOptions[], () => {}))
+  visit(applyEntryPatches([], patches as PatchOptions[], () => {}).data)
   return ids
 }
 
 /** Publish a generation unless it maps exactly what is published, which would only drop the package caches. */
 function publish(ctx: Context, next: RuntimeResolution): void {
-  const table = ({ localPackageNames, entries, linkedRoots }: RuntimeResolution): string =>
-    JSON.stringify([localPackageNames, entries, linkedRoots])
+  const table = ({ localPackageNames, entries, linkedRoots, bundlePlugins }: RuntimeResolution): string =>
+    JSON.stringify([localPackageNames, entries, linkedRoots, bundlePlugins ?? []])
   const packages = ctx.pluginPackages
   if (table(packages.resolution as RuntimeResolution) !== table(next)) packages.replace(next)
 }
@@ -621,12 +618,12 @@ function anchorInsertedPluginNames(patches: PatchOptions[], file: string): Patch
  * @param label - what to call this list in errors (`patches`, `overlay`).
  * @returns the parsed patch list.
  */
-function parsePatchList(
+export function parsePatchList(
   binName: string, file: string, content: string, label: string,
 ): PatchOptions[] {
   let parsed: unknown
   try {
-    parsed = yaml.load(content, { schema: userPatchesSchema })
+    parsed = parseEntryYaml(content)
   } catch (error) {
     throw new Error(`${binName}: failed to parse ${label} ${file}: ${String(error)}`)
   }
@@ -691,7 +688,7 @@ export function renderConfigDump(
   }
   let parsed: unknown
   try {
-    parsed = yaml.load(content, { schema: entryListSchema })
+    parsed = parseEntryYaml(content)
   } catch (error) {
     throw new Error(`${binName}: failed to parse config ${absoluteConfigPath}: ${String(error)}`)
   }
@@ -705,14 +702,14 @@ export function renderConfigDump(
   const base = parsed as Parameters<typeof applyEntryPatches>[0]
   // snapshot_k = ONE application of layers 1..k flattened, using the exact
   // arguments boot passes for that prefix. snapshot_N is the mounted composition.
-  const snapshot = (count: number, warnings: string[]): ReturnType<typeof applyEntryPatches> => {
+  const snapshot = (count: number, warnings: string[]): EntryOptions[] => {
     const flattened = layers.slice(0, count).flatMap(layer => layer.patches)
     return applyEntryPatches(base, flattened, (message: string, ...args: unknown[]) => {
       // The include logs through cordis's printf-style logger (`%C` = code); a
       // dump has no logger, so substitute inline for a plain line.
       let index = 0
       warnings.push(message.replace(/%C/g, () => JSON.stringify(args[index++])))
-    })
+    }).data
   }
   let previous = base
   let previousWarnings: string[] = []
@@ -750,7 +747,7 @@ function groupedDump(
   const flush = (): void => {
     if (currentLabel === undefined || group.length === 0) return
     lines.push(`# == ${currentLabel}`)
-    lines.push(yaml.dump(group, { schema: entryListSchema, noRefs: true }).trimEnd())
+    lines.push(stringifyEntryYaml(group).trimEnd())
     group = []
   }
   for (let index = 0; index < composed.length; index += 1) {
@@ -790,7 +787,7 @@ export async function mountRootInclude(
   binName = 'dsh',
 ): Promise<Entry | undefined> {
   if (ctx.get('recoveryPolicy') !== undefined) {
-    const root: unknown = yaml.load(readFileSync(absoluteConfigPath, 'utf8'), { schema: entryListSchema })
+    const root: unknown = parseEntryYaml(readFileSync(absoluteConfigPath, 'utf8'))
     if (!Array.isArray(root) || root.length !== 0) throw new Error('Recovery launch requires an empty profile root and sealed patch composition')
   }
   ctx.loader.builtins.include = bareModuleBaseUrl === undefined
@@ -888,6 +885,68 @@ async function observeLoaderRejectionCheckpoint(reasons: readonly unknown[]): Pr
 export const FAIL_LOUD_RELEASE_TIMEOUT_MS = 2_000
 
 /**
+ * Supplement the fatal summary with frames it folded or indented. Limit supplemental output
+ * to 50 entries and 16 KiB before the omission marker. Read each cause or member separately
+ * so an inaccessible entry cannot prevent reporting its siblings.
+ */
+function failureStacks(binName: string, reason: unknown, summary: string): string {
+  let output = ''
+  let bytes = 0
+  let entries = 0
+  let truncated = false
+  const omitted = `${binName}: further failure output omitted\n`
+  const add = (line: string): void => {
+    if (entries === 50) {
+      truncated = true
+      output += omitted
+      return
+    }
+    entries += 1
+    const room = 16_384 - bytes
+    const size = Buffer.byteLength(line)
+    truncated = size > room
+    // Cutting inside a multibyte character decodes it to U+FFFD; drop it.
+    output += truncated ? `${Buffer.from(line).subarray(0, room).toString().replace(/\uFFFD$/, '')}\n${omitted}` : line
+    bytes += size
+  }
+  const seen = new Set<unknown>()
+  // Each value is read through `read`, so a throwing getter or Proxy trap on
+  // one failure is reported at its path while the other failures are still listed.
+  const visit = (read: () => unknown, path: string): void => {
+    if (truncated) return
+    try {
+      const value = read()
+      const isObject = typeof value === 'object' && value !== null
+      if (isObject && seen.has(value)) return
+      if (isObject) seen.add(value)
+      if (Array.isArray(value) && path === 'reason') {
+        visitItems(value, path)
+      } else {
+        const stack: unknown = isObject ? Reflect.get(value, 'stack') : undefined
+        const text = typeof stack === 'string' ? stack : ''
+        const firstFrame = text.search(/\n\s*at /)
+        if (firstFrame === -1) {
+          add(`${binName}: ${path} has no stack frames: ${inspect(value, { depth: 0 })}\n`)
+        } else if (!summary.includes(text.slice(firstFrame))) {
+          add(`${binName}: stack of ${path}: ${text}\n`)
+        }
+        if (value instanceof Error && 'cause' in value) visit(() => value.cause, `${path}.cause`)
+        if (value instanceof AggregateError) visitItems(value.errors, `${path}.errors`)
+      }
+    } catch (readFailed) {
+      add(`${binName}: ${path} could not be read: ${inspect(readFailed, { depth: 0 })}\n`)
+    }
+  }
+  function visitItems(items: readonly unknown[], path: string): void {
+    for (let index = 0; !truncated && index < items.length; index += 1) {
+      visit(() => items[index], `${path}[${index}]`)
+    }
+  }
+  visit(() => reason, 'reason')
+  return output
+}
+
+/**
  * Install before boot to turn an unhandled rejection or an uncaught exception,
  * at any point in the process lifetime, into one labelled stderr diagnostic and
  * `exit(1)`. A rejection already included by {@link auditStartupEntries} is
@@ -899,11 +958,10 @@ export const FAIL_LOUD_RELEASE_TIMEOUT_MS = 2_000
  * event loop keeps running only until the release hook settles or times out.
  * Stdout remains untouched for ACP; the returned function removes both handlers.
  *
- * The diagnostic is `util.inspect(err)`, not `err.stack`: a `node:fs` error's
- * `code`, `syscall`, and `path` and any `cause` chain are enumerable properties
- * that the stack line omits, and they are what a crash report needs. Once a
- * handler is installed Node prints nothing of its own, so this line is the
- * only record of the failure.
+ * The final line identifies the failure and preserves enumerable fields such as
+ * `code`, `syscall` and `path`. Stacks missing from that summary and diagnostics
+ * for failures without frames precede it. The release hook still runs when a
+ * custom inspector throws.
  *
  * The Loader mounts entries concurrently, so a surface that owns the terminal
  * can already hold it when a sibling entry rejects. Exiting straight from the
@@ -939,7 +997,15 @@ export function installFailLoud(
     // real one or letting Node kill the process before the terminal is back.
     if (exiting) return
     exiting = true
-    proc.stderr.write(`${binName}: ${label}: ${inspect(err, { depth: 4, maxArrayLength: 50 })}\n`)
+    let diagnostic: string
+    try {
+      const summary = inspect(err, { depth: 4, maxArrayLength: 50 })
+      diagnostic = `${failureStacks(binName, err, summary)}${binName}: ${label}: ${summary}\n`
+    } catch (_renderFailed) {
+      // A reason whose custom inspector throws must not prevent the exit below.
+      diagnostic = `${binName}: ${label}: ${typeof err} reason could not be rendered\n`
+    }
+    proc.stderr.write(diagnostic)
     if (release === undefined) {
       proc.exit(1)
       return
@@ -1276,11 +1342,7 @@ export async function boot(
   try {
     ctx.baseUrl = pathToFileURL(dirname(absoluteConfigPath)).href + '/'
     ctx.provide('dshHomePath', dshHomePath)
-    // Fiber.update() discards the restart promise. Observe it before the
-    // waterfall returns; activation audits still report the failed fiber.
-    ctx.on('internal/update', (_config, _noSave, next: () => unknown) => {
-      void Promise.resolve(next()).catch((error: unknown) => { ctx.logger.error(error) })
-    }, { global: true, prepend: true })
+    ctx.provide('dshPath', dshPath)
     await ctx.plugin(Loader)
     await prepare?.(ctx)
     stage = 'plugin tree failed to load'

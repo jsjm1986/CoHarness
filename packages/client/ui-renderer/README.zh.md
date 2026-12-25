@@ -15,6 +15,10 @@ client entry 还持有 slot outlet、会话 provider 以及 observable 到 uSES 
 
 认证账号变化时，Connection 重载页面之前立即卸载全部自有应用根节点。组件清理失败仍会清空私有 DOM 内容，不能在释放期间继续显示另一个账号的页面。
 
+根插槽按查询字符串共享媒体查询订阅，最后一个订阅者退出时释放浏览器监听器。可通过 `data-slot-item` 和 `data-slot-factory` 定位列表项与工厂实例，通过 `data-slot-factory-children` 定位选中的局部子项。
+
+可选的 `useDocumentPortal` 与 `useDocumentViewport` 钩子使用同一个 Web 文档。浮层在重新渲染时保留最近的插件标记。视口订阅者同时获取以 CSS 像素为单位的宽度和高度。
+
 ## 概述
 
 `dsh-client-ui-renderer` 挂载组装完成的 dsh Web 客户端 GUI：完整客户端插件名册稳定后，启动内核调用 `ctx.uiRenderer.mount(container)`，它会 hydrate 不依赖框架的启动页，并在下一次绘制前切换到完整的 React 应用。业务插件仍是接收类型化 props 的普通 React 组件，通过 props 获取会话与 Workspace 数据，永远不需要自行接线订阅——渲染器在 slot outlet 处把运行时的裸 observable source 绑定为 selector 钩子。Web 外壳与启动内核是它仅有的直接消费方，因此只要组合需要 React 渲染的 GUI，就需要它。

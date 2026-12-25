@@ -158,26 +158,26 @@ export interface QuestionWaterfallRequest {
  * outcome for an event it already finished, so a cancel frame loses nothing.
  * @param deadline - Client-clock deadline in epoch milliseconds derived from the business claim's remaining duration.
  * @param signal - Delivery lifetime of the forwarded request.
- * @param onSettle - Called once with the channel when it settles or aborts.
+ * @param onSettle - Called once with the channel and whether the Host withdrew the delivery.
  * @returns The channel to attach and the promise the listener awaits.
  */
 export function createWaterfallRequest(
   deadline: number | undefined,
   signal: AbortSignal | undefined,
-  onSettle: (channel: QuestionWaterfallChannel) => void,
+  onSettle: (channel: QuestionWaterfallChannel, withdrawn: boolean) => void,
 ): QuestionWaterfallRequest {
   const completion = Promise.withResolvers<QuestionAnswer>()
   const delegated = Symbol('pending question delegated')
   let settled = false
-  const finish = (settle: () => void): void => {
+  const finish = (settle: () => void, withdrawn = false): void => {
     if (settled) return
     settled = true
     signal?.removeEventListener('abort', onAbort)
     settle()
-    onSettle(channel)
+    onSettle(channel, withdrawn)
   }
   const onAbort = (): void => {
-    finish(() => { completion.reject(questionError('ASK_ABORTED')) })
+    finish(() => { completion.reject(questionError('ASK_ABORTED')) }, true)
   }
   const channel: QuestionWaterfallChannel = {
     deadline,
@@ -243,6 +243,9 @@ export class PendingQuestion {
 
   #state: UserQuestionState = 'open'
   #waterfall: QuestionWaterfallChannel | undefined
+  #withdrawn = false
+  #moved = false
+  #receipt: Promise<boolean> | undefined
   #rpc: QuestionRpcChannel | undefined
   #seat: QuestionSeat | undefined
   #timedWait = false
@@ -380,6 +383,8 @@ export class PendingQuestion {
    * @param channel - request channel created by {@link createWaterfallRequest}.
    */
   attachWaterfall(channel: QuestionWaterfallChannel): void {
+    this.#withdrawn = false
+    this.#receipt = undefined
     this.#waterfall = channel
     this.#timedWait = channel.deadline !== undefined
     if (!this.#held && !this.#engaged) {
@@ -395,13 +400,44 @@ export class PendingQuestion {
   /**
    * Drop a waterfall channel that settled or was cancelled; the card stays.
    * @param channel - the channel that ended.
+   * @param withdrawn - The Host removed this wait from the originating Session.
    */
-  detachWaterfall(channel: QuestionWaterfallChannel): void {
-    if (this.#waterfall !== channel) return
+  detachWaterfall(channel: QuestionWaterfallChannel, withdrawn = false): void {
+    // A timed wait can leave the pending feed before its claim stream opens.
+    if (this.#waterfall !== channel && (!withdrawn || this.#waterfall !== undefined)) return
+    this.#withdrawn = withdrawn
     this.#waterfall = undefined
     this.#timedWait = false
     this.#deadline = undefined
     this.publish()
+  }
+
+  /**
+   * Distinguish a withdrawn wait from a question that can still receive a reply.
+   * @returns Whether the Host withdrew the wait without a continued reply channel.
+   */
+  withdrawn(): boolean {
+    return this.#withdrawn && this.#state !== 'continued'
+  }
+
+  /**
+   * Give one presentation the unsent answers of a closed question. A wait
+   * can leave the pending feed before this Client receives its own receipt.
+   * @param recover - Append the answers if the local submission was not accepted.
+   */
+  recoverAnswers(recover: () => void): void {
+    if (this.#moved || !this.#closed || !this.withdrawn() || this.review !== undefined) return
+    this.#moved = true
+    if (this.#receipt === undefined) recover()
+    else void this.#receipt.then((accepted) => { if (!accepted) recover() })
+  }
+
+  private settleWaterfall(settle: () => void | Promise<void>, failure: string): Promise<void> {
+    const receipt = Promise.withResolvers<boolean>()
+    this.#receipt = receipt.promise
+    const task = settlePendingComposer(settle, failure)
+    void task.then(() => { receipt.resolve(true) }, () => { receipt.resolve(false) })
+    return task
   }
 
   /**
@@ -496,7 +532,7 @@ export class PendingQuestion {
     this.#timedWait = false
     this.#deadline = undefined
     this.publish()
-    void settlePendingComposer(() => channel.reject('ASK_TIMED_OUT'), 'pending question timeout failed')
+    void this.settleWaterfall(() => channel.reject('ASK_TIMED_OUT'), 'pending question timeout failed')
       .then(() => { this.detachWaterfall(channel) })
       .catch((error: unknown) => {
         console.warn('[ui-user-questions] Question timeout was not confirmed; check the current question state.', error)
@@ -524,7 +560,7 @@ export class PendingQuestion {
   answer(answer: QuestionAnswer): Promise<void> {
     const waterfall = this.#waterfall
     if (waterfall !== undefined) {
-      return settlePendingComposer(() => waterfall.resolve(answer), 'pending question settlement failed')
+      return this.settleWaterfall(() => waterfall.resolve(answer), 'pending question settlement failed')
     }
     const rpc = this.#rpc
     if (this.#state === 'continued' && rpc !== undefined) {
@@ -547,7 +583,7 @@ export class PendingQuestion {
     }
     const waterfall = this.#waterfall
     if (waterfall === undefined) return Promise.reject(new Error('no channel accepts a cancellation yet'))
-    return settlePendingComposer(() => waterfall.reject('ASK_CANCELLED'), 'pending question cancellation failed')
+    return this.settleWaterfall(() => waterfall.reject('ASK_CANCELLED'), 'pending question cancellation failed')
   }
 }
 
@@ -565,6 +601,9 @@ export type QuestionComposerProps =
   PropsRuntime<'conversation.composer'>
   & PropsStore<ReturnType<typeof createQuestionDraftStore>>
   & PropsRenderSlots<'conversation.plan-review.actions'>
-  & InjectFace<{ keyedHooks: { questionCard: (key: string) => PendingQuestion | undefined } }>
+  & InjectFace<{
+    keyedHooks: { questionCard: (key: string) => PendingQuestion | undefined }
+    appendToDraft: (text: string) => boolean
+  }>
   & { matched: QuestionWait }
   & PropsLocale<'question'>

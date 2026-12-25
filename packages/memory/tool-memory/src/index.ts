@@ -424,7 +424,7 @@ export function apply(ctx: Context): void {
   ctx.systemPrompt.section({
     name: 'tool:memory',
     order: ctx.systemPrompt.getSectionOrder('TOOL_MEMORY'),
-    text: ({ scope }) => ctx.tools.get('memory_save', scope) === undefined
+    text: ({ scope }) => ctx.tools.getBinding('memory_save', scope) === undefined
       ? ''
       : [
         'Saved memories carry knowledge between conversations. The saved-memory catalog in this conversation lists them by key with one-line summaries; memory_search, memory_read, memory_save, and memory_delete manage them.',

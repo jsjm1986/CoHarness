@@ -1,10 +1,17 @@
 /** SSH administration retains current actor and project-sharing authority. @module */
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { watchExecutionAccess } from '../src/execution-identity.ts'
+import { PostgresAccessMonitor } from '../src/access-invalidation.ts'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
+import type { RuntimeId } from '../src/runtime-catalog.ts'
+import { resolveVerification } from '../src/verification.ts'
+import { VerificationHosts } from '../src/postgres/verification-host-service.ts'
 import { PostgresSshTargetService } from '../src/postgres/ssh-target-service.ts'
 import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
@@ -44,6 +51,110 @@ describePg('PostgreSQL SSH administrator and project sharing authority', () => {
       throw error
     }
   }
+
+  function verification(f: Awaited<ReturnType<typeof fixture>>) {
+    const { host: _host, ...base } = fields
+    const input = {
+      action: 'create', host: 'ci-b',
+      configuration: { ...base, verificationTasks: [{ name: 'unit', argv: ['npm', 'test'] }] },
+      grants: [{ projectId: f.share.projectId, userId: f.actorId }],
+    }
+    const hosts = new VerificationHosts(f.context)
+    return { hosts, input, create: (override: object = {}) => hosts.change(f.actorId, { ...input, ...override }) }
+  }
+
+  it('keeps disabled verification machines out of ordinary SSH and compute inventories in both directions', async () => {
+    const f = await fixture()
+    try {
+      const { hosts, input, create } = verification(f)
+      await expect(hosts.list(f.ownerId)).rejects.toMatchObject({ code: 'forbidden' })
+      await expect(hosts.change(f.ownerId, input)).rejects.toMatchObject({ code: 'forbidden' })
+      for (const host of ['SSH-Builder.', 'LOCAL']) await expect(create({ host })).rejects.toMatchObject({ status: 409 })
+      for (const override of [{ host: '127.0.0.1' }, { enabled: true }, { grants: [] }, { grants: [{ userId: 999999, projectId: f.share.projectId }] },
+        { configuration: { ...input.configuration, verificationTasks: [] } }]) await expect(create(override)).rejects.toMatchObject({ status: 400 })
+      expect(await hosts.list(f.actorId)).toEqual([])
+      const saved = await create()
+      await expect(create({ host: 'CI-B' })).rejects.toMatchObject({ status: 409 })
+      await expect(pool.query("UPDATE harness.ssh_targets SET host='user@CI-B.' WHERE organization_id=$1", [f.context.organizationId])).rejects.toMatchObject({ code: '23505' })
+      await expect(pool.query("UPDATE harness.compute_nodes SET name='ci-b' WHERE organization_id=$1", [f.context.organizationId])).rejects.toMatchObject({ code: '23505' })
+      expect(await hosts.list(f.actorId)).toMatchObject([{ targetId: saved.targetId, enabled: false, host: 'ci-b', grants: input.grants }])
+      expect(await f.service.list(f.actorId)).toHaveLength(1)
+      const enabled = await hosts.change(f.actorId, { ...saved, action: 'enable' })
+      await expect(hosts.change(f.actorId, { ...saved, action: 'enable' })).rejects.toMatchObject({ status: 409 })
+      const updated = await hosts.change(f.actorId, { ...enabled, action: 'update', grants: input.grants, configuration: input.configuration })
+      expect(await hosts.list(f.actorId)).toMatchObject([{ enabled: false }])
+      await hosts.change(f.actorId, { ...updated, action: 'remove' })
+      expect(await hosts.list(f.actorId)).toEqual([])
+    } finally { await f.close() }
+  })
+
+  it('withdraws verification on its negotiated stream and leaves ordinary access and the connection live', async () => {
+    const f = await fixture()
+    const { hosts, create } = verification(f)
+    const monitor = new PostgresAccessMonitor(f.context, 1000, pool, 1000, true)
+    const server = createServer((_req, res) => {
+      watchExecutionAccess(monitor, res, 30000, f.context.nodeId, async () => true, 5000, undefined, true)
+    })
+    const controller = new AbortController()
+    try {
+      const saved = await create()
+      const enabled = await hosts.change(f.actorId, { ...saved, action: 'enable' })
+      await monitor.synchronize()
+      const ordinary = vi.fn()
+      monitor.subscribe(ordinary)
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('test server not listening')
+      const response = await fetch('http://127.0.0.1:' + address.port, {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
+      })
+      const reader = response.body!.getReader()
+      const next = async () => JSON.parse(new TextDecoder().decode((await reader.read()).value))
+      expect(await next()).toEqual({ type: 'ready', verification: true })
+      await hosts.change(f.actorId, { ...enabled, action: 'disable' })
+      expect(await next()).toEqual({ type: 'verification/changed' })
+      await monitor.synchronize()
+      expect(ordinary).not.toHaveBeenCalled()
+      expect(monitor.available).toBe(true)
+    } finally {
+      controller.abort()
+      server.closeAllConnections()
+      server.close()
+      await monitor.close()
+      await f.close()
+    }
+  })
+
+  it('requires the current node, dedicated account grant and one verified actor and revokes an issued machine', async () => {
+    const f = await fixture()
+    try {
+      const { hosts, create } = verification(f), saved = await create()
+      const { organizationId, nodeId } = f.context
+      const { runtime_id: runtimeId } = (await pool.query('INSERT INTO harness.instances(organization_id,project_id,assigned_node_id,port) VALUES($1,$2,$3,47300) RETURNING runtime_id', [organizationId, f.project.id, nodeId])).rows[0]
+      const subject = { organizationId, target: { kind: 'project' as const, id: f.share.projectId, runtimeId }, generation: 1, projectInternalId: f.project.id }
+      const state = { scopeId: 'scope', primaryActorUserId: f.actorId, inputs: [], actors: [{ userId: f.actorId }], revision: '1', unverifiedHistory: false }
+      const request = { sessionId: 'session', scopeId: 'scope', callId: 'call', targetId: saved.targetId, action: 'verify' }
+      const audit = vi.fn(async () => {})
+      const verify = (extra: object = {}, actors = state.actors) => resolveVerification({ hosts, audit: { write: audit } },
+        { authorize: async () => ({ ...state, actors }) }, subject, { ...request, ...extra })
+      await expect(verify({ command: 'other' })).rejects.toMatchObject({ status: 400 })
+      await expect(verify()).rejects.toMatchObject({ status: 403 })
+      const enabled = await hosts.change(f.actorId, { ...saved, action: 'enable' })
+      await expect(verify()).rejects.toMatchObject({ status: 403 })
+      await pool.query('INSERT INTO harness.computer_use_permissions(organization_id,user_id,node_id,enabled) VALUES($1,$2,$3,true),($1,$4,$3,true)', [organizationId, f.admin.id, nodeId, f.owner.id])
+      await expect(verify({}, [...state.actors, { userId: f.ownerId }])).rejects.toMatchObject({ status: 403 })
+      await expect(hosts.resolve(subject, f.ownerId, saved.targetId)).rejects.toMatchObject({ status: 403 })
+      await expect(hosts.resolve({ ...subject, target: { ...subject.target, runtimeId: randomUUID() as RuntimeId } }, f.actorId, saved.targetId)).rejects.toMatchObject({ status: 403 })
+      expect(audit).not.toHaveBeenCalled()
+      const result = await verify()
+      expect(result).toMatchObject({ verificationId: (await hosts.list(f.actorId))[0]!.verificationId, revision: enabled.revision, config: { host: 'ci-b' }, verificationTasks: [{ name: 'unit', argv: ['npm', 'test'] }] })
+      expect(audit).toHaveBeenCalledOnce()
+      expect(JSON.stringify(audit.mock.calls)).not.toContain('ci-b')
+      await hosts.change(f.actorId, { ...enabled, action: 'disable' })
+      await expect(verify()).rejects.toMatchObject({ status: 403 })
+    } finally { await f.close() }
+  })
 
   it.each(['listing', 'sharing'] as const)('rejects inactive organization project %s without changing shares', async operation => {
     const f = await fixture()

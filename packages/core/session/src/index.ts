@@ -14,7 +14,7 @@ import type { Scoped } from '@deepseek-ai/dsh-scope'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset, SessionSeq } from './types.ts'
 import type { TypertLookup } from '@deepseek-ai/dsh-typert-protocol'
-import type { CreateSessionOptions, EpochHeader, PluginRecord, PluginRecordMap, PluginRecordType, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventInput, SessionEventMap, SessionEventType, SessionHeader, SessionSeedEventState, SurfaceIntent, SurfaceEventType } from './types.ts'
+import type { CreateSessionOptions, RestoredSessionOptions, SessionParentSource, EpochHeader, PluginRecord, PluginRecordMap, PluginRecordType, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventInput, SessionEventMap, SessionEventType, SessionHeader, SessionSeedEventState, SurfaceIntent, SurfaceEventType } from './types.ts'
 import { snapshotJsonValue } from './json.ts'
 import { SurfaceManager, validateSessionEventData, validateSurfaceMetadata } from './surface.ts'
 import type { SessionSurface, SessionMessageProjection } from './surface.ts'
@@ -23,6 +23,11 @@ import { ToolHistoryProjection } from './tool-history.ts'
 import type { ToolHistory } from '@deepseek-ai/dsh-llm'
 
 import { buildForkSeed } from './fork.ts'
+import { SessionStateRegistry } from './state.ts'
+import type { SessionStateDefinition, SessionStateEntry, SessionStateSnapshot } from './state.ts'
+
+export { SessionStateRegistry } from './state.ts'
+export type { SessionStateDefinition, SessionStateEntry, SessionStateMeta, SessionStateRow, SessionStateSnapshot } from './state.ts'
 
 export { buildForkSeed } from './fork.ts'
 export * from './types.ts'
@@ -55,6 +60,7 @@ export { KNOWN_SESSION_EVENT_TYPES } from './known-event-types.ts'
 declare module '@deepseek-ai/cordis' {
   interface Context {
     sessions: SessionStore
+    sessionData: SessionDataService
   }
 
   interface Events {
@@ -633,6 +639,180 @@ function createAppendEvent(snapshot: ReturnType<typeof snapshotAppend>, seq: Ses
   return event
 }
 
+const dataOwner = Symbol('sessionData.owner')
+
+/** Validated creation or restore input. Its owner supplies the state registry for this lifecycle. */
+export interface SessionData {
+  readonly header: SessionHeader
+  readonly seed: readonly SessionEvent[] | undefined
+  readonly inheritedEventCount: SessionLogOffset
+  readonly parentSource?: SessionParentSource
+  readonly mode: 'create' | 'restore'
+  readonly [dataOwner]: SessionDataService
+}
+
+/** Read-only access to one live or prepared log, with no route to append or publish it. */
+export interface ReadonlySessionData {
+  readonly header: SessionHeader
+  readonly inheritedEventCount: SessionLogOffset
+  readonly seq: SessionLogOffset
+  readonly isEmpty: boolean
+  /** Known stored prefix, excluding synthetic closers. Omitted on live Sessions. */
+  readonly persistedEventCount?: SessionLogOffset
+  /**
+   * Read one event within this view.
+   * @param seq - event sequence.
+   * @returns the event or undefined outside the log.
+   */
+  eventAt(seq: SessionSeq): SessionEvent | undefined
+  /**
+   * Copy the bounded event range without advancing the view.
+   * @param fromSeq - inclusive first event, default zero.
+   * @param toSeqExclusive - upper bound, default current log length.
+   * @returns an immutable slice at the requested cut.
+   */
+  snapshotEvents(fromSeq?: SessionLogOffset, toSeqExclusive?: SessionLogOffset): readonly SessionEvent[]
+  /**
+   * Capture the event range at call time.
+   * @param fromSeq - inclusive first event, default zero.
+   * @param toSeqExclusive - upper bound, default current log length.
+   * @returns the same immutable prefix as a synchronous read at the time of this call.
+   */
+  readEvents(fromSeq?: SessionLogOffset, toSeqExclusive?: SessionLogOffset): Promise<readonly SessionEvent[]>
+  /**
+   * Read the last state accepted by one unit.
+   * @param key - host state name.
+   * @returns the last accepted state, or undefined when unavailable.
+   */
+  getState(key: string): SessionStateEntry | undefined
+  /**
+   * Read a set of states and their individual progress.
+   * @param keys - state names, omitted for every key.
+   * @returns the host states at this cut, including stopped and released units.
+   */
+  getStates(keys?: readonly string[] | ReadonlySet<string>): SessionStateSnapshot
+  /**
+   * Derive a child from an explicit event in this view.
+   * @param childId - new Session identity.
+   * @param options - inclusive parent cut and optional child metadata.
+   * @returns unpublished child input with the source identity and exact inherited prefix.
+   */
+  fork(childId: SessionId, options: { at: SessionSeq; meta?: CreateSessionOptions['meta'] }): SessionData
+}
+
+/** Validate a seed once before handing its frozen event objects to the surface replay. */
+function prepareSeed(seed: readonly SessionEvent[] | undefined, adopt: boolean): readonly SessionEvent[] | undefined {
+  if (seed === undefined) return undefined
+  const result: SessionEvent[] = []
+  for (const [index, source] of seed.entries()) {
+    const snapshot = adopt ? source : snapshotJsonValue(source)
+    if (snapshot === undefined) throw new Error(`seed event at index ${index} is not losslessly JSON-serializable`)
+    assertSessionEventEnvelope(snapshot, index)
+    assertSupportedRequestHeader(snapshot.type, snapshot.data, `seed event at index ${index}`)
+    if (snapshot.seq !== index) {
+      throw new Error(`seed event at index ${index} has seq ${snapshot.seq} (expected ${index}); seed must be contiguous from 0`)
+    }
+    result.push(adopt ? freezeRestoredObject(snapshot) : deepFreeze(snapshot))
+  }
+  return Object.freeze(result)
+}
+
+/** The data owner validates construction inputs and folds host states independently of live publication. */
+export class SessionDataService extends Service {
+  /** Host folds shared by live readers and restored data under this store. */
+  readonly states: SessionStateRegistry = new SessionStateRegistry()
+  private active = true
+
+  /** @param ctx - the same owner as the Session Store. */
+  constructor(ctx: Context) {
+    super(ctx, 'sessionData')
+    ctx.effect(() => () => { this.active = false }, 'sessionData.lifetime()')
+    ctx.on('session/event', (session) => {
+      this.states.advance(session.readonlyView(), ctx)
+    }, { prepend: true })
+  }
+
+  /**
+   * Register a synchronous state unit for Session logs owned by this service.
+   * @param definition - host-only fold to drive over committed events.
+   * @returns an effect disposer tied to the calling plugin.
+   */
+  register<S>(definition: SessionStateDefinition<S>): () => Promise<void> {
+    this.assertActive()
+    return this.states.register(this.ctx, definition)
+  }
+
+  /**
+   * Validate and freeze creation metadata and any borrowed seed events.
+   * @param id - new Session identity.
+   * @param options - caller-owned seed, lineage and creation metadata.
+   * @returns detached, frozen inputs that can be prepared without publishing a Session.
+   */
+  create(id: SessionId, options?: CreateSessionOptions): SessionData {
+    this.assertActive()
+    const sessionId = SessionId(id)
+    const meta = options?.meta
+    const header: SessionHeader = {
+      version: SESSION_FORMAT_VERSION,
+      id: sessionId,
+      createdAt: meta?.createdAt ?? Date.now(),
+      ...meta?.cwd === undefined ? {} : { cwd: meta.cwd },
+      ...meta?.parentSession === undefined ? {} : { parentSession: meta.parentSession },
+      isSeeded: meta?.isSeeded ?? false,
+      ...meta?.origin === undefined ? {} : { origin: meta.origin },
+      ...meta?.delegationDepth === undefined ? {} : { delegationDepth: meta.delegationDepth },
+      ...meta?.agentPreset === undefined ? {} : { agentPreset: meta.agentPreset },
+      ...meta?.draft === undefined ? {} : { draft: meta.draft },
+      ...meta?.sshTarget === undefined ? {} : { sshTarget: meta.sshTarget },
+    }
+    const verifiedHeader = snapshotSessionHeader(sessionId, header)
+    const seed = prepareSeed(options?.seed, false)
+    const inheritedEventCount = SessionLogOffset(options?.inheritedEventCount ?? 0)
+    if (header.isSeeded && seed === undefined) throw new Error('seeded session requires an explicit constructor seed')
+    if (header.isSeeded && options?.inheritedEventCount === undefined) throw new Error('seeded session requires an inherited event count')
+    const source = options?.parentSource
+    if (source !== undefined && (!header.isSeeded || header.id === source.sessionId
+      || (header.parentSession !== undefined && header.parentSession !== source.sessionId)
+      || SessionLogOffset(source.endSeq) > inheritedEventCount || inheritedEventCount > (seed?.length ?? 0))) {
+      throw new SessionForkError('session parent source conflicts with the inherited seed', 'INVALID_BOUNDARY')
+    }
+    return Object.freeze({
+      header: verifiedHeader, mode: 'create', inheritedEventCount, seed,
+      ...source === undefined ? {} : { parentSource: Object.freeze({ ...source }) },
+      [dataOwner]: this,
+    })
+  }
+
+  /**
+   * Recover the original Session identity and adopt an ordered log from persistence.
+   * @param id - identity requested from storage.
+   * @param options - detached or shared-frozen storage objects transferred to this data owner.
+   * @returns immutable restore inputs without a live attachment or storage write.
+   */
+  restore(id: SessionId, options: RestoredSessionOptions): SessionData {
+    this.assertActive()
+    return Object.freeze({
+      header: validateRestoredSessionHeader(SessionId(id), options.meta),
+      inheritedEventCount: SessionLogOffset(options.inheritedEventCount),
+      seed: prepareSeed(options.seed, true), mode: 'restore', [dataOwner]: this,
+    })
+  }
+
+  /**
+   * Reject records from a different data provider before acquiring a writer.
+   * @param data - prepared input for this store.
+   */
+  assertOwned(data: SessionData): void {
+    this.assertActive()
+    if (data[dataOwner].states !== this.states) throw new Error('session data belongs to another store')
+  }
+
+  /** Refuse work retained across provider withdrawal. */
+  assertActive(): void {
+    if (!this.active) throw new Error('session data service is no longer available')
+  }
+}
+
 /**
  * An event-sourced session: an append-only log of {@link SessionEvent}s.
  *
@@ -764,6 +944,18 @@ export class Session {
     )
   }
 
+  /**
+   * Prepare a session without entering its owner's store.
+   * @param data - checked creation or restoration inputs from the Session data service.
+   * @param projections - message projections active for this Session, omitted for detached replay.
+   * @returns an unpublished Session with its own append-only log.
+   */
+  static fromData(data: SessionData, projections?: readonly SessionMessageProjection[]): Session {
+    data[dataOwner].assertActive()
+    return new Session(data.header.id, data.seed, data.header, data.mode === 'create' ? 'snapshot' : 'shared-frozen',
+      data.inheritedEventCount, projections, data[dataOwner])
+  }
+
   private constructor(
     id: SessionId,
     seed?: readonly SessionEvent[],
@@ -771,42 +963,24 @@ export class Session {
     mode: 'snapshot' | SessionSeedEventState = 'snapshot',
     suppliedInheritedEventCount?: SessionLogOffset,
     projections: readonly SessionMessageProjection[] = [],
+    private readonly owner?: SessionDataService,
   ) {
     this.surfaceManager = new SurfaceManager(this.log, SessionLogOffset(0), projections)
-    const restoredHeader = mode === 'snapshot' ? undefined : validateRestoredSessionHeader(id, header)
-    if (seed !== undefined) {
-      // Validate the seed to the SAME invariants `append` enforces, so a
-      // replay/fork (`ctx.sessions.create(id, { seed })`) cannot construct a
-      // live log that no persistence backend could store: each event's `data`
-      // must be JSON-serializable, and `seq` must be contiguous from 0 (the
-      // `seq = log.length` contract the whole system relies on). Without this,
-      // a bad seed would surface only later as a backend rejection or a silent
-      // divergence between the live log and disk.
-      for (const [index, source] of seed.entries()) {
-        // The seed is a persistence/replay boundary: validate and detach the
-        // complete event in one lossless-JSON pass.
-        const snapshot = mode === 'snapshot' ? snapshotJsonValue(source) : source
-        if (snapshot === undefined) {
-          throw new Error(`seed event at index ${index} is not losslessly JSON-serializable`)
-        }
-        assertSessionEventEnvelope(snapshot, index)
-        assertSupportedRequestHeader(snapshot.type, snapshot.data, `seed event at index ${index}`)
-        if (snapshot.seq !== index) {
-          throw new Error(`seed event at index ${index} has seq ${snapshot.seq} (expected ${index}); seed must be contiguous from 0`)
-        }
-        // A seed is accepted incrementally through the same transition as a
-        // live append and a full-log fold. The candidate is planned before it
-        // enters `log`, so a failure cannot partially mutate the surface.
+    this.header = owner !== undefined && header !== undefined
+      ? header
+      : mode === 'snapshot' ? snapshotSessionHeader(id, header) : validateRestoredSessionHeader(id, header)
+    const history = owner === undefined ? prepareSeed(seed, mode !== 'snapshot') : seed
+    if (history !== undefined) {
+      for (const [index, event] of history.entries()) {
         try {
-          this.surfaceManager.validateNext(snapshot)
+          this.surfaceManager.validateNext(event)
         } catch (error: unknown) {
           throw new Error(`invalid seed event at index ${index}: ${error instanceof Error ? error.message : 'invalid surface metadata'}`)
         }
-        this.log.push(mode === 'snapshot' ? deepFreeze(snapshot) : freezeRestoredObject(snapshot))
+        this.log.push(event)
       }
     }
     this.firstLiveSeq = SessionLogOffset(this.log.length)
-    this.header = restoredHeader ?? snapshotSessionHeader(id, header)
     if (this.header.isSeeded && seed === undefined) {
       throw new Error('seeded session requires an explicit constructor seed')
     }
@@ -838,6 +1012,68 @@ export class Session {
     } else if (seed !== undefined && !(mode === 'snapshot' && this.header.isSeeded) && this.log.at(-1)?.type !== 'session/end-seed') {
       this.append('session/end-seed', {})
     }
+  }
+
+  private view?: ReadonlySessionData
+
+  /**
+   * Share the log with readers without granting mutation or lifecycle ownership.
+   * @returns a stable, read-only view of this Session.
+   */
+  readonlyView(): ReadonlySessionData {
+    this.view ??= this.makeView()
+    return this.view
+  }
+
+  /**
+   * Pin a read-only observation. Subsequent commits cannot change its length,
+   * projected state, fork boundary or visible history.
+   * @param length - number of observed events, defaulting to the current length.
+   * @param persistedEventCount - stored prefix before in-memory repairs, omitted on live reads.
+   * @returns read access to that immutable cut.
+   */
+  snapshotData(length: SessionLogOffset = this.seq, persistedEventCount?: SessionLogOffset): ReadonlySessionData {
+    if (SessionLogOffset(length) > this.seq || (persistedEventCount !== undefined && SessionLogOffset(persistedEventCount) > length)) {
+      throw new RangeError('session observation exceeds the available prefix')
+    }
+    return this.makeView(length, persistedEventCount)
+  }
+
+  private makeView(length?: SessionLogOffset, persistedEventCount?: SessionLogOffset): ReadonlySessionData {
+    const { header, id, inheritedEventCount, log } = this
+    const cursor = (): SessionLogOffset => length ?? this.seq
+    const owner = this.owner
+    const states = owner?.states ?? new SessionStateRegistry()
+    const view: ReadonlySessionData = {
+      header,
+      inheritedEventCount,
+      ...persistedEventCount === undefined ? {} : { persistedEventCount },
+      get seq() { return cursor() },
+      get isEmpty() { return view.seq === 0 },
+      eventAt: seq => seq < view.seq ? log[seq] : undefined,
+      snapshotEvents: (from, to) => this.sliceEvents(from, to === undefined || to > view.seq ? view.seq : to),
+      readEvents: (from, to) => Promise.resolve(view.snapshotEvents(from, to)),
+      getState: key => states.getState(view, key),
+      getStates: keys => states.getStates(view, keys),
+      fork(childId, { at, meta }) {
+        if (owner === undefined) throw new Error('session data service is unavailable for detached forks')
+        owner.assertActive()
+        if (at >= view.seq || log[at] === undefined || log[at].seq !== at) {
+          throw new SessionForkError(`fork boundary ${String(at)} does not exist in session "${id}"`, 'INVALID_BOUNDARY')
+        }
+        const endSeq = SessionLogOffset(at + 1)
+        return owner.create(childId, {
+          seed: buildForkSeed(log, at),
+          inheritedEventCount: endSeq,
+          parentSource: { sessionId: id, endSeq: SessionLogOffset(Math.min(endSeq, persistedEventCount ?? endSeq)) },
+          meta: {
+            ...header.cwd === undefined ? {} : { cwd: header.cwd },
+            ...meta, parentSession: id, isSeeded: true,
+          },
+        })
+      },
+    }
+    return Object.freeze(view)
   }
 
   /** Cached immutable full snapshot of the private append-only log. */
@@ -881,6 +1117,13 @@ export class Session {
    * @returns a frozen array of the selected deeply frozen events.
    */
   snapshotEvents(
+    fromSeq: SessionLogOffset = SessionLogOffset(0),
+    toSeqExclusive: SessionLogOffset = this.seq,
+  ): readonly SessionEvent[] {
+    return this.sliceEvents(fromSeq, toSeqExclusive)
+  }
+
+  private sliceEvents(
     fromSeq: SessionLogOffset = SessionLogOffset(0),
     toSeqExclusive: SessionLogOffset = this.seq,
   ): readonly SessionEvent[] {
@@ -1325,6 +1568,7 @@ export type SessionForkErrorCode =
   | 'SESSION_NOT_LIVE'
   | 'SESSION_ALREADY_EXISTS'
   | 'INVALID_BOUNDARY'
+  | 'SESSION_FORK_PREFIX_NOT_PERSISTED'
 
 /** Typed error for session fork rejections. */
 export class SessionForkError extends Error {
@@ -1341,6 +1585,7 @@ export class SessionForkError extends Error {
  * subscribe to `session/event` and flush on `session/flush` / dispose.
  */
 export class SessionStore extends Service {
+  private readonly data: SessionDataService
   private store = new Map<SessionId, SessionEntry>()
   private counter = 0
   private readonly projections: SessionMessageProjection[] = []
@@ -1387,6 +1632,7 @@ export class SessionStore extends Service {
 
   constructor(ctx: Context) {
     super(ctx, 'sessions')
+    this.data = new SessionDataService(ctx)
     ctx.inject(['typert'], (typeCtx) => {
       typeCtx.typert.lookups.register('session', {
         parameter: 'session',
@@ -1454,7 +1700,20 @@ export class SessionStore extends Service {
    *   lossless-JSON record with valid scalar fields, or `meta.cwd` is a
    *   non-absolute path.
    */
-  prepare(id?: SessionId, options?: PrepareSessionOptions): Session {
+  prepare(id?: SessionId, options?: PrepareSessionOptions): Session
+  /**
+   * Construct a Session without entering it in the store or announcing it.
+   * @param data - Session input created or restored by this store's data service.
+   * @returns an unpublished Session with the store's message projections.
+   */
+  prepare(data: SessionData): Session
+  prepare(id?: SessionId | SessionData, options?: PrepareSessionOptions): Session {
+    this.data.assertActive()
+    if (typeof id === 'object') {
+      this.data.assertOwned(id)
+      if (this.store.has(id.header.id)) throw new Error(`session "${id.header.id}" already exists`)
+      return Session.fromData(id, this.projections)
+    }
     let sessionId: SessionId
     if (id === undefined) {
       do sessionId = SessionId(`session-${++this.counter}`)
@@ -1463,42 +1722,16 @@ export class SessionStore extends Service {
       sessionId = SessionId(id)
     }
     if (this.store.has(sessionId)) throw new Error(`session "${sessionId}" already exists`)
-    if (options !== undefined) {
-      const { eventState } = options
-      switch (eventState) {
-        case 'detached':
-        case 'shared-frozen':
-          return Session.fromRestore(
-            sessionId,
-            options.seed,
-            options.meta,
-            options.inheritedEventCount,
-            eventState,
-            this.projections,
-          )
-        case undefined:
-          break
-        /* v8 ignore next -- closed-union exhaustiveness guard */
-        default:
-          assertNever(eventState, 'SessionStore.prepare event state')
-      }
+    switch (options?.eventState) {
+      case 'detached':
+      case 'shared-frozen':
+        return Session.fromData(this.data.restore(sessionId, options), this.projections)
+      case undefined:
+        return Session.fromData(this.data.create(sessionId, options), this.projections)
+      /* v8 ignore next -- closed-union exhaustiveness guard */
+      default:
+        return assertNever(options, 'SessionStore.prepare event state')
     }
-    const seed = options?.seed
-    const meta = options?.meta
-    const header: SessionHeader = {
-      version: SESSION_FORMAT_VERSION,
-      id: sessionId,
-      createdAt: meta?.createdAt ?? Date.now(),
-      ...meta?.cwd === undefined ? {} : { cwd: meta.cwd },
-      ...meta?.parentSession === undefined ? {} : { parentSession: meta.parentSession },
-      isSeeded: meta?.isSeeded ?? false,
-      ...meta?.origin === undefined ? {} : { origin: meta.origin },
-      ...meta?.delegationDepth === undefined ? {} : { delegationDepth: meta.delegationDepth },
-      ...meta?.agentPreset === undefined ? {} : { agentPreset: meta.agentPreset },
-      ...meta?.draft === undefined ? {} : { draft: meta.draft },
-      ...meta?.sshTarget === undefined ? {} : { sshTarget: meta.sshTarget },
-    }
-    return Session.create(sessionId, seed, header, options?.inheritedEventCount, this.projections)
   }
 
   /**
@@ -1525,6 +1758,7 @@ export class SessionStore extends Service {
    */
   enter(session: Session): () => Promise<void> | void {
     const id = session.id
+    this.data.assertActive()
     const carrier = scopeTarget(session, scopeOf(this.ctx))
     // This is the authoritative collision boundary after arbitrary unpublished
     // preparation. Only one exact same-id transaction can publish.

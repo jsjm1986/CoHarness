@@ -191,7 +191,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'bounded results, or a business/transport error.',
       },
       {
-        signature: 'fork(opts: { sessionId: SessionId atSeq?: number increaseTitle?: boolean onRenameFailure?: (proposedTitle: string) => void }): Promise<SessionId>',
+        signature: 'fork(opts: { /** Require the mounted initializer before publishing the child. */ forkPurpose?: \'sidechat\' sessionId: SessionId atSeq?: number increaseTitle?: boolean onRenameFailure?: (proposedTitle: string) => void }): Promise<SessionId>',
         description: 'Fork a session from a completed-turn prefix of the source; on resolution the child is in the list store and `open()` can target it.',
         parameters: [{ name: 'opts', description: 'source session id, the optional event seq anchoring the cut (the boundary is the first turn/end at or after it; an in-log anchor in an open turn is unavailable rather than clipped backward), and whether to increment an inherited durable title before resolving. With onRenameFailure, failed naming reports the proposed title and the fork still resolves.' }],
         returns: 'the published child session id.',
@@ -580,7 +580,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ConversationSnapshot',
-    declaration: 'export interface ConversationSnapshot {\n    sessionId: SessionId;\n    views: ConversationViewSnapshotStore;\n    chat: ChatSnapshot;\n    nodes: readonly ConversationNode[];\n    turnTimings: ReadonlyMap<number, {\n        readonly startTime: number;\n        readonly endTime?: number;\n    }>;\n    turnEnds: ReadonlyMap<number, number>;\n    openTurn: number | undefined;\n    partial: PartialAssistant | null;\n    runningCalls: readonly RunningToolCall[];\n    pending: readonly SessionPendingEntry[];\n    pendingSubmissions?: readonly PendingSubmission[];\n    queue: readonly QueuedMessage[];\n    running: boolean;\n    subagent: {\n        address: SubagentAddress;\n        parentAvailable: boolean;\n    } | null;\n    composerPhase: ComposerPhase;\n    removed: boolean;\n    openState: OpenState;\n    openError: RpcError | null;\n    hasMore: boolean;\n    loadingOlder: boolean;\n    historyWindowMode: HistoryWindowMode;\n    historyDetail: HistoryDetailState;\n    historyNavigation?: HistoryNavigationSnapshot;\n    promptError: PromptError | null;\n    blank: boolean;\n    lastAgentError: string | null;\n}',
+    declaration: 'export interface ConversationSnapshot {\n    sessionId: SessionId;\n    views: ConversationViewSnapshotStore;\n    chat: ChatSnapshot;\n    nodes: readonly ConversationNode[];\n    turnTimings: ReadonlyMap<number, {\n        readonly startTime: number;\n        readonly endTime?: number;\n    }>;\n    turnEnds: ReadonlyMap<number, number>;\n    openTurn: number | undefined;\n    hostClock?: HostClockSample;\n    partial: PartialAssistant | null;\n    runningCalls: readonly RunningToolCall[];\n    pending: readonly SessionPendingEntry[];\n    pendingSubmissions?: readonly PendingSubmission[];\n    queue: readonly QueuedMessage[];\n    running: boolean;\n    subagent: {\n        address: SubagentAddress;\n        parentAvailable: boolean;\n    } | null;\n    composerPhase: ComposerPhase;\n    removed: boolean;\n    openState: OpenState;\n    openError: RpcError | null;\n    hasMore: boolean;\n    loadingOlder: boolean;\n    historyStartSeq?: number;\n    historyCoverage?: \'notLoaded\' | \'partial\' | \'complete\';\n    historyContext?: SessionProjectionsBlock[\'historyContext\'];\n    historyLoadFailed?: boolean;\n    historyWindowMode: HistoryWindowMode;\n    historyDetail: HistoryDetailState;\n    historyNavigation?: HistoryNavigationSnapshot;\n    promptError: PromptError | null;\n    blank: boolean;\n    lastAgentError: string | null;\n}',
   },
   {
     name: 'ConversationStepDataMap',
@@ -677,6 +677,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'HooksSources',
     declaration: 'export type HooksSources = Record<string, HostObservable<unknown>>;',
+  },
+  {
+    name: 'HostClockSample',
+    declaration: 'export interface HostClockSample {\n    readonly serverNow: number;\n    readonly monotonicNow: number;\n    readonly wallNow: number;\n}',
   },
   {
     name: 'HostDescription',

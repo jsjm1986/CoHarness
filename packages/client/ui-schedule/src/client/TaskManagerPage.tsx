@@ -9,6 +9,8 @@ import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@dee
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ScheduleCatalogEntry, ScheduleId } from '@deepseek-ai/dsh-schedule/client'
 import type { CatalogSnapshot } from './catalog-source.ts'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
+import { ScheduleRecommendations } from './ScheduleRecommendations.tsx'
 import { CatalogFeedback } from './CatalogFeedback.tsx'
 import { TaskDetail, useTaskDetail, type TaskDetailInjected } from './TaskDetail.tsx'
 import { useRelativeClock } from './relative-clock.ts'
@@ -20,7 +22,7 @@ import css from './TaskManagerPage.module.css'
 /** Injected catalog and task actions for the management page. */
 export interface TaskPageActions extends TaskDetailInjected {
   /** Create a conversation in this action set's captured Runtime. */
-  readonly onNewTask: (signal?: AbortSignal) => void | Promise<void>
+  readonly onNewTask: (signal?: AbortSignal, prompt?: string) => void | Promise<void>
 }
 
 /** Catalogs and explicit Runtime choices, without changing conversation selection. */
@@ -89,16 +91,14 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
   const rowRef = useRef<HTMLButtonElement | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const confirming = records.find(record => record.id === confirmId)
-  const rows = useMemo(() => {
-    const query = search.trim().toLowerCase()
-    return records.filter(record => (
-      (statusFilter === 'all' || record.status === statusFilter)
-      && (record.prompt.toLowerCase().includes(query)
-        || record.sessionId.toLowerCase().includes(query)
-        || taskName(record).toLowerCase().includes(query))
-    )).toSorted((left, right) =>
-      Date.parse(left.scheduledAt) - Date.parse(right.scheduledAt))
-  }, [records, search, statusFilter])
+  const rowIndex = useMemo(() => new TextSearchIndex(
+    records.filter(record => statusFilter === 'all' || record.status === statusFilter)
+      .toSorted((left, right) => Date.parse(left.scheduledAt) - Date.parse(right.scheduledAt)),
+    record => ({ fuzzy: [taskName(record)], substring: [record.sessionId, record.prompt] }),
+  ), [records, statusFilter])
+  const rows = useMemo(() => rowIndex.search(search), [rowIndex, search])
+  const showRecommendations = status === 'ready' && rows.length === 0 && search.trim() === ''
+    && statusFilter !== 'inactive' && !unavailable && answer.unsupported !== true
 
   // An inactive-only filter is its own empty state: no task is inactive, rather than no task matched.
   const emptyTitle = statusFilter === 'inactive' && search.trim() === ''
@@ -130,25 +130,25 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
   const closeDetails = (): void => {
     setSelectedId(null)
   }
-  const createTask=():void=>{
+  const createTask = (prompt?: string): void => {
     if(creating||unavailable||answer.unsupported===true)return
     const lifetime = viewLifetime.current
     if (lifetime === null || lifetime.signal.aborted) return
     setCreating(true);setCreationFailed(false)
     const signal = lifetime.signal
     try{
-      const pending=onNewTask(signal)
+      const pending = prompt === undefined ? onNewTask(signal) : onNewTask(signal, prompt)
       if(pending===undefined){setCreating(false);return}
       void pending.catch(()=>{if(!signal.aborted)setCreationFailed(true)})
         .finally(()=>{if(!signal.aborted)setCreating(false)})
     }catch(_error:unknown){setCreationFailed(true);setCreating(false)}
   }
   const switchDisabled=selectedId!==null||creating||catalog.deleting.length>0
-  const choices = environments.choices.filter((item) => {
-    const name = environments.showComputer ? item.name ?? '' : ''
-    const project = item.target?.kind === 'project' ? item.target.projectName ?? '' : ''
-    return `${name} ${project} ${item.target?.runtimeId ?? ''}`.toLowerCase().includes(environmentSearch.trim().toLowerCase())
-  })
+  const environmentIndex = useMemo(() => new TextSearchIndex(environments.choices, item => ({
+    fuzzy: [environments.showComputer ? item.name : undefined, item.target?.kind === 'project' ? item.target.projectName : undefined],
+    substring: [item.target?.runtimeId],
+  })), [environments.choices, environments.showComputer])
+  const choices = environmentIndex.search(environmentSearch)
   const environmentLabel=(item:TaskEnvironment):string=>{
     const owner=item.target?.kind==='project'?item.target.projectName??t('environment.project'):t('environment.personal')
     if(!environments.showComputer)return item.target?.runtimeId===undefined?owner:`${owner} · ${item.target.runtimeId.slice(0,8)}`
@@ -181,7 +181,7 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
               <h1 ref={headingRef} tabIndex={-1}>{t('title')}</h1>
               <div className={css.creationActions}>
                 <Button variant="soft" size="toolbar" icon={<IconPlusOutline16 />} disabled={creating||unavailable||answer.unsupported===true}
-                  onClick={createTask}>{t(creating?'new.pending':'new.action')}</Button>
+                  onClick={() => { createTask() }}>{t(creating?'new.pending':'new.action')}</Button>
               </div>
             </div>
             {(environments.showComputer || canChooseEnvironment)&&shownEnvironment!==undefined&&<div className={css.environmentRow}>
@@ -248,10 +248,11 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
               {status === 'ready' && rows.length === 0 && <div className={css.empty} role="status">
                 <IconClockOutline16 size={24} className={css.emptyGlyph} />
                 <h2>{t(emptyTitle)}</h2>
-                <Button variant="outline" className={css.emptyAction} disabled={creating||unavailable||answer.unsupported===true} onClick={createTask}>
+                <Button variant="outline" className={css.emptyAction} disabled={creating||unavailable||answer.unsupported===true} onClick={() => { createTask() }}>
                   {t('empty.action')}
                 </Button>
               </div>}
+              {showRecommendations && <ScheduleRecommendations t={t} onUse={createTask} disabled={creating} />}
               <ul className={css.listRows} aria-label={t('list.label')} aria-busy={status === 'loading'}>
                 {rows.map((record) => {
                   // One pair per row: the same absolute stamp and distance reach

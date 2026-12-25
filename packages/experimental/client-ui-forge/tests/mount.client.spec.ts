@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ForgeBranches } from '../src/client/WorktreeToggle.tsx'
 /**
  * Forge panel registration: the Remote mount, slot entries, per-Session stores,
  * actions and their notices, the changes view, and unload.
@@ -38,7 +39,7 @@ import type { WorktreeSettingsInjected, WorktreeSettings as WorktreeSettingsFiel
 import { WorktreeToggle, type WorktreeToggleInjected } from '../src/client/WorktreeToggle.tsx'
 import type { WorktreeCleanup } from '@deepseek-ai/dsh-experimental-worktree/types'
 import type {
-  ForgeBaseBranches, ForgeBranches, ForgeChangeRequestDiff, ForgeChangeRequestStatesFrame,
+  ForgeBaseBranches, ForgeWorktreeBases, ForgeChangeRequestDiff, ForgeChangeRequestStatesFrame,
   ForgeCommitRange, ForgeLocalCommits, ForgeLocalDiff, ForgeLocalScope, ForgePanelState,
 } from '../src/types.ts'
 import { entry, listState, ready, snapshot, unserved } from './client-fixtures.client.ts'
@@ -46,7 +47,7 @@ import { entry, listState, ready, snapshot, unserved } from './client-fixtures.c
 const REMOTE: TypertRemoteContribution = { package: '@deepseek-ai/dsh-experimental-client-ui-forge', descriptors: [] }
 const S1 = SessionId('s1')
 const S2 = SessionId('s2')
-const BRANCHES: ForgeBranches = { current: 'main', branches: ['main', 'release'] }
+const BRANCHES: ForgeBranches = { current: 'refs/heads/main', branches: ['refs/heads/main', 'refs/heads/release'] }
 const LOCAL: ForgeLocalDiff = { base: 'origin/main', files: [], omitted: 0 }
 const CHANGE: ForgeChangeRequestDiff = { headSha: 'a'.repeat(40), files: [], localAhead: null, fileUrls: {} }
 const COMMITS: ForgeCommitList = { headSha: 'a'.repeat(40), commits: [], truncated: false }
@@ -192,7 +193,11 @@ async function base() {
     retryWorktree: vi.fn(async (_sessionId: SessionId): Promise<RemoteResult<void>> => OK),
     restoreWorktree: vi.fn(async (_sessionId: SessionId): Promise<RemoteResult<void>> => OK),
     continueInProject: vi.fn(async (_sessionId: SessionId): Promise<RemoteResult<void>> => OK),
-    branches: vi.fn(async (_sessionId: SessionId): Promise<RemoteResult<ForgeBranches>> => ({ ok: true, value: BRANCHES })),
+    worktreeBases: vi.fn(async (_sessionId: SessionId, _query: string): Promise<RemoteResult<ForgeWorktreeBases>> => ({
+      ok: true, value: {
+        current: { ref: 'refs/heads/main', name: 'main' }, defaults: [], local: [{ ref: 'refs/heads/release', name: 'release' }], remotes: [],
+      },
+    })),
     localDiff: vi.fn(async (_sessionId: SessionId, _scope: ForgeLocalScope, _signal?: AbortSignal): Read<ForgeLocalDiff> =>
       ({ ok: true, value: LOCAL })),
     localText: vi.fn(async (_sessionId: SessionId, _scope: ForgeLocalScope, _path: string): Read<string> => ({ ok: true, value: 'a\n' })),
@@ -211,7 +216,7 @@ async function base() {
     changeRequestText: vi.fn(async (_sessionId: SessionId, _url: string, _commit: string, _path: string): Read<string> => ({ ok: true, value: 'b\n' })),
     changeRequestReview: vi.fn(async (
       _sessionId: SessionId, _url: string, headSha: string, _fresh: boolean, _signal?: AbortSignal,
-    ): Read<ForgeReviewData> => ({ ok: true, value: { headSha, viewer: 'octo', threads: [], truncated: false, pendingReview: null, viewerCanReview: true } })),
+    ): Read<ForgeReviewData> => ({ ok: true, value: { headSha, viewer: 'octo', threads: [], truncated: false, pendingReview: null, reviewEvents: ['comment', 'approve', 'request-changes'], viewerCanReview: true } })),
     changeRequestReviewWrite: vi.fn(async (_sessionId: SessionId, _url: string, _write: ForgeReviewWrite): Read<ForgeReviewWriteResult> =>
       ({ ok: true, value: { ok: true } })),
     submitReview: vi.fn(async (_sessionId: SessionId, _url: string, _request: ForgeReviewRequest): Read<ForgeReviewResult> => ({ ok: true, value: { ok: true, url: 'https://github.com/review' } })),
@@ -421,6 +426,8 @@ describe('mountForgePanel Session list', () => {
     expect(f.stateStreams[0]?.disposed).toHaveBeenCalled()
     expect(f.stateStreams[0]?.signal.aborted).toBe(true)
     await f.dispose()
+    const inert = states.subscribe(() => {})
+    inert()
   })
 })
 
@@ -744,7 +751,7 @@ describe('mountForgePanel overview actions', () => {
     const signal = new AbortController().signal
     const view = f.changes(S1)
     expect(await view.changeRequestViewed(url, 'a'.repeat(40), signal)).toEqual({ ok: true, value: null })
-    expect(f.forgePanel.changeRequestViewed).toHaveBeenCalledWith(S1, url, 'a'.repeat(40), signal)
+    expect(f.forgePanel.changeRequestViewed).toHaveBeenCalledWith(S1, url, 'a'.repeat(40), false, signal)
     const request = { path: 'src/a.ts', viewed: true, headSha: 'a'.repeat(40) }
     expect(await view.setFileViewed(url, request)).toEqual(OK)
     expect(f.forgePanel.setFileViewed).toHaveBeenCalledWith(S1, url, request)
@@ -759,7 +766,7 @@ describe('mountForgePanel worktree actions', () => {
     expect(await option.request('release')).toBe(true)
     expect(await option.request(null)).toBe(true)
     expect(await option.cancel()).toBe(true)
-    expect(f.forgePanel.requestWorktree.mock.calls).toEqual([[S1, 'release'], [S1, null]])
+    expect(f.forgePanel.requestWorktree.mock.calls).toEqual([[S1, 'release', null], [S1, null, null]])
     expect(f.forgePanel.cancelWorktree).toHaveBeenCalledWith(S1)
     expect(f.notice()).toBeNull()
     await f.dispose()
@@ -784,10 +791,10 @@ describe('mountForgePanel worktree actions', () => {
   it('lists the branches of the Session checkout and reports when they cannot be read', async () => {
     const f = await fixture()
     expect(await f.worktree(S1).branches()).toEqual(BRANCHES)
-    expect(f.forgePanel.branches).toHaveBeenCalledWith(S1)
+    expect(f.forgePanel.worktreeBases).toHaveBeenCalledWith(S1, '')
     expect(f.notice()).toBeNull()
 
-    f.forgePanel.branches.mockResolvedValueOnce(REFUSED.failed)
+    f.forgePanel.worktreeBases.mockResolvedValueOnce(REFUSED.failed)
     expect(await f.worktree(S1).branches()).toBeUndefined()
     expect(f.notice()).toMatchObject({ key: 'toast.branchesFailed', tone: 'failure' })
     await f.dispose()
@@ -803,7 +810,7 @@ describe('mountForgePanel worktree card actions', () => {
     const f = await fixture()
     f.progress(S1)[action]()
     await settle()
-    expect(f.forgePanel[method]).toHaveBeenCalledWith(S1)
+    expect(f.forgePanel[method]).toHaveBeenCalledWith(S1, ...method === 'retryWorktree' ? [true] : [])
     expect(f.notice()).toBeNull()
 
     f.forgePanel[method].mockResolvedValueOnce(REFUSED.busy)
@@ -927,7 +934,7 @@ describe('mountForgePanel changes view', () => {
     expect(await view.localDiff({ kind: 'staged' }, signal)).toEqual({ ok: true, value: LOCAL })
     expect(await view.localText({ kind: 'staged' }, 'src/a.ts')).toEqual({ ok: true, value: 'a\n' })
     expect(await view.diffBases('rel', signal)).toEqual({ ok: true, value: { automatic: null, remote: [], local: [] } })
-    expect(f.forgePanel.diffBases).toHaveBeenCalledWith(S1, 'rel', signal)
+    expect(f.forgePanel.diffBases).toHaveBeenCalledWith(S1, null, 'rel', signal)
     expect(await view.changeRequestDiff('https://github.com/octo/demo/pull/7', null, signal)).toEqual({ ok: true, value: CHANGE })
     expect(await view.changeRequestText('https://github.com/octo/demo/pull/7', 'a'.repeat(40), 'src/a.ts')).toEqual({ ok: true, value: 'b\n' })
     expect(f.forgePanel.localDiff).toHaveBeenCalledWith(S1, { kind: 'staged' }, signal)
@@ -935,11 +942,11 @@ describe('mountForgePanel changes view', () => {
     expect(f.forgePanel.changeRequestDiff).toHaveBeenCalledWith(S1, 'https://github.com/octo/demo/pull/7', null, signal)
     expect(f.forgePanel.changeRequestText).toHaveBeenCalledWith(S1, 'https://github.com/octo/demo/pull/7', 'a'.repeat(40), 'src/a.ts')
     expect(await view.localCommits('refs/heads/topic', signal)).toEqual({ ok: true, value: COMMITS })
-    expect(f.forgePanel.localCommits).toHaveBeenCalledWith(S1, 'refs/heads/topic', signal)
+    expect(f.forgePanel.localCommits).toHaveBeenCalledWith(S1, null, 'refs/heads/topic', signal)
     expect(await view.changeRequestCommits('https://github.com/octo/demo/pull/7', signal)).toEqual({ ok: true, value: COMMITS })
     expect(f.forgePanel.changeRequestCommits).toHaveBeenCalledWith(S1, 'https://github.com/octo/demo/pull/7', signal)
     expect(await view.changeRequestReview('https://github.com/octo/demo/pull/7', 'a'.repeat(40), true, signal))
-      .toEqual({ ok: true, value: { headSha: 'a'.repeat(40), viewer: 'octo', threads: [], truncated: false, pendingReview: null, viewerCanReview: true } })
+      .toEqual({ ok: true, value: { headSha: 'a'.repeat(40), viewer: 'octo', threads: [], truncated: false, pendingReview: null, reviewEvents: ['comment', 'approve', 'request-changes'], viewerCanReview: true } })
     expect(f.forgePanel.changeRequestReview).toHaveBeenCalledWith(S1, 'https://github.com/octo/demo/pull/7', 'a'.repeat(40), true, signal)
     const write = { kind: 'resolve', headSha: 'a'.repeat(40), thread: 'thread-1' as ForgeThreadId, resolved: true } as const
     expect(await view.changeRequestReviewWrite('https://github.com/octo/demo/pull/7', write)).toEqual({ ok: true, value: { ok: true } })

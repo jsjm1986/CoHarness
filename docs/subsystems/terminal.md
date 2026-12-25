@@ -8,6 +8,8 @@ Types shared by PTY backends, `ctx.terminals`, and the model-facing consumer. Th
 
 `TerminalSessionId` is a service-minted branded id. Optional names are owner-local display metadata; authorization compares the exact owning `Agent`, not a name or guessed id.
 
+`TerminalSessionControl` records who may send input to a shared PTY. When a backend accepts human input, the first nonempty input transfers control from `agent` to `user`. The owning Agent can still read output. Its sends, signals and explicit closes remain blocked until the same authorized user returns control with `handBack` after the input completes. Session disposal still closes the PTY.
+
 `TerminalWaitReason` says why one send returned. It is independent from `TerminalSessionStatus`: silence or timeout may return while the top-level shell remains alive, while `session_exit` means that shell exited rather than an arbitrary foreground child.
 
 ```ts type-equiv
@@ -39,6 +41,12 @@ interface TerminalBackend {
 ```ts type-equiv
 /** Backend-owned live session retained by {@link TerminalSessionService}. */
 interface TerminalBackendSession {
+  /**
+   * Submit explicit user input to the existing Agent PTY. Refuse during a send or teardown.
+   * @param data - terminal text or control bytes.
+   * @returns settles when the backend accepted the input.
+   */
+  userInput?(data: string): Promise<void>
   /** Initial bounded terminal output returned from `terminal_open`. */
   readonly motd: string
   /** Top-level process id when one exists. */
@@ -177,6 +185,33 @@ async kill(owner: Agent, id: TerminalSessionId, reason: string = 'model request'
  * @returns owner-visible snapshots in publication order.
  */
 list(owner: Agent): TerminalSessionSnapshot[]
+
+/**
+ * Return only interactive PTYs belonging to the exact live Agent and available to this account.
+ * @param owner - owning Agent.
+ * @param operator - authorized account.
+ * @returns accessible interactive PTYs.
+ */
+interactive(owner: Agent, operator: TerminalUserId): (TerminalSessionSnapshot & { control: TerminalSessionControl })[]
+
+/**
+ * Supply human input. The first input reserves control until an explicit hand-back, even on an uncertain delivery.
+ * @param owner - owning Agent.
+ * @param id - persistent Agent terminal.
+ * @param operator - verified account.
+ * @param data - exact user input.
+ * @returns settles once the provider acknowledges the input.
+ */
+async userInput(owner: Agent, id: TerminalSessionId, operator: TerminalUserId, data: string): Promise<void>
+
+/**
+ * Give the owning Agent input, signal and close access again.
+ * @param owner - owning Agent.
+ * @param id - persistent Agent terminal.
+ * @param operator - account that took control.
+ * @returns whether this caller held control.
+ */
+handBack(owner: Agent, id: TerminalSessionId, operator: TerminalUserId): boolean
 ```
 
 Types: [Agent](core.md)

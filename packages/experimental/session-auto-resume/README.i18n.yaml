@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/session-auto-resume/README.md
+document:
+  en: e1713864b7c55c48f9ea85017b36c2df3d94cd21
+  zh: 9497a0d3dfd4d9821ad0f368a8c90cade428a8a3
+/:
+  en: ce949c50e08546cc
+  zh: 44f6306665031ba1
+/deepseek-ai-dsh-experimental-session-auto-resume:
+  en: 0563e591d3d07126
+  zh: 7d072d18dd2e38fa
+/deepseek-ai-dsh-experimental-session-auto-resume/summary:
+  en: c7a6106cdc1626c2
+  zh: d1b66743770d4bc0
+/deepseek-ai-dsh-experimental-session-auto-resume/table-of-contents:
+  en: 46ca978457bc4fa8
+  zh: be7cd2774626cb26
+/deepseek-ai-dsh-experimental-session-auto-resume/use-this-package:
+  en: df41b4efc2a6f9a6
+  zh: 3469043c13107eaf
+/deepseek-ai-dsh-experimental-session-auto-resume/understand-the-implementation:
+  en: 4b99372a61dc26a5
+  zh: ec64fc82c1dadc40
+/deepseek-ai-dsh-experimental-session-auto-resume/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-experimental-session-auto-resume/model-experience/continuation-request:
+  en: 0d3517a77830b61e
+  zh: 15c2a2c81d0970fa
+/deepseek-ai-dsh-experimental-session-auto-resume/model-experience/continuation-request/what-the-model-sees:
+  en: c4b4514afb0abab7
+  zh: 6e98ca89fd44ee61
+/deepseek-ai-dsh-experimental-session-auto-resume/model-experience/continuation-request/what-the-model-sees/continuation-message:
+  en: efd5e3d1207446ff
+  zh: a5bdcd9f5cba6ecb
+/deepseek-ai-dsh-experimental-session-auto-resume/model-experience/continuation-request/token-effect:
+  en: 717ef05aea3f8b28
+  zh: 3464f741373b5a85
+/deepseek-ai-dsh-experimental-session-auto-resume/model-experience/continuation-request/kv-cache-effect:
+  en: 4eaa509ede888d36
+  zh: f6926a16f1402ff7
+/deepseek-ai-dsh-experimental-session-auto-resume/known-limitations-and-deferred-work:
+  en: 05b534ae64691564
+  zh: eb0bd8b805d341b7
+/deepseek-ai-dsh-experimental-session-auto-resume/known-limitations-and-deferred-work/dev-note:
+  en: b836f01bd0bceb4a
+  zh: 7aeea62eda52b83b

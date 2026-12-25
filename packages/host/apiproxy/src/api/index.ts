@@ -88,7 +88,7 @@ export interface ApiProxy {
 // ---- Domain interfaces and payload entities ----
 export type {
   HistoryDetail, HistoryEntry, HistoryOmittedSpan, ModelCatalogFailure, ModelCatalogModel, ModelProviderGroup, ModelReasoning,
-  ModelReasoningEffort, ModelSelection, ModelSelectionProjectionState, PromptContentPart, QueueAction, SessionModels,
+  ModelReasoningEffort, ModelSelection, ModelSelectionProjectionState, PromptContentPart, PromptProgress, QueueAction, SessionModels,
   SessionDraftId, SessionHistoryIndex, SessionHistoryIndexItem, SessionHistoryPage, SessionListMetadata, SessionProjectionsBlock,
   SessionSearchItem, SessionsApi, SessionSummary,
 } from './sessions.ts'
@@ -119,7 +119,7 @@ export type {
 } from './settings.ts'
 export type { CredentialsApi, CredentialView } from './credentials.ts'
 export type { ConfigurableProviderView, DiscoveredModelView, LlmApi } from './llm.ts'
-export type { DownloadsApi } from './downloads.ts'
+export type { DownloadsApi, WorkspaceFileUploadResult } from './downloads.ts'
 export type { ApprovalResponsePayload } from './approvals.ts'
 
 export type { QuestionResponsePayload } from './questions.ts'
@@ -139,6 +139,7 @@ export type {
 
 // ---- Errors, ids, and the shared server-request serialization ----
 export { promptInputJson, promptProofJson } from './prompt-wire.ts'
+export { threadMessageKind } from './thread-message.ts'
 export { RpcId, serverRequestJson, transportError } from './rpc.ts'
 export type { RpcError, RpcErrorCode, RpcErrorDetailsMap, RpcResult } from './rpc.ts'
 export {

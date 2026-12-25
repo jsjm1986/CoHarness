@@ -205,7 +205,8 @@ it('rejects a provider that also prepares continuable children', async (test) =>
   ctx.subagents.registerProvider({
     name: 'continuable-provider', capabilities: NO_START_CAPABILITIES, inheritsParentContext: false,
     start: async () => { throw new Error('must not run') },
-    prepareContinuable: async () => { throw new Error('must not run') },
+    continuable: true,
+    prepareMember: async () => { throw new Error('must not run') },
   })
   await ctx.plugin(externalTool, { providers: { mixed: 'continuable-provider' } })
   const result = await executeToolFixture(ctx, {

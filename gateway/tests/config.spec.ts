@@ -359,7 +359,7 @@ describe('loadConfig', () => {
       HGW_PORT: '9001',
       HGW_ORGANIZATION_SLUG: 'internal',
       HGW_COMPUTE_NODE_NAME: 'mac-mini',
-      HGW_PUBLIC_ORIGINS: 'https://harness.maycran.com,http://127.0.0.1:9001',
+      HGW_PUBLIC_ORIGINS: 'https://harness.example.com,http://127.0.0.1:9001',
       HGW_USERS_ROOT: '/srv/harness/users',
       HGW_USER_PROJECTS_ROOT: '/srv/harness/projects/user-projects',
       HGW_PROJECTS_ROOT: '/srv/harness/projects/admin',
@@ -377,7 +377,7 @@ describe('loadConfig', () => {
     expect(cfg.port).toBe(9001)
     expect(cfg.organizationSlug).toBe('internal')
     expect(cfg.computeNodeName).toBe('mac-mini')
-    expect(cfg.publicOrigins).toEqual(['https://harness.maycran.com', 'http://127.0.0.1:9001'])
+    expect(cfg.publicOrigins).toEqual(['https://harness.example.com', 'http://127.0.0.1:9001'])
     expect(cfg.usersRoot).toBe('/srv/harness/users')
     expect(cfg.userProjectsRoot).toBe('/srv/harness/projects/user-projects')
     expect(cfg.projectsRoot).toBe('/srv/harness/projects/admin')

@@ -207,7 +207,7 @@ describe('installed Cua Driver Loader composition', () => {
     const next = vi.fn(async () => 'other server result')
     const execution = { name: 'other', arguments: {}, callId: ToolCallId('other'), rootCallId: ToolCallId('other'),
       token: Symbol('other') as ToolExecutionToken, signal: new AbortController().signal }
-    await expect(ctx.waterfall('mcp/tool-call', 'other-server', { execution, signal: execution.signal }, next))
+    await expect(ctx.waterfall('mcp/tool-call', 'other-server', { tool: 'other', execution, signal: execution.signal }, next))
       .resolves.toBe('other server result')
     expect(next).toHaveBeenCalledOnce()
   })

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/preset/agent-preset/README.md
 document:
-  en: 243d771ec704a2330ff6d301857c71d6c7437514
-  zh: c7bde250e4072a350d5889a34f00c672c8874b0c
+  en: 8986bb8b9bd88e959f96cbb4a6ed9b118e503153
+  zh: 39c3cfcf6047f2c16836d9ea8dffce2b796675a2
 /:
   en: a3eb6ca39858c3d0
   zh: 6fc16750d5f06034
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: b3ad7867f23dad1c
 /deepseek-ai-dsh-agent-preset/use-this-package:
-  en: 3e243b0ee04dd23f
-  zh: 832841c35b57180a
+  en: e75c2ae820560849
+  zh: b1a9d35af0533dfa
 /deepseek-ai-dsh-agent-preset/understand-the-implementation:
   en: 7ac55a3a3af4fcef
   zh: 95fe36abba794967

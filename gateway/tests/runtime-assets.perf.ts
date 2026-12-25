@@ -42,7 +42,8 @@ try {
   await pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'diagnostic')", [organizationId])
   const context = await resolvePostgresRuntimeContext(pool, slug, 'diagnostic')
   const cfg = testConfig(root, { HGW_ORGANIZATION_SLUG: slug })
-  cfg.dshRepoRoot = root
+  // Keep the synthetic CLI root separate from managed projects and the real build tree.
+  cfg.dshRepoRoot = join(root, 'repository')
   const users = new PostgresUserService(context, cfg)
   const user = await users.create({ username: 'fixture', password: 'fixture-password' })
   await users.changeOwnPassword(user.id, 'fixture-password')

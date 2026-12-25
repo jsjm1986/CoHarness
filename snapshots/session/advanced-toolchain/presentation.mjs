@@ -9,7 +9,7 @@ export function apply(ctx) {
   const selections = new WeakMap()
   ctx.on('tools/result', (exec, result) => {
     if (exec.agent === undefined || exec.parent !== undefined || result.error !== undefined) return
-    if (exec.name === 'cordis_inspect_list' && !selections.has(exec.agent)) {
+    if (exec.name === 'cordis_inspect' && exec.arguments.query === undefined && !selections.has(exec.agent)) {
       const fiber = exec.agent.ctx.plugin(PtcToolExecutor)
       selections.set(exec.agent, () => { void fiber.dispose() })
     } else if (exec.name === 'run_code') {

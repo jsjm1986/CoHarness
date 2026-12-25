@@ -11,6 +11,8 @@ Catalog requests through initial navigation: 1
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - button "Layout":

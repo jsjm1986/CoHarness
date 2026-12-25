@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-21-web-touch-reading-and-controls.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-21-web-touch-reading-and-controls.md
+document:
+  en: f8fbd648de7f4a8be06ff8faba8a2d1a6e4463aa
+  zh: 12ac0ef6330db872593f251f6525f2ba0b72a8df
+/agent-note-touch-targets-and-reading-space-in-web-conversations:
+  en: 852acb9589a99bb9
+  zh: 253923be979e65d2
+/agent-note-touch-targets-and-reading-space-in-web-conversations/problem:
+  en: de07a78b19f9c4eb
+  zh: 4c50849834227aa1
+/agent-note-touch-targets-and-reading-space-in-web-conversations/decision:
+  en: 769b0c18a8f19544
+  zh: 3bfb11d0e0d0d8a4
+/agent-note-touch-targets-and-reading-space-in-web-conversations/alternatives-considered:
+  en: 455cbfb760dfb182
+  zh: d996cfed14fa9826
+/agent-note-touch-targets-and-reading-space-in-web-conversations/consequences:
+  en: ed594819a511d915
+  zh: c1d68dd5bb4a80d1

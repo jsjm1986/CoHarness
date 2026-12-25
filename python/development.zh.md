@@ -88,10 +88,10 @@ python scripts/build-python-release.py --package sdk --output-dir dist-python
 python scripts/build-python-release.py --package runtime --platform macos-arm64 --runtime-exe dist-exe/deepseek-harness-sdk-runtime-macos-arm64 --output-dir dist-python
 pip install \
   "dist-python/deepseek_harness_sdk-$version-py3-none-any.whl" \
-  dist-python/deepseek_harness_runtime_*-"$version"-py3-none-macosx_14_0_arm64.whl
+  dist-python/deepseek_harness_runtime_*-"$version"-py3-none-macosx_15_0_arm64.whl
 ```
 
-Runtime 分发包只提供 wheel。公开发行包含 SDK wheel，以及以下五个原生目标各四个 wheel：Linux x64、Linux arm64、macOS 14 或更高版本的 arm64、x64，以及 Windows x64（`win_amd64`）。只有与仓库版本匹配时，才接受 `python-v<repository-version>` 标签；`0.0.1-rc.1` 之类的仓库预发布版本在 wheel 包文件名和元数据中使用规范化的 PEP 440 写法，例如 `0.0.1rc1`。CoHarness 版本 `0.1.2-alpha.3.coharness.1` 在 Python wheel 文件名和元数据中使用公开版本写法 `0.1.2a3.post1`，因为 PEP 440 local version 不适合发布到公共索引。
+Runtime 分发包只提供 wheel。公开发行包含 SDK wheel，以及以下五个原生目标各四个 wheel：Linux x64、Linux arm64、macOS 15 或更高版本的 arm64、x64，以及 Windows x64（`win_amd64`）。只有与仓库版本匹配时，才接受 `python-v<repository-version>` 标签；`0.0.1-rc.1` 之类的仓库预发布版本在 wheel 包文件名和元数据中使用规范化的 PEP 440 写法，例如 `0.0.1rc1`。CoHarness 版本 `0.1.2-alpha.3.coharness.1` 在 Python wheel 文件名和元数据中使用公开版本写法 `0.1.2a3.post1`，因为 PEP 440 local version 不适合发布到公共索引。
 
 ## 验证候选发行版
 

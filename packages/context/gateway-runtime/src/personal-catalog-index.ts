@@ -5,7 +5,7 @@ import type { SessionSummary } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 
 type WorkspaceRow = Pick<Workspace, 'path' | 'title' | 'createdAt' | 'updatedAt'> & { workspaceId: Workspace['id']; sessionIds: SessionId[] }
-type Conversation = Pick<SessionSummary, 'sessionId' | 'updatedAt' | 'blank' | 'cwd' | 'visibleContentSeq'> & {
+type Conversation = Pick<SessionSummary, 'sessionId' | 'updatedAt' | 'blank' | 'cwd' | 'sshTarget' | 'visibleContentSeq'> & {
   title?: string
   lastPromptAt?: number
 }
@@ -24,11 +24,12 @@ export function workspaceRow(item: Workspace): WorkspaceRow {
  * Select fields exposed by the personal conversation directory.
  * @param summary - current Host list projection for one readable Session.
  * @param archived - settled Workspace archive membership.
- * @returns the published personal root, or undefined for a filtered Session.
+ * @returns the published personal conversation, or undefined for a subagent or archived Session.
  */
 export function conversationRow(summary: SessionSummary, archived: ReadonlySet<SessionId>): Conversation | undefined {
-  if (summary.parentSessionId !== undefined || summary.origin === 'subagent' || archived.has(summary.sessionId)) return undefined
+  if (summary.origin === 'subagent' || archived.has(summary.sessionId)) return undefined
   return { sessionId: summary.sessionId, updatedAt: summary.updatedAt, blank: summary.blank,
+    ...(summary.sshTarget === undefined ? {} : { sshTarget: summary.sshTarget }),
     ...(summary.cwd === undefined ? {} : { cwd: summary.cwd }),
     ...(typeof summary.projections?.values.title === 'string' ? { title: summary.projections.values.title } : {}),
     ...(summary.visibleContentSeq === undefined ? {} : { visibleContentSeq: summary.visibleContentSeq }),

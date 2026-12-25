@@ -52,7 +52,7 @@ kind: "package-reference"
 
 - [远程桌面能力](../../remote-desktop/remote-desktop/README.zh.md)
 - [VNC provider](../../remote-desktop/remote-desktop-vnc/README.zh.md)
-- [远程桌面管理](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/client/ui-remote-desktop-admin)（仓库内为 README.zh.md）
+- [远程桌面管理](https://github.com/jsjm1986/CoHarness/tree/master/packages/client/ui-remote-desktop-admin)（仓库内为 README.zh.md）
 - [右侧边栏](../../client/ui-sidebar-right/README.zh.md)
 
 **运行时不变量：** 未发布配套入口。attach 状态与目标列表每次渲染都取自 `ctx.remoteDesktops`；插件不保留能力层记录的影子副本。

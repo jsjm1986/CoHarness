@@ -29,6 +29,9 @@ import { readProjectActivity, readProjectActivityMembers } from '../node-content
 interface AccessRow {
   session_id: string
   root_session_id: string
+  origin: string | null
+  delegation_depth: number | null
+  seed_length: string | null
   project_id: string
   project_public_id: string
   visibility: Exclude<ConversationVisibility, 'personal'>
@@ -217,6 +220,7 @@ export class PostgresCollaborationService {
 
   private async accessRow(queryable: PoolClient | PostgresRuntimeContext['pool'], userId: number, runtimeId: RuntimeId, sessionId: string): Promise<AccessRow | null> {
     const result = await queryable.query<AccessRow>(`SELECT c.id session_id,r.id root_session_id,
+      c.origin,c.delegation_depth,c.seed_length::text,
       p.id project_id,p.public_id::text project_public_id,r.visibility,r.creator_user_id,
       creator.public_id::text creator_public_id,p.kind project_kind,
       CASE WHEN p.kind='steward' THEN 'rw'::text
@@ -251,6 +255,7 @@ export class PostgresCollaborationService {
   ): Promise<{ access: AccessRow; authority: LockedAuthority | null } | null> {
     const lock = rootLock === 'update' ? 'FOR UPDATE OF r' : 'FOR SHARE OF r'
     const result = await client.query<AccessRow>(`SELECT c.id session_id,r.id root_session_id,
+      c.origin,c.delegation_depth,c.seed_length::text,
       p.id project_id,p.public_id::text project_public_id,r.visibility,r.creator_user_id,
       creator.public_id::text creator_public_id,p.kind project_kind,NULL::text access_mode,false administrator
       FROM harness.conversation_sessions c
@@ -336,6 +341,8 @@ export class PostgresCollaborationService {
     return {
       sessionId: row.session_id,
       rootSessionId: row.root_session_id,
+      isSubagent: row.origin === 'subagent' || (row.delegation_depth ?? 0) > 0
+        || (row.session_id !== row.root_session_id && row.seed_length === null),
       projectId: publicNumber(row.project_public_id, 'project'),
       visibility: row.visibility,
       creatorUserId,
@@ -524,7 +531,7 @@ export class PostgresCollaborationService {
         WHERE search.organization_id=r.organization_id AND search.runtime_namespace=r.runtime_namespace AND search.session_id=r.id AND search.role='user'
           AND harness.human_session_title(search.content) IS NOT NULL
         ORDER BY search.occurred_at,search.event_seq LIMIT 1)) title,
-      r.cwd,r.visibility,creator.public_id::text creator_public_id,
+      r.cwd,root.visibility,creator.public_id::text creator_public_id,
       creator.display_name creator_display_name,
       (extract(epoch FROM r.updated_at)*1000)::bigint::text updated_at_ms,
       r.has_visible_content,r.visible_content_seq::text,
@@ -534,28 +541,32 @@ export class PostgresCollaborationService {
         WHEN membership.role='admin' THEN true
         ELSE member.access_mode='rw' END can_write
       FROM harness.conversation_sessions r
+      JOIN harness.conversation_sessions root ON root.id=r.root_session_id
+        AND root.organization_id=r.organization_id AND root.runtime_namespace=r.runtime_namespace
       LEFT JOIN harness.runtime_environments environment ON environment.organization_id=r.organization_id AND environment.id=r.runtime_id
       LEFT JOIN harness.compute_nodes node ON node.organization_id=environment.organization_id AND node.id=environment.node_id
-      JOIN harness.users creator ON creator.id=r.creator_user_id AND creator.organization_id=r.organization_id
+      JOIN harness.users creator ON creator.id=root.creator_user_id AND creator.organization_id=root.organization_id
       JOIN harness.users actor ON actor.organization_id=r.organization_id
         AND actor.public_id=$2 AND actor.status='active'
       LEFT JOIN harness.memberships membership ON membership.organization_id=actor.organization_id
         AND membership.user_id=actor.id AND membership.status='active'
-      LEFT JOIN harness.projects p ON p.id=r.project_id AND p.organization_id=r.organization_id
+      LEFT JOIN harness.projects p ON p.id=root.project_id AND p.organization_id=root.organization_id
         AND p.status='active'
-      LEFT JOIN harness.project_members member ON member.organization_id=r.organization_id
-        AND member.project_id=r.project_id AND member.user_id=actor.id
-      WHERE r.organization_id=$1 AND r.id=r.root_session_id AND r.status<>'deleted'
+      LEFT JOIN harness.project_members member ON member.organization_id=root.organization_id
+        AND member.project_id=root.project_id AND member.user_id=actor.id
+      WHERE r.organization_id=$1
+        AND (r.id=r.root_session_id OR (r.seed_length IS NOT NULL AND r.origin IS DISTINCT FROM 'subagent' AND COALESCE(r.delegation_depth,0)=0))
+        AND r.status<>'deleted' AND root.status<>'deleted'
         AND ($3::uuid IS NULL OR harness.entry_node_visible(r.organization_id,$3,environment.node_id))
         AND NOT EXISTS (SELECT 1 FROM harness.conversation_archive_records archive
-          WHERE archive.organization_id=r.organization_id AND archive.root_session_id=r.id AND archive.runtime_id=r.runtime_id
+          WHERE archive.organization_id=root.organization_id AND archive.root_session_id=root.id AND archive.runtime_id=root.runtime_id
             AND (archive.state IN ('trash','purged') OR archive.restored_at IS NULL))
-        AND ((r.project_id IS NULL AND r.creator_user_id=actor.id AND EXISTS(SELECT 1 FROM harness.instances i
+        AND ((root.project_id IS NULL AND root.creator_user_id=actor.id AND EXISTS(SELECT 1 FROM harness.instances i
             WHERE i.organization_id=r.organization_id AND i.user_id=actor.id AND i.runtime_id=r.runtime_id
               AND harness.computer_use_allowed(i.organization_id,actor.id,i.assigned_node_id)))
           OR (p.id IS NOT NULL
             AND harness.project_computer_use_allowed(actor.organization_id,actor.id,p.id)
-            AND (membership.role='admin' OR r.visibility='project' OR r.creator_user_id=actor.id)
+            AND (membership.role='admin' OR root.visibility='project' OR root.creator_user_id=actor.id)
             AND (p.kind='steward' AND membership.role='admin' AND EXISTS (
                 SELECT 1 FROM harness.steward_access_policies sp
                 WHERE sp.organization_id=actor.organization_id AND sp.user_id=actor.id AND sp.node_id=harness.project_node_id(p.organization_id,p.id) AND sp.enabled)

@@ -5,6 +5,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - button "System prompt":
@@ -19,7 +21,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Asked questions"
+- button "Asked questions" [expanded]
 - button "Context injection runtime-context":
   - img
   - img
@@ -42,6 +44,10 @@
   - text: Thinking The user answered "Blue". I should now reply with the single word DONE and stop.
 - paragraph: DONE
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

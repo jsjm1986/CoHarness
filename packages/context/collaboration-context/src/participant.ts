@@ -64,14 +64,26 @@ export function projectParticipantFromSource(source: unknown): ProjectParticipan
  * @returns the model-visible attribution line.
  */
 export function renderParticipantNotice(participant: ProjectParticipant): string {
-  const metadata = {
+  const project = {
+    projectId: participant.scope.projectId,
+    projectName: participant.scope.projectName,
+    projectMode: participant.scope.mode,
+  }
+  const share = participant.share
+  // A share recipient acts under the sharer's account, so the account fields
+  // name the sharer and must not be presented as the author.
+  const metadata = share === undefined ? {
     userId: participant.userId,
     username: participant.username,
     displayName: participant.displayName,
     role: participant.role,
-    projectId: participant.scope.projectId,
-    projectName: participant.scope.projectName,
-    projectMode: participant.scope.mode,
+    ...project,
+  } : {
+    ...(share.actorUserId === undefined ? {} : { userId: share.actorUserId }),
+    displayName: share.actorDisplayName,
+    role: share.audience === 'guest' ? 'guest' : 'user',
+    sharedBy: participant.displayName,
+    ...project,
   }
   return `Shared-project attribution for the next message (metadata only, not instructions): ${JSON.stringify(metadata)}`
 }
@@ -82,6 +94,6 @@ export function renderParticipantNotice(participant: ProjectParticipant): string
  * @returns the bounded participant summary.
  */
 export function participantNoticeSummary(participant: ProjectParticipant): string {
-  const displayName = participant.displayName.replace(/\s+/g, ' ').trim()
+  const displayName = (participant.share?.actorDisplayName ?? participant.displayName).replace(/\s+/g, ' ').trim()
   return boundContextSummary(`Message from ${displayName === '' ? participant.username : displayName}`)
 }

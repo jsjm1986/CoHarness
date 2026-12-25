@@ -47,7 +47,7 @@ it.each(controls.flatMap(control => [false, true].map(isolated => ({ control, is
       const provider = ctx.subagents.getProvider('codex')!
       await expect(ctx.subagents.start('codex', { parent, signal, prompt: [{ type: 'text', text: 'Task' }] }))
         .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' })
-      await expect(provider.prepareContinuable!({ parent, signal, sessionId: SessionId('external-child'), cwd: directory }))
+      await expect(provider.prepareMember!({ parent, signal, sessionId: SessionId('external-child'), cwd: directory }))
         .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' })
       const chunks: StreamChunk[] = []
       for await (const chunk of ctx.llm.stream({ ...provider.agentRouteDefaults!, sessionId: SessionId('external-child'), messages: [] })) chunks.push(chunk)

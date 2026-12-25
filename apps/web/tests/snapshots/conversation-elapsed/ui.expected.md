@@ -1,0 +1,10 @@
+- button "Ran for 17s":
+  - img
+  - text: Ran for 17s
+- term: Total run time
+- definition: 29s
+- term: LLM time
+- definition: 23s
+- button "Session statistics" [expanded]:
+  - img
+  - text: Session statistics

@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { Context, Service, symbols } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionDataService, SessionId } from '@deepseek-ai/dsh-session'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 
@@ -303,6 +303,21 @@ describe('AgentRegistry factory seam', () => {
     }
     return { factory, calls }
   }
+
+  it('releases the creation claim when the factory cannot use prepared session data', async (test) => {
+    const ctx = new Context()
+    test.onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SessionDataService)
+    await ctx.plugin(AgentRegistry)
+    const { factory, calls } = stubFactory()
+    ctx.agents.setFactory(factory)
+    const sessionId = SessionId('prepared')
+    await expect(ctx.agents.createFromData(ctx.sessionData.create(sessionId), { mode: 'create' }))
+      .rejects.toThrow('agent factory does not support prepared Session data')
+    expect(calls.create).toHaveLength(0)
+    await ctx.agents.create({ sessionId })
+    expect(calls.create).toHaveLength(1)
+  })
 
   it('requires a factory and delegates through the calling context', async () => {
     const ctx = new Context()

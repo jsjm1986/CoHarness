@@ -6,6 +6,8 @@
   - text: Current Personal
   - navigation "Session hierarchy":
     - button "Use the read tool twice" [disabled]
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - button "Layout":

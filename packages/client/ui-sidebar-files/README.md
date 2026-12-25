@@ -76,6 +76,6 @@ None; directory listings travel over the connection API and assemble no model re
 
 None.
 
-The page refresh shortcut refreshes the focused file tree through its ordinary directory reader. The reload control displays the effective binding on hover and keyboard focus.
+A file row's action menu opens from its hover button or, on the focused row, with Shift+F10 or the context-menu key; closing a menu opened from the keyboard returns focus to the row. The page refresh shortcut refreshes the focused file tree through its ordinary directory reader. The reload control displays the effective binding on hover and keyboard focus.
 
 </details>

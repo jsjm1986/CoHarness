@@ -9752,7 +9752,7 @@
     },
     {
       "area": "packages/core/tool-executor-native",
-      "status": "retain",
+      "status": "adapt",
       "localOwner": "packages/core/tool-executor-native",
       "commitScope": [
         "packages/core/tool-executor-native/"
@@ -9777,7 +9777,7 @@
         "packages/core/tool-executor-native/src/index.ts",
         "packages/core/tool-executor-native/tsconfig.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "localPlan": "P4 per upgrades/plans/UPGRADE-PLAN-dsh-v0.2.2-rc.3.md",
       "notes": "Cumulative dsh-v0.2.1-rc.2→dsh-v0.2.2-rc.3 review 2026-11-15: 4/14 target files byte-identical locally; 2 carry fork diffs; 8 not carried; 0 removed upstream this round."
     },
@@ -11727,7 +11727,7 @@
         "packages/experimental/forge/tests/watch.spec.ts",
         "packages/experimental/forge/tsconfig.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "localDisposition": "Absorbed as the experimental change-request registry at rc.3: core state, shared status polling, and provider seam land unmodified (73/73 tests). A local change-request workflow now has its provider-neutral owner.",
       "localPlan": "P8 per upgrades/plans/UPGRADE-PLAN-dsh-v0.2.2-rc.3.md",
       "notes": "Cumulative dsh-v0.2.1-rc.2→dsh-v0.2.2-rc.3 review 2026-11-15: 11/21 target files byte-identical locally; 4 carry fork diffs; 6 not carried; 0 removed upstream this round."
@@ -15430,7 +15430,7 @@
         "packages/mcp/mcp-resources/src/tools.ts",
         "packages/mcp/mcp-resources/tests/resources.spec.ts"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/mcp/mcp-resources",
@@ -15640,7 +15640,7 @@
         "packages/preset/persona/locale/ru.json",
         "packages/preset/persona/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/preset/persona",
@@ -15651,7 +15651,7 @@
     },
     {
       "area": "packages/ptc-runtime/ptc-runtime",
-      "status": "retain",
+      "status": "adapt",
       "localOwner": "packages/ptc-runtime/ptc-runtime",
       "commitScope": [
         "packages/ptc-runtime/ptc-runtime/"
@@ -15669,7 +15669,7 @@
         "packages/ptc-runtime/ptc-runtime/src/types.ts",
         "packages/ptc-runtime/ptc-runtime/tests/service.spec.ts"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/ptc-runtime/ptc-runtime",
@@ -19182,7 +19182,7 @@
       "cumulativeFiles": [
         "packages/util/home-paths/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/util/home-paths",

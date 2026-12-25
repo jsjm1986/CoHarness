@@ -97,6 +97,8 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+`OarFailure.code` 区分输入无效、运行时不可用、启动、原生轮次、中断和释放失败。启动阶段被取消时保留取消语义。收到 `OAR_DISPOSE_FAILED` 后，先检查运行时是否仍在运行，再启动新任务。
+
 <details>
 <summary>实现内部细节 — 点击展开</summary>
 

@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/terminal.md
 document:
-  en: adb09e880a5fe4395ad7a281776bbfe32b557f9a
-  zh: 4a2d34bdd27e6ea03fc2c7f000b59dbae8b7a891
+  en: 744fd5d6d97ffc5ee8917076b3199cab6d61b73e
+  zh: b0261a550eaf89f0297d1ddde45bc2ae29f2f443
 /persistent-pty-sessions:
   en: 5debd6ec3dc43d0b
   zh: 716307c837310aaa
 /persistent-pty-sessions/identity-and-readiness:
-  en: d2b0f4a2ea428e95
-  zh: 732e30b50b24a1cd
+  en: c7d389aeac3bb8b2
+  zh: 2559d09a32631c4b
 /persistent-pty-sessions/backend-and-live-session:
   en: 327d7a0e306ceb35
   zh: 3ad5ef2c23413cdd

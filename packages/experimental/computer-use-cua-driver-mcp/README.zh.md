@@ -46,6 +46,8 @@ kind: "package-reference"
 | `args` | `[mcp]` | 不经过 shell、直接传入的参数 |
 | `toolCallTimeoutMs` | MCP 客户端默认值 | 单次调用的超时覆盖值，单位为毫秒 |
 | `reconnect` | MCP 客户端策略 | 可选的重连覆盖配置 |
+| `preview` | `false` | 向操作者展示 Agent 观察到的窗口截图；需要托管桌面策略 |
+| `previewMaxEdgePx` | `1280` | 预览图片的最大宽度和高度，单位像素 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-experimental-computer-use-cua-driver-mcp)列出了接受的字段。超时和重连默认值由 [MCP 客户端](../../mcp/mcp-client/README.zh.md)定义。
 
@@ -58,6 +60,8 @@ kind: "package-reference"
 模型看到的工具使用固定的 `mcp__cua-driver-mcp__` 命名空间。工具名称、描述、输入模式、规范结果和图像准入遵循现有 [MCP 桥接器](../../mcp/mcp-client/README.zh.md)。本包不额外提供 DSH 操作目录或提供者选择工具。
 
 固定桌面命名空间在发送 MCP 请求前经过[桌面执行政策](../../computer-use/computer-use/README.zh.md)。被拒绝的调用不会到达子进程，政策取消会取消已准入请求；其他 MCP 服务命名空间保留各自的政策。
+
+启用 `preview` 且存在托管桌面策略时，提供者校验 `get_window_state` 结果已携带的窗口观察，并经预览控制器重新发布每个根对话的最新帧。当 Agent 通过 `screenshot_out_file` 把截取写入文件时，驱动不再返回内联图像，此时帧在 `previewMaxFileBytes` 预算内从驱动报告的同一份快照路径读回；任何情况下都不会发生新的截取。截取文件在驱动返回后被改动或删除时降级为无帧，而不是重新发布 Agent 从未见过的画面。提供画面不会再次截取屏幕，不进入桌面队列，并在对话释放桌面时停止。帧在发往浏览器前重新编码为 `previewMaxEdgePx` 以内的 WebP。整屏截取与未验证操作者的结果不会被重新发布；未报告名称的窗口只是不带应用元数据。
 
 -----
 

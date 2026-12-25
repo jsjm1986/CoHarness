@@ -30,12 +30,14 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import {
   menuOpenStateFactory,
-  type ArchiveSessionInjected, type ForkSessionInjected, type PinSessionInjected,
+  type ArchiveSessionInjected, type ForkSessionInjected, type PinSessionInjected, type ReadingSessionInjected,
   type RenameSessionInjected, type RowToast, type RowToastInjected, type RowToastState,
   type SessionArchiveConfirmInjected, type SessionArchiveConfirmRequest, type SessionIdInjected,
   type SessionRenameDialogInjected,
   type WorkspaceBrowserInjected, type WorkspacePickerInjected,
 } from './contract/slots.ts'
+import { SessionDropZone } from './SessionDropZone.tsx'
+import { archiveIdle } from './archive-idle.ts'
 import { pinOrderAccounts, pinOrderSource } from './pin-order.ts'
 import { createWorkspaceShortcutControls, installWorkspaceShortcuts, reportForkFailure } from './shortcuts.ts'
 import { createWorkspaceViewStore } from './stores.ts'
@@ -48,7 +50,7 @@ import { ForkSessionMenuItem } from './session-actions/ForkSession.tsx'
 import { PinSessionMenuItem, PinSessionRowButton } from './session-actions/PinSession.tsx'
 import { RenameSessionMenuItem, SessionRenameDialog } from './session-actions/RenameSession.tsx'
 import { RowActionToast } from './session-actions/RowActionToast.tsx'
-import { SessionIdMenuItem } from './session-actions/SessionId.tsx'
+import { ReadingSessionMenuItem, SessionIdMenuItem } from './session-actions/SessionId.tsx'
 import { WorkspaceBrowser } from './WorkspaceBrowser.tsx'
 import { WorkspacePicker } from './WorkspacePicker.tsx'
 import { en, zh, type WorkspaceKey } from './locales.ts'
@@ -97,9 +99,10 @@ export interface UiWorkspace {
    * @param target - captured account Runtime; never replaced by the current conversation.
    * @param workspaceId - optional Workspace on that Runtime; omission registers its default directory.
    * @param signal - optional view lifetime; cancellation prevents late navigation without deleting an accepted Session.
+   * @param prompt - optional unsent text for the new draft. In-progress edits survive preparation and retry.
    * @returns completion after creation and navigation; a superseded navigation keeps any accepted Host Session.
    */
-  startRuntimeSession(target: SessionRuntimeTarget, workspaceId?: WorkspaceId, signal?: AbortSignal): Promise<void>
+  startRuntimeSession(target: SessionRuntimeTarget, workspaceId?: WorkspaceId, signal?: AbortSignal, prompt?: string): Promise<void>
   /**
    * Fork a Session and open its child.
    * @param sessionId - source Session.
@@ -168,6 +171,23 @@ export function apply(ctx: ClientContext): void {
   const startupDraft = ctx.get('startupDraft')
   if (startupDraft !== undefined) ctx.inject(['projectUiPolicy'], scope =>
     scope.effect(() => bindStartupDraft(scope, connection, startupDraft), 'ui-workspace: startup draft adoption'))
+  const sessionDrag = createSnapshotStore<SessionId | undefined>(undefined)
+  let claimed = false
+  const trackDrag = (id: SessionId | undefined): boolean => {
+    const taken = claimed
+    claimed = false
+    sessionDrag.set(id)
+    return taken
+  }
+  ctx.on('workspace/take-session', (id) => {
+    const source = sessionDrag.getSnapshot()
+    if (source === undefined || source !== id) return
+    claimed = true
+    sessionDrag.set(undefined)
+    const row = ctx.sessions.list.getSnapshot().byId[source]
+    if (row !== undefined && !row.blank && row.origin !== 'subagent'
+      && !ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(source)) return source
+  })
   const inputDraftSessions = createSnapshotStore<readonly SessionId[]>([])
   ctx.effect(() => observeInputDraftSessions({
     list: ctx.sessions.currentScopeList ?? ctx.sessions.list,
@@ -193,11 +213,12 @@ export function apply(ctx: ClientContext): void {
   type Preparation = Parameters<ClientContext['conversationIntents']['begin']>
   const beginPreparation = (
     intents: ClientContext['conversationIntents'], target: Preparation[0], prepare: Preparation[1],
-    { caller, existingKey }: { caller: AbortSignal | undefined; existingKey?: never } | { existingKey: SessionId; caller?: never },
+    { caller, existingKey, prompt }: { caller: AbortSignal | undefined; existingKey?: never; prompt?: string | undefined }
+      | { existingKey: SessionId; caller?: never; prompt?: never },
   ): Promise<void> => {
     const completion = Promise.withResolvers<void>()
     let initial = true
-    intents.begin(target, (intent, editing, transfer) => {
+    const id = intents.begin(target, (intent, editing, transfer) => {
       if (!initial) return prepare(intent, editing, transfer)
       initial = false
       const cancel = () => {
@@ -212,6 +233,8 @@ export function apply(ctx: ClientContext): void {
         if (!editing.aborted && !lifetime.signal.aborted) throw error
       }))
     })
+    const draft = intents.snapshot.getSnapshot().active
+    if (prompt !== undefined && draft?.id === id && draft.text === '') intents.edit(id, prompt)
     return completion.promise
   }
   const openSession = async (
@@ -301,6 +324,7 @@ export function apply(ctx: ClientContext): void {
       onRenameFailure: (title) => { retryTitle = title },
     })).then(async (childId) => {
       onCreated?.(childId)
+      if (!lifetime.signal.aborted && viewInstance.getSnapshot().orderBy === 'manual') saveOrder(sessionId, childId)
       await openSession(childId, navigation)
       if (retryTitle !== undefined && !navigation.aborted) requestSessionRename(childId, retryTitle)
       return childId
@@ -311,6 +335,18 @@ export function apply(ctx: ClientContext): void {
   // the row toast reads the archived filter off it.
   const viewHandle = createWorkspaceViewStore()
   const viewInstance = viewHandle.create()
+  const saveOrder = (sessionId: SessionId, childId?: SessionId) => {
+    const { items, pinnedSessionIds, archivedSessionIds, computerGroups, workspaceRuntimeIds } = ctx.workspaces.list.getSnapshot()
+    const sessions = ctx.sessions.list.getSnapshot()
+    const runtimeId = computerGroups === undefined ? undefined
+      : ctx.sessions.runtimeIdentityFor?.(sessionId)?.runtimeId ?? sessions.byId[sessionId]?.runtime?.runtimeId
+    if (computerGroups !== undefined && runtimeId === undefined) return
+    const owned = runtimeId === undefined ? items : items.filter(item => workspaceRuntimeIds?.[item.workspaceId] === runtimeId)
+    const keys = pinOrderAccounts(owned, sessionId, runtimeId)
+    const source = pinOrderSource(owned, sessions, { pinnedSessionIds, archivedSessionIds }, runtimeId)
+    if (childId === undefined) viewInstance.actions.pinSessionOrder(sessionId, keys, source)
+    else viewInstance.actions.placeForkOrder(childId, sessionId, keys, source)
+  }
   const viewStore: typeof viewHandle = { ...viewHandle, create: () => viewInstance }
 
   const rowToast = createSnapshotStore<RowToastState | null>(null)
@@ -329,7 +365,12 @@ export function apply(ctx: ClientContext): void {
     }
     return String(reason)
   }
-  const startRuntimeSession = async (target: SessionRuntimeTarget, workspaceId?: WorkspaceId, signal?: AbortSignal): Promise<void> => {
+  const startRuntimeSession = async (
+    target: SessionRuntimeTarget,
+    workspaceId?: WorkspaceId,
+    signal?: AbortSignal,
+    prompt?: string,
+  ): Promise<void> => {
     const intents = ctx.get('conversationIntents')
     if (intents !== undefined && ctx.sessions.preparedOperationsAvailable?.(target)) {
       signal?.throwIfAborted()
@@ -358,14 +399,16 @@ export function apply(ctx: ClientContext): void {
         }
         if (ctx.sessions.usingRuntime === undefined) return perform(navigation)
         await ctx.sessions.usingRuntime(target, navigation, perform)
-      }, { caller: signal })
+      }, { caller: signal, prompt })
     }
     const navigation = AbortSignal.any([ctx.sessions.beginNavigation(), lifetime.signal, ...signal === undefined ? [] : [signal]])
     const create = ctx.workspaces.createRuntimeSession?.bind(ctx.workspaces)
     if (ctx.sessions.usingRuntime === undefined || create === undefined) throw new Error('Runtime is unavailable')
     await ctx.sessions.usingRuntime(target, navigation, async (signal) => {
       const id = await create(target, workspaceId, signal)
-      await commitOpen(id, signal)
+      await commitOpen(id, signal, () => {
+        if (prompt !== undefined) ctx.emit('conversation/draft-initialize', { sessionId: id, prompt })
+      })
     }).catch((error: unknown) => {
       if (!navigation.aborted) throw error
     })
@@ -412,19 +455,7 @@ export function apply(ctx: ClientContext): void {
     pinSession: async (sessionId) => {
       await withSessionTarget(sessionId, () => ctx.workspaces.pinSession(sessionId))
       if (lifetime.signal.aborted) return
-      // Front the Session in the saved orders of the accounts it leads;
-      // the pin-set echo partitions the rendered rows independently.
-      const { items, pinnedSessionIds, archivedSessionIds, computerGroups, workspaceRuntimeIds } = ctx.workspaces.list.getSnapshot()
-      const sessions = ctx.sessions.list.getSnapshot()
-      const runtimeId = computerGroups === undefined ? undefined
-        : ctx.sessions.runtimeIdentityFor?.(sessionId)?.runtimeId ?? sessions.byId[sessionId]?.runtime?.runtimeId
-      if (computerGroups !== undefined && runtimeId === undefined) return
-      const owned = runtimeId === undefined ? items : items.filter(item => workspaceRuntimeIds?.[item.workspaceId] === runtimeId)
-      viewInstance.actions.pinSessionOrder(
-        sessionId,
-        pinOrderAccounts(owned, sessionId, runtimeId),
-        pinOrderSource(owned, sessions, { pinnedSessionIds, archivedSessionIds }, runtimeId),
-      )
+      saveOrder(sessionId)
     },
     unpinSession: sessionId => withSessionTarget(sessionId, () => ctx.workspaces.unpinSession(sessionId)),
   }
@@ -532,6 +563,10 @@ export function apply(ctx: ClientContext): void {
       void uiWorkspace.forkSession(sessionId).catch((error: unknown) => { reportForkFailure(shortcutControls, error) })
     },
   })
+  const readingInjected = (): ReadingSessionInjected => ({
+    hooks: { reading: ctx.sessions.list, archived: archivedSet },
+    markUnread: (id, unread) => { ctx.sessions.markUnread?.(id, unread) },
+  })
   const sessionIdInjected = (): SessionIdInjected => ({
     copySessionId: async (sessionId) => {
       const copied = await writeClipboard(sessionId)
@@ -568,6 +603,14 @@ export function apply(ctx: ClientContext): void {
     notifyArchivedNotOpenable: () => { notify({ kind: 'archivedNotOpenable' }) },
     renameWorkspace: async (workspaceId, title) => { await ctx.workspaces.rename(workspaceId, title) },
     deleteWorkspace: async (workspaceId) => { await ctx.workspaces.delete(workspaceId) },
+    trackDrag,
+    archiveIdle: workspaceId => archiveIdle(workspaceId, {
+      workspaces: () => ctx.workspaces.list.getSnapshot(),
+      sessions: () => ctx.sessions.list.getSnapshot(),
+      drafts: () => inputDraftSessions.getSnapshot(),
+      archive: id => uiWorkspace.archiveSession(id),
+      signal: lifetime.signal,
+    }),
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {
       await ctx.workspaces.insertBefore(workspaceId, beforeWorkspaceId)
     },
@@ -647,6 +690,13 @@ export function apply(ctx: ClientContext): void {
       },
       ForkSessionMenuItem,
     )
+    if (ctx.sessions.markUnread !== undefined) yield ctx.slots.register(
+      {
+        name: 'sidebar.workspaces.session.menu.item', id: 'reading', order: 350, locale: NS,
+        inject: readingInjected,
+      },
+      ReadingSessionMenuItem,
+    )
     yield ctx.slots.register(
       {
         name: 'sidebar.workspaces.session.menu.item', id: 'archive', order: 400, locale: NS,
@@ -690,6 +740,19 @@ export function apply(ctx: ClientContext): void {
         name: 'shell.overlay', id: 'workspace.session-archive', locale: NS, inject: archiveConfirmInjected,
       },
       SessionArchiveConfirmDialog,
+    )
+    yield ctx.slots.register(
+      {
+        name: 'shell.overlay', id: 'workspace.session-drop', locale: NS,
+        inject: () => ({
+          hooks: { sessionDrag },
+          openAside: (id: SessionId) => {
+            const source = ctx.bail('workspace/take-session', id)
+            if (source !== undefined) ctx.bail('workspace/open-session-aside', source)
+          },
+        }),
+      },
+      SessionDropZone,
     )
     // The toast shares the browser's viewing store: it reads the archived
     // filter to drop the archived notice's filter action once rows are visible.

@@ -77,7 +77,7 @@ describe('Team persistence confirmation', () => {
 
     await disposeContexts()
     const restored = await setup(root)
-    const { agent } = await restored.agentLoop.resume(restored, { resumeSessionId: lead.id })
+    const { agent } = await restored.agents.resume({ resumeSessionId: lead.id })
     expect(agent.session).not.toBe(lead.session)
     expect(restored.agentTeams.isEnabled(agent)).toBe(true)
     expect(restored.agentTeams.getTask(agent, task.id)).toMatchObject(completed)

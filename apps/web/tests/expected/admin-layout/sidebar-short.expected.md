@@ -16,10 +16,14 @@
       - /url: /admin/documents
     - link "归档":
       - /url: /admin/archives
+    - link "会话分享":
+      - /url: /admin/session-shares
     - link "终端":
       - /url: /admin/terminals
     - link "SSH":
       - /url: /admin/ssh
+    - link "验证机":
+      - /url: /admin/verification-hosts
     - link "部署":
       - /url: /admin/deployment
     - link "维护空间":

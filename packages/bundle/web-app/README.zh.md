@@ -13,6 +13,8 @@ Loader 收尾期间，URL 公布和浏览器交接由当前活动的 Web Runtime
 
 Web 组合根据启动时捕获的继承 Gateway 凭据通道选择文档存储。托管启动等待 Gateway 提供方，依赖加载期间不会打开本地提供方；独立启动使用本地存储。项目和用户环境文件不能改变此选择。未提供启动快照的原始 Loader 宿主使用其进程环境。
 
+文档管理器保留原有的上传、预览与下载权限。如需文档创作，可启用 `skill-office` 并设置 `pythonEnvironment: user`，也可提供配置好的 Python 运行时。`standard` 与 `ptc` 预设在加载技能后声明文档工具。
+
 ## 概述
 
 运行 `dsh --profile web`，打开提供聊天、模型与设置管理以及会话历史的浏览器 GUI。它使用与其他 dsh 表层相同的模型访问、工具与安全默认值。启动时会打印带认证信息的 URL，通常还会打开默认浏览器；SSH 会话和 `--no-open` 需要你手动打开。更改端口、允许额外 authority、绑定一个具体的本机 IP，并用自己提供的证书直接提供 HTTPS；通配地址会被拒绝。跨机访问使用剥离前缀代理后公告的 HTTP(S) URL、监听器 TLS，或非 loopback bind 上的明文 HTTP。一次性的命令行任务应使用 `dsh-headless`。

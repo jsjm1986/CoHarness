@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/home-paths/README.md
 document:
-  en: 87cd9cc6bd207dbc94ef6e68ff17a7f05dc57876
-  zh: 8628ef0f75255a9550f1d554a32e1311f5696957
+  en: 46c9369320c6aac7a3cd80a66d0b6a96ce32c04f
+  zh: a3ed567e914bbc3e5934efd189694b17c2d9dc6a
 /:
   en: 19153ecc0af2af6f
   zh: 0a51af1cad6486b4
@@ -18,8 +18,8 @@ document:
   en: 81fa167f330c9369
   zh: 4986ae49626aead6
 /dsh-home-paths/dsh-home:
-  en: 1136b6b65c010829
-  zh: 5098c387f17f1009
+  en: dca60dee642b4d8e
+  zh: 02064479a48a54b9
 /dsh-home-paths/watch-paths:
   en: 3070851223c38ad6
   zh: dabefa8223a29f85

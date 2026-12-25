@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import uuid
+import logging
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,7 @@ from pydantic import BaseModel, ValidationError
 
 from .errors import JsonRpcError, SdkProtocolError, TransportClosedError
 from .models import (
-    CommandExecution, IncomingRequest, InitializeResponse, JsonObject, JsonValue, Notification,
+    CommandExecution, IncomingRequest, InitializeResponse, JsonObject, JsonValue, Notification, ResumeSessionOptions,
     UserQuestionAnswer, UserQuestionRequest,
 )
 
@@ -36,6 +37,9 @@ def _read_available(stream: BinaryIO) -> bytes:
     if callable(read1):
         return read1(MAX_STDOUT_READ_CHARS)
     return stream.read(MAX_STDOUT_READ_CHARS)
+
+
+_runtime_logger = logging.getLogger("deepseek_harness.runtime")
 
 
 class _TextLineBuffer:
@@ -296,8 +300,12 @@ class HarnessClient:
         *,
         on_notification: Callable[[Notification], None] | None = None,
         notification_subscription: "NotificationSubscription | None" = None,
+        time_zone: str | None = None,
     ) -> str:
+        """Queue a prompt with an optional UTC or IANA Area/Location zone and return its message id."""
         payload: JsonObject = {"sessionId": session_id, "contentBlocks": content_blocks}
+        if time_zone is not None:
+            payload["timeZone"] = time_zone
         response = self.request(
             "session/prompt",
             payload,
@@ -309,13 +317,14 @@ class HarnessClient:
         return response.messageId
 
     def _query(
-        self, session_id: str, input: str | list[JsonObject],
+        self, session_id: str, input: str | list[JsonObject], time_zone: str | None = None,
     ) -> str | CommandExecution:
         """Return a validated prompt receipt or command result for high-level run callers."""
         blocks = [{"type": "text", "text": input}] if isinstance(input, str) else input
-        result = self._request_raw("session/query", {
-            "sessionId": session_id, "contentBlocks": blocks,
-        })
+        params: JsonObject = {"sessionId": session_id, "contentBlocks": blocks}
+        if time_zone is not None:
+            params["timeZone"] = time_zone
+        result = self._request_raw("session/query", params)
         if isinstance(result, dict):
             if result.get("kind") == "prompt" and isinstance(result.get("messageId"), str) and result["messageId"]:
                 return result["messageId"]
@@ -323,11 +332,20 @@ class HarnessClient:
                 return _command_execution(result.get("execution"))
         raise SdkProtocolError("session/query requires a prompt messageId or command execution result")
 
-    def resume_session(self, session_id: str) -> None:
-        """Restore a persisted session without sending a prompt; propagate restoration failures."""
+    def resume_session(self, session_id: str, options: ResumeSessionOptions | None = None) -> None:
+        """Restore history; an explicit permission preset replaces saved permissions before execution."""
+        params: JsonObject = {"sessionId": session_id}
+        if options is not None:
+            if not isinstance(options, dict):
+                raise TypeError("resume_session options must be a dict or None")
+            for key in options:
+                if key != "permission_mode":
+                    raise TypeError(f"unknown resume_session option {key!r}; expected 'permission_mode'")
+            if "permission_mode" in options:
+                params["permissionMode"] = options["permission_mode"]
         self.request(
             "session/resume",
-            {"sessionId": session_id},
+            params,
             response_model=_EmptyResponse,
         )
 
@@ -670,10 +688,12 @@ class HarnessClient:
                 break
             for line in buffer.append(decoder.decode(chunk)):
                 self._stderr_lines.append(line)
+                _runtime_logger.info("dsh runtime[%d] stderr: %s", proc.pid, line)
         buffer.append(decoder.decode(b"", final=True))
         remainder = buffer.remainder()
         if remainder:
             self._stderr_lines.append(remainder)
+            _runtime_logger.info("dsh runtime[%d] stderr: %s", proc.pid, remainder)
 
     def _handle_message(self, message: object) -> None:
         if self._runtime_dead:

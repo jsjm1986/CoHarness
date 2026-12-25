@@ -26,7 +26,9 @@ await ctx.fiber.dispose();
 
 describe.skipIf(!existsSync(builtBundle))('SQLite built package', () => {
   it('loads packaged SQL resources from the published entry', async () => {
-    const { stdout, stderr } = await execFileAsync(process.execPath, ['--input-type=module', '-e', probe], {
+    // The Node 22 driver itself emits an ExperimentalWarning as soon as the probe imports node:sqlite.
+    const options = process.versions.node.startsWith('22.') ? ['--disable-warning=ExperimentalWarning'] : []
+    const { stdout, stderr } = await execFileAsync(process.execPath, [...options, '--input-type=module', '-e', probe], {
       cwd: repoRoot,
       timeout: 15_000,
     })

@@ -1,7 +1,7 @@
 /** Shared bounded warm-tail snapshot types and sequence helper used by sessions and local hydration. */
 import type { HistoryEntry, HistoryOmittedSpan } from '@deepseek-ai/dsh-api-remotes/client'
+import type { SessionProjectionsBlock } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { HistoryDetailState, HistoryNavigationSnapshot } from '../sessions/conversation.ts'
-import type { ProjectionsBaseline } from '../sessions/projection-store.ts'
 
 /** Maximum number of durable events retained in a single cached tail entry. */
 export const MAX_WARM_TAIL_EVENTS = 600
@@ -11,7 +11,15 @@ export interface WarmTailSnapshot {
   entries: HistoryEntry[]
   readonly hasMore: boolean
   readonly omittedSpans: readonly HistoryOmittedSpan[]
-  readonly projections?: ProjectionsBaseline
+  readonly projections?: SessionProjectionsBlock
+  /** Live re-entry metadata stays in the in-memory LRU and never enters a persisted tail. */
+  readonly liveHistory?: {
+    readonly pages: number
+    readonly bytes: number
+    /** First sequence of the original tail when older pages are kept in memory. */
+    readonly initialBase?: number
+    readonly context?: SessionProjectionsBlock['historyContext']
+  }
   readonly historyDetail: HistoryDetailState
   readonly executionRestriction?: 'recovery-read-only'
   historyNavigation?: HistoryNavigationSnapshot

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/ssh/fs-ssh/README.md
 document:
-  en: aad6f452392ca9cec579894b0bd3d573282633d5
-  zh: 2d566d51f92a6695829bf5f060206fed38afdd9b
+  en: 2dc993d12e99e3653617d1bc02540c0349790f80
+  zh: 0edc7f355efe2e177eeb19c5d23984a1303031a0
 /:
   en: 7ee4b79f88be1b77
   zh: 915152892d037c3c
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 725b47765ee8f30b
 /deepseek-ai-dsh-fs-ssh/use-this-package:
-  en: 33fa4c10b96c7ade
-  zh: 4fd3db455c3c14cf
+  en: b0e64e135481c4fb
+  zh: e1e1899ad5e8fb61
 /deepseek-ai-dsh-fs-ssh/understand-the-implementation:
   en: 574d0b3584f43a90
   zh: dac8675cf1901c33

@@ -180,7 +180,7 @@ export function loadNodeAgentConfig(environment: NodeJS.ProcessEnv): NodeAgentCo
     requestTimeoutMs: timer(environment.HGW_NODE_AGENT_REQUEST_TIMEOUT_MS, 10_000),
     retryMs: timer(environment.HGW_NODE_AGENT_RETRY_MS, 3_000),
     ...(channel === null ? {} : { channel }),
-    ...(localGatewayUrl === undefined ? {} : { localGatewayUrl, maxServices: timer(environment.HGW_NODE_AGENT_SERVICE_MAX_CONNECTIONS, 16) }),
+    ...(localGatewayUrl === undefined ? {} : { localGatewayUrl, maxServices: timer(environment.HGW_NODE_AGENT_SERVICE_MAX_CONNECTIONS, 128) }),
   }
 }
 

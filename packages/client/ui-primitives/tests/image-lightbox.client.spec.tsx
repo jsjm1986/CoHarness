@@ -89,4 +89,58 @@ describe('ImageLightbox', () => {
     fireEvent.keyDown(close, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledOnce()
   })
+
+  it('supports zoom controls, download, and Save to My Documents while preserving Close initial focus', () => {
+    const onDownload = vi.fn()
+    const onSaveToDocuments = vi.fn()
+    const richLabels = {
+      ...labels,
+      download: 'Download image',
+      saveToDocuments: 'Save to My Documents',
+      zoomIn: 'Zoom in',
+      zoomOut: 'Zoom out',
+      zoomReset: 'Reset zoom',
+    }
+    const view = render(
+      <ImageLightbox
+        src="blob:first"
+        alt="Photo"
+        labels={richLabels}
+        onClose={vi.fn()}
+        onDownload={onDownload}
+        onSaveToDocuments={onSaveToDocuments}
+      />,
+    )
+    expect(document.activeElement).toBe(view.getByRole('button', { name: labels.close }))
+    const img = view.getByRole('img', { name: 'Photo' })
+    const zoomIn = view.getByRole('button', { name: 'Zoom in' })
+    const zoomOut = view.getByRole('button', { name: 'Zoom out' })
+    const zoomReset = view.getByRole('button', { name: 'Reset zoom' })
+    expect((zoomReset as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(zoomIn)
+    expect(img.style.transform).toBe('scale(1.5)')
+    expect(zoomReset.textContent).toBe('150%')
+    fireEvent.click(zoomReset)
+    expect(img.style.transform).toBe('')
+    fireEvent.click(zoomOut)
+    expect(img.style.transform).toBe('scale(0.5)')
+    expect((zoomOut as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(view.getByRole('button', { name: 'Download image' }))
+    fireEvent.click(view.getByRole('button', { name: 'Save to My Documents' }))
+    expect(onDownload).toHaveBeenCalledOnce()
+    expect(onSaveToDocuments).toHaveBeenCalledOnce()
+    // Switching src resets scale back to 100%, and omitting zoomReset falls back to percentage label.
+    view.rerender(
+      <ImageLightbox
+        src="blob:second"
+        alt="Photo 2"
+        labels={{ ...richLabels, zoomReset: undefined }}
+        onClose={vi.fn()}
+        onDownload={onDownload}
+        onSaveToDocuments={onSaveToDocuments}
+      />,
+    )
+    expect(view.getByRole('img', { name: 'Photo 2' }).style.transform).toBe('')
+    expect(view.getByRole('button', { name: '100%' })).toBeTruthy()
+  })
 })

@@ -1,0 +1,64 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/image/tool-image-generation/README.md
+document:
+  en: f7f04e4f0ae5fcc1ab2efcc9cce117ec3be7d041
+  zh: aa987b1b4795ef189718050a70751973692db760
+/:
+  en: db23fadb39f0a5bf
+  zh: 4b26747fae9eb8e7
+/deepseek-ai-dsh-tool-image-generation:
+  en: 21d5a4779ff82b02
+  zh: 1f7a97b2aae4a662
+/deepseek-ai-dsh-tool-image-generation/summary:
+  en: 172bfe8a76d612cd
+  zh: 1c4a2be0365c42ba
+/deepseek-ai-dsh-tool-image-generation/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-tool-image-generation/use-this-package:
+  en: f1273280d99c6bc9
+  zh: d42aa89f7884e6a9
+/deepseek-ai-dsh-tool-image-generation/understand-the-implementation:
+  en: d6af7e19082de51a
+  zh: 25518e4d8d5778db
+/deepseek-ai-dsh-tool-image-generation/further-exploration:
+  en: cdbe3b705e5a26c3
+  zh: e591b382df741bf5
+/deepseek-ai-dsh-tool-image-generation/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-image-generation/model-experience/tool-schema:
+  en: e4c7376d4f29dbd5
+  zh: 6b7a9eaf69c9ea53
+/deepseek-ai-dsh-tool-image-generation/model-experience/tool-schema/what-the-model-sees:
+  en: d92b1c1684c1e94f
+  zh: cf363f4c58da89fb
+/deepseek-ai-dsh-tool-image-generation/model-experience/tool-schema/token-effect:
+  en: aaea01f476c39c1c
+  zh: 3ddd628f90d6daa1
+/deepseek-ai-dsh-tool-image-generation/model-experience/tool-schema/kv-cache-effect:
+  en: 23179970d367e33c
+  zh: d0e6b2c54455e894
+/deepseek-ai-dsh-tool-image-generation/model-experience/tool-result:
+  en: f8ffc2b983f05ffc
+  zh: 8573891441963be4
+/deepseek-ai-dsh-tool-image-generation/model-experience/tool-result/what-the-model-sees:
+  en: 2b1184f722d6087b
+  zh: df832603f91062a1
+/deepseek-ai-dsh-tool-image-generation/model-experience/tool-result/what-the-model-sees/image-result:
+  en: 74367c0e7af4bf2a
+  zh: 549c5d258b294d5b
+/deepseek-ai-dsh-tool-image-generation/model-experience/tool-result/token-effect:
+  en: 69f452ef65873b3a
+  zh: 35ef29f0b8706547
+/deepseek-ai-dsh-tool-image-generation/model-experience/tool-result/kv-cache-effect:
+  en: 69fb1719d7fd51fd
+  zh: 5fc2674dcafbbcac
+/deepseek-ai-dsh-tool-image-generation/known-limitations-and-deferred-work:
+  en: 5b744baa217da62e
+  zh: 5de2d9dfa05cb17d
+/deepseek-ai-dsh-tool-image-generation/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: bd8a8936229e035e

@@ -1,8 +1,8 @@
 /** Click-to-record toolbar activity; transcripts remain in the original Session draft. */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TokenSpan } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import type { TranscriptionRequest } from '@deepseek-ai/dsh-experimental-api-speech-to-text/types'
+import type { CloudTranscriptionRequest, RecordingApproval, TranscriptionRequest, VoiceGrant } from '@deepseek-ai/dsh-experimental-api-speech-to-text/types'
 import type { SpeechPreparationOptions, SpeechProviderId, SpeechSelection, SpeechSelectionPatch, Transcript } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { audioBase64, type Recording } from './audio.ts'
@@ -23,7 +23,9 @@ export interface VoiceInputActions {
   createRecording: () => Recording
   /** Remember the browser microphone used by previews and subsequent recordings. */
   selectMicrophone: (device: MicrophoneDevice) => void
-  transcribe: (request: TranscriptionRequest, signal: AbortSignal) => Promise<RemoteResult<Transcript>>
+  /** Hold a one-recording approval until recording or recognition ends. */
+  authorize: (request: RecordingApproval, signal: AbortSignal) => AsyncIterable<VoiceGrant>
+  transcribe: (request: TranscriptionRequest | CloudTranscriptionRequest, signal: AbortSignal) => Promise<RemoteResult<Transcript>>
   prepare: (providerId: SpeechProviderId, options?: SpeechPreparationOptions) => Promise<void>
   cancelPreparation: (providerId: SpeechProviderId) => Promise<void>
   configure: (patch: SpeechSelectionPatch) => Promise<void>
@@ -44,6 +46,8 @@ interface ActiveRecording {
   readonly abort: AbortController
   readonly span: TokenSpan
   readonly selection: SpeechSelection
+  readonly cloudDestination: string | undefined
+  grant?: VoiceGrant
   readonly maxDurationSeconds: number
   readonly maxAudioBytes: number
   phase: 'requesting' | 'recording' | 'transcribing'
@@ -58,13 +62,14 @@ async function disposeRecording(capture: Recording): Promise<void> {
 
 /** Keep pending transcripts available to discard while the composer temporarily refuses insertion. */
 export function VoiceInput({ sessionId, inputActions, session, input,
-  createRecording, transcribe, openSettings, useSpeechReadiness, t }: VoiceInputProps) {
+  createRecording, authorize, transcribe, openSettings, useSpeechReadiness, t }: VoiceInputProps) {
   // The composer has no expansion affordance here: the tool row keeps its
   // siblings while the capture row renders inline.
   const locked = session.removed || input.phase !== 'plain'
   const insertionLocked = session.removed || input.phase === 'adjudicating' || input.phase === 'submitting'
   const readiness = useSpeechReadiness(value => value), catalog = readiness.catalog
   const provider = catalog?.providers.find(item => item.id === catalog.selection.providerId)
+  const cloudDestination = provider?.location === 'cloud' ? provider.destination ?? provider.name : undefined
   const usable = readiness.connected && (provider?.preparation.phase === 'ready' || provider?.preparation.phase === 'standby'
     || provider?.preparation.phase === 'waking')
   const [phase, setPhase] = useState<Phase>('idle'), [message, setMessage] = useState(''), [pending, setPending] = useState('')
@@ -101,6 +106,11 @@ export function VoiceInput({ sessionId, inputActions, session, input,
     }
   }, [sessionId])
 
+  useLayoutEffect(() => {
+    const active = current.current
+    if (active?.cloudDestination !== undefined && (!usable || session.removed
+      || provider.id !== active.selection.providerId || cloudDestination !== active.cloudDestination)) cancel()
+  }, [usable, session.removed, provider?.id, cloudDestination])
   const feedback = (text: string): void => { setMessage(text); setPhase('feedback') }
   const finish = async (): Promise<void> => {
     const active = current.current
@@ -112,26 +122,53 @@ export function VoiceInput({ sessionId, inputActions, session, input,
       const audio = await active.capture.stop(active.maxDurationSeconds)
       if (run !== generation.current) return
       if (audio.byteLength > active.maxAudioBytes) { feedback(t('tooLarge')); return }
-      const result = await transcribe({ audioBase64: audioBase64(audio), ...active.selection }, active.abort.signal)
+      const result = await transcribe({
+        audioBase64: audioBase64(audio), ...active.selection, ...active.grant ? { sessionId, grant: active.grant } : {},
+      }, active.abort.signal)
       if (run !== generation.current) return
-      if (!result.ok) { feedback(t('failed', { message: result.error.message })); return }
+      if (!result.ok) {
+        const code = result.error.code === 'speech/transcription-failed' ? result.error.details.code : undefined
+        feedback(code === undefined ? t('failed', { message: result.error.message }) : t(`cloudFailure.${code}`))
+        return
+      }
       if (result.value.text === '') { feedback(t('empty')); return }
       if (!inputActions.insertText(result.value.text, active.span)) { setPending(result.value.text); feedback(t('conflict')); return }
       setPhase('idle')
     } catch (failure) {
       await disposeRecording(active.capture)
       if (run === generation.current) feedback(failureText(failure, t))
-    } finally { if (run === generation.current) current.current = undefined }
+    } finally {
+      if (run === generation.current) current.current = undefined
+      active.abort.abort()
+    }
   }
   const start = async (): Promise<void> => {
     if (!catalog || !usable || locked || current.current) return
+    const cloud = cloudDestination !== undefined ? {
+      purpose: 'send-recording', providerId: provider.id, sessionId, destination: cloudDestination,
+    } as const : undefined
+    if (cloud && !window.confirm(t('cloudConsent', { destination: cloud.destination }))) return
     const run = ++generation.current
     const active: ActiveRecording = { capture: createRecording(), abort: new AbortController(),
-      span: inputActions.captureInsertion(), selection: catalog.selection,
+      span: inputActions.captureInsertion(), selection: catalog.selection, cloudDestination,
       maxDurationSeconds: catalog.maxDurationSeconds, maxAudioBytes: catalog.maxAudioBytes, phase: 'requesting' }
     current.current = active
     setMessage(''); setPending(''); setPhase('requesting')
     try {
+      if (cloud) {
+        const stream = authorize(cloud, active.abort.signal)[Symbol.asyncIterator]()
+        const first = await stream.next()
+        if (current.current !== active) return
+        if (first.done) throw new Error(t('cloudRevoked'))
+        active.grant = first.value
+        const revoked = (): void => {
+          if (current.current !== active) return
+          cancel()
+          feedback(t('cloudRevoked'))
+        }
+        // Ending the stream also revokes the grant while the browser is still recording.
+        void stream.next().then(revoked, revoked)
+      }
       await active.capture.start((failure) => {
         if (run !== generation.current || current.current !== active || active.phase === 'transcribing') return
         current.current = undefined
@@ -143,6 +180,7 @@ export function VoiceInput({ sessionId, inputActions, session, input,
       setPhase('recording')
       active.timer = setTimeout(() => { void finish() }, active.maxDurationSeconds * 1000)
     } catch (failure) {
+      active.abort.abort()
       await disposeRecording(active.capture)
       if (run === generation.current) { current.current = undefined; feedback(failureText(failure, t)) }
     }

@@ -80,8 +80,8 @@ const ROSTER_HIDDEN = {
 }
 
 async function bench(
-  hostSnapshot: unknown = { canOpenPath: true },
-  options: { failSettingsUpdate?: boolean; deferSettingsUpdate?: Promise<void> } = {},
+  hostSnapshot: unknown = { canOpenPath: true, executionAuthorityRequired: false },
+  options: { failSettingsUpdate?: boolean; deferSettingsUpdate?: Promise<void>; isLoopback?: boolean } = {},
 ) {
   const ctx = new Context()
   // The host's answer, mutable so a spec can move the default the way the
@@ -173,6 +173,7 @@ async function bench(
         },
       },
     },
+    isLoopback: options.isLoopback ?? true,
     hostDescription: { getSnapshot: () => hostSnapshot },
   } as never)
   await ctx.plugin({ inject: [...settingsInject], apply: settingsApply }).await()
@@ -1131,14 +1132,20 @@ it('hands the owning session to the Remote select the Gateway routes by', async 
   } finally { await ctx.fiber.dispose() }
 })
 
-it('treats a missing host description as no native-open support', async () => {
-  const { ctx, slots } = await bench(null)
-  declareRoot(slots)
-  await ctx.plugin({ inject: [...inject], apply }).await()
-  const section = (slots.entries('settings.section')[0]!.inject as unknown as () => AgentPresetSectionInjected)()
-  // The section loads its roster even when the host cannot open paths.
-  await section.load()
-  expect(section.hooks.agentPresetSection.getSnapshot().status).toBe('ready')
+it('treats a missing, off-loopback, or managed host description as no native-open support', async () => {
+  for (const [snapshot, isLoopback] of [
+    [null, true],
+    [{ canOpenPath: true, executionAuthorityRequired: true }, true],
+    [{ canOpenPath: true, executionAuthorityRequired: false }, false],
+  ] as const) {
+    const { ctx, slots } = await bench(snapshot, { isLoopback })
+    declareRoot(slots)
+    await ctx.plugin({ inject: [...inject], apply }).await()
+    const section = (slots.entries('settings.section')[0]!.inject as unknown as () => AgentPresetSectionInjected)()
+    await section.load()
+    expect(section.hooks.agentPresetSection.getSnapshot()).toMatchObject({ status: 'ready', hasDocument: false })
+    await ctx.fiber.dispose()
+  }
 })
 
 describe('ui-agent-preset node half', () => {

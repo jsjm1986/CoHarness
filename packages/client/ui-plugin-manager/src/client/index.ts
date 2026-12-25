@@ -25,6 +25,7 @@ import { PluginRefreshToast, type PluginRefreshToastFace } from './PluginRefresh
 import { PluginsPanelIcon } from './PluginsPanelIcon.tsx'
 import { configLedgerSource } from './config-ledger.ts'
 import { tabLedgerSource } from './tab-ledger.ts'
+import { installPluginReference } from './plugin-reference.ts'
 import { PluginManagerController } from './manager-store.ts'
 import { en, zh, type PluginManagerLocaleKey } from './locales.ts'
 import { createNavigationStore } from './navigation-store.ts'
@@ -34,6 +35,11 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Cross-plugin navigation to the Plugins panel. */
     pluginNavigation: {
+      /**
+       * Open the Plugins panel on the installed plugins list without changing
+       * the current Session.
+       */
+      openList(): void
       /**
        * Open the Plugins panel without changing the current Session. An
        * absent bundle displays the list after loading.
@@ -82,6 +88,7 @@ export const inject = ['slots', 'locale', 'remote', 'remote.pluginManager', 'rem
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-plugin-manager: dictionaries')
   const t = ctx.locale.bind(NS)
+  installPluginReference(ctx, t)
   const controller = new PluginManagerController(ctx)
   ctx.effect(() => () => { controller.dispose() }, 'ui-plugin-manager: controller')
   // The Host says when what is installed, enabled, or composed changed — from
@@ -143,6 +150,11 @@ export function apply(ctx: ClientContext): void {
       if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) instance.actions.setView({ kind: 'list' })
     })
     const disposeNavigation = ctx.reflect.provide('pluginNavigation', {
+      openList: () => {
+        ctx.layout.selectPanel(PANEL_ID)
+        instance.actions.setTab('installed')
+        instance.actions.setView({ kind: 'list' })
+      },
       openItem: (itemId: string) => {
         ctx.layout.selectPanel(PANEL_ID)
         instance.actions.setTab('installed')

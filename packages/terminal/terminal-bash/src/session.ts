@@ -405,6 +405,13 @@ export class LocalPtySession implements TerminalBackendSession {
     }
   }
 
+  async userInput(data: string): Promise<void> {
+    if (this.closing) throw new TerminalError('PTY session is closing', 'SESSION_CLOSING')
+    if (this.statusValue.kind === 'exited') throw new TerminalError('PTY session has exited', 'SESSION_EXITED')
+    if (this.active !== undefined) throw new TerminalError('PTY session already has an active send', 'SEND_ACTIVE')
+    await this.terminal.write(data)
+  }
+
   startSend(request: TerminalSendRequest): TerminalSendOperation {
     if (this.closing) throw new TerminalError('PTY session is closing', 'SESSION_CLOSING')
     if (this.statusValue.kind === 'exited') throw new TerminalError('PTY session has exited', 'SESSION_EXITED')

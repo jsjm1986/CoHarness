@@ -76,6 +76,8 @@ A root belongs to one encoding. Startup discovery and targeted lookup reject the
 <a id="durability-and-crash-semantics"></a>
 ## Durability and crash semantics
 
+The standalone Python runtime starts the migration verifier with a filesystem path so its embedded loader can locate `worker.cjs`. Reopening a migrated Session reads the published successor and leaves the original generation unchanged.
+
 - **Bound storage identity.** Lookup requires one matching session directory across the readable project directories, then verifies that the header id equals the requested id and that the header's id/cwd derive the selected transcript path. Listing applies the same path check and rejects duplicate ids. Identity failures occur before repair or append.
 - **Lazy materialization.** `create(meta)` writes nothing; browser drafts keep boundary and policy events in memory until a materializing event arrives, then the backend writes and `fsync`s the complete buffered prefix and first batch in a temporary file. A visible message promotes the header out of draft status; command-only artifacts remain hidden from ordinary lists. POSIX publishes it without overwrite via a hard link and `fsync`s the parent directory. Windows publishes it without overwrite via `MoveFileExW(..., MOVEFILE_WRITE_THROUGH)` and creates missing directories through the same write-through pattern. A created-but-never-appended session leaves nothing on disk and is absent from `list`.
 - **Append-only.** Flushed events are never rewritten. Subsequent raw batches append lines; compressed batches append one frame. Both paths `fsync`, and a caught write or sync failure rolls the file back to its prior byte length.

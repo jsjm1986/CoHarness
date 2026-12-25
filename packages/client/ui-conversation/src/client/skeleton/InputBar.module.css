@@ -372,6 +372,11 @@
   caret-color: var(--dsw-alias-state-business-primary);
 }
 
+/* The native selection sits above the backdrop that paints the draft. */
+.grow .input::selection {
+  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
+}
+
 .input,
 .mirror,
 .backdrop {
@@ -403,6 +408,18 @@
      it: WebKit reserves gutter space for an overflow-y:auto textarea and not
      for the overflow:hidden layers beside it, leaving them 8px apart
      (768 against 776) — worth 2 to 5 wrapped lines on a long draft. */
+}
+
+.placeholder {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.placeholder:not(:empty) + .input:not(:disabled)::placeholder {
+  opacity: 0;
 }
 
 .input::placeholder {
@@ -481,15 +498,14 @@
   overflow: hidden;
 }
 
-/* Floor only while an item actually rendered — the lane's slot wrappers are
-   display:contents and go :empty when every registrant returns null, and an
-   empty lane must not claim row width. */
+/* Empty list occurrences keep their slot identity without reserving touch space. */
 .extensionItems:has(> :not(:empty)) {
   min-width: 24px;
 }
 
 .extensionItems:empty,
 .extensionItems:has(> :global([data-slot]):only-child:empty),
+.extensionItems:has(> :global([data-slot]):only-child > :global([data-slot-item])):not(:has(:global([data-slot-item]):not(:empty))),
 .toolbarStatus:not(:has(button)) {
   display: none;
 }
@@ -767,7 +783,7 @@
    Chip family colors; clone keeps rounded ends on soft-wrap fragments. */
 .textRef {
   background-color: transparent;
-  color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-state-business-label);
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
@@ -796,7 +812,7 @@
    reserves the icon's advance while the backdrop paints the domain glyph. */
 .chip {
   position: relative;
-  color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-state-business-label);
   background: transparent;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;

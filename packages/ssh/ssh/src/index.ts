@@ -1,5 +1,7 @@
 /** OpenSSH connection owner for one version-matched POSIX helper and its independent forwarded streams. */
 
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, win32 } from 'node:path'
@@ -76,6 +78,8 @@ declare module '@deepseek-ai/cordis' {
     ssh: SshConnection
     /** Managed deployments provide target authorization; absent in standalone compositions. */
     sshAuthorization?: SshAuthorization
+    /** Independent permission to run approved checks on dedicated verification machines. */
+    verificationAuthorization?: VerificationAuthorization
   }
 }
 
@@ -93,10 +97,23 @@ export interface SshInvalidationSubject {
   readonly projectId?: number
 }
 
+/** Project execution requesting access to a registered remote host. */
+export interface VerificationRequest {
+  readonly agent: Agent
+  readonly callId: ToolCallId
+  readonly action: 'verify'
+}
+
 /** One authorized resolution of an administrator-registered SSH target. */
 export interface SshResolvedTarget {
   /** Server-confirmed interactive account; connection owners attribute mounts to it. */
   readonly userId: number
+  /** Registration revision for operator consent. Only project cross-host grants carry this field. */
+  readonly revision?: string
+  /** Identity that a dedicated machine must prove before it can receive any files. */
+  readonly verificationId?: string
+  /** Named, fixed commands released by the administrator for this project and target. */
+  readonly verificationTasks?: readonly { readonly name: string; readonly argv: readonly string[] }[]
   /** Connection coordinates released to this runtime scope. */
   readonly config: Config
   /** Aborts when the resolution's authority is revoked; mount owners tie connection teardown to it. */
@@ -129,6 +146,18 @@ export interface SshAuthorization {
    * @returns unsubscription.
    */
   onInvalidated(listener: (subject: SshInvalidationSubject) => void): Disposable
+}
+
+/** Dedicated verification machines have no ordinary SSH resolution method. */
+export interface VerificationAuthorization extends Pick<SshAuthorization, 'onInvalidated'> {
+  /**
+   * Resolve a project tool call under the independent cross-host grant and current execution scope.
+   * @param targetId - dedicated verification host's public id.
+   * @param request - live agent, logged tool call and requested operation.
+   * @param signal - caller cancellation.
+   * @returns an independently revocable connection and administrator-approved commands.
+   */
+  resolveForTool(targetId: number, request: VerificationRequest, signal: AbortSignal): Promise<SshResolvedTarget>
 }
 
 /** Runtime defaults shared by the plugin Config schema and the direct-construction parser. */
@@ -191,8 +220,11 @@ export class SshConnection extends Service {
   private readonly config: ResolvedConfig
   private remote: Hello | undefined
 
-  constructor(ctx: Context, config: Config) {
+  private readonly verificationId: string | undefined
+
+  constructor(ctx: Context, config: Config, verification?: { readonly verificationId: string }) {
     super(ctx, 'ssh')
+    this.verificationId = verification === undefined ? undefined : z.uuid().parse(verification.verificationId)
     if (process.platform !== 'linux' && process.platform !== 'darwin' && process.platform !== 'win32') {
       throw new Error('SSH runtime requires a Linux, macOS or Windows client')
     }
@@ -691,9 +723,11 @@ export class SshConnection extends Service {
       rpc.once('closed', (error) => { this.fail(error as Error) })
       const hello = await rpc.request('hello', {
         protocol: SSH_PROTOCOL_VERSION, workspace: this.config.workspace, leaseMs: this.config.leaseMs,
+        ...this.verificationId === undefined ? {} : { verificationId: this.verificationId },
         ...(bootstrapPath === undefined ? {} : { bootstrapPath }),
         ...(streamTransport === undefined ? {} : { streamTransport }),
       }, helloSchema, AbortSignal.timeout(this.config.requestTimeoutMs))
+      if (hello.verificationId !== this.verificationId) throw new Error('SSH verification machine identity was not confirmed')
       if (hello.hash !== this.config.helperHash) throw new Error('SSH helper digest differs from the configured artifact')
       if (hello.kind !== launch.kind) throw new Error('SSH helper runtime differs from the configured launch kind')
       if (hello.bootstrapHash !== bootstrapHash) throw new Error('SSH PTC bootstrap digest differs from the configured artifact')

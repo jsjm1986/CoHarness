@@ -55,6 +55,39 @@ async function settle(): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, 0))
 }
 
+it('drops connection-local prompt state on disconnect, unsubscribe and close', async () => {
+  const streams: ReturnType<typeof feed<string>>[] = []
+  const source = createStreamSource<string, string | null>({
+    connectionLocal: true,
+    open(signal) {
+      const stream = feed<string>()
+      signal.addEventListener('abort', () => { stream.dispose() }, { once: true })
+      streams.push(stream)
+      return stream
+    },
+    subscribeReset: () => () => {},
+  }, null, (_prior, value) => value)
+  const read = () => source.observable.getSnapshot()
+  try {
+    const unsubscribe = source.observable.subscribe(() => {})
+    streams[0]!.push('first')
+    await vi.waitFor(() => { expect(read().state).toBe('first') })
+    streams[0]!.close()
+    await vi.waitFor(() => { expect(read()).toEqual({ state: null, disconnected: true }) })
+    source.reconnect()
+    streams[1]!.push('second')
+    await vi.waitFor(() => { expect(read().state).toBe('second') })
+    unsubscribe()
+    expect(read()).toEqual({ state: null, disconnected: false })
+    source.observable.subscribe(() => {})
+    streams[2]!.push('third')
+    await vi.waitFor(() => { expect(read().state).toBe('third') })
+  } finally {
+    source.close()
+  }
+  expect(read()).toEqual({ state: null, disconnected: false })
+})
+
 describe('createPanelSource', () => {
   it('opens one stream for all subscribers and closes it with the last one', async () => {
     const { panel, streams, resets } = source()

@@ -3,7 +3,7 @@ import { z } from 'zod'
 
 /** Personal conversation list metadata eligible for directory publication. */
 export const conversation = z.object({ sessionId: z.string().min(1).max(256), updatedAt: z.number().finite().nonnegative(),
-  blank: z.boolean(), title: z.string().optional(), cwd: z.string().max(4096).optional(),
+  blank: z.boolean(), title: z.string().optional(), cwd: z.string().max(4096).optional(), sshTarget: z.number().int().positive().optional(),
   visibleContentSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   lastPromptAt: z.number().finite().nonnegative().optional() }).strict()
 /** Workspace metadata and the Session IDs currently grouped under it. */

@@ -41,6 +41,26 @@ export interface SnapshotStore<T> extends ObservableSnapshot<T> {
 }
 
 /**
+ * Notify an observer set without allowing one callback to starve the rest.
+ * @param listeners - current observer callbacks; copied before dispatch.
+ * @param label - diagnostic owner prefix.
+ * @param args - callback arguments.
+ */
+export function notifySubscribers<Args extends readonly unknown[]>(
+  listeners: Iterable<(...args: Args) => void>,
+  label: string,
+  ...args: Args
+): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener(...args)
+    } catch (error) {
+      console.error(`${label} subscriber failed:`, error)
+    }
+  }
+}
+
+/**
  * Shallow equality for selector slices (zustand/shallow semantics; travels
  * with the engine so hook consumers need no zustand dependency).
  * @param a - left value.

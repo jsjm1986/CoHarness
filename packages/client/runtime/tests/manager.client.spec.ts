@@ -277,6 +277,32 @@ describe('list lifecycle', () => {
     expect(manager.getListSnapshot().items.find(item => item.sessionId === S1)?.title).toBeUndefined()
   })
 
+  it('drops stale list and mux projections after access loss until the Session reopens', async () => {
+    const api = new FakeApiClient()
+    const manager = new SessionManager(api, fakeRemote(api))
+    const session = manager.get(S1)
+    const list = deferred<Awaited<ReturnType<FakeApiClient['onList']>>>()
+    api.onList = () => list.promise
+    const refresh = manager.refreshList()
+    api.onHistory = async () => err({ code: 'session-not-found', message: 'gone', details: { sessionId: S1 } })
+    await session.open()
+    list.resolve(ok({ items: [{ ...summary(S1), projections: { asOfSeq: 8, values: { title: 'stale' } } }] as never[] }))
+    await refresh
+    const push = (title: string) => {
+      manager.handleMuxEnvelope({
+        rpcId: 'title' as never, payload: { type: 'session/projection', sessionId: S1, key: 'title', value: title, seq: 9 } as never,
+      })
+    }
+    expect(session.projections.get('title')).toBeUndefined()
+    push('late')
+    expect(session.projections.get('title')).toBeUndefined()
+    api.onHistory = async () => ok({ events: [], hasMore: false })
+    await session.open()
+    push('fresh')
+    expect(session.projections.get('title')).toBe('fresh')
+    manager.dispose()
+  })
+
   it('seeds cold titles from the list rows\' projections block under higher-seq-wins', async () => {
     const api = new FakeApiClient()
     const manager = new SessionManager(api, fakeRemote(api))
@@ -836,6 +862,49 @@ describe('remaining branches', () => {
     expect(result).toMatchObject({ ok: false, error: { code: 'workspace-attach-failed' } })
     expect(manager.getListSnapshot().items).toEqual([expect.objectContaining({ sessionId: S1 })])
     expect(manager.getListSnapshot().items[0]).not.toHaveProperty('cwd')
+  })
+
+  it('forwards the selected fork purpose without changing ordinary requests', async () => {
+    const api = new FakeApiClient()
+    const fork = vi.fn(() => Promise.resolve(ok({ sessionId: S2 })))
+    api.onFork = fork
+    const manager = new SessionManager(api, fakeRemote(api))
+    await manager.fork({ sessionId: S1, forkPurpose: 'sidechat' })
+    await manager.fork({ sessionId: S1 })
+    expect(fork.mock.calls).toEqual([[{ sessionId: S1, forkPurpose: 'sidechat' }], [{ sessionId: S1 }]])
+  })
+
+  it('seeds returned fork projections and inherits visibility and projectId synchronously', async () => {
+    const api = new FakeApiClient()
+    api.onList = () => Promise.resolve(ok({
+      items: [{
+        sessionId: S1, updatedAt: 10, running: false, blank: false, cwd: '/proj',
+        visibility: 'project' as const, projectId: 7,
+      }],
+    }))
+    api.onFork = () => Promise.resolve(ok({
+      sessionId: S2,
+      projections: { asOfSeq: 4, values: { sideConversation: true } as never },
+    }))
+    const manager = new SessionManager(api, fakeRemote(api))
+    await manager.refreshList()
+    // Simulate a host/session-added placeholder racing ahead of the fork response.
+    manager.handleHostEnvelope({
+      rpcId: 'added-race' as never,
+      payload: { type: 'host/session-added', sessionId: S2, blank: false, parentSessionId: S1, cwd: '/proj' },
+    })
+    const result = await manager.fork({ sessionId: S1, forkPurpose: 'sidechat' })
+    expect(result.ok).toBe(true)
+    const child = manager.getListSnapshot().items.find(item => item.sessionId === S2)
+    expect(child).toMatchObject({
+      sessionId: S2,
+      parentSessionId: S1,
+      cwd: '/proj',
+      visibility: 'project',
+      projectId: 7,
+      blank: false,
+      projectionValues: { sideConversation: true },
+    })
   })
 
   it('reconciles a fork child published before workspace attachment fails', async () => {
@@ -1441,5 +1510,95 @@ describe('job observation and kill', () => {
     expect(api.callsOf('jobs.kill')).toEqual([{ sessionId: S1, jobId: 'bash-1' }])
     api.onJobsKill = () => Promise.resolve(err({ code: 'job-not-found', message: 'gone', details: { jobId: 'bash-1' } }) as never)
     await expect(manager.killJob(S1, 'bash-1' as never)).resolves.toBe(false)
+  })
+})
+
+describe('missing-session reconciliation from live frames', () => {
+  it('refreshes the session list once when live workspace or content traffic references an unseen session', async () => {
+    const api = new FakeApiClient()
+    const unseenA = 's-unseen-a' as SessionId
+    const unseenB = 's-unseen-b' as SessionId
+    const childId = 's-addressed-child' as SessionId
+    const listResponses = [
+      [summary(S1)],
+      [summary(S1), summary(unseenA, { updatedAt: 250 })],
+      [summary(S1), summary(unseenA, { updatedAt: 250 }), summary(unseenB, { updatedAt: 300 })],
+    ]
+    api.onList = () => Promise.resolve(ok({ items: (listResponses.shift() ?? [summary(S1)]) as never[] }))
+    api.onSubagentList = () => Promise.resolve(ok({
+      parentAvailable: true,
+      entries: [{ kind: 'child', id: childId, mode: 'continuable', activity: 'idle', title: 'Child', hasChildren: false }],
+    }) as never)
+    const manager = new SessionManager(api, fakeRemote(api))
+
+    const ws = (sessionIds: readonly SessionId[], updatedAt: string) => ({
+      workspaceId: 'ws-1' as never,
+      path: '/p',
+      title: 'P',
+      sessionIds: [...sessionIds],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt,
+    })
+
+    // Before listPhase === 'ready', workspace frames do not trigger premature reconciliation.
+    manager.handleHostEnvelope({
+      rpcId: 'ws-early' as never,
+      payload: { type: 'host/workspace-changed', workspace: ws([unseenA], '2026-01-01T00:00:01.000Z') },
+    })
+    expect(api.callsOf('session.list')).toHaveLength(0)
+
+    await manager.refreshList()
+    expect(api.callsOf('session.list')).toHaveLength(1)
+
+    // Addressed subagent children never trigger top-level session list reconciliation.
+    await manager.refreshSubagents(S1)
+    manager.selectSubagent({ parentSessionId: S1, childSessionId: childId, mode: 'continuable' })
+    manager.handleMuxEnvelope({
+      rpcId: 'sub-ev' as never,
+      payload: {
+        type: 'session/event',
+        sessionId: childId,
+        event: ev.user(0, 'child prompt'),
+      },
+    })
+    expect(api.callsOf('session.list')).toHaveLength(1)
+
+    // Unseen session in host/workspace-changed triggers a single refreshList (deduped on repeat).
+    manager.handleHostEnvelope({
+      rpcId: 'ws-1' as never,
+      payload: { type: 'host/workspace-changed', workspace: ws([S1, unseenA], '2026-01-01T00:00:02.000Z') },
+    })
+    manager.handleHostEnvelope({
+      rpcId: 'ws-2' as never,
+      payload: { type: 'host/workspace-changed', workspace: ws([S1, unseenA], '2026-01-01T00:00:03.000Z') },
+    })
+    await vi.waitFor(() => {
+      expect(manager.getListSnapshot().items.some(item => item.sessionId === unseenA)).toBe(true)
+    })
+    expect(api.callsOf('session.list')).toHaveLength(2)
+
+    // Unseen session in a content-bearing session/event also reconciles once.
+    manager.handleMuxEnvelope({
+      rpcId: 'ev-1' as never,
+      payload: {
+        type: 'session/event',
+        sessionId: unseenB,
+        event: ev.user(0, 'late prompt'),
+      },
+    })
+    await vi.waitFor(() => {
+      expect(manager.getListSnapshot().items.some(item => item.sessionId === unseenB)).toBe(true)
+    })
+    expect(api.callsOf('session.list')).toHaveLength(3)
+
+    // Disconnected state suppresses reconciliation and clears reconciledMissingIds.
+    const unseenC = 's-unseen-c' as SessionId
+    manager.handleDisconnected()
+    manager.handleHostEnvelope({
+      rpcId: 'ws-off' as never,
+      payload: { type: 'host/workspace-changed', workspace: ws([unseenC], '2026-01-01T00:00:04.000Z') },
+    })
+    expect(api.callsOf('session.list')).toHaveLength(3)
+    manager.dispose()
   })
 })

@@ -11,6 +11,17 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { initProfile, mountRootInclude, readProfilePatches, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import ConfigEditor from '@deepseek-ai/dsh-config-editor'
 import McpServerManager from '../src/index.ts'
+import * as McpServerRow from '../src/server-row.ts'
+
+/**
+ * Create a Loader row for one server in a profile patch.
+ * @param serverName - shared server namespace.
+ * @param entry - server settings.
+ * @returns a row with an independent activation switch.
+ */
+export function serverRow(serverName: string, entry: object) {
+  return { id: `mcp-server-${serverName}`, name: 'cordis:mcp-manager-server', config: { ...entry, serverName } }
+}
 
 type JsonObject = Record<string, unknown>
 
@@ -109,7 +120,10 @@ export type SettingsAdapter = ReturnType<typeof settingsAdapter>
  * @param options - Manager entry id, base configuration, and user overrides.
  * @returns The profile, manager entry, and settings adapter owned by the test.
  */
-export async function managerProfile(ctx: Context, options: { id?: string; base?: unknown; user?: unknown } = {}) {
+export async function managerProfile(
+  ctx: Context,
+  options: { id?: string; base?: unknown; user?: unknown; rows?: Record<string, object> } = {},
+) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-mcp-manager-')))
   const contexts: Context[] = []
   onTestFinished(async () => {
@@ -125,6 +139,7 @@ export async function managerProfile(ctx: Context, options: { id?: string; base?
   const id = options.id ?? 'mcp'
   writeFileSync(join(bundle, 'cordis.patch.yml'), JSON.stringify([{ insert: [
     { id, name: 'cordis:mcp-manager', config: options.base ?? {} },
+    ...Object.entries(options.rows ?? {}).map(([serverName, config]) => serverRow(serverName, config)),
   ] }]))
   writeFileSync(join(dir, 'cordis.yml'), '[]\n')
   const profile: ProfileContext = {
@@ -138,6 +153,7 @@ export async function managerProfile(ctx: Context, options: { id?: string; base?
     context.provide('profileContext', profile)
     await context.plugin(Loader)
     context.loader.builtins['mcp-manager'] = McpServerManager
+    context.loader.builtins['mcp-manager-server'] = McpServerRow
     await context.plugin(ConfigEditor)
     await mountRootInclude(context, join(dir, 'cordis.yml'), readProfilePatches('test', profile))
     await context.loader.await()

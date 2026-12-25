@@ -824,6 +824,31 @@ describe('Task manager catalog', () => {
     }
   })
 
+  it('matches task titles, instructions and IDs across accents and full-width query terms', () => {
+    mount({ records: [{ ...at, title: 'Résumé 全部', prompt: 'Weekly audit' }, after] })
+    const input = screen.getByRole('searchbox', { name: en['search.label'] })
+    fireEvent.change(input, { target: { value: 'ＲＥＳＵＭＥ audit ALPHA' } })
+    expect(taskNames()).toEqual(['Résumé 全部'])
+  })
+
+  it.each([en, zh])('offers editable recommendations only for a ready, empty and unfiltered catalog', (dictionary) => {
+    const h = mount({ records: [] }, dictionary)
+    const button = () => screen.queryByRole('button', { name: dictionary['recommend.weeklyReview.title'] })
+    fireEvent.click(button()!)
+    expect(h.props.onNewTask).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), dictionary['recommend.weeklyReview.prompt'])
+    expect(h.props.onDelete).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByRole('searchbox', { name: dictionary['search.label'] }), { target: { value: 'empty' } })
+    expect(button()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: dictionary['search.clear'] }))
+    fireEvent.click(screen.getByRole('button', { name: dictionary['status.inactive'] }))
+    expect(button()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: dictionary['statusFilter.all'] }))
+    h.update({ status: 'loading' })
+    expect(button()).toBeNull()
+    h.update({ records: [at], status: 'ready' })
+    expect(button()).toBeNull()
+  })
+
   it('searches the complete instruction and session ID case-insensitively', () => {
     mount()
     const input = screen.getByRole('searchbox', { name: en['search.label'] })
@@ -1185,7 +1210,8 @@ describe.each([['English', en], ['Chinese', zh]] as const)('task detail views in
     const dialog = screen.getByRole('dialog', { name: dictionary['delete.title'] })
     // The dialog names the stored task, never its instruction body.
     expect(dialog.textContent).toContain(at.title)
-    expect(dialog.textContent).not.toContain(at.prompt)
+    expect(dialog.querySelector(`.${css.confirmPrompt!}`)?.textContent).toBe(at.prompt)
+    expect(dialog.querySelector('img')).toBeNull()
     expect(dialog.textContent).toContain(dictionary['delete.description'])
     // The English copy is two fragments joined into one sentence, so the dialog must
     // not render them run together.
@@ -4059,7 +4085,8 @@ describe('Task manager deletion', () => {
     const dialog = openDelete()
     expect(h.props.onDelete).not.toHaveBeenCalled()
     expect(dialog.textContent).toContain(at.title)
-    expect(dialog.textContent).not.toContain(at.prompt)
+    expect(dialog.querySelector(`.${css.confirmPrompt!}`)?.textContent).toBe(at.prompt)
+    expect(dialog.querySelector('img')).toBeNull()
     expect(dialog.textContent).toContain(en['delete.description'])
     expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: en['delete.cancel'] }))
     fireEvent.click(within(dialog).getByRole('button', { name: en['delete.cancel'] }))

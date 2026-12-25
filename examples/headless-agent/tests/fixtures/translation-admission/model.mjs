@@ -27,8 +27,8 @@ export async function apply(ctx) {
     }
     const proceed = Promise.withResolvers()
     queueMicrotask(() => {
-      if (phase === 'key') owner.fiber.config.apiKeyEnv = OfficialConfig({ apiKeyEnv: 'CHANGED_TRANSLATION_FIXTURE_KEY' }).apiKeyEnv
-      else owner.fiber.config.models = OfficialConfig({ models: [{ id: 'deepseek-flash', maxTokens: 4096 }] }).models
+      if (phase === 'key') owner.fiber.effectiveConfig.apiKeyEnv = OfficialConfig({ apiKeyEnv: 'CHANGED_TRANSLATION_FIXTURE_KEY' }).apiKeyEnv
+      else owner.fiber.effectiveConfig.models = OfficialConfig({ models: [{ id: 'deepseek-flash', maxTokens: 4096 }] }).models
       changed = true
       proceed.resolve()
     })

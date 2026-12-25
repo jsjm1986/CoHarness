@@ -4,7 +4,7 @@ import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, SessionIdOf, SlotHookFactory,
 } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
-  PreparingToolCall, SnapshotStore, StartedToolCall, ToolResultNode,
+  ObservableSnapshot, PreparingToolCall, SaveToDocumentsSource, SnapshotStore, StartedToolCall, ToolResultNode,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
   AssistantChatData, RenderMessageImages,
@@ -182,7 +182,20 @@ export type ToolTreeProps = PropsRuntime<'conversation.chat.node', 'tool-call'>
   & PropsLocale<'conversation'>
   & InjectFace<ToolHostDescriptionInjected>
 
+/** Injected Host description and optional document-save bridge for Tool details. */
+export type ToolDetailsInjected = {
+  hooks: {
+    /** Current generation's Host description, bound by the slot renderer. */
+    hostDescription: HostDescriptionSource
+    /** Whether the optional Save to My Documents service is mounted. */
+    canSaveToDocuments?: ObservableSnapshot<boolean>
+  }
+  /** Open the Save to My Documents dialog for exported tool output. */
+  saveToDocuments?: (source: SaveToDocumentsSource) => void
+}
+
 /** Full props of the selected Tool output renderer in the details panel. */
 export type ToolDetailsProps = PropsRuntime<'conversation.details.tool'>
   & PropsLocale<'conversation'>
-  & InjectFace<ToolHostDescriptionInjected>
+  & Omit<InjectFace<ToolDetailsInjected>, 'useCanSaveToDocuments'>
+  & { useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S }

@@ -19,6 +19,7 @@ interface RenderedSessionSnapshot {
   name?: string
   type: string
   pid?: number
+  control?: 'agent' | 'user'
   status: RenderedSessionStatus
 }
 
@@ -168,11 +169,12 @@ export function renderList(sessions: readonly RenderedSessionSnapshot[], maxByte
   if (sessions.length === 0) return '(no terminal sessions)'
   const text = sessions.map((session) => {
     const name = session.name === undefined ? '' : ` (${session.name})`
+    const control = session.control === undefined ? '' : ` control=${session.control}`
     const pid = session.pid === undefined ? '' : ` pid=${session.pid}`
     const status = session.status.kind === 'running'
       ? 'running'
       : `exited code=${session.status.exitCode ?? 'null'} signal=${session.status.signal ?? 'null'}`
-    return `${session.sessionId}${name} [${session.type}] ${status}${pid}`
+    return `${session.sessionId}${name} [${session.type}] ${status}${pid}${control}`
   }).join('\n')
   return boundBodyWithSuffix(text, '', false, maxBytes)
 }

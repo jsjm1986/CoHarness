@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-23-compiler-output-completeness-gate.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-23-compiler-output-completeness-gate.md
+document:
+  en: ba8cc16a5aae31c33a23c0aba104a9527bcbf46e
+  zh: f5cee131af2cf3733cb44c56d83ac4b5e0b41b7d
+/agent-note-compiler-output-completeness-gate:
+  en: 57937e044a7097f3
+  zh: ae9198b86442c8f9
+/agent-note-compiler-output-completeness-gate/problem:
+  en: 1ce2699197d61fde
+  zh: b1dfbf161f88c322
+/agent-note-compiler-output-completeness-gate/decision:
+  en: fe7b1e62076e9106
+  zh: e8d36ec0afed058b
+/agent-note-compiler-output-completeness-gate/alternatives-considered:
+  en: a7414fd0d5e43d58
+  zh: 094a58d2fb9f09fb
+/agent-note-compiler-output-completeness-gate/consequences:
+  en: dda60f5310a20d1f
+  zh: 14588c559060a67b

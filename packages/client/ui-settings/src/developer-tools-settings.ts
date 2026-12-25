@@ -1,4 +1,4 @@
-/** Shared Web developer-tool preference stored by the Host. */
+/** Coding view preference shared by account and standalone Host settings. */
 import z from '@deepseek-ai/schemastery'
 
 /** Settings namespace for developer UI capabilities owned by the settings domain. */

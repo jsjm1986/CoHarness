@@ -230,10 +230,11 @@ def rewrite_version(pyproject: Path, version: str) -> None:
 def stage_license_files(destination: Path, *, include_notices: bool) -> None:
     """Copy legal files and declare them as wheel license payloads."""
     shutil.copy2(ROOT / "LICENSE", destination / "LICENSE")
-    license_files = '["LICENSE"]'
+    shutil.copy2(ROOT / "NOTICE", destination / "NOTICE")
+    license_files = '["LICENSE", "NOTICE"]'
     if include_notices:
         shutil.copy2(ROOT / "THIRD_PARTY_NOTICES.md", destination / "THIRD_PARTY_NOTICES.md")
-        license_files = '["LICENSE", "THIRD_PARTY_NOTICES.md"]'
+        license_files = '["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]'
     pyproject = destination / "pyproject.toml"
     text, count = re.subn(
         r'^(license = "[^"]+")$',
@@ -304,8 +305,14 @@ def verify_office_payload(archive: zipfile.ZipFile, office_modules: str, platfor
     engines = f"{office_modules}/@deepseek-ai"
     target = next(name for name, value in PLATFORMS.items() if value[0] == platform_tag)
     native_target = target.replace("win-", "win32-").replace("macos-", "darwin-")
+    # Linux distribution targets are glibc builds; Kit 0.2.x publishes its Linux engines
+    # only with a -glibc suffix and no longer ships a WASM fallback engine.
+    if native_target.startswith("linux-"):
+        native_target = f"{native_target}-glibc"
     declared = json.loads(archive.read(adapter)).get("optionalDependencies", {})
-    selected = native_target if f"@deepseek-ai/libreoffice-kit-{native_target}" in declared else "wasm"
+    selected = native_target
+    if f"@deepseek-ai/libreoffice-kit-{selected}" not in declared:
+        raise RuntimeError(f"Office engine is not declared for {platform_tag}: libreoffice-kit-{selected}")
     for required in (f"libreoffice-kit-{selected}/prebuilds.json",):
         if f"{engines}/{required}" not in names:
             raise RuntimeError(f"Office dependency is missing: {required}")
@@ -360,7 +367,7 @@ def verify_wheel(
             raise RuntimeError(
                 f"{wheel} has license expression {metadata.get('License-Expression')}, expected Apache-2.0"
             )
-        expected_license_files = ["LICENSE"] if package == "sdk" else ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+        expected_license_files = ["LICENSE", "NOTICE"] if package == "sdk" else ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
         license_files = [Path(name).name for name in metadata.get_all("License-File") or []]
         if license_files != expected_license_files:
             raise RuntimeError(

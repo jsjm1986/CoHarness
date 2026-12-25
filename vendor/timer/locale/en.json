@@ -1,6 +1,5 @@
 {
   "meta": {
-    "title": "Cordis timer",
-    "description": "Timer service for cordis"
+    "title": "timer"
   }
 }

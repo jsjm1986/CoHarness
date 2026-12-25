@@ -14,7 +14,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { executionAuthorityOf, sameExecutionAuthority, type ExecutionAuthority, type ExecutionInheritance } from '@deepseek-ai/dsh-execution-authority'
@@ -200,7 +200,7 @@ export function apply(ctx: Context, config: Config): void {
   const activeRecall = new Map<AbortController, Promise<void>>()
   let stopping = false
   ctx.effect(() => {
-    const releaseIdle = ctx.root.on('runtime/idle-release-check', () => activeRecall.size > 0 ? 'busy' : undefined, { global: true })
+    const releaseIdle = ctx[Context.root].on('runtime/idle-release-check', () => activeRecall.size > 0 ? 'busy' : undefined, { global: true })
     return async () => {
       try {
         stopping = true
@@ -274,8 +274,8 @@ export function apply(ctx: Context, config: Config): void {
     const existing = catalogMessage(decision.messages)
     const first = !history.published
     const visibility: RenderContext = {
-      searchVisible: ctx.tools.get('memory_search', agent) !== undefined,
-      readVisible: ctx.tools.get('memory_read', agent) !== undefined,
+      searchVisible: ctx.tools.getBinding('memory_search', agent) !== undefined,
+      readVisible: ctx.tools.getBinding('memory_read', agent) !== undefined,
       multiScope: currentScopes.length > 1,
     }
     // Fit on the exact frame that will publish: the first-publication and

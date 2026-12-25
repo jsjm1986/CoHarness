@@ -129,7 +129,9 @@ describe('dsh-tool-subagent-control/list-agents', () => {
     await ctx.sessions.flush(parent.session)
     const result = await callTool(ctx, 'list_agents', {}, parent)
     expect(result.isError).toBe(false)
-    expect(text(result)).toBe('lead [inactive] — root agent')
+    expect(text(result)).toBe('Subagent capacity: running=0, limit=8\nlead [inactive] — root agent')
+    expect(ctx.subagents.capacityOf(parent)).toEqual({ running: 0, limit: 8 })
+    expect(() => ctx.subagents.capacityOf({ ...parent })).toThrow('exact live caller')
   })
 
   it('renders children and diagnostics in array order with registry-derived statuses', async () => {
@@ -197,7 +199,7 @@ describe('dsh-tool-subagent-control/list-agents', () => {
     const result = await callTool(ctx, 'list_agents', {}, parent)
     expect(result.isError).toBe(false)
     expect(text(result)).toBe(
-      'lead [inactive] — root agent\n'
+      'Subagent capacity: running=0, limit=8\nlead [inactive] — root agent\n'
       + `${started.childId} [inactive] — real child\n`
       + 'runner [running] — still working\n'
       + 'waiting-child [inactive] — waiting on descendants\n'
@@ -235,7 +237,7 @@ describe('dsh-tool-subagent-control/list-agents', () => {
     await waitNoActivation(ctx, started.childId)
     const result = await callTool(ctx, 'list_agents', {}, parent)
     expect(result.isError).toBe(false)
-    expect(text(result)).toBe('lead [inactive] — root agent\nagent-1 [inactive] — summarize the doc')
+    expect(text(result)).toBe('Subagent capacity: running=0, limit=8\nlead [inactive] — root agent\nagent-1 [inactive] — summarize the doc')
   })
 
   it('describes inactive as turn availability and pins the status vocabulary', async () => {
@@ -247,7 +249,7 @@ describe('dsh-tool-subagent-control/list-agents', () => {
     expect(schema?.description).toContain('inactive means no turn is executing')
     // The enum is the closed vocabulary the model renders, so pin it rather than
     // scanning prose that legitimately reads "not to poll for completion".
-    expect(ctx.tools.get('list_agents')?.output.schema.items?.properties?.status?.enum)
+    expect(ctx.tools.get('list_agents')?.output.schema.properties?.agents?.items?.properties?.status?.enum)
       .toEqual(['running', 'inactive', 'corrupt', 'unsupported', 'unavailable'])
   })
 
@@ -310,7 +312,7 @@ describe('dsh-tool-subagent-control/list-agents', () => {
     const result = await callTool(ctx, 'list_agents', {}, parent)
     expect(result.isError).toBe(false)
     expect(text(result)).toBe(
-      'lead [inactive] — root agent\n'
+      'Subagent capacity: running=2, limit=8\nlead [inactive] — root agent\n'
       + 'agent-1 [inactive] — waiting branch\n'
       + 'agent-1/agent-1 [running] — nested leaf',
     )
@@ -358,7 +360,7 @@ describe('dsh-tool-subagent-control/list-agents', () => {
     const result = await callTool(ctx, 'list_agents', {}, parent)
     expect(result.isError).toBe(false)
     expect(text(result)).toBe(
-      'lead [inactive] — root agent\n'
+      'Subagent capacity: running=0, limit=8\nlead [inactive] — root agent\n'
       + 'deep-leaf [inactive] — deep leaf\n'
       + 'broken-node [unavailable]',
     )

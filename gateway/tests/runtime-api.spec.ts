@@ -1957,6 +1957,41 @@ describe('desktop coordination endpoints', () => {
     })
     expect(response.status).toBe(400)
   })
+
+  it('rejects desktop view-start for shared session principals before any frame recording', async () => {
+    const runtime = desktopFixture()
+    await runtime.ready
+    vi.spyOn(GatewayExecutionIdentity.prototype, 'desktopHolder').mockResolvedValue({
+      organization: ORGANIZATION_SLUG,
+      runtime: { runtimeId: RUNTIME_ID, kind: 'project', id: PROJECT_ID, generation: GENERATION },
+      user: { id: CREATOR_ID, username: 'user-creator' },
+      scope: { kind: 'project', projectId: PROJECT_ID, projectName: 'Shared', mode: 'rw' },
+      runId: 'root-session',
+    })
+    const confirmation = vi.spyOn(GatewayExecutionIdentity.prototype, 'desktopConfirmation')
+    const recordView = vi.spyOn(runtime.desktops, 'recordView')
+    const handler = createRuntimeApiHandler({ ...runtime.deps, desktops: runtime.desktops })
+    const shared = runtime.principals.issue({
+      user: user(CREATOR_ID),
+      scope: { kind: 'project', projectId: PROJECT_ID, projectName: 'Shared', mode: 'ro' },
+      runtime: { runtimeId: RUNTIME_ID, kind: 'project', id: PROJECT_ID, generation: GENERATION },
+      share: {
+        shareId: '4d3f4a30-9c1d-4e2a-9b2e-0a1b2c3d4e5f',
+        sessionId: 'root-session',
+        mode: 'ro',
+        expiresAt: Date.now() + 60_000,
+        audience: 'guest',
+        actorDisplayName: 'Guest',
+      },
+    })
+    const response = await request(handler, '/internal/runtime/desktop/view-start', {
+      principal: shared,
+      body: { sessionId: 'root-session', desktop: 'seat-1', grantId: 'grant-1' },
+    })
+    expect(response.status).toBe(403)
+    expect(confirmation).not.toHaveBeenCalled()
+    expect(recordView).not.toHaveBeenCalled()
+  })
 })
 
 describe('runtime session removal authorization', () => {

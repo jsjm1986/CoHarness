@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Compaction position control",
+    "description": "Adds the automatic-compaction slider to the context panel."
+  }
+}

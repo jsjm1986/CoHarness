@@ -1,6 +1,6 @@
 /** Register the Tool call tree, details renderer, and built-in atomic views. */
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
-import type { ClientContext, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
+import { observeUserDocSave, type ClientContext, type SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { ToolCallTree } from './tool/ToolCallTree.tsx'
 import { ToolDetails } from './tool/ToolDetails.tsx'
@@ -45,10 +45,16 @@ export function apply(ctx: ClientContext): void {
     inject: toolInject,
   }, ToolCallTree))
 
+  const canSaveToDocuments = observeUserDocSave(ctx)
   ctx.slots.inject('conversation.details.tool', () => ctx.slots.register({
     name: 'conversation.details.tool',
     locale: NS,
-    inject: toolInject,
+    inject: (sessionId: SessionId) => ({
+      hooks: { ...toolInject(sessionId).hooks, canSaveToDocuments },
+      saveToDocuments: (source: Parameters<NonNullable<ReturnType<typeof ctx.get<'userDocSave'>>>['open']>[0]) => {
+        ctx.get('userDocSave')?.open(source)
+      },
+    }),
   }, ToolDetails))
 
   ctx.plugin(bashToolviewSample)

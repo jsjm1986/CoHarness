@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Read-aloud service",
+    "description": "Read one finalized assistant reply from Session storage in approved segments."
+  }
+}

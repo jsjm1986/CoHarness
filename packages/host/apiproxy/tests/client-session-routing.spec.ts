@@ -119,3 +119,19 @@ it('a disposed Session policy registration leaves a replacement held by the comp
     await ctx.fiber.dispose()
   }
 })
+
+it.each([
+  ['speech/authorize', 'request'],
+  ['speech/transcribeCloud', 'request'],
+  ['readAloud/authorize', 'request'],
+  ['readAloud/plan', 'target'],
+  ['readAloud/synthesize', 'request'],
+])('routes %s to the Session of the approved action', async (endpoint, field) => {
+  const { mapRemoteSessionIds } = await import('../src/api/remote-session-routing.ts')
+  const args = { [field]: { sessionId: 'approved', messageId: 'reply' } }
+  expect(remoteSessionId(endpoint, args)).toBe('approved')
+  expect(lookupRemoteSessionPolicy(endpoint)?.action).toBe('read')
+  expect(mapRemoteSessionIds(endpoint, args, id => `wire:${id}` as typeof id))
+    .toEqual({ [field]: { sessionId: 'wire:approved', messageId: 'reply' } })
+  expect(remoteSessionId('speech/transcribe', args)).toBeUndefined()
+})

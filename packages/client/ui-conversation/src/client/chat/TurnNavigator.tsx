@@ -3,10 +3,12 @@ import {
   type CSSProperties, type MouseEvent, type PointerEvent,
 } from 'react'
 import type { TurnNavigationItem } from '@deepseek-ai/dsh-client-runtime/client'
+import { useMediaQuery } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import css from './TurnNavigator.module.css'
 
 interface TurnNavigatorProps {
+  readonly onHiddenBlur?: () => void
   readonly items: readonly TurnNavigationItem[]
   readonly activeTurn: number | null
   /** Turn whose jump is paging history in; its mark pulses. */
@@ -15,8 +17,10 @@ interface TurnNavigatorProps {
   readonly t: ChatViewSlotProps['t']
 }
 
-const TURN_SPACING_PX = 10
-const RAIL_INSET_PX = 6
+const MOUSE_RAIL = { pitch: 10, inset: 6 }
+// Touch marks fill their own row. Keep pointer mapping and active-turn scrolling on the same centers.
+const TOUCH_RAIL = { pitch: 44, inset: 22 }
+type RailMetrics = typeof MOUSE_RAIL
 
 type TurnPositionStyle = CSSProperties & {
   readonly '--turn-natural-position': string
@@ -28,14 +32,14 @@ type TurnFrameStyle = CSSProperties & {
   readonly '--turn-scroll-top': string
 }
 
-function itemPosition(index: number): TurnPositionStyle {
-  return { '--turn-natural-position': `${String(index * TURN_SPACING_PX)}px` }
+function itemPosition(index: number, rail: RailMetrics): TurnPositionStyle {
+  return { '--turn-natural-position': `${String(index * rail.pitch)}px` }
 }
 
-function frameStyle(count: number, scrollTop: number): TurnFrameStyle {
+function frameStyle(count: number, scrollTop: number, rail: RailMetrics): TurnFrameStyle {
   return {
-    '--turn-natural-height': `${String((count - 1) * TURN_SPACING_PX + 2 * RAIL_INSET_PX)}px`,
-    '--turn-rail-inset': `${String(RAIL_INSET_PX)}px`,
+    '--turn-natural-height': `${String((count - 1) * rail.pitch + 2 * rail.inset)}px`,
+    '--turn-rail-inset': `${String(rail.inset)}px`,
     '--turn-scroll-top': `${String(scrollTop)}px`,
   }
 }
@@ -45,10 +49,11 @@ function itemAtPointer(
   frame: HTMLElement,
   scrollTop: number,
   clientY: number,
+  rail: RailMetrics,
 ): TurnNavigationItem | undefined {
   const rect = frame.getBoundingClientRect()
-  const offset = clientY - rect.top + scrollTop - RAIL_INSET_PX
-  const index = Math.max(0, Math.min(items.length - 1, Math.round(offset / TURN_SPACING_PX)))
+  const offset = clientY - rect.top + scrollTop - rail.inset
+  const index = Math.max(0, Math.min(items.length - 1, Math.round(offset / rail.pitch)))
   return items[index]
 }
 
@@ -75,12 +80,13 @@ function sameRailScrollState(left: RailScrollState, right: RailScrollState): boo
     && left.canScrollDown === right.canScrollDown
 }
 
-function TurnNavigatorRail({ items, activeTurn, busyTurn = null, onNavigate, t }: TurnNavigatorProps) {
+function TurnNavigatorRail({ items, activeTurn, busyTurn = null, onNavigate, onHiddenBlur, t }: TurnNavigatorProps) {
   const [previewTurn, setPreviewTurn] = useState<number | null>(null)
   const [scrollState, setScrollState] = useState<RailScrollState>(RAIL_AT_REST)
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const pointerInsideRef = useRef(false)
   const previewId = useId()
+  const rail = useMediaQuery('(pointer: coarse)') ? TOUCH_RAIL : MOUSE_RAIL
 
   const syncScrollState = (): void => {
     const scroller = scrollerRef.current
@@ -96,14 +102,14 @@ function TurnNavigatorRail({ items, activeTurn, busyTurn = null, onNavigate, t }
     observer.observe(scroller)
     return () => { observer.disconnect() }
   }, [])
-  useEffect(syncScrollState, [items.length])
+  useEffect(syncScrollState, [items.length, rail])
 
   // Keep the active marker reachable when the fixed-pitch ladder overflows.
   useEffect(() => {
     const scroller = scrollerRef.current
     const index = items.findIndex(item => item.turn === activeTurn)
     if (scroller === null || index < 0 || pointerInsideRef.current) return
-    const markTop = index * TURN_SPACING_PX + RAIL_INSET_PX
+    const markTop = index * rail.pitch + rail.inset
     const viewTop = scroller.scrollTop
     const viewHeight = scroller.clientHeight
     if (viewHeight <= 0 || (markTop >= viewTop + 24 && markTop <= viewTop + viewHeight - 24)) return
@@ -112,17 +118,17 @@ function TurnNavigatorRail({ items, activeTurn, busyTurn = null, onNavigate, t }
     if (typeof scroller.scrollTo === 'function') scroller.scrollTo({ top: target, behavior: reduced ? 'auto' : 'smooth' })
     else scroller.scrollTop = target
     syncScrollState()
-  }, [activeTurn, items])
+  }, [activeTurn, items, rail])
 
   if (items.length < 2) return null
   const previewIndex = items.findIndex(item => item.turn === previewTurn)
   const preview = previewIndex < 0 ? undefined : items[previewIndex]
-  const previewPosition = previewIndex < 0 ? undefined : itemPosition(previewIndex)
+  const previewPosition = previewIndex < 0 ? undefined : itemPosition(previewIndex, rail)
   const previewAtPointer = (event: PointerEvent<HTMLElement>): void => {
-    setPreviewTurn(itemAtPointer(items, event.currentTarget, scrollerRef.current?.scrollTop ?? 0, event.clientY)?.turn ?? null)
+    setPreviewTurn(itemAtPointer(items, event.currentTarget, scrollerRef.current?.scrollTop ?? 0, event.clientY, rail)?.turn ?? null)
   }
   const navigateAtPointer = (event: MouseEvent<HTMLElement>): void => {
-    const item = itemAtPointer(items, event.currentTarget, scrollerRef.current?.scrollTop ?? 0, event.clientY)
+    const item = itemAtPointer(items, event.currentTarget, scrollerRef.current?.scrollTop ?? 0, event.clientY, rail)
     if (item !== undefined) onNavigate(item)
   }
   const fadeClasses = [css.scroller]
@@ -132,7 +138,10 @@ function TurnNavigatorRail({ items, activeTurn, busyTurn = null, onNavigate, t }
     <div className={css.slot} data-turn-navigator="">
       <nav
         className={css.frame}
-        style={frameStyle(items.length, scrollState.top)}
+        onBlur={(event) => {
+          if (event.relatedTarget === null && getComputedStyle(event.currentTarget).display === 'none') onHiddenBlur?.()
+        }}
+        style={frameStyle(items.length, scrollState.top, rail)}
         aria-label={t('chat.turnNavigation.label')}
         onClick={navigateAtPointer}
         onPointerMove={previewAtPointer}
@@ -157,7 +166,7 @@ function TurnNavigatorRail({ items, activeTurn, busyTurn = null, onNavigate, t }
               else if (showingPreview) classes.push(css.markPreview)
               if (item.turn === busyTurn) classes.push(css.markBusy)
               return (
-                <div key={item.turn} className={css.markPosition} style={itemPosition(index)}>
+                <div key={item.turn} className={css.markPosition} style={itemPosition(index, rail)}>
                   <button
                     type="button"
                     className={classes.join(' ')}

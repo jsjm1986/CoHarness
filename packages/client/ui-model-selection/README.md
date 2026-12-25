@@ -13,6 +13,8 @@ The menu identifies each option by the provider and model as a pair. Failed prov
 
 The Host-reported provider/model/reasoning `ModelSelection` is the single selection fact, but it is echoed only when the exact provider/model pair remains in the advertised groups; an absent catalog row leaves the routable selection intact while the trigger prompts `Select model`, no stale row is synthesized, and no Effort row is shown until the user picks an advertised model. The directory keeps a selection `pending` until it settles or the connection resets. Refreshing the catalog during a write preserves its busy state and cannot clear a subsequent rejection. Both entries share one outstanding write. A connection reset discards the old projection and loads the selection restored by the Host. Provider-local metadata failures list inline while usable groups stay selectable, and selection failures retain the prior selection and directory.
 
+On `deepseek-official` and `deepseek-account`, the picker offers `off` only when the model declares it as the default. A session already set to `off` keeps that value and its label. Other providers show every effort reported by the model.
+
 A failed HTTP delivery or response decode ends the current loading or selection indicator. The composer picker uses the active interface language for catalog-load failures and unconfirmed selections, including failures after the user switches languages. A failed initial directory read follows the bounded mount retry schedule. Selection writes are never retried automatically: the Host may have committed a choice before its response was lost, so reopening the picker reads the actual selection. Known catalog data stays visible, and a late failure after a newer operation, reset, or scope disposal cannot replace the current state.
 
 When the Host reports that no adapter serves the session's route (`session.models.routable`), this plugin raises a composer block through `ctx.conversation.blocks` and the input goes inert with this plugin's own copy; recovering clears it without a reload. It follows `routable` and nothing else: a `null` — before the first load, or after one failed — never blocks, or a slow Host would lock a working composer, and catalog membership never blocks either, because a route serving a model it stopped advertising is missing from the groups yet perfectly usable. The trigger's own `Select model` fallback still covers that case, which is display, not a gate.
@@ -26,6 +28,8 @@ Desktop popups render under the document body, align above the trigger, and stay
 Compact and touch toolbars show the model glyph. Its accessible name and title identify the selected model.
 
 The `/client` exports are the plugin body (`apply`/`inject`), `ModelDirectoryResolver`, `ModelDirectory` with its state fields, and the seat's injected face type.
+
+The model picker uses the shared multilingual search index. Filtering changes the visible choices without changing the saved model or provider.
 
 ## Summary
 

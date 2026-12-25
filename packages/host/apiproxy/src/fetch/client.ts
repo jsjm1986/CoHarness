@@ -477,7 +477,9 @@ async function readBoundedBytes(response: Response, limit: number, signal?: Abor
   return bytes
 }
 
-async function readBoundedText(response: Response, limit: number, signal?: AbortSignal): Promise<string> {
+async function readBoundedText(
+  response: Response, limit: number, signal?: AbortSignal, measured?: { responseBytes?: number },
+): Promise<string> {
   const responseLike = response as unknown as ResponseLike
   validateResponseLimit(limit)
   signal?.throwIfAborted()
@@ -490,10 +492,14 @@ async function readBoundedText(response: Response, limit: number, signal?: Abort
     }
     return ''
   }
-  return new TextDecoder().decode(await readBoundedBytes(response, limit, signal))
+  const bytes = await readBoundedBytes(response, limit, signal)
+  if (measured !== undefined) measured.responseBytes = bytes.byteLength
+  return new TextDecoder().decode(bytes)
 }
 
-async function readBoundedJson(response: Response, limit: number, signal?: AbortSignal): Promise<unknown> {
+async function readBoundedJson(
+  response: Response, limit: number, signal?: AbortSignal, measured?: { responseBytes?: number },
+): Promise<unknown> {
   const responseLike = response as unknown as ResponseLike
   signal?.throwIfAborted()
   if (responseLike.body == null && responseLike.headers === undefined && responseLike.json !== undefined) {
@@ -505,7 +511,7 @@ async function readBoundedJson(response: Response, limit: number, signal?: Abort
     }
     return value
   }
-  const text = await readBoundedText(response, limit, signal)
+  const text = await readBoundedText(response, limit, signal, measured)
   signal?.throwIfAborted()
   if (text === '') return undefined
   return JSON.parse(text) as unknown
@@ -732,10 +738,13 @@ export abstract class AbstractApiClient implements IApiClient {
     this.onEnvelope(message)
     const posted = await this.postJson(`/api/${method}`, message, signal, timeoutPolicy, priority, preparation?.continuation)
     try {
+      const history = method === 'session.history' || method === 'subagent.history'
+      const measured = history ? {} : undefined
       const full = serverResponseSchema.parse(await readBoundedJson(
         posted.response,
         this.maxResponseBytes,
         posted.signal,
+        measured,
       ))
       this.onEnvelope(full)
       if (full.rpcId !== message.rpcId) throw new Error(`rpcId mismatch for ${method}: sent ${message.rpcId}, got ${full.rpcId}`)
@@ -745,7 +754,7 @@ export abstract class AbstractApiClient implements IApiClient {
       // Second-level S→C parse: the ok value must match the method's Value schema (mirror of the
       // handler's request-payload parse). The cast collapses the Wire<> widening, same as the handler side.
       const value = UNARY_VALUE_SCHEMAS[method].parse(full.result.value) as ResponseValue<K>
-      return { rpcId: full.rpcId, result: { ok: true, value } }
+      return { rpcId: full.rpcId, result: { ok: true, value }, ...measured }
     } finally {
       posted.dispose()
     }

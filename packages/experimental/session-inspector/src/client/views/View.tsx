@@ -1,6 +1,7 @@
 /** One Sidebar Inspector with locally selected Chat and Session-log presentations. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { InspectorInjected } from './InspectorTable.tsx'
@@ -27,7 +28,12 @@ export interface SessionInspectorInjected {
     cancelled: () => void) => (() => void) | undefined
   /** @param target - Log or object coordinates. @returns Exact and nearby loaded Chat identities. */
   readonly resolveChatTargets: (target: InspectorChatTarget) => readonly InspectorChatTarget[]
-  readonly hooks: { readonly chatRows: InspectorInjected['hooks']['rows']; readonly logRows: InspectorInjected['hooks']['rows'] }
+  readonly hooks: {
+    readonly chatRows: InspectorInjected['hooks']['rows']
+    readonly logRows: InspectorInjected['hooks']['rows']
+    readonly canSaveToDocuments?: ObservableSnapshot<boolean>
+  }
+  readonly saveToDocuments?: (text: string) => void
   readonly keyedHooks: { readonly chatRecord: InspectorInjected['keyedHooks']['record']; readonly logRecord: InspectorInjected['keyedHooks']['record'] }
   readonly loadOlder: InspectorInjected['loadOlder']
   readonly objects: InspectorObjects
@@ -41,7 +47,9 @@ export interface SessionInspectorInjected {
 
 /** Sidebar Session source and Inspector-owned actions and data. */
 export type SessionInspectorProps = Pick<PropsRuntime<'sidebar.right.pane.tab'>, 'useSession'>
-  & InjectFace<SessionInspectorInjected> & PropsLocale<'session-inspector'>
+  & Omit<InjectFace<SessionInspectorInjected>, 'useCanSaveToDocuments'>
+  & { useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S }
+  & PropsLocale<'session-inspector'>
 
 /** @param props - Session-bound sources. @returns One Inspector with an in-toolbar presentation selector. */
 export function SessionInspectorView(props: SessionInspectorProps) {
@@ -88,11 +96,13 @@ export function SessionInspectorView(props: SessionInspectorProps) {
       <circle cx="8" cy="8" r="4.5" /><path d="M8 0v5M8 11v5M0 8h5M11 8h5" />
     </svg>
   </button></span>
+  const canSaveToDocuments = props.useCanSaveToDocuments?.(value => value) ?? (props.saveToDocuments !== undefined)
   return <InspectorTable key={mode} title={props.t(chat ? 'view.chatNode' : 'view.sessionLog')}
     modeSelector={selector} pickedRow={pickedRow}
     notice={picking ? props.t(pickFailed ? 'picker.noMatch' : 'picker.instructions') : pickFailed ? props.t('picker.noChat') : undefined}
     useRows={chat ? props.useChatRows : props.useLogRows}
     useRecord={chat ? props.useChatRecord : props.useLogRecord} useSession={props.useSession}
     loadOlder={props.loadOlder} typeOf={typeOf} t={props.t} flash={chat} showTime={!chat}
+    onSaveToDocuments={canSaveToDocuments ? props.saveToDocuments : undefined}
     navigation={navigation} {...chat ? { objects: props.objects } : {}} />
 }

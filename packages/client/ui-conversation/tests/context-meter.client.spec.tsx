@@ -2,7 +2,7 @@
 // ContextMeter (composer trailing control): occupancy ring gating, the
 // click-open breakdown panel, and its close gestures.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as commonEn, zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/index.ts'
@@ -26,8 +26,11 @@ function projections(values: Record<string, unknown>): ContextMeterProps['usePro
   return (key: string) => values[key]
 }
 
+/** No plugin contributes to the panel. */
+const noEntries: ContextMeterProps['renderSlot'] = () => null
+
 function meter(values: Record<string, unknown>, translate: ContextMeterProps['t'] = t) {
-  return render(<ContextMeter useProjection={projections(values)} t={translate} />)
+  return render(<ContextMeter useProjection={projections(values)} renderSlot={noEntries} t={translate} />)
 }
 
 describe('ContextMeter', () => {
@@ -118,24 +121,40 @@ describe('ContextMeter', () => {
     expect(panel.getElementsByClassName(segmentClass)).toHaveLength(1)
   })
 
+  it('offers its usage to the entries other plugins contribute while the panel is open', () => {
+    const renderSlot = vi.fn<ContextMeterProps['renderSlot']>(name => <i data-entry={name} />)
+    const view = render(<ContextMeter
+      useProjection={projections({ contextPressure: { pressureTokens: 32_000, contextWindow: 128_000 } })}
+      renderSlot={renderSlot}
+      t={t}
+    />)
+    fireEvent.click(view.getByRole('button'))
+    const usage = { usedTokens: 32_000, contextWindow: 128_000 }
+    expect(renderSlot).toHaveBeenCalledWith('conversation.context.marker', usage)
+    expect(renderSlot).toHaveBeenCalledWith('conversation.context.control', usage)
+    const [marker, control] = view.getByRole('dialog').querySelectorAll('[data-entry]')
+    expect(marker?.parentElement?.className).toBe(css.markers)
+    expect(control?.parentElement).toBe(view.getByRole('dialog'))
+  })
+
   it('closes when capacity disappears and stays closed when it returns', () => {
     let values: Record<string, unknown> = {
       contextPressure: { pressureTokens: 32_000, contextWindow: 128_000 },
       contextBreakdown: BREAKDOWN,
     }
-    const view = render(<ContextMeter useProjection={(key: string) => values[key]} t={t} />)
+    const view = render(<ContextMeter useProjection={(key: string) => values[key]} renderSlot={noEntries} t={t} />)
     fireEvent.click(view.getByRole('button', { name: '上下文已用 25%' }))
     expect(view.queryByRole('dialog')).not.toBeNull()
 
     values = { contextPressure: { pressureTokens: 32_000 }, contextBreakdown: BREAKDOWN }
-    view.rerender(<ContextMeter useProjection={(key: string) => values[key]} t={t} />)
+    view.rerender(<ContextMeter useProjection={(key: string) => values[key]} renderSlot={noEntries} t={t} />)
     expect(view.container.textContent).toBe('')
 
     values = {
       contextPressure: { pressureTokens: 32_000, contextWindow: 128_000 },
       contextBreakdown: BREAKDOWN,
     }
-    view.rerender(<ContextMeter useProjection={(key: string) => values[key]} t={t} />)
+    view.rerender(<ContextMeter useProjection={(key: string) => values[key]} renderSlot={noEntries} t={t} />)
     expect(view.getByRole('button', { name: '上下文已用 25%' }).getAttribute('aria-expanded')).toBe('false')
     expect(view.queryByRole('dialog')).toBeNull()
   })

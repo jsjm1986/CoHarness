@@ -18,7 +18,7 @@ import { isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { Include } from '@deepseek-ai/cordis-plugin-include'
-import { EntryTree, type EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
+import { EntryTree, type EntryChange, type EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { prepareProfileEntries, readRecoveryPresetEntries } from '@deepseek-ai/dsh-app-boot'
 import { scopeOf, scopeParentOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import type { PresetDefinition } from './definition.ts'
@@ -114,7 +114,7 @@ class PresetTree extends Include {
    * future "edit your preset while it runs" flow needs a deliberate
    * persistence path rather than this method's return.
    */
-  override write(): void {
+  override commit(_change: EntryChange): void {
   }
 }
 
@@ -140,7 +140,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 function recordMount(ctx: Context, mount: PresetMount): void {
-  const root = ctx.root
+  const root = ctx[Context.root]
   let inventory = root.get('presetMountInventory')
   if (inventory === undefined) {
     const owned = new Set<PresetMount>()
@@ -160,7 +160,7 @@ function recordMount(ctx: Context, mount: PresetMount): void {
  * @returns the live mounts.
  */
 export function livePresetMounts(within: Fiber): PresetMount[] {
-  return [...within.ctx.root.get('presetMountInventory') ?? []].filter(mount => withinFiber(mount.fiber, within))
+  return [...within.ctx[Context.root].get('presetMountInventory') ?? []].filter(mount => withinFiber(mount.fiber, within))
 }
 
 /**
@@ -196,7 +196,7 @@ function withinFiber(fiber: Fiber, root: Fiber): boolean {
  */
 export function leakedServices(ctx: Context, mount: Fiber): string[] {
   const store = ctx.reflect.store
-  const rootIsolate = ctx.root[Context.isolate]
+  const rootIsolate = ctx[Context.root][Context.isolate]
   const leaked: string[] = []
   for (const key of Object.getOwnPropertySymbols(store)) {
     const impl = store[key]
@@ -204,7 +204,7 @@ export function leakedServices(ctx: Context, mount: Fiber): string[] {
        clearing it, so an own symbol always resolves; the guard exists only
        because the store's index signature is optional. */
     if (impl === undefined) continue
-    if (!withinFiber(impl.fiber, mount)) continue
+    if (!withinFiber(impl.ctx.fiber, mount)) continue
     if (rootIsolate[impl.name] === key) leaked.push(impl.name)
   }
   return leaked.sort((left, right) => left.localeCompare(right))
@@ -232,7 +232,7 @@ export function standingMountFor(agentCtx: Context): JoinedPresetMount | undefin
   if (agentKey === undefined) return undefined
   const standingKey = scopeParentOf(agentKey)
   if (standingKey === undefined) return undefined
-  return livePresetMounts(agentCtx.root.fiber).find(
+  return livePresetMounts(agentCtx[Context.root].fiber).find(
     (candidate): candidate is JoinedPresetMount => candidate.key === standingKey,
   )
 }
@@ -274,7 +274,7 @@ export function serviceForAgent<K extends string & keyof Context>(
     /* v8 ignore next -- cordis deletes a store slot on disposal rather than clearing it */
     if (impl === undefined) continue
     if (impl.name !== name) continue
-    if (withinFiber(impl.fiber, mount.fiber)) return impl.value as Context[K]
+    if (withinFiber(impl.ctx.fiber, mount.fiber)) return impl.value as Context[K]
   }
   return undefined
 }
@@ -306,14 +306,14 @@ export function environmentForAgent<K extends string & keyof Context>(
   if (mount === undefined) return undefined
   // Root-owned services cannot substitute for a standing realm environment.
   const environment = mount.environment
-  if (environment === ctx.root.fiber) return undefined
+  if (environment === ctx[Context.root].fiber) return undefined
   const store = ctx.reflect.store
   for (const key of Object.getOwnPropertySymbols(store)) {
     const impl = store[key]
     /* v8 ignore next -- cordis deletes a store slot on disposal rather than clearing it */
     if (impl === undefined) continue
     if (impl.name !== name) continue
-    if (impl.fiber === environment) return impl.value as Context[K]
+    if (impl.ctx.fiber === environment) return impl.value as Context[K]
   }
   return undefined
 }
@@ -476,7 +476,7 @@ export function serviceForMount<K extends string & keyof Context>(
     /* v8 ignore next -- cordis deletes a store slot on disposal rather than clearing it */
     if (impl === undefined) continue
     if (impl.name !== name) continue
-    if (withinFiber(impl.fiber, mount.fiber)) return impl.value as Context[K]
+    if (withinFiber(impl.ctx.fiber, mount.fiber)) return impl.value as Context[K]
   }
   return undefined
 }
@@ -499,7 +499,7 @@ class DeclaredTree extends EntryTree {
     }
   }
 
-  override write(): void {}
+  override commit(_change: EntryChange): void {}
 }
 
 /**

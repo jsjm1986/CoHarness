@@ -27,6 +27,8 @@ The [Office Kit provider](../../packages/document/office-kit/README.md) provides
 
 The independently published LibreOffice kit owns engine assets and platform selection. Missing required assets fail; the provider does not download an engine at runtime. The package README owns configuration defaults and admission limits. Native and WASM operation require separate real-platform evidence.
 
+The [document tools](../../packages/document/tool-document/README.md) check the canonical input path before reading file metadata or reusing an output. The [compatibility plugin](../../packages/document/tool-office/README.md) applies the same checks to the old tool names. For PDF pages, Poppler can provide bounded images through the same rendering queue.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -53,12 +55,17 @@ async convert(request: OfficeKitRequest, signal?: AbortSignal): Promise<OfficeKi
 
 /**
  * Render selected pages, slides, or worksheet areas of one document as PNG images. Requests share the admission
- * queue, concurrency, source-byte reservation, and cache with previews, and run at foreground priority.
- * @param request - authorized metadata, deferred bounded source read, selection, and complete-result limits.
+ * queue, concurrency, source-byte reservation, and cache with previews, and run at foreground priority. The backend
+ * is chosen before admission: `request.renderer` exclusively, otherwise the first available entry of the configured
+ * `renderers` order, where the last entry is used without an availability check. A backend that fails after it
+ * starts rejects without trying another. Poppler renders without a LibreOffice converter slot.
+ * @param request - authorized metadata, deferred bounded source read, selection, backend, and complete-result limits.
  * @param signal - caller cancellation; provider disposal also stops active work.
- * @returns caller-owned images in document order whose count, per-image size, and total bytes satisfy the limits.
- * @throws {OfficeKitError} `invalid-request` for a selection the engine rejects, `output-too-large` when the
- * selection exceeds a limit, and the other conversion codes; cancellation rejects with its reason.
+ * @returns caller-owned images in document order whose count, per-image size, and total bytes satisfy the limits,
+ * with the backend that rendered them.
+ * @throws {OfficeKitError} `unsupported-format` for `poppler` with non-PDF input, `unavailable` when the requested
+ * or last configured backend cannot run, `invalid-request` for a selection the engine rejects, `output-too-large`
+ * when the selection exceeds a limit, and the other conversion codes; cancellation rejects with its reason.
  */
 async renderImages(request: OfficeImagesRequest, signal?: AbortSignal): Promise<OfficeImagesResult>
 

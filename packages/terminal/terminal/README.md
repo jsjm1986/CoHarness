@@ -27,6 +27,8 @@ Pending PTY spawns and retained terminal sessions veto idle disposal of their ex
 <a id="use-this-package"></a>
 ## Use this package
 
+An interactive provider can accept input from a verified operator. During a takeover the Agent can inspect retained output but cannot send input, signal or close that PTY. Only the same operator can explicitly hand control back. Session teardown still reclaims the process.
+
 Mount `@deepseek-ai/dsh-terminal` whenever a composition needs terminal sessions whose state survives across tool calls. The service alone does nothing useful: pair it with a backend such as `@deepseek-ai/dsh-terminal-bash` and a tool package such as `@deepseek-ai/dsh-tool-terminal`, and load all three in one composition.
 
 ### When to choose it

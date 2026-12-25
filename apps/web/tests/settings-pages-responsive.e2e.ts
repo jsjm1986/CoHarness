@@ -145,7 +145,7 @@ describe('web e2e: every settings section at responsive boundaries', () => {
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
       await dialog.waitFor()
-      const sections = ['General', 'Models', 'Built-in plugins', 'Agent presets', 'Archived sessions']
+      const sections = ['General', 'Models', 'Built-in plugins', 'Agent presets', 'Cross-chat messaging', 'Archived sessions']
       expect(await dialog.getByRole('navigation').getByRole('button').count()).toBe(sections.length)
       for (const name of sections) {
         const tab = dialog.getByRole('navigation').getByRole('button', { name, exact: true })

@@ -28,7 +28,6 @@ import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import CordisHostRunner from '@deepseek-ai/dsh-cordis-host-runner'
 import * as ToolCordis from '@deepseek-ai/dsh-tool-cordis'
-import * as CordisInspectProviders from '@deepseek-ai/dsh-tool-cordis/host'
 
 /**
  * With-key PTC mode proof: a real model receives only `run_code`, composes two
@@ -293,7 +292,6 @@ describe('PTC mode typed values: keyless real-process contracts', () => {
   it('uses runtime inspection results directly through PTC', async () => {
     ctx = await typedPtcModeHarness()
     await ctx.plugin(CordisHostRunner)
-    await ctx.plugin(CordisInspectProviders)
     await ctx.plugin(ToolCordis)
     const agent = {
       ctx,
@@ -302,18 +300,18 @@ describe('PTC mode typed values: keyless real-process contracts', () => {
     } as Agent
 
     const value = completion(await runCode(ctx, `
-      const listed = await tools.cordis_inspect_list({});
+      const listed = await tools.cordis_inspect({});
       const provider = listed.providers.find(item => item.id === 'Tool');
-      const inspected = await tools.cordis_inspect_query({
+      const inspected = await tools.cordis_inspect({ query: {
         platform: provider.platform, provider: provider.id, method: provider.methods[0].name,
-      });
+      } });
       return { provider: provider.id, names: inspected.data.tools.map(tool => tool.name) };
     `, testToolSignal, agent))
 
     expect(value).toEqual({
       provider: 'Tool',
       names: [
-        'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self',
+        'cordis_inspect', 'cordis_inspect_self',
         'run_code',
       ],
     })

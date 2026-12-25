@@ -259,7 +259,7 @@ export class WorkspaceRegistry extends Service {
     unresolvedSessionPath: id => this.invalidSessionPaths.get(id)?.unresolved === true,
     otherOwner: (sessionId, destination) => {
       for (const [id, record] of this.requireTable().entries()) {
-        if (id !== destination && this.membersOf(record).has(sessionId)) return id
+        if (id !== destination && this.membersOf(record.sessionIds).has(sessionId)) return id
       }
       return undefined
     },
@@ -405,6 +405,27 @@ export class WorkspaceRegistry extends Service {
       }
       return entity
     })
+  }
+
+  /**
+   * Check one Session against the same committed membership and canonical cwd as Workspace.sessionIds.
+   * @param workspaceId - Workspace to check.
+   * @param sessionId - Session whose membership is requested.
+   * @returns whether the Session is visible in the Workspace.
+   */
+  hasSession(workspaceId: WorkspaceId, sessionId: SessionId): boolean {
+    const record = this.requireTable().get(workspaceId)
+    return record !== undefined && this.sessionPaths.get(sessionId) === record.path
+      && this.membersOf(record.sessionIds).has(sessionId)
+  }
+
+  /**
+   * Check one Session against the committed archive without scanning the archive order.
+   * @param sessionId - Session to check.
+   * @returns whether the Session is archived.
+   */
+  isArchived(sessionId: SessionId): boolean {
+    return this.membersOf(this.archivedSessionIds).has(sessionId)
   }
 
   /**
@@ -983,12 +1004,12 @@ export class WorkspaceRegistry extends Service {
     if (changed.size > 0) this.notifyMembershipChanges(changed)
   }
 
-  /** Raw membership is immutable per committed array, including Sessions hidden by cwd validation. */
-  private membersOf(record: WorkspaceRecord): ReadonlySet<SessionId> {
-    let members = this.memberSets.get(record.sessionIds)
+  /** A membership or archive write replaces the committed array and invalidates its index. */
+  private membersOf(ids: readonly SessionId[]): ReadonlySet<SessionId> {
+    let members = this.memberSets.get(ids)
     if (members === undefined) {
-      members = new Set(record.sessionIds)
-      this.memberSets.set(record.sessionIds, members)
+      members = new Set(ids)
+      this.memberSets.set(ids, members)
     }
     return members
   }

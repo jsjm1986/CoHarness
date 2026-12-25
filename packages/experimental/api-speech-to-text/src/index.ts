@@ -2,9 +2,11 @@
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type {} from '@deepseek-ai/dsh-experimental-speech-to-text'
+import { SpeechTranscriptionError } from '@deepseek-ai/dsh-experimental-speech-to-text'
+import { VoiceGrants } from '@deepseek-ai/dsh-experimental-voice-authorization'
+import type { VoiceGrant } from '@deepseek-ai/dsh-experimental-voice-authorization/types'
 import type { SpeechPreparationOptions, SpeechProviderId, SpeechSelectionPatch, Transcript } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
-import type { SpeechCatalog, TranscriptionRequest } from './types.ts'
+import type { CloudTranscriptionRequest, RecordingApproval, SpeechCatalog, TranscriptionRequest } from './types.ts'
 import { validateWave } from '@deepseek-ai/dsh-experimental-speech-to-text/wave'
 
 export type * from './types.ts'
@@ -32,8 +34,11 @@ export default class SpeechController extends TypertRemoteService {
     maxDurationSeconds: z.number().min(1).default(120),
   })
 
+  private readonly permissions: VoiceGrants
+
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'speechController', { namespace: 'speech' })
+    this.permissions = new VoiceGrants(ctx)
   }
 
   /**
@@ -80,13 +85,47 @@ export default class SpeechController extends TypertRemoteService {
   cancelPreparation(providerId: SpeechProviderId): Promise<void> { return this.ctx.speechToText.cancelPreparation(providerId) }
 
   /**
-   * Validate and transcribe one recording through the explicit provider selection.
+   * Confirm one recording for the cloud destination displayed to this participant.
+   * @param request - explicit recording approval in the current Session.
+   * @param signal - the approving Client's connection and recording lifetime.
+   * @returns single-use capability valid until this stream ends.
+   */
+  @Remote({ mode: 'stream', resources: { session: request => request.sessionId } })
+  async *authorize(request: RecordingApproval, signal: AbortSignal): AsyncIterable<VoiceGrant> {
+    const speech = this.ctx.speechToText
+    const provider = speech.snapshot().providers.find(p => p.id === request.providerId)
+    if (!request.sessionId || provider?.location !== 'cloud' ||
+      provider.preparation.phase !== 'ready' || request.destination !== (provider.destination ?? provider.name)) {
+      throw new Error('The confirmed recording destination is unavailable')
+    }
+    yield* this.permissions.issue({
+      purpose: request.purpose, sessionId: request.sessionId, provider: provider.id, destination: request.destination,
+    }, speech.providerLifetime(provider.id), signal)
+  }
+
+  /**
+   * Validate and transcribe one local recording without requiring a Session.
    * @param request - canonical WAV encoded as base64, provider id and language hint.
    * @param signal - Client cancellation or Remote contribution disposal.
    * @returns final transcript without adding a Session event.
    */
   @Remote
   async transcribe(request: TranscriptionRequest, signal: AbortSignal): Promise<Transcript> {
+    return await this.recognize(request, signal)
+  }
+
+  /**
+   * Submit one recording through a separate Session-routed operation, never through the unscoped local call.
+   * @param request - bounded recording and approval for the selected cloud provider.
+   * @param signal - Client cancellation or Remote disposal.
+   * @returns final transcript without adding a Session event.
+   */
+  @Remote({ resources: { session: request => request.sessionId } })
+  async transcribeCloud(request: CloudTranscriptionRequest, signal: AbortSignal): Promise<Transcript> {
+    return await this.recognize(request, signal, request)
+  }
+
+  private async recognize(request: TranscriptionRequest, signal: AbortSignal, approved?: CloudTranscriptionRequest): Promise<Transcript> {
     signal.throwIfAborted()
     const encoded = request.audioBase64
     if (encoded.length > Math.ceil(this.config.maxAudioBytes / 3) * 4) {
@@ -108,11 +147,20 @@ export default class SpeechController extends TypertRemoteService {
         ...request.providerId === undefined ? {} : { providerId: request.providerId },
         ...request.language === undefined ? {} : { language: request.language },
       })
-      return await this.ctx.speechToText.transcribe(spec, signal)
+      const provider = spec.provider.info
+      if (approved === undefined && provider.location === 'host-local') return await this.ctx.speechToText.transcribe(spec, signal)
+      if (!approved?.sessionId || provider.location !== 'cloud') throw new Error('Cloud transcription requires a separate Session approval')
+      const live = await this.permissions.claim(approved.grant, {
+        purpose: 'send-recording', sessionId: approved.sessionId, provider: provider.id, destination: provider.destination ?? provider.name,
+      }, 'recording', signal)
+      const transcript = await this.ctx.speechToText.transcribe(spec, live)
+      live.throwIfAborted()
+      return transcript
     } catch (error) {
       signal.throwIfAborted()
       const reason = error instanceof Error ? error.message : String(error)
-      throw new RemoteError('speech/transcription-failed', reason, { reason })
+      const details = error instanceof SpeechTranscriptionError ? { reason, code: error.code } : { reason }
+      throw new RemoteError('speech/transcription-failed', reason, details)
     }
   }
 }

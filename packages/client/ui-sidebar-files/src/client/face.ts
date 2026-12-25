@@ -190,17 +190,32 @@ export interface FilesInjected {
    * @param signal - the tab record's lifetime.
    */
   readonly toggle: (tabId: TabId, parentPath: string, path: string, expanded: readonly string[], signal: AbortSignal) => void
+  /** Download one regular file from the Session workspace. */
+  readonly downloadFile?: (path: string) => Promise<void>
+  /** Open the global Save to My Documents dialog for one file in this workspace. */
+  readonly saveFileToDocuments?: (path: string) => void
+  /** Upload one or more local files into a directory in this workspace. */
+  readonly uploadFiles?: (directoryPath: string, files: readonly File[], signal: AbortSignal) => Promise<void>
+}
+
+/** Optional file-transfer callbacks bound per Session. */
+export interface FilesTransferActions {
+  readonly downloadFile?: (sessionId: SessionId, path: string) => Promise<void>
+  readonly saveFileToDocuments?: (sessionId: SessionId, path: string) => void
+  readonly uploadFiles?: (sessionId: SessionId, directoryPath: string, files: readonly File[], signal: AbortSignal) => Promise<void>
 }
 
 /**
  * Bind the tree's face to one directory listing.
  * @param list - the bound `workspaceFiles.list` call.
  * @param watch - target-scoped directory observation.
+ * @param transfer - optional file download, Save to My Documents, and upload bindings.
  * @returns the Slot `inject` factory: session and bound actions in, face out.
  */
 export function filesFace(
   list: ListWorkspaceDirectory,
   watch: WatchWorkspaceDirectory,
+  transfer?: FilesTransferActions,
 ): (sessionId: SessionId, actions: BoundActions<ReturnType<typeof createFilesStore>>) => FilesInjected {
   return (
     sessionId: SessionId,
@@ -229,6 +244,9 @@ export function filesFace(
         return result.ok ? result.value : undefined
       })
     }
+    const downloadFile = transfer?.downloadFile
+    const saveFileToDocuments = transfer?.saveFileToDocuments
+    const uploadFiles = transfer?.uploadFiles
     return {
       refresh: (tabId) => { void roots.get(tabId)?.refreshTree() },
       setAutoRefresh: (tabId, enabled) => {
@@ -265,6 +283,13 @@ export function filesFace(
         else parent?.expand(path, next)
         actions.toggled(tabId, path)
       },
+      ...(downloadFile === undefined ? {} : { downloadFile: path => downloadFile(sessionId, path) }),
+      ...(saveFileToDocuments === undefined
+        ? {}
+        : { saveFileToDocuments: (path) => { saveFileToDocuments(sessionId, path) } }),
+      ...(uploadFiles === undefined
+        ? {}
+        : { uploadFiles: (dir, files, sig) => uploadFiles(sessionId, dir, files, sig) }),
     }
   }
 }

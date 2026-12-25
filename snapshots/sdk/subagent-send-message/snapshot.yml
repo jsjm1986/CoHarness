@@ -6,6 +6,6 @@ recording: authored
 header:
   class: subagent-send-message
   pin: true
-  systemPromptSource: session/text-turn
+  systemPromptSource: session-title-after-turn
   childSystemPrompts: [1]
   childToolSchemas: [1]

@@ -2,6 +2,15 @@
 # editor as model-facing tools, with process-local providers and an explicit
 # danger-full-access / never-ask policy.
 
+- id: tool-cordis
+  disabled: true
+
+- id: cordis-host-runner
+  disabled: true
+
+- id: mcp-manager
+  disabled: true
+
 - id: tool-str-replace-editor
   name: '@deepseek-ai/dsh-tool-str-replace-editor'
   config:

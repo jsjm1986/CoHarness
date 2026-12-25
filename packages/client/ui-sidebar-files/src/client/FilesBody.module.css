@@ -73,8 +73,17 @@
   contain-intrinsic-block-size: auto 1.5em;
 }
 
+.fileItem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--dsw-radius-md);
+}
+
 .row {
   display: flex;
+  flex: 1 1 auto;
   gap: 6px;
   align-items: center;
   width: 100%;
@@ -91,8 +100,50 @@
   cursor: pointer;
 }
 
-.row:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
+.rowMore {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .row:hover,
+  .fileItem:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .fileItem .rowMore {
+    opacity: 0;
+  }
+  .fileItem:hover .rowMore,
+  .fileItem:focus-within .rowMore,
+  .rowMore[aria-expanded='true'] {
+    opacity: 1;
+  }
+  .rowMore:hover {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover));
+  }
+}
+
+.uploadNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dsw-space-2);
+  padding: 6px 12px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
 }
 
 /* The folder glyph rides the tertiary ink, as the workspace tree's does (ui-workspace Rows `.slot`). */
@@ -160,6 +211,7 @@
   .header { height: auto; min-height: var(--dsw-touch-target); }
   .tool { width: var(--dsw-touch-target); height: var(--dsw-touch-target); }
   .row { min-height: var(--dsw-touch-target); }
+  .rowMore { width: var(--dsw-touch-target); height: var(--dsw-touch-target); }
 }
 
 .tool:hover {

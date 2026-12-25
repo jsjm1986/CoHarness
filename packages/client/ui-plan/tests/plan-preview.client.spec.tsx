@@ -19,7 +19,7 @@ import type { PlanReview } from '@deepseek-ai/dsh-client-ui-user-questions/clien
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { PlanCards, PlanReviewOpen } from '../src/client/PlanCard.tsx'
-import { PlanPreview, PlanTitle } from '../src/client/PlanPreview.tsx'
+import { PlanPreview, PlanTitle, planMarkdownFileName } from '../src/client/PlanPreview.tsx'
 import type { PlanRead } from '../src/client/plan-resource.ts'
 import { reviewPreviewAddress } from '../src/client/review-preview.ts'
 import { createPlanReviewStore } from '../src/client/review-store.ts'
@@ -253,6 +253,7 @@ describe('PlanPreview', () => {
     address: string,
     reads: Record<string, PlanRead | undefined>,
     params?: { planReview: { markdown: string; title: string } },
+    savePlanToDocuments?: (plan: { title: string; markdown: string }) => void,
   ) {
     const state = createSnapshotStore<Record<string, PlanRead | undefined>>(reads)
     const loadPlan = vi.fn((next: string) => {
@@ -263,7 +264,8 @@ describe('PlanPreview', () => {
     const usePlanDocument = bindSnapshotSelector(state) as never
     const view = render(<PlanPreview
       {...sessionStandard()}
-      useTabInfo={useTabInfo} usePlanDocument={usePlanDocument} loadPlan={loadPlan} t={t} />)
+      useTabInfo={useTabInfo} usePlanDocument={usePlanDocument} loadPlan={loadPlan}
+      {...(savePlanToDocuments === undefined ? {} : { savePlanToDocuments })} t={t} />)
     return { state, loadPlan, view }
   }
 
@@ -303,6 +305,40 @@ describe('PlanPreview', () => {
     const address = reviewPreviewAddress('s-1' as SessionId, 'w:req-1')
     setup(address, {})
     expect(screen.getByText(zh['preview.expired'])).toBeTruthy()
+  })
+
+  it('copies Markdown, downloads .md, and opens Save to My Documents from the plan toolbar', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:plan-1')
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const savePlan = vi.fn()
+    const address = 'dsh-resource://plan/s-1/c-1'
+    setup(address, { [address]: { status: 'ready', plan: PLAN } }, undefined, savePlan)
+
+    fireEvent.click(screen.getByRole('button', { name: zh['preview.copy'] }))
+    expect(writeText).toHaveBeenCalledWith(PLAN.markdown)
+    expect(await screen.findByRole('button', { name: zh['preview.copied'] })).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: zh['preview.copy'] })).toBeTruthy()
+    }, { timeout: 3000 })
+
+    // Failed clipboard copy leaves the button in its idle label.
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    fireEvent.click(screen.getByRole('button', { name: zh['preview.copy'] }))
+    await Promise.resolve()
+    expect(screen.getByRole('button', { name: zh['preview.copy'] })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: zh['preview.download'] }))
+    expect(createUrl).toHaveBeenCalledOnce()
+    expect(click).toHaveBeenCalledOnce()
+
+    fireEvent.click(screen.getByRole('button', { name: zh['preview.saveToDocuments'] }))
+    expect(savePlan).toHaveBeenCalledWith(PLAN)
+
+    expect(planMarkdownFileName('Plan / 2026: Q4')).toBe('Plan - 2026- Q4.md')
+    expect(planMarkdownFileName('already.md')).toBe('already.md')
+    expect(planMarkdownFileName('   ')).toBe('plan.md')
   })
 })
 

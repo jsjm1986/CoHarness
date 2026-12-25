@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/speech-to-text-deepseek/README.md
+document:
+  en: da5b89ea9b8c5ad872428eb1c076e74f3f756a5d
+  zh: 5e12be3397c05ce49681135c791f0837a95885a4
+/:
+  en: 22b2b96820b59324
+  zh: f1b3e0602b989257
+/deepseek-ai-dsh-experimental-speech-to-text-deepseek:
+  en: e68ff6f019ee7769
+  zh: 5ba2a0aad45bc6bc
+/deepseek-ai-dsh-experimental-speech-to-text-deepseek/summary:
+  en: 9d74fd19f5067850
+  zh: 13414aef086f8c33
+/deepseek-ai-dsh-experimental-speech-to-text-deepseek/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 364c80ee00a374ff
+/deepseek-ai-dsh-experimental-speech-to-text-deepseek/use-this-package:
+  en: fa1351a4582241a1
+  zh: 259b0f4eda377f80
+/deepseek-ai-dsh-experimental-speech-to-text-deepseek/understand-the-implementation:
+  en: fdf5bf538cf8b8ec
+  zh: 1e2255466055530f
+/deepseek-ai-dsh-experimental-speech-to-text-deepseek/further-exploration:
+  en: 5c64426add9d79d6
+  zh: 4e06aa2ead8d2ccd
+/deepseek-ai-dsh-experimental-speech-to-text-deepseek/model-experience:
+  en: 3c5a85f8b7129ce8
+  zh: d5f491ca88d9a810
+/deepseek-ai-dsh-experimental-speech-to-text-deepseek/model-experience/kv-cache-effect:
+  en: b5ec79db2e1d0dbc
+  zh: e5aff567ae5ee6fc
+/deepseek-ai-dsh-experimental-speech-to-text-deepseek/known-limitations-and-deferred-work:
+  en: 3c9189b4fa0cffc7
+  zh: b3e932e29a68ac97
+/deepseek-ai-dsh-experimental-speech-to-text-deepseek/known-limitations-and-deferred-work/dev-note:
+  en: 0225ba087c5266f3
+  zh: 4e706f1b2b984e63

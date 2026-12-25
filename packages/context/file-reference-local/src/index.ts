@@ -74,7 +74,7 @@ export class LocalFileReferenceService extends FileReferenceService {
         scope.systemPrompt.section({
           name: 'context:file-reference',
           order: scope.systemPrompt.getSectionOrder('FILE_REFERENCE'),
-          text: () => agent.ctx.tools.get('read', agent) === undefined ? '' : FILE_REFERENCE_PROMPT,
+          text: () => agent.ctx.tools.getBinding('read', agent) === undefined ? '' : FILE_REFERENCE_PROMPT,
         })
       })
       this.promptFibers.set(agent, fiber)

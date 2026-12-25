@@ -70,6 +70,7 @@ import type {
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import { PiAiAdapter } from './adapter.ts'
+import { PiAiProviderRegistry, routesInEffect, type PiAiRowRoutes } from './registry.ts'
 import { createCatalogProviders, SUPPORTED_THINKING_FORMATS } from './catalog.ts'
 import { providerDefaultsOf } from './provider-data.ts'
 import { assertServiceable, Config, resolveProfiles } from './config.ts'
@@ -88,6 +89,7 @@ import type { PiAiRequestHeaderContext } from './types.ts'
 export { PiAiAdapter } from './adapter.ts'
 export type { PiAiAdapterOptions } from './adapter.ts'
 export { Config } from './config.ts'
+export type { PiAiProviderRegistration, PiAiProviders } from './registry.ts'
 export type {
   PiAiCompatProfile,
   PiAiModality,
@@ -149,6 +151,8 @@ function managedModel(model: ManagedModelProfile): PiAiModelProfile {
   return {
     id: model.id,
     name: model.name,
+    ...model.kind === undefined ? {} : { kind: model.kind },
+    ...model.imageApi === undefined ? {} : { imageApi: model.imageApi },
     ...model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow },
     ...model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens },
     ...model.input === undefined ? {} : { input: [...model.input] },
@@ -234,20 +238,22 @@ function registrationFacts(profiles: ReadonlyMap<string, ResolvedPiAiProviderPro
  * stranded in the settings document with nothing on the page to remove it.
  * @param profiles - the currently resolved provider profiles.
  * @param installed - the adapter's installed providers.
+ * @param rows - entry id of each route supplied by a deployment plugin.
  * @returns the directory entries in catalog order, declared routes last.
  */
 function directoryEntries(
   profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>,
   installed: ReturnType<typeof createCatalogProviders>,
+  rows: ReadonlyMap<string, string>,
 ): LlmConfigurableProvider[] {
   const entries = new Map<string, LlmConfigurableProvider>()
   const declare = (provider: string, displayName: string, error?: string): void => {
     const catalog = installed.get(provider)
+    const row = rows.get(provider)
     entries.set(provider, {
       provider,
       displayName,
-      settingsNs: NS,
-      settingsPath: ['providers', provider],
+      ...row === undefined ? { settingsNs: NS, settingsPath: ['providers', provider] } : { settingsNs: row, settingsPath: [], management: 'external' },
       // Membership of the installed catalog, not of the settings document:
       // narrowing a shipped provider's models stores a profile too, and that
       // route is still one pi-ai knows.
@@ -287,7 +293,7 @@ export function apply(ctx: Context, config: Config): void {
    * last good value for a stored section that fails. Anything reaching this
    * point has already resolved once.
    */
-  const profiles = (): ReadonlyMap<string, ResolvedPiAiProviderProfile> => {
+  const own = (): ReadonlyMap<string, ResolvedPiAiProviderProfile> => {
     const raw = current()
     const managed = readManaged()
     if (raw === lastRaw && managed === lastManaged && memoized !== undefined) return memoized
@@ -302,7 +308,21 @@ export function apply(ctx: Context, config: Config): void {
     memoized = next
     return next
   }
-  profiles()
+  own()
+  /** Routes of the provider rows, replaced as one value whenever a row registers, changes, moves, or is withdrawn. */
+  let rows: PiAiRowRoutes = { before: new Map(), after: new Map() }
+  let laid: { own: ReturnType<typeof own>; rows: PiAiRowRoutes; routes: ReturnType<typeof routesInEffect> } | undefined
+  /**
+   * The routes in effect over the dict and the provider rows, memoized by the
+   * identities of both — which is also what makes the adapter's own snapshot
+   * stable across operations that observe no change.
+   */
+  const routes = (): ReturnType<typeof routesInEffect> => {
+    const dict = own()
+    if (laid?.own !== dict || laid.rows !== rows) laid = { own: dict, rows, routes: routesInEffect(dict, rows) }
+    return laid.routes
+  }
+  const profiles = (): ReadonlyMap<string, ResolvedPiAiProviderProfile> => routes().profiles
 
   const resolveApiKey = async (
     provider: string,
@@ -367,7 +387,7 @@ export function apply(ctx: Context, config: Config): void {
   let directory: DirectoryRegistrationHandle | undefined
   let directoryFacts: unknown
   const ensureDirectory = (): void => {
-    const entries = directoryEntries(profiles(), installed)
+    const entries = directoryEntries(profiles(), installed, routes().rows)
     if (deepEqualJson(entries, directoryFacts)) return
     // Atomic replace, never dispose-then-register: a route another adapter
     // family already declares (a profile keyed `deepseek-official`) would
@@ -442,6 +462,26 @@ export function apply(ctx: Context, config: Config): void {
     registeredFacts = facts
   }
   ensureRegistrationFacts()
+
+  // Provides `ctx.piAiProviders` for as long as this row runs.
+  const validateRow = (provider: string, profile: PiAiProviderProfile): void => {
+    assertReservedRoutes({ providers: { [provider]: profile } })
+  }
+  new PiAiProviderRegistry(ctx, validateRow, (next) => {
+    const previous = rows
+    endpointCache.clear()
+    rows = next
+    try {
+      ensureRegistrationFacts()
+      ensureDirectory()
+    } catch (error) {
+      // The row whose change conflicts with another adapter's route fails alone; every other route keeps serving.
+      rows = previous
+      ensureRegistrationFacts()
+      ensureDirectory()
+      throw error
+    }
+  })
 
   const applyProfileChange = (): void => {
     try {

@@ -6,6 +6,8 @@
 
 每个浏览器场景都须登记到 [Web 测试策略](../../../scripts/web-test-policy.json)，让 CI 能选择其所属分组。`pnpm exec vitest run scripts/web-test-policy.spec.ts` 检查场景清单是否完整。
 
+[工作区延迟场景](workspace-latency.perf.ts)按浏览器帧测量条目和历史内容出现的时间，保留驱动等待时间，并分开记录连接重试、重新订阅和草稿恢复。比较两份构建时使用同一份历史，每个样本启动新浏览器。
+
 ## 这些是 Host 面的测试
 
 它们在根 `tsconfig.host.json` 中做类型检查，而不在 Client aggregate 中，因为它们直接读取

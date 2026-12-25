@@ -57,7 +57,7 @@ ACP 不声明任何启动时能力，因为当前进程无法强制执行远程�
 | `env` | `{}` | 显式子进程环境，叠加到已清理凭据的父进程环境之上。 |
 | `disposeEofGraceMs` | `6000` | stdin EOF 之后、平台终止之前的宽限时间须为正值，且不得大于 [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.zh.md)。 |
 | `disposeGraceMs` | `3000` | POSIX 在 SIGTERM 后、SIGKILL 前的宽限时间（Windows 直接强制终止），须为正值且不得大于 [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.zh.md)。 |
-| `resume` | `false` | 启用持续成员：提供方获得 `prepareContinuable`，成员子级以进程内 continuation 管理的 Agent 运行，其模型调用经 `session/load` 驱动耐用 ACP 会话。要求 `llm` 服务与声明 `loadSession` 的 agent。 |
+| `resume` | `false` | 启用持续成员：提供方获得 `continuable: true`，成员子级以进程内 continuation 管理的 Agent 运行，其模型调用经 `session/load` 驱动耐用 ACP 会话。要求 `llm` 服务与声明 `loadSession` 的 agent。 |
 | `stateDir` | `~/.dsh/external-members` | 成员绑定目录。默认 `acp` 实例使用 `acp.jsonl`，命名实例使用各自的文件。 |
 | `legacyMemberRoute` | `false` | 允许已有的命名提供方使用 `acp-member` 与 `acp.jsonl`。该路由只能由一个提供方持有。 |
 | `memberCwd` | 成员会话工作目录 | 持续成员的工作区覆盖值，在其执行目标上验证。 |
@@ -77,7 +77,7 @@ ACP 不声明任何启动时能力，因为当前进程无法强制执行远程�
 <a id="persistent-members-resume"></a>
 ## 持续成员（`resume`）
 
-设置 `resume: true` 后提供方声明 `prepareContinuable`，`ctx.subagents.startContinuable` 即可接受它——包括 Team roster 的提供方选择通道。成员子级是由 continuation 管理器拥有的普通进程内 Agent（耐用身份、inbox、持久化、重启）；本包只提供模型路由：每次成员模型调用 spawn 一个 ACP 子进程，挂载成员的耐用 ACP 会话（已绑定时 `session/load`，首轮 `session/new`），发出一次提示词，然后处置进程。
+设置 `resume: true` 后提供方声明 `continuable: true`，`ctx.subagents.startContinuable` 即可接受它——包括 Team roster 的提供方选择通道。成员子级是由 continuation 管理器拥有的普通进程内 Agent（耐用身份、inbox、持久化、重启）；本包只提供模型路由：每次成员模型调用 spawn 一个 ACP 子进程，挂载成员的耐用 ACP 会话（已绑定时 `session/load`，首轮 `session/new`），发出一次提示词，然后处置进程。
 
 `session/load` 是可选能力，成员创建会在发布耐用子级之前探测它。绑定存储保留子会话 ↔ ACP 会话映射、待决提示词和已消费游标。实时提示词只有收到 `end_turn` 才算完成；取消和其他停止原因均失败。加载的历史没有可关联到准确请求的终止结果，因此中断的提示词报告 `EXTERNAL_TURN_OUTCOME_UNKNOWN` 且不重发。耐用会话仍能续接，但部分重放文本不算成功。
 

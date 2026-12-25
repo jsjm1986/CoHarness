@@ -1210,7 +1210,7 @@ describe('PluginManagerController', () => {
     expect(state().highlight).toBeNull()
   })
 
-  it('offers the scripts a blocked run left pending and retries with them approved', async () => {
+  it.each([false, true])('retries approved scripts only in the active manager (disposed=%s)', async (disposed) => {
     const gates: ReturnType<typeof deferred<Awaited<ReturnType<typeof ok<ChangeResult>> | ReturnType<typeof refused>>>>[] = []
     const { face, state, controller, plugins, started } = bench({
       installBundle: vi.fn(() => {
@@ -1233,8 +1233,12 @@ describe('PluginManagerController', () => {
     }))
     await vi.waitFor(() => { expect(state().install.phase).toBe('failed') })
     expect(state().install.failure).toEqual({ reason: 'ERR_PNPM_IGNORED_BUILDS', code: 'operation-error', kind: 'build-blocked', pendingBuilds: ['native'] })
-    // The retry keeps the subject the check produced and carries the approved names under a new request id.
+    if (disposed) controller.dispose()
     face.approveBuildsAndRetry()
+    if (disposed) {
+      expect(plugins.installBundle).toHaveBeenCalledTimes(1)
+      return
+    }
     const second = await started()
     expect(second).not.toBe(first)
     expect(plugins.installBundle).toHaveBeenLastCalledWith('x', { enabled: false, requestId: second, registry: null, approvedBuilds: ['native'] })

@@ -62,7 +62,7 @@ const GENERATORS = [
       || ['pnpm-workspace.yaml', 'pnpm-lock.yaml', 'vendor/README.md', 'scripts/gen-third-party-notices.ts',
         'scripts/build-exe-for-python-sdk.ts', 'THIRD_PARTY_NOTICES.md'].includes(path) },
   { id: 'cordis-catalog', script: 'scripts/gen-cordis-catalog.ts',
-    outputs: ['docs/cordis-api/inherited.md', 'packages/extensions/tool-cordis/src/api-catalog.ts'],
+    outputs: ['docs/cordis-api/inherited.md', 'packages/extensions/cordis-host-runner/src/api-catalog.ts'],
     matches: (path: string): boolean => /^vendor\/(?:cordis|loader|include)\/src\/.+\.ts$/.test(path)
       || /^packages\/[^/]+\/[^/]+\/src\/.+\.tsx?$/.test(path)
       || path.startsWith('docs/cordis-api/')

@@ -96,6 +96,41 @@ describe('canonical event payload acceptance', () => {
     }
   })
 
+  it('accepts legacy prompts and disjoint attribution, and refuses malformed sections on every entry path', () => {
+    const active = { name: 'policy', state: 'active', order: 0, contentIndex: 0 }
+    const retired = { name: 'prior', state: 'retired', noticeIndex: [1] }
+    function event(source: object, content: unknown = [{ type: 'text', text: '' }, { type: 'text', text: 'retired' }]): SessionEvent {
+      const data: unknown = { turn: 1, step: 1, message: {
+        id: 'system', role: 'system', source: { kind: 'system-prompt', ...source }, content,
+      } }
+      return { type: 'system/message', seq: SessionSeq(0), time: 1, surfaceOp: 'append', data } as SessionEvent
+    }
+    for (const accept of Object.values(entryPaths)) {
+      for (const source of [{}, { complete: true }, { sections: [] }, { reset: true, sections: [active, retired] }]) {
+        expect(() => accept(event(source))).not.toThrow()
+      }
+      expect(() => accept(event({ complete: false }))).toThrow('invalid complete')
+      expect(() => accept(event({ reset: 1 }))).toThrow('invalid reset')
+      expect(() => accept(event({ reset: true }))).toThrow('requires system section attribution')
+      expect(() => accept(event({ sections: [] }, [{ type: 'reasoning', text: 'hidden' }]))).toThrow('invalid system section')
+      const attributed = { sections: [active, retired] }
+      const content = [{ type: 'text', text: 'policy' }, { type: 'text', text: 'notice' }]
+      expect(() => accept(event(attributed, content))).not.toThrow()
+      const missingInstruction: unknown[] = []
+      missingInstruction[1] = content[1]
+      expect(() => accept(event(attributed, missingInstruction))).toThrow(/invalid system section|JSON/)
+      expect(() => accept(event(attributed, [{ type: 'text', text: 1 }, content[1]]))).toThrow('invalid system section')
+      for (const sections of [
+        null, [null], [{ ...active, name: '' }], [active, active], [{ ...active, state: 'unknown' }],
+        [{ ...active, order: '0' }], [{ ...retired, contentIndex: 1 }], [{ ...retired, noticeIndex: 0 }],
+        [active, { ...retired, noticeIndex: [0] }], [{ ...retired, noticeIndex: [1, 1] }],
+        ...[undefined, -1, 0.5, 2].map(contentIndex => [{ ...active, contentIndex }]),
+      ]) {
+        expect(() => accept(event({ sections }))).toThrow(/invalid system section|JSON/)
+      }
+    }
+  })
+
   for (const [path, accept] of Object.entries(entryPaths)) {
     describe(path, () => {
       it.each(invalidData)('rejects $name with a located error', ({ event, rule }) => {

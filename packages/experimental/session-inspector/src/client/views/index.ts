@@ -3,7 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import type { SessionBinding } from '@deepseek-ai/dsh-client-runtime/client'
+import { observeUserDocSave, type SessionBinding } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ChatNodeModel } from './chat-node/model.ts'
 import { SessionLogModel } from './session-log/model.ts'
@@ -28,6 +28,7 @@ export function registerInspectorTab(ctx: Context): void {
     id, kind: 'session-inspector-log', title: () => t('tab.title'),
     guide: [{ id: 'open', order: 60, title: () => t('tab.title'), description: () => t('tab.description') }],
   }), 'session-inspector: sidebar tab')
+  const canSaveToDocuments = observeUserDocSave(ctx)
   const models = new WeakMap<SessionBinding, SessionInspectorInjected>()
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: id, locale: NS,
@@ -40,7 +41,17 @@ export function registerInspectorTab(ctx: Context): void {
         const chat = new ChatNodeModel(session)
         const log = new SessionLogModel(binding.eventSource)
         const chatRoot = () => ctx.sessions.list.getSnapshot().current === sessionId ? mainChatRoot() : undefined
-        sources = { hooks: { chatRows: chat, logRows: log }, keyedHooks: { chatRecord: chat.row, logRecord: log.row },
+        sources = {
+          hooks: { chatRows: chat, logRows: log, canSaveToDocuments },
+          saveToDocuments: (text) => {
+            ctx.get('userDocSave')?.open({
+              kind: 'text',
+              fileName: 'inspector-record.json',
+              mediaType: 'application/json; charset=utf-8',
+              text,
+            })
+          },
+          keyedHooks: { chatRecord: chat.row, logRecord: log.row },
           chatRoot, pickChat: (owner, picked, cancelled) => {
             if (disposed) return undefined
             activePicker?.cancel()

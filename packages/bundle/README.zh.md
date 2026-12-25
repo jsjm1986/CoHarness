@@ -18,6 +18,7 @@ Bundle 身份由 manifest 声明决定，而不是由本目录决定。领域包
 | [`headless/`](headless/README.zh.md) | 直接运行在 base 之上的一次性任务模式，不含 Host 或 Web 层 | 挂载 `headless-runner` |
 | [`acp-app/`](acp-app/README.zh.md) | 基于 `base` 的 ACP 标准输入输出应用 | — |
 | [`sdk-app/`](sdk-app/README.zh.md) | 基于 `base` 的 SDK 标准输入输出应用 | — |
+| [`sdk-preset/`](sdk-preset/README.zh.md) | 基于 `base` 和 `sdk-app` 的 SDK 智能体预设 | — |
 | [`sdk-minimal/`](sdk-minimal/README.zh.md) | `sdk-minimal` 的独立配置树 | — |
 
 内置组合包从 dsh 安装目录解析；树外（out-of-tree）组合包通过 `dsh plugin --profile <name> add <package>` 安装进 profile。

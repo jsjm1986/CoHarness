@@ -1,0 +1,32 @@
+- button "返回插件": 插件
+- switch "启用组件 网页搜索" [checked]
+- heading "网页搜索" [level=3]
+- paragraph: DeepSeek 搜索提供方。
+- text: 按模型自动选择搜索方式
+- switch "按模型自动选择搜索方式" [checked]
+- paragraph: DeepSeek 官方和账号路由使用 Messages 搜索，按模型 token 计费。其他请求使用 Search API。关闭后恢复已保存的搜索方式。抓取方式不变。
+- text: 启用新版 Web 搜索 API
+- switch "启用新版 Web 搜索 API" [disabled]
+- paragraph:
+  - text: 此开关显示手动选择的服务。下方的密钥、地址和限制对应这项选择。每次路由到 Search API 时都会使用问题片段设置。详见
+  - link "网页搜索与抓取指南":
+    - /url: https://api-docs.deepseek.com/zh-cn/guides/search
+- text: 随搜索词附上用户问题片段
+- switch "随搜索词附上用户问题片段" [checked]
+- paragraph: 开启后，Search API 会在搜索词之外收到本轮用户问题的开头片段（合并空白后最多 128 个字符）。更改服务地址时请确认是否仍要附上原文。
+- text: API Key 已配置密钥。
+- textbox "API Key"
+- paragraph: 不写入设置文件。留空表示保持当前密钥。
+- text: Messages API 基础地址 已覆盖
+- button "恢复默认"
+- textbox "Messages API 基础地址":
+  - /placeholder: ""
+  - text: https://messages.test/anthropic/v1
+- paragraph: 填写含 API 前缀的地址，例如 https://api.deepseek.com/anthropic/v1；程序追加 /messages，留空恢复默认。
+- text: 单次请求最多搜索次数
+- textbox "单次请求最多搜索次数":
+  - /placeholder: ""
+  - text: "5"
+- paragraph: 辅助模型在一次 Messages 请求内最多可执行的搜索次数，仅适用于 Messages API。
+- button "放弃修改" [disabled]
+- button "保存" [disabled]

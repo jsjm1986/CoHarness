@@ -36,7 +36,7 @@ async function fixture() {
     create: { width: 64, height: 32, channels: 3, background: { r: 12, g: 34, b: 56 } },
   }).png().toBuffer())
   const attachment = await attachments.saveImage({ data: source, mediaType: 'image/png' })
-  return { attachments, attachment, target: { width: 22, height: 11, maxBytes: 1024 * 1024 } }
+  return { attachments, attachment, target: { width: 22, height: 11, maxImageBytes: 1024 * 1024, imageTargetBytes: 1024 * 1024 } }
 }
 
 const afterTestCleanup: (() => Promise<void>)[] = []

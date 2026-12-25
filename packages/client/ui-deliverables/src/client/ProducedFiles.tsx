@@ -19,6 +19,8 @@ const SHOWN_LIMIT = 6
 export interface ProducedFilesInjected {
   /** Whether the browser itself is connected over loopback. */
   isLoopback: boolean
+  /** Open the Session's right-sidebar file tree when native folder reveal is unavailable. */
+  openWorkspaceFiles?: () => void
   hooks: {
     /** Current generation's Host description, bound by the slot renderer. */
     hostDescription: HostDescriptionSource
@@ -40,12 +42,13 @@ function moreLabel(t: ProducedFilesProps['t'], count: number): string {
  * @returns File chips unless explicit deliveries or an enabled comparison take precedence.
  */
 export function ProducedFiles(owner: ProducedFilesProps) {
-  const { openFile, isLoopback, useHostDescription, useShowCodeDiff, t } = owner
+  const { openFile, isLoopback, openWorkspaceFiles, useHostDescription, useShowCodeDiff, t } = owner
   const showCodeDiff = useShowCodeDiff(value => value)
   const paths = (!showCodeDiff || changesForClosing(owner) === null) && presentedForClosing(owner).length === 0
     ? selectProducedFiles(owner)
     : null
-  const hostCanOpenPath = useHostDescription(description => description?.canOpenPath === true)
+  const hostCanOpenPath = useHostDescription(description =>
+    description?.canOpenPath === true && description.executionAuthorityRequired !== true)
   const canOpenPath = isLoopback && hostCanOpenPath
   if (paths === null) return null
   const shown = paths.slice(0, SHOWN_LIMIT)
@@ -80,14 +83,17 @@ export function ProducedFiles(owner: ProducedFilesProps) {
             )
           })}
         </div>
-        {paths.length > 1 && canOpenPath && (
+        {paths.length > 1 && (canOpenPath || openWorkspaceFiles !== undefined) && (
           <button
             type="button"
             className={css.showFolder}
-            onClick={() => { openFile('.') }}
+            onClick={() => {
+              if (canOpenPath) openFile('.')
+              else openWorkspaceFiles?.()
+            }}
           >
             <LinkIcon kind="folder" className={css.fileIcon} />
-            {t('produced.showInFolder')}
+            {t(canOpenPath ? 'produced.showInFolder' : 'produced.viewInFiles')}
           </button>
         )}
       </div>

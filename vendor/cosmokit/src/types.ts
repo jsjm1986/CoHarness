@@ -79,7 +79,7 @@ export namespace Binary {
   }
 }
 
-/** Decode a base64 string into an ArrayBuffer. */
+/** Decode a base64 string into binary data. */
 export const base64ToArrayBuffer = Binary.fromBase64
 /** Encode binary data as base64. */
 export const arrayBufferToBase64 = Binary.toBase64
@@ -88,11 +88,7 @@ export const hexToArrayBuffer = Binary.fromHex
 /** Encode binary data as hex. */
 export const arrayBufferToHex = Binary.toHex
 
-/**
- * Deep-copy common JavaScript values, retaining each binary view's type and visible bytes.
- * @param source - Value to copy.
- * @returns An independent copy.
- */
+/** Deep-clone common JavaScript values while preserving prototypes. */
 export function clone<T>(source: T): T
 /** Deep-clone common JavaScript values while preserving prototypes and cycles. */
 export function clone(source: any, refs = new Map<any, any>()) {

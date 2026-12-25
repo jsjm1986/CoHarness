@@ -48,11 +48,13 @@ For the optional [Node in-memory mode](../ptc-runtime-node/README.md#persistent-
 
 ### Name your bindings portably
 
-Binding-global and error-class names are language-portable: they must match `[A-Za-z_][A-Za-z0-9_]*`, avoid every portable target language's reserved words, and avoid backend-owned slots, so one namespace list is valid against every backend. A name like `$tools`, `lambda`, or `console` fails the run before it starts; the exact exclusion sets are part of the seam contract.
+For programs shared by Node and Python, use `[A-Za-z_][A-Za-z0-9_]*` and avoid `PORTABLE_RESERVED_WORDS` and `RESERVED_BINDING_GLOBALS`. Choose error members outside `RESERVED_ERROR_MEMBERS` and the Python dunder form.
 
 ### What can go wrong
 
 Failures arrive as `result.error` with an orthogonal `kind`: `exception`, `timeout`, `abort`, `worker-exit`, `invalid-output`, `output-limit`, `protocol` or `sandbox-unavailable`. Providers return applicable `result.sandbox` facts separately from success or failure. Invalid or unsupported execution options fail during `resolve`; `run` rejects caller misuse, such as unresolved inputs, invalid binding names or a call after disposal.
+
+Node providers reject unavailable runtimes, conflicting uses of retained state, and invalid caller arguments with `PtcRuntimeError`. The tool result keeps the matching `PTC_RUNTIME_UNAVAILABLE`, `PTC_RUNTIME_CONFLICT`, or `PTC_RUNTIME_INVALID_ARGUMENT` code.
 
 -----
 
@@ -74,6 +76,8 @@ The readonly `timeout` descriptor exposes numeric `{ defaultMs, maxMs }` for con
 
 `executionInstructions` supplies provider-owned usage guidance, or an empty string when none is needed. Consumers can include it in their program presentation without identifying the provider from its language or isolation descriptor; PTC includes it in the logged `run_code` schema.
 
+Providers that retain state can emit `ptc-runtime/state-lost` with the provider and exact owner. Node accepts a single `registerEnvironmentInitializer(program)` before the first run. Await its disposer to cancel runs and retire environments.
+
 `resolve(request)` owns supported option validation and deployment defaulting. `run(spec)` executes the complete inputs and resolves program outcomes after cleanup. Language and substrate descriptors guide presentation; `sandboxMode` indicates whether the consumer can pass a resolved file policy. Neither descriptors nor a successful program result substitute for the backend's reported enforcement facts.
 
 The exhaustive semantics live in the [PTC runtime subsystem reference](../../../docs/subsystems/ptc-runtime.md); the exact signatures are in [`src/index.ts`](src/index.ts).
@@ -84,7 +88,7 @@ The exhaustive semantics live in the [PTC runtime subsystem reference](../../../
 
 ### Portable identifiers
 
-Binding-global and error-class names are language-portable: they must match the identifier subset `[A-Za-z_][A-Za-z0-9_]*` (no JS-only `$`) and clear the seam-exported exclusion sets, so one `bindings` list is valid against every backend. The package exports the contract every backend enforces — `PORTABLE_RESERVED_WORDS` (ECMAScript ∪ Python reserved words), `RESERVED_BINDING_GLOBALS` (backend-owned globals such as `console` and `__dsh_main__`), `RESERVED_ERROR_MEMBERS` and `DUNDER_MEMBER` (error-member exclusions) — so a name like `$tools`, `lambda`, or `__dsh_main__` makes `run()` reject as seam misuse on any backend. See `src/index.ts` for the exact sets.
+Node-specific globals may contain `$`. The provider checks `RESERVED_BINDING_WORDS`, `NODE_BINDING_GLOBALS` and `NODE_ERROR_MEMBERS`. Scoped REPL also reserves its internal binding prefix. Python applies the portable exclusions.
 
 ### Source map
 

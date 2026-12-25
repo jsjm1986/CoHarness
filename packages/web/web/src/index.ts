@@ -68,6 +68,8 @@ interface Selection<P> {
 export interface WebRuntimeConfig {
   /** Explicit search provider id. Omitted = auto-select when exactly one usable. */
   readonly searchProvider: Volatile<string | undefined>
+  /** Explicitly use the calling model route to choose Messages search or the Search API. */
+  readonly routeSearchByModel: Volatile<boolean>
   /** Explicit fetch provider id. Omitted = auto-select when exactly one usable. */
   readonly fetchProvider: Volatile<string | undefined>
 }
@@ -82,6 +84,8 @@ export const WEB_SETTINGS_NAMESPACE = settingsNamespace('web')
 export interface WebProviderSelectionSettings {
   /** Search provider id override. */
   searchProvider?: string
+  /** Use the request route for searches, retaining both manual provider selections. */
+  routeSearchByModel?: boolean
   /** Fetch provider id override. */
   fetchProvider?: string
 }
@@ -89,6 +93,7 @@ export interface WebProviderSelectionSettings {
 /** Schema of the `web` settings section. */
 export const WEB_SETTINGS_SCHEMA: z<WebProviderSelectionSettings> = z.object({
   searchProvider: z.string(),
+  routeSearchByModel: z.boolean(),
   fetchProvider: z.string(),
 })
 
@@ -96,6 +101,8 @@ export const WEB_SETTINGS_SCHEMA: z<WebProviderSelectionSettings> = z.object({
  * The web access service. Registered as `ctx.web` (one instance per context).
  *
  * Selection semantics (resolved at execution time, never order-dependent):
+ * - With explicit model routing, use Messages for DeepSeek official and account routes,
+ *   and Search API otherwise. Manual search and fetch settings are retained.
  * - A configured id that is registered and `available()` → that provider.
  * - A configured id not registered → `WEB_PROVIDER_CONFIGURED_MISSING`.
  * - A configured id registered but unavailable →
@@ -112,6 +119,7 @@ export class WebRuntime extends Service {
    */
   static Config = z.object({
     searchProvider: z.string().volatile(),
+    routeSearchByModel: z.boolean().default(false).volatile(),
     fetchProvider: z.string().volatile(),
   })
 
@@ -129,6 +137,7 @@ export class WebRuntime extends Service {
     const searchProvider = config.searchProvider.get()
     const fetchProvider = config.fetchProvider.get()
     const entry: WebProviderSelectionSettings = {
+      ...config.routeSearchByModel.get() ? { routeSearchByModel: true } : {},
       ...searchProvider === undefined ? {} : { searchProvider },
       ...fetchProvider === undefined ? {} : { fetchProvider },
     }
@@ -136,7 +145,7 @@ export class WebRuntime extends Service {
       label: { en: 'Web access', zh: '网页访问' },
       owner: 'project',
       projectWrite: 'manager',
-      projectWritePaths: [['searchProvider'], ['fetchProvider']],
+      projectWritePaths: [['searchProvider'], ['fetchProvider'], ['routeSearchByModel']],
       setSource: (source) => { this.settingsSource = source },
       // Provider selection is read per operation, so a committed change needs
       // no re-registration.
@@ -147,12 +156,13 @@ export class WebRuntime extends Service {
   /**
    * Resolve the effective provider id: settings section, then the cordis entry
    * (volatile, so a live config write still applies), then the environment feed.
+   * @param settings - selection snapshot for this operation.
    * @param key - the selection field being resolved.
    * @param env - the process-environment fallback for the same field.
    * @returns the configured id, or undefined when no layer names one.
    */
-  private configuredProviderId(key: keyof WebProviderSelectionSettings, env: string | undefined): string | undefined {
-    return this.settingsSource()[key] ?? this.config[key].get() ?? env
+  private configuredProviderId(settings: WebProviderSelectionSettings, key: 'searchProvider' | 'fetchProvider', env: string | undefined): string | undefined {
+    return settings[key] ?? this.config[key].get() ?? env
   }
 
   /**
@@ -205,7 +215,11 @@ export class WebRuntime extends Service {
    * @returns the provider's results, capped to `request.maxResults`.
    */
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
-    const configuredId = this.configuredProviderId('searchProvider', this.searchProviderEnv)
+    const settings = this.settingsSource()
+    const automatic = settings.routeSearchByModel ?? this.config.routeSearchByModel.get()
+    const configuredId = automatic
+      ? searchForRoute(request.llmProvider)
+      : this.configuredProviderId(settings, 'searchProvider', this.searchProviderEnv)
     const provider = resolveProvider({
       providers: this.searchProviders,
       ...configuredId !== undefined ? { configuredId } : {},
@@ -223,13 +237,18 @@ export class WebRuntime extends Service {
    * @returns the retrieval outcome; non-2xx responses resolve descriptively.
    */
   async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult> {
-    const configuredId = this.configuredProviderId('fetchProvider', this.fetchProviderEnv)
+    const configuredId = this.configuredProviderId(this.settingsSource(), 'fetchProvider', this.fetchProviderEnv)
     const provider = resolveProvider({
       providers: this.fetchProviders,
       ...configuredId !== undefined ? { configuredId } : {},
     })
     return runProvider(provider, signal, (implementation, current) => implementation.fetch(request, current))
   }
+}
+
+/** A missing model route uses Search API. An unavailable provider never switches billing modes. */
+function searchForRoute(provider: string | undefined): string {
+  return provider === 'deepseek-official' || provider === 'deepseek-account' ? 'deepseek-official' : 'deepseek-search-api'
 }
 
 interface ResolvableProvider {

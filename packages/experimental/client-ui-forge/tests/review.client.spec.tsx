@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Profiler } from 'react'
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
-import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { githubText as t } from './client-fixtures.client.ts'
 import type { ForgeReviewId } from '@deepseek-ai/dsh-experimental-forge/types'
 import type { ForgeDiffFile } from '../src/types.ts'
 import { formatReviewComment, reviewQuoteSummary, selectReviewLines, reviewMatches, type ReviewSelection } from '../src/client/review.ts'
@@ -13,8 +13,7 @@ import { SubmitReview } from '../src/client/SubmitReview.tsx'
 import { ReviewComposer, type ReviewActions } from '../src/client/ReviewComposer.tsx'
 import { en } from '../src/client/locales.ts'
 
-const t = makeTranslate(en)
-const file: ForgeDiffFile = { path: 'a.ts', previousPath: null, status: 'modified', binary: false, oversized: false, untracked: false, layer: 'implementation', digest: 'digest', additions: 3, deletions: 2,
+const file: ForgeDiffFile = { path: 'a.ts', previousPath: null, status: 'modified', binary: false, oversized: false, untracked: false, submodule: false, layer: 'implementation', digest: 'digest', additions: 3, deletions: 2,
   hunks: [
     { oldStart: 2, oldLines: 2, newStart: 2, newLines: 3, lines: [' unchanged', '-old', '+new', '+another'] },
     { oldStart: 10, oldLines: 1, newStart: 11, newLines: 1, lines: ['-last', '+final'] },
@@ -68,7 +67,7 @@ describe('review references', () => {
     expect(view.getByRole('button', { name: en['review.publishing'] })).toHaveProperty('disabled', true)
     expect(view.getByRole('textbox')).toHaveProperty('disabled', true)
     await act(async () => { reject(new Error('transport lost')) })
-    expect(view.getByRole('alert')).toHaveProperty('textContent', en['review.unknown'])
+    expect(view.getByRole('alert')).toHaveProperty('textContent', t('review.unknown'))
     expect(publish).toHaveBeenCalledOnce()
   })
   it('dispatches at most once when two activations arrive in the same render batch', async () => {
@@ -354,9 +353,9 @@ describe('inline records', () => {
     expect(records.getSnapshot().comments).toHaveLength(1)
     queue.mockRejectedValueOnce(new Error('transport lost'))
     fireEvent.click(view.getByRole('button', { name: 'Add to review' }))
-    await vi.waitFor(() => { expect(view.getByRole('alert').textContent).toBe(en['review.unknown']) })
+    await vi.waitFor(() => { expect(view.getByRole('alert').textContent).toBe(t('review.unknown')) })
     expect(view.queryByRole('button', { name: 'Add to review' })).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: en['review.recheck'] }))
+    fireEvent.click(view.getByRole('button', { name: t('review.recheck') }))
     expect(openLink).toHaveBeenCalledWith('https://github.com/octo/demo/pull/7')
     fireEvent.click(view.getByRole('button', { name: en['review.confirmRetry'] }))
     queue.mockResolvedValueOnce(undefined)
@@ -402,7 +401,7 @@ describe('inline records', () => {
     const openLink = vi.fn()
     const view = render(<ReviewThread thread={{ key: 1, kind: 'published', selection, url: 'https://github.com/review' }}
       actions={{ source: selection.source, addToInput: () => true, openLink }} locked={false} outdated={false} t={t} />)
-    fireEvent.click(view.getByRole('button', { name: en['review.recheck'] }))
+    fireEvent.click(view.getByRole('button', { name: t('review.recheck') }))
     expect(openLink).toHaveBeenCalledWith('https://github.com/review')
     expect(view.queryByRole('button', { name: 'Edit' })).toBeNull()
   })
@@ -532,13 +531,26 @@ describe('pending review submission', () => {
     expect(confirm.getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', true)
     expect(view.getByRole('button', { name: 'Submit review' })).toHaveProperty('disabled', true)
   })
+  it('rejects a stored approval when the current host only accepts comments', () => {
+    const queue = new ReviewQueue('comment-only')
+    queue.summarize('Comment instead', 'approve')
+    const view = render(<SubmitReview queue={queue} url={selection.source.kind === 'change' ? selection.source.url : 'local'}
+      headSha={'a'.repeat(40)} pending={null} own={false} reviewEvents={['comment']} busy={false} error={null}
+      submit={vi.fn()} discard={undefined} close={vi.fn()} check={vi.fn()} reconcile={vi.fn()} t={t} />)
+    const submit = view.getByRole('button', { name: en['review.submit'] })
+    expect(submit).toHaveProperty('disabled', true)
+    expect(view.getByRole('radio', { name: en['review.approve'] })).toHaveProperty('disabled', true)
+    fireEvent.click(view.getByRole('radio', { name: en['review.commentOnly'] }))
+    expect(submit).toHaveProperty('disabled', false)
+  })
+
   it('lets the author only comment on their own change request, keeping a stored decision until Comment is chosen', () => {
     const queue = new ReviewQueue('review-test')
     queue.summarize('Looks done', 'approve')
     const view = render(<SubmitReview queue={queue} url="https://github.com/octo/demo/pull/7" headSha={'a'.repeat(40)}
       pending={PENDING} own busy={false} error={null} submit={vi.fn()} discard={vi.fn()} close={vi.fn()} check={vi.fn()}
       reconcile={vi.fn()} t={t} />)
-    expect(view.getByText(en['review.ownChangeRequest'])).toBeTruthy()
+    expect(view.getByText(t('review.ownChangeRequest'))).toBeTruthy()
     expect(view.getByRole('radio', { name: 'Approve' })).toHaveProperty('disabled', true)
     expect(view.getByRole('radio', { name: 'Request changes' })).toHaveProperty('disabled', true)
     expect(view.getByRole('button', { name: 'Submit review' })).toHaveProperty('disabled', true)

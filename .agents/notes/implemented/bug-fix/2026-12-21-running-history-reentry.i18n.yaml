@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-21-running-history-reentry.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-21-running-history-reentry.md
+document:
+  en: 1d3ee83532b0af883404b658e8af2631de88a7dd
+  zh: 2f843f256764ab8598afc91ae8e320e7e95e57a2
+/agent-note-recover-recent-questions-and-steps-when-returning-to-a-running-turn:
+  en: 7c3887daaf0bc1e0
+  zh: 5c87a6a24185646e
+/agent-note-recover-recent-questions-and-steps-when-returning-to-a-running-turn/problem:
+  en: fd84229ffab43125
+  zh: 072f477a6c681aeb
+/agent-note-recover-recent-questions-and-steps-when-returning-to-a-running-turn/decision:
+  en: c7dd3cf8d24de235
+  zh: f59df5a4ea4a9172
+/agent-note-recover-recent-questions-and-steps-when-returning-to-a-running-turn/alternatives-considered:
+  en: 6c255aa467c171c5
+  zh: 0f863821cfee1a32
+/agent-note-recover-recent-questions-and-steps-when-returning-to-a-running-turn/consequences:
+  en: b6c03fc14bb8ac6b
+  zh: f18bd8944997166c

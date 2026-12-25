@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/forge.md
 document:
-  en: 365a99c3ea61c5f23bd743cb82c1973bb9955a33
-  zh: cb10275d79fb9f7713bd64a4e8761c8be9c51077
+  en: 03809db4b1e85e0711e682bb1ceefdb1512228d7
+  zh: 8b221accfdc70452deb5e3f293801f271858e783
 /forges:
   en: 559829c398bfe705
   zh: d96b90d87e2e0c9a
 /forges/providers-and-change-requests:
-  en: e5d807b29f553751
-  zh: e0b25d9e964f988e
+  en: 7f99d50b266d84bc
+  zh: 4394ac7f9b182099
 /forges/status-polling:
   en: 26ccfa2e342e3e67
   zh: fe6cc2a622757c48

@@ -85,8 +85,11 @@ try {
         HGW_RESOURCE_SAMPLE_MS: '20', HGW_RESOURCE_STALE_MS: '30000',
         HGW_PERFORMANCE_ENABLED: 'false', // This fixture reserves stdout for its transcript.
       })
-      cfg.dshRepoRoot = fileURLToPath(new URL('../../../', import.meta.url))
-      cfg.dshCommand = [process.execPath, fileURLToPath(new URL('./personal-runtime-carrier.mjs', import.meta.url)), backend]
+      // Only the standalone carrier runs in the child. Keep the configured policy bundles and hash this runtime alone.
+      cfg.dshRepoRoot = await mkdtemp(join(root, 'carrier-'))
+      const carrier = join(cfg.dshRepoRoot, 'personal-runtime-carrier.mjs')
+      cpSync(new URL('./personal-runtime-carrier.mjs', import.meta.url), carrier)
+      cfg.dshCommand = [process.execPath, carrier, backend]
       const inspectPolicyArtifacts = scenario === 'current' && !administratorReplay
       if (inspectPolicyArtifacts) {
         previousUmask = process.umask(0o007)
@@ -178,7 +181,10 @@ try {
               AND i.organization_id=$2 AND u.public_id=$3`, [port, context.organizationId, placement.id])
             break
           } catch (error) {
-            if (attempt >= 4 || !String(error).includes('UNIQUE')) throw error
+            // SQLite reports UNIQUE in uppercase text; postgres reports SQLSTATE 23505.
+            const collision = String(error).includes('UNIQUE')
+              || (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505')
+            if (attempt >= 4 || !collision) throw error
             await new Promise((ready, reject) => relay.close(err => err ? reject(err) : ready()))
             await listen(relay)
           }

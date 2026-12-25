@@ -11,7 +11,7 @@ import type { RpcRequest, RpcResponse } from './rpc.ts'
 export interface WorkspaceFileStat {
   /** Canonical workspace-relative path using `/` separators. */
   path: string
-  /** File kind; symlinks and special files are not exposed. */
+  /** File kind. Approved directory links are listed as directories. File links and special files stay hidden. */
   type: 'file' | 'directory'
   /** Byte size for regular files. */
   bytes?: number

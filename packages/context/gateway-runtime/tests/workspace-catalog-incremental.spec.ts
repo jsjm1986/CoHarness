@@ -58,13 +58,13 @@ it('reads and transmits one announced title while preserving a receiver check fo
   try {
     await f.mount()
     const id = f.rows[1]!.sessionId
-    f.rows[1] = summary(id, 9, '一条新标题')
+    f.rows[1] = { ...summary(id, 9, '一条新标题'), sshTarget: 7 }
     f.ctx.emit('session/event', { id } as never, { type: 'session/title' } as never)
     await f.wait(2)
     expect(f.reader.read.mock.calls.map(([ids]) => ids)).toEqual([undefined, [id]])
     expect(f.list).toHaveBeenCalledOnce()
     expect(f.get).not.toHaveBeenCalled()
-    expect(f.bodies[1]?.conversations).toEqual({ put: [{ sessionId: id, updatedAt: 9, blank: false, title: '一条新标题' }] })
+    expect(f.bodies[1]?.conversations).toEqual({ put: [{ sessionId: id, updatedAt: 9, blank: false, sshTarget: 7, title: '一条新标题' }] })
     f.ctx.emit('workspace/catalog-changed', { kind: 'unchanged' })
     await f.wait(3)
     expect(f.reader.read.mock.calls[2]![0]).toEqual([])
@@ -144,13 +144,17 @@ it('honors a full authority refresh, snapshots after a refused head, and recheck
     f.ctx.emit('session/event', { id: cold } as never, { type: 'session/title' } as never)
     await f.wait(3)
     const afterAuthority = f.bodies[2]!
-    if (afterAuthority.kind === undefined) expect(afterAuthority.conversations).toEqual([{ sessionId: cold, updatedAt: 9, blank: false, title: 'Persisted title' }])
-    else expect(afterAuthority.conversations).toEqual({ drop: [first, f.rows[2].sessionId] })
+    const kept = [
+      { sessionId: first, updatedAt: 10, blank: false, title: 'first' },
+      { sessionId: cold, updatedAt: 9, blank: false, title: 'Persisted title' },
+    ]
+    if (afterAuthority.kind === undefined) expect(afterAuthority.conversations).toEqual(kept)
+    else expect(afterAuthority.conversations).toEqual({ drop: [f.rows[2].sessionId] })
     f.refuse()
     f.ctx.emit('workspace/catalog-changed', { kind: 'unchanged' })
     await f.wait(5)
     expect(f.bodies[4]).not.toHaveProperty('kind')
-    expect(f.bodies[4]!.conversations).toEqual([{ sessionId: cold, updatedAt: 9, blank: false, title: 'Persisted title' }])
+    expect(f.bodies[4]!.conversations).toEqual(kept)
     expect(f.reader.read.mock.calls.at(-1)![0]).toBeUndefined()
   } finally { await f.ctx.fiber.dispose() }
 })
@@ -397,7 +401,7 @@ it('reconciles an unscoped registry reorder and ignores changes to excluded desc
   const f = fixture(), other = { ...work, id: WorkspaceId('second-workspace') }
   try {
     const child = f.rows[2]!.sessionId
-    f.rows[2] = { ...f.rows[2]!, parentSessionId: f.rows[0]!.sessionId }
+    f.rows[2] = { ...f.rows[2]!, parentSessionId: f.rows[0]!.sessionId, origin: 'subagent' }
     f.setWork([work, other])
     await f.mount()
     f.setWork([{ ...other, title: 'Updated order' }, work])
@@ -419,14 +423,18 @@ it('reconciles an unscoped registry reorder and ignores changes to excluded desc
 it('ignores a previously captured Session callback delivered after its publisher has been disposed', async () => {
   const f = fixture(100)
   try {
-    await f.mount()
     const session = { id: f.rows[0]!.sessionId }
     const event = { type: 'session/title' } as const
-    const callbacks = [...f.ctx.events.dispatch('emit', ['session/event', session, event])]
-    expect(callbacks).not.toHaveLength(0)
+    // Cordis dispatch wrappers skip removed listeners. Retain the publisher's own callback.
+    const callbacks: Array<(owner: typeof session, change: typeof event) => void> = []
+    f.ctx.on('internal/listener', (name, callback: (typeof callbacks)[number]) => {
+      if (name === 'session/event') callbacks.push(callback)
+    })
+    await f.mount()
+    expect(callbacks).toHaveLength(1)
     await f.ctx.fiber.dispose()
     vi.useFakeTimers()
-    for (const callback of callbacks) await callback(session, event)
+    for (const callback of callbacks) callback(session, event)
     expect(vi.getTimerCount()).toBe(0)
     expect(f.reader.read).toHaveBeenCalledOnce()
     expect(f.bodies).toHaveLength(1)

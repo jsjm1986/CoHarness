@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/context/time-context/README.md
 document:
-  en: 10e824fbb90210c2ea0a09082b9d2c3b61746505
-  zh: c4388e4523c6f03dc12c37c83fad177c7bd2d011
+  en: 70c86f12323e67e08f2409b82f44a705a3f30a49
+  zh: 34dd7394339aaa57bc4cc2d5f7c4495578e05554
 /:
   en: 31845b1e35963b05
   zh: 23171f945f1cc727
@@ -21,8 +21,8 @@ document:
   en: 186cfbaf91f66602
   zh: 5ee1032a42e7bd2b
 /deepseek-ai-dsh-time-context/request-zone-ownership:
-  en: 73ee3f7331010e4c
-  zh: 83c4cf8ed25db9d4
+  en: 61834b02e10199f7
+  zh: 31c4c53c578e1b33
 /deepseek-ai-dsh-time-context/timing-semantics:
   en: bda4e718169f3ce2
   zh: f085be9a32cf4b56

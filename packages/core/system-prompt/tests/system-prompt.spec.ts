@@ -32,6 +32,25 @@ function contributed(assembly: PromptAssembly): PromptAssembly['sections'] {
   return assembly.sections.filter(section => !BUILT_IN.includes(section.name))
 }
 
+it.each([
+  { sections: [{ name: '', text: 'empty' }], reason: 'section name must be nonempty' },
+  { sections: [{ name: 'policy', text: 'one' }, { name: 'policy', text: 'two' }], reason: 'duplicate assembled prompt section "policy"' },
+  { sections: [{ name: 'policy', text: 'first', order: Infinity }], reason: 'order must be a finite number' },
+])('rejects invalid waterfall contributions before rendering $reason', ({ sections, reason }) => {
+  expect(() => renderPrompt({ sections, contexts: [], tools: [], variables: {} })).toThrow(reason)
+})
+
+it('retains the replacement and retirement notices alongside their resolved instruction', async (test) => {
+  const ctx = new Context()
+  test.onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(SystemPrompt)
+  const policy = { name: 'mode', text: 'Read only', order: 20, replacement: 'Use this mode', retirement: 'Mode removed' }
+  const remove = ctx.systemPrompt.section(policy)
+  expect(contributed(await ctx.systemPrompt.assemble())).toMatchObject([policy])
+  remove()
+  expect(contributed(await ctx.systemPrompt.assemble())).toEqual([])
+})
+
 describe('SystemPrompt', () => {
   it('retains required user context when optional context is suppressed', async () => {
     const ctx = new Context()
@@ -228,9 +247,10 @@ describe('SystemPrompt', () => {
         'deployment:persona-suffix',
       ])
       expect(renderPrompt(assembly)).toBe(`${IDENTITY}\n\nYou are DeepSeek Harness.`)
-      // The names are reserved by the plugin — one owner per section.
-      expect(() => ctx.systemPrompt.section({ name: 'deployment:persona-prefix', order: 0, text: 'imposter' }))
-        .toThrow('prompt section "deployment:persona-prefix" is already registered')
+      const remove = ctx.systemPrompt.section({ name: 'deployment:persona-prefix', order: 0, text: 'temporary' })
+      expect(renderPrompt(await ctx.systemPrompt.assemble())).toContain('temporary')
+      remove()
+      expect(renderPrompt(await ctx.systemPrompt.assemble())).toContain('You are DeepSeek Harness.')
     })
 
     it('renders no persona section for a persona-less deployment (empty default)', async () => {
@@ -352,15 +372,17 @@ describe('SystemPrompt', () => {
     expect(assembly.variables).toEqual({})
   })
 
-  it('rejects a duplicate section name (a double-loaded plugin must fail, not double its text)', async () => {
+  it('lets the latest registration own the text until it is disposed', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)
-    ctx.systemPrompt.section({ name: 'dup', order: 0, text: 'first' })
-    expect(() => ctx.systemPrompt.section({ name: 'dup', order: 1, text: 'second' }))
-      .toThrow('prompt section "dup" is already registered')
-    // The failed registration leaked nothing; the original stays intact.
-    const assembly = await ctx.systemPrompt.assemble()
-    expect(contributed(assembly).map(s => s.text)).toEqual(['first'])
+    const first = ctx.systemPrompt.section({ name: 'dup', order: 0, text: 'first' })
+    const second = ctx.systemPrompt.section({ name: 'dup', order: 1, text: 'second' })
+    first()
+    expect(contributed(await ctx.systemPrompt.assemble()).map(s => s.text)).toEqual(['second'])
+    second()
+    expect(contributed(await ctx.systemPrompt.assemble())).toEqual([])
+    expect(() => ctx.systemPrompt.section({ name: 'x', order: 0, text: '', retirement: ' ' })).toThrow(/nonempty literal text/)
+    expect(() => ctx.systemPrompt.section({ name: '', order: 0, text: 'invalid' })).toThrow(/name must be nonempty/)
   })
 
   it('rejects a non-finite section order', async () => {
@@ -394,7 +416,7 @@ describe('SystemPrompt', () => {
       if (!threw) { threw = true; throw new Error('boom change listener') }
     })
 
-    expect(() => ctx.systemPrompt.section({ name: 'p', order: 0, text: 'persona' })).toThrow('boom change listener')
+    expect(() => ctx.systemPrompt.section({ name: 'p', order: 0, text: 'persona' })).toThrow(expect.objectContaining({ name: 'AggregateError', errors: [new Error('boom change listener')] }))
     expect(contributed(await ctx.systemPrompt.assemble())).toHaveLength(0) // nothing leaked
 
     // Subsequent listener-free register contributes exactly once.
@@ -412,7 +434,7 @@ describe('SystemPrompt', () => {
       if (!threw) { threw = true; throw new Error('boom change listener') }
     })
 
-    expect(() => ctx.systemPrompt.tools(() => ({ schemas: [{ name: 't', description: '', parameters: {} }] }))).toThrow('boom change listener')
+    expect(() => ctx.systemPrompt.tools(() => ({ schemas: [{ name: 't', description: '', parameters: {} }] }))).toThrow(expect.objectContaining({ name: 'AggregateError', errors: [new Error('boom change listener')] }))
     expect((await ctx.systemPrompt.assemble()).tools).toHaveLength(0) // nothing leaked
 
     off()
@@ -447,7 +469,7 @@ describe('SystemPrompt', () => {
       if (!threw) { threw = true; throw new Error('boom change listener') }
     })
 
-    expect(() => ctx.systemPrompt.variable('v', () => 'x')).toThrow('boom change listener')
+    expect(() => ctx.systemPrompt.variable('v', () => 'x')).toThrow(expect.objectContaining({ name: 'AggregateError', errors: [new Error('boom change listener')] }))
     expect((await ctx.systemPrompt.assemble()).variables).toEqual({}) // nothing leaked
 
     off()
@@ -508,7 +530,7 @@ describe('SystemPrompt', () => {
     }, { prepend: true })
 
     expect((await ctx.systemPrompt.assemble()).sections).toEqual([
-      { name: 'complete', text: 'Exact prompt.' },
+      expect.objectContaining({ name: 'complete', text: 'Exact prompt.', complete: true }),
     ])
   })
 

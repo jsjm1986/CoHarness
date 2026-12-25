@@ -16,7 +16,7 @@ import type { DeepSeekAdapterOptions } from './types.ts'
  * @param prepare - contributor registry captured for this adapter.
  * @param onOmitted - receives the omitted field names and the serialization failure.
  * @param onUnaccepted - receives an acceptance failure after HTTP 2xx.
- * @returns HTTP payload and a commit to invoke only after a successful HTTP response.
+ * @returns payload serializer for immediate dispatch and a commit to invoke only after a successful HTTP response.
  */
 export async function prepareRequestExtensions(
   body: DeepSeekLlmApiExtensionRequest['body'],
@@ -24,7 +24,7 @@ export async function prepareRequestExtensions(
   prepare: DeepSeekAdapterOptions['prepareExtensions'],
   onOmitted: (fields: readonly string[], error: unknown) => void,
   onUnaccepted: (error: unknown) => void,
-): Promise<{ payload: string; accept(): Promise<void> }> {
+): Promise<{ payload(): string; accept(): Promise<void> }> {
   let extensions: PreparedDeepSeekLlmApiExtensions
   try {
     extensions = await prepare({ body, ...options })
@@ -37,20 +37,23 @@ export async function prepareRequestExtensions(
       throw new LlmError(`DeepSeek request extension field ${JSON.stringify(field)} collides with the base request`, 'REQUEST_EXTENSION')
     }
   }
-  let payload: string
-  try {
-    payload = JSON.stringify({ ...body, ...extensions.fields })
-  } catch (error) {
-    // A base request that cannot serialize throws here, before any field is reported as omitted.
-    const base = JSON.stringify(body)
-    onOmitted(fields, error)
-    return { payload: base, accept: () => Promise.resolve() }
-  }
+  let sent: PreparedDeepSeekLlmApiExtensions | undefined
   return {
-    payload,
+    payload() {
+      const current = extensions.forDispatch?.() ?? extensions
+      try {
+        const payload = JSON.stringify({ ...body, ...current.fields })
+        sent = current
+        return payload
+      } catch (error) {
+        const base = JSON.stringify(body)
+        onOmitted(Object.keys(current.fields), error)
+        return base
+      }
+    },
     async accept() {
       try {
-        await extensions.accept()
+        await sent?.accept()
       } catch (error) {
         onUnaccepted(error)
       }

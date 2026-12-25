@@ -29,7 +29,7 @@ Locally authored presets live one directory per preset under `${DSH_HOME:-$HOME/
 
 ## Authoring a preset
 
-Locate the deployed `dsh` package through `cordis_inspect_query`: `Config.listConfigs` entries report their `packageDir`, the resolved package directory; under it, `config/agent-presets/<id>/` holds each shipped preset. If those files are unavailable, ask the user to copy the preset through the Web preset picker and provide the copied directory; runtime API inspection does not execute Remote methods.
+Locate the deployed `dsh` package through `cordis_inspect`: `Config.listConfigs` entries report their `packageDir`, the resolved package directory; under it, `config/agent-presets/<id>/` holds each shipped preset. If those files are unavailable, ask the user to copy the preset through the Web preset picker and provide the copied directory; runtime API inspection does not execute Remote methods.
 
 Copy the complete source directory, including skills and assets, into a new `${DSH_HOME:-$HOME/.dsh}/.agent-presets/<new-id>/` directory (or the explicitly configured writable root). Refuse an existing destination. Set `name` and `description` in `preset.yml` and remove the copied roster `order`. Never overwrite the installed source.
 

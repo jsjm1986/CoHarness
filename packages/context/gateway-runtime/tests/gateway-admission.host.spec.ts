@@ -161,13 +161,35 @@ describe('gateway runtime admission', () => {
         expect((await call(gateway.origin, '/', headers)).status).toBe(401)
         expect((await call(gateway.origin, '/api/probe/ping', { ...headers, 'content-type': 'application/json' }, 'POST', '{}')).status).toBe(401)
       }
-      for (const asset of ['/assets/langs/rust-1234abcd.js', '/assets/fonts/mono-1234abcd.woff2']) {
+      for (const asset of [
+        '/assets/langs/rust-1234abcd.js',
+        '/assets/fonts/mono-1234abcd.woff2',
+        '/plugins/@deepseek-ai/dsh-client-ui-plugin-manager/assets/badge-skill-preview-012345abcdef.svg',
+        '/plugins/fixture/assets/icons/whale%402x-012345abcdef.png',
+      ]) {
         expect(gateway.ctx.bail('connection/authenticate', { kind: 'http', method: 'GET', url: asset,
           headers: principalHeaders(gateway.origin, issueAsset('GET', asset)) })).toBe('allow')
       }
-      for (const invalid of ['/assets/other/rust-1234abcd.js', '/api/probe/ping', '/plugins/events', '/plugins/fixture/settings.js?rev=012345abcdef']) {
+      for (const invalid of [
+        '/assets/other/rust-1234abcd.js',
+        '/api/probe/ping',
+        '/plugins/events',
+        '/plugins/fixture/settings.js?rev=012345abcdef',
+        '/plugins/fixture/assets/icon.svg',
+        '/plugins/fixture/assets/icon-012345abcdef.svg?extra=1',
+        '/plugins/fixture/assets/icon-012345abcdef.html',
+        '/plugins/fixture/assets//icon-012345abcdef.svg',
+        '/plugins/fixture/assets/%2e%2e/icon-012345abcdef.svg',
+        '/plugins/fixture/assets/./icon-012345abcdef.svg',
+        '/plugins/fixture/assets/a%2fb-012345abcdef.svg',
+        '/plugins/fixture/assets/a%5cb-012345abcdef.svg',
+      ]) {
         expect((await call(gateway.origin, invalid, principalHeaders(gateway.origin, issueAsset('GET', invalid)))).status).toBe(401)
       }
+      expect(gateway.ctx.bail('connection/authenticate', {
+        kind: 'http', method: 'GET', url: '/plugins/fixture/assets/%ZZ-012345abcdef.svg',
+        headers: principalHeaders(gateway.origin, issueAsset('GET', '/plugins/fixture/assets/%ZZ-012345abcdef.svg')),
+      })).toBe('deny')
     } finally { unregister(); await gateway.dispose() }
   })
 
@@ -197,15 +219,27 @@ describe('gateway runtime admission', () => {
       // An alternate index owner cannot turn forwarded request headers into
       // an identity without the producer's own signature and purpose checks.
       const originalHeaders = lastRequest.headers
+      const assertInjectionError = (pattern: RegExp) => {
+        try {
+          gateway.ctx.webServer.collectIndexInjections(lastRequest)
+        } catch (error) {
+          if (!(error instanceof AggregateError)) throw error
+          expect(error.errors).toHaveLength(1)
+          const cause: unknown = error.errors[0]
+          expect(cause).toBeInstanceOf(Error)
+          expect((cause as Error).message).toMatch(pattern)
+          return
+        }
+        throw new Error('Invalid gateway assertions must reject index injection')
+      }
       try {
         lastRequest.headers = { ...originalHeaders }
         delete lastRequest.headers['x-dsh-gateway-principal']
-        expect(() => gateway.ctx.webServer.collectIndexInjections(lastRequest)).toThrow(/principal assertion is required/)
+        assertInjectionError(/principal assertion is required/)
         lastRequest.headers[GATEWAY_PRINCIPAL_HEADER] = 'not.a-principal'
-        expect(() => gateway.ctx.webServer.collectIndexInjections(lastRequest)).toThrow(/principal assertion/)
+        assertInjectionError(/principal assertion/)
         lastRequest.headers[GATEWAY_PRINCIPAL_HEADER] = gateway.issue({ purpose: 'archive-read', user: adminUser })
-        expect(() => gateway.ctx.webServer.collectIndexInjections(lastRequest))
-          .toThrow('Archive assertions permit only the archive read endpoint.')
+        assertInjectionError(/Archive assertions permit only the archive read endpoint/)
       } finally { lastRequest.headers = originalHeaders }
       const entry = [...gateway.ctx.loader.entries()].find(candidate => candidate.options.name === '@deepseek-ai/dsh-gateway-runtime')
       if (entry === undefined) throw new Error('GatewayRuntime Loader entry is missing')

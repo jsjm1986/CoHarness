@@ -49,6 +49,33 @@ npm run pg:check
 
 迁移 [160](migrations/160_resource_diagnostics.sql) 按原因累计调度拒绝次数，并记录占用进入未确认状态的时间。旧的未确认记录保留未知起始时间。原有登记函数签名仍可调用，诊断重载返回观测到的阻塞来源和额度状态。占用时长和心跳均不能触发许可释放。
 
+迁移 [161](migrations/161_verification_hosts.sql) 新增独立的验证机登记表和按项目、操作人分配的授权表。新安装时两张表均为空，新登记的验证机默认停用。同一组织内，数据库禁止验证机与已登记的计算节点或普通 SSH 目标共用地址。撤权时通知对应节点，普通 SSH 会话保持连接。
+
+迁移 [162](migrations/162_account_coding_view.sql) 在 `harness.user_preferences` 中增加可选的代码工作视图偏好及导入时间戳。账号没有明确选择时，首次偏好事务从该账号的个人设置文件导入布尔值 `ui-settings.enabled`。重置后默认显示代码工作视图。时间戳可防止后续读取再次导入旧选择。
+
+迁移 [163](migrations/163_account_thread_messages.sql) 将跨对话消息权限保存在 `harness.user_preferences` 中。默认允许账号在同一项目或个人工作区内向自己的其他对话发送消息。跨项目发送和协作者之间互发消息各有独立开关，均需主动开启。
+
+迁移 [164](migrations/164_document_catalog_invalidation_scope.sql) 为 `document_catalog` 触发的访问失效事件标记 `documentCatalog: true`，在继续立即中断活跃文档传输的同时，避免切断无关会话、事件流或触发变更的 trash/restore/move 响应本身。
+
+迁移 [165](migrations/165_session_shares.sql) 新增组织级会话分享策略表（`harness.session_share_policies`）、限时会话分享授权表（`harness.session_shares`）与访客凭证会话表（`harness.session_share_guests`），并通过标记 `shareId` 或 `sharePolicy: true` 的访问失效触发器在不打断无关流的前提下实现即时撤销。
+
+已执行的迁移必须与发布包中的文件名和校验值一致。161 对应验证机，162 对应代码工作视图。若账本在 161 记录代码工作视图或在 162 记录跨对话消息，升级会停止，迁移账本和账号数据保持不变。部署命令仍可能记录这次失败的操作。执行 163 后，回退包也必须识别完整的 163 账本。
+
+从 159、任一受支持的 160、161 或 162 的加密治理备份重建到 163 时，Gateway 按源版本的列清单读取偏好，并为跨对话消息使用默认权限。162 及之后的备份保留代码工作视图选择和导入时间，163 的备份还保留三个消息开关。
+
+## 从 160 升级
+
+激活前在候选 Gateway 目录配置目标数据库和组织，运行 `pnpm run pg:deploy status`。账本停在 160 时，普通启动和 `pg:migrate` 会停止。核对迁移文件名和摘要，保留独立且已验证的数据库与受管文件备份。所有组织都须进入维护模式，等写入方全部停机或完成物理隔离后，再运行 `pnpm run pg:deploy apply`。确认状态中没有待执行 SQL、摘要差异或待移动记录，核验候选和回退包都能读取该账本后再退出维护。
+
+部署命令只能通过 `pnpm run pg:*` 脚本调用，这些脚本固定传入 `--tsconfig tsconfig.run.json`。在 Gateway 目录直接执行 `node --import tsx` 会自动发现类型检查用的 `tsconfig.json`，其 paths 指向 `.d.ts` 声明文件，模块解析会在声明文件内的 `.ts` 再导出上失败。
+
+| 状态 | 协调迁移的处理 |
+| --- | --- |
+| `migration_maintenance=resource` | 保留 160 及其资源准入记录，执行 161，创建空的验证机登记和授权表。 |
+| `migration_maintenance=verification` 并显示 `migration_relocations=160->161` | 将匹配的账本记录移至 161，不重复执行验证机 SQL。保留原应用时间、机器和授权。在同一事务内执行缺少的资源准入迁移 160。 |
+
+前序账本、SQL 身份、表列、字段类型、触发器的时机与条件、函数正文及设置或准入索引定义不符时，升级停止。验证机版本还要求 `verification_hosts.enabled` 的定义为 `boolean NOT NULL DEFAULT false`，已有验证机保留原来的启停状态。先排查安装包与源库记录，再决定是否重试。禁止修改已执行的摘要来绕过核验。两种历史的加密治理备份各自匹配原有清单，重建不导入验证机授权或临时诊断信息。使用 159 或 160 版本回退时，需要从对应的独立备份恢复。
+
 ## 导入 Gateway SQLite 快照
 
 始终导入 SQLite 在线备份，不能直接复制正在使用 WAL 的数据库：

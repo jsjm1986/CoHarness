@@ -32,7 +32,7 @@ import type {
   SearchResultView,
 } from '@deepseek-ai/dsh-tools'
 import type { RetainedItems } from '@deepseek-ai/dsh-output-retention'
-import type { GrepMatch } from './search-core.ts'
+import { isSearchLineNumber, isSearchPath, type GrepMatch } from './search-core.ts'
 
 /**
  * The retention fields a meta projection reads: the retained page, whether the
@@ -191,14 +191,14 @@ export function globSearchMeta(retained: RetainedPage<string>, maxMetaBytes: num
 function isSearchLineMatch(value: unknown): value is SearchLineMatch {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const { lineNumber, line } = value as Record<string, unknown>
-  return typeof lineNumber === 'number' && typeof line === 'string'
+  return isSearchLineNumber(lineNumber) && typeof line === 'string'
 }
 
 /** Whether `value` is a valid {@link SearchFileMatches} (defensive narrowing from opaque `meta`). */
 function isSearchFileMatches(value: unknown): value is SearchFileMatches {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const { path, matches } = value as Record<string, unknown>
-  return typeof path === 'string' && Array.isArray(matches) && matches.every(isSearchLineMatch)
+  return isSearchPath(path) && Array.isArray(matches) && matches.every(isSearchLineMatch)
 }
 
 /**
@@ -230,7 +230,7 @@ export function searchViewFromMeta(meta: unknown): SearchResultView | undefined 
   }
   if (record.shape === 'paths') {
     const { paths } = record
-    if (!Array.isArray(paths) || !paths.every((path): path is string => typeof path === 'string')) return undefined
+    if (!Array.isArray(paths) || !paths.every(isSearchPath)) return undefined
     if (paths.length === 0 && total > 0) return undefined
     return { card: 'search', shape: 'paths', paths, truncated, total }
   }

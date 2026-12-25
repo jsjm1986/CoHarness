@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-19-desktop-resource-coordination.md
 document:
-  en: e680accd0ae06e12a5f0fc266ab04083654789e6
-  zh: 9117e9a28dce022f4576a70dedd2f58827ab4189
+  en: 0dc1ecc0ccaa4db303df900e46523fd4837d559b
+  zh: 2b942210b4d3c2b661ac5f77e3e505c94ee0b053
 /agent-note-gateway-coordinated-interactive-desktop-grants:
   en: 7ad707a826c72430
   zh: e4ff033b9f77cca5
@@ -21,5 +21,5 @@ document:
   en: 7677ca2f97e0674a
   zh: bc37849aece92562
 /agent-note-gateway-coordinated-interactive-desktop-grants/verification:
-  en: fea5da7ea7274c5b
-  zh: 084bf946e13c634f
+  en: 6d394158a8be0ca2
+  zh: e747f07e2d769766

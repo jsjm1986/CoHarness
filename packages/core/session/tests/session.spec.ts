@@ -1755,7 +1755,9 @@ describe('SessionStore', () => {
 
     expect(() => session.append('turn/start', {
       turn: 1,
-    })).toThrow('reject first candidate')
+    })).toThrow(expect.objectContaining({
+      name: 'AggregateError', errors: [expect.objectContaining({ message: 'reject first candidate' })],
+    }))
     expect(session.snapshotEvents()).toEqual([])
     expect(observed).toEqual([])
 
@@ -1797,7 +1799,9 @@ describe('SessionStore', () => {
     }), {
       surfaceOp: { op: 'replace', startSeq: SessionSeq(2), endSeq: SessionSeq(2) },
       sourceEventSeqs: [SessionSeq(2)],
-    })).toThrow('reject surface candidate')
+    })).toThrow(expect.objectContaining({
+      name: 'AggregateError', errors: [expect.objectContaining({ message: 'reject surface candidate' })],
+    }))
 
     expect(session.snapshotEvents()).toHaveLength(3)
     expect(surface.nodes).toEqual([2])
@@ -1823,7 +1827,9 @@ describe('SessionStore', () => {
 
     expect(() => session.append('turn/start', {
       turn: 1,
-    })).toThrow('dispatch instrumentation rejected the carrier')
+    })).toThrow(expect.objectContaining({
+      name: 'AggregateError', errors: [expect.objectContaining({ message: 'dispatch instrumentation rejected the carrier' })],
+    }))
     expect(session.snapshotEvents()).toEqual([])
     expect(observed).toEqual([])
   })
@@ -1934,7 +1940,6 @@ describe('SessionStore', () => {
   })
   it.each(['ordinary', 'unrenderable'] as const)('contains internal dispatch failure after session detachment (%s)', async (kind) => {
     const failure = (message: string): unknown => kind === 'ordinary' ? new Error(message) : Object.create(null)
-    const failureText = (message: string): string => kind === 'ordinary' ? `Error: ${message}` : '[unrenderable thrown value]'
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     const warnings: string[] = []
@@ -1952,7 +1957,7 @@ describe('SessionStore', () => {
     expect(ctx.sessions.get(session.id)).toBeUndefined()
     expect(heard).toEqual([])
     expect(warnings).toEqual([
-      `session "disposed-dispatch": session/disposed dispatch threw: ${failureText('disposed dispatch instrumentation')}`,
+      'session "disposed-dispatch": session/disposed dispatch threw: AggregateError: one or more listeners of event "internal/dispatch" failed',
     ])
   })
   it('does not let internal dispatch replace the disposed callback tuple', async () => {

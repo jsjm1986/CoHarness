@@ -10,6 +10,8 @@ import { DeepSeekFileStore } from './file-store.ts'
 import { MESSAGES_FILES_BETA, MESSAGES_TOOL_CHANGES_BETA, messagesApiRoot } from './messages-api.ts'
 import { FileResolutionFailure, RequestFiles } from './request-files.ts'
 import { prepareRequestExtensions } from './request-extensions.ts'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import { resolveRequestImageTarget } from './request-pricing.ts'
 import { imagePricing, inlineImages, prepareFileIds, prepareImages } from './images.ts'
 import { serialize } from './serialize.ts'
 import { parseSse } from './sse.ts'
@@ -42,6 +44,11 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
   }
   override imageRequestPricing(_provider: string, model: string) {
     return imagePricing(this.dependencies.options(), model, this.imageAccess)
+  }
+  override imageRequestTarget(_provider: string, model: string, image: ImageAttachmentRef) {
+    const entry = this.dependencies.options().models.find(entry => entry.id === model)
+    if (entry === undefined) throw new LlmError(`DeepSeek model "${model}" has no declared image projection`, 'UNKNOWN_MODEL')
+    return resolveRequestImageTarget(entry, image)
   }
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
     const connection = await this.connection(signal)
@@ -104,15 +111,21 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
     const { messages, versions } = await prepareImages(
       options.messages, connection, options.model, this.dependencies.resolveAttachments?.(), this.imageAccess, signal,
     )
-    const auth = await this.dependencies.resolveAuth(connection)
+    const auth = await this.dependencies.resolveAuth(connection, connection.baseURL)
+    if (auth === undefined) {
+      throw this.dependencies.missingCredential?.(connection, options.provider)
+        ?? new LlmError(`llm-deepseek: no credential for provider route "${options.provider}"`, 'MISSING_CREDENTIAL')
+    }
+    if (auth.revoked !== undefined) signal = AbortSignal.any([signal, auth.revoked])
+    signal.throwIfAborted()
     const dispatch = dispatchRequest === undefined ? undefined
       : (<T>(request: () => Promise<T>) => dispatchRequest(request, auth.credentialSource))
     try {
       const files = new RequestFiles(this.files, {
-        baseURL: connection.baseURL, headers: auth.headers,
+        baseURL: connection.baseURL, headers: auth.headers, credentialHeaders: auth.credentialHeaders,
         ...dispatch === undefined ? {} : { dispatchRequest: dispatch },
       },
-      connection.filePolicy, connection.filesApiTimeoutMs, signal, activity)
+      connection.filePolicy, signal, activity)
       let inline = false
       while (true) {
         signal.throwIfAborted()
@@ -133,6 +146,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         }, fileIds)
         const extensions = await prepareRequestExtensions(body as Readonly<Record<string, DeepSeekLlmApiJson>>, {
           signal,
+          endpoint: connection.baseURL,
           ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
           ...options.purpose === undefined ? {} : { purpose: options.purpose },
         }, this.dependencies.prepareExtensions, (fields, error) => {
@@ -148,7 +162,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
             : [],
         ]
         const send = () => fetch(`${messagesApiRoot(connection.baseURL)}/messages`, {
-          method: 'POST', signal, body: extensions.payload, redirect: 'error',
+          method: 'POST', signal, body: extensions.payload(), redirect: 'error',
           headers: {
             ...attributionHeaders(),
             'content-type': 'application/json', 'accept': 'text/event-stream',

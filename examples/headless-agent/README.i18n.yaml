@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write examples/headless-agent/README.md
 document:
-  en: 91a091708fd8d64733a9fbd86169d184b199165b
-  zh: b1ee17d4345c1bcf2eb28d1f115c0d58ddd64512
+  en: 96447cde5b97ce25d4172e14578cb64e3fc67806
+  zh: 8f314a0f45b7cc7598b41318c48c25ce9793d852
 /headless-agent:
   en: aa18694eec22f042
   zh: 1068eb8eed2251ee
 /headless-agent/run-it:
-  en: e748b1e79ccd7a4c
-  zh: 43f136e55d976c67
+  en: 201c17bdf9440416
+  zh: c15706d2e96044d9
 /headless-agent/advanced-configuration:
   en: 8b3d457e69905c50
   zh: 8e4460c57bee2ab5

@@ -17,6 +17,7 @@ import {
 import type { GroupNode, SearchResultNode, SessionNode } from '../src/client/tree.ts'
 import { en, zh } from '../src/client/locales.ts'
 import { SessionArchiveConfirmDialog } from '../src/client/session-actions/ArchiveSession.tsx'
+import { SessionDropZone } from '../src/client/SessionDropZone.tsx'
 
 afterEach(cleanup)
 
@@ -25,6 +26,41 @@ const tEn = makeTranslate(en, commonEn) as never
 
 const sid = (id: string) => id as SessionId
 const wid = (id: string) => id as WorkspaceId
+
+it('drops only the dragged session into the sidebar without triggering list reorder', () => {
+  const unused = (): never => { throw new Error('unexpected global hook') }
+  const openAside = vi.fn()
+  const reorder = vi.fn()
+  const zone = (dragged?: SessionId) => (
+    <div onDragOver={reorder} onDrop={reorder}>
+      <SessionDropZone t={tEn} useRemoteAccess={unused} useSessions={unused} usePanelInfo={unused} useWorkspaces={unused}
+        useSessionDrag={select => select(dragged)} openAside={openAside} />
+    </div>
+  )
+  const ui = render(zone())
+  expect(screen.queryByText(en['open.sidebar'])).toBeNull()
+  ui.rerender(zone(sid('active')))
+  const label = screen.getByText(en['open.sidebar'])
+  const target = label.closest('[data-session-drop-zone]')!
+  const transfer = { dropEffect: 'move', getData: vi.fn().mockReturnValueOnce('other').mockReturnValue('active') }
+  expect(fireEvent.dragEnter(label, { dataTransfer: transfer })).toBe(false)
+  expect(target.hasAttribute('data-active')).toBe(true)
+  expect(transfer.dropEffect).toBe('copy')
+  const leave = createEvent.dragLeave(target)
+  Object.defineProperty(leave, 'relatedTarget', { value: label })
+  fireEvent(target, leave)
+  expect(target.hasAttribute('data-active')).toBe(true)
+  fireEvent.dragLeave(target)
+  expect(target.hasAttribute('data-active')).toBe(false)
+  expect(fireEvent.dragOver(label, { dataTransfer: transfer })).toBe(false)
+  expect(fireEvent.drop(label, { dataTransfer: transfer })).toBe(false)
+  expect(openAside).not.toHaveBeenCalled()
+  expect(target.hasAttribute('data-active')).toBe(false)
+  fireEvent.drop(label, { dataTransfer: transfer })
+  expect(transfer.getData).toHaveBeenCalledWith('application/x-dsh-session')
+  expect(openAside).toHaveBeenCalledExactlyOnceWith('active')
+  expect(reorder).not.toHaveBeenCalled()
+})
 
 describe('stop-and-archive confirmation', () => {
   it('locks the active request, retains errors and retires callbacks on replacement and unmount', async () => {

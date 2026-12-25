@@ -1794,6 +1794,14 @@ export class InstanceManager {
           linuxProfile,
         )
       }
+      const variant = launchVariantOf(runtime)
+      const verificationDir = join(packageParent, 'dsh-experimental-tool-verify-host')
+      this.removeInstalledPolicyPackage(verificationDir, linuxProfile)
+      if (variant.kind === 'project' && !variant.steward && this.cfg.verificationPackage) {
+        this.materializePolicyPackage(this.cfg.verificationPackage, verificationDir, [], linuxProfile)
+      }
+      const nativeWindowDir = join(packageParent, 'dsh-experimental-cua-window')
+      this.removeInstalledPolicyPackage(nativeWindowDir, linuxProfile)
       if (this.cfg.desktopId !== undefined) {
         // The provisioned driver package is materialized beside the policy
         // plugins so the runtime resolves it from the instance profile's
@@ -1801,12 +1809,12 @@ export class InstanceManager {
         // fallback as a peer of the mounted gateway-execution.
         this.materializePolicyPackage(
           this.cfg.desktopDriverPackage,
-          join(packageParent, 'dsh-experimental-computer-use-cua-driver-mcp'),
+          this.cfg.windowDriver ? nativeWindowDir : join(packageParent, 'dsh-experimental-computer-use-cua-driver-mcp'),
           [],
           linuxProfile,
         )
       }
-      const patch = policyPatchText(this.cfg, launchVariantOf(runtime))
+      const patch = policyPatchText(this.cfg, variant)
       if (linuxHome === undefined) writeFileSync(join(dshHome, 'cordis.patch.yml'), patch)
       else replaceLinuxRuntimeFile(linuxHome, 'cordis.patch.yml', patch, 0o600, linuxHome.stat())
     } catch (error) {

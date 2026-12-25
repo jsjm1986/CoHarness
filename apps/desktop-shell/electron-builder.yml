@@ -1,0 +1,61 @@
+appId: com.coharness.desktop
+productName: CoHarness
+executableName: CoHarness
+copyright: Copyright © 2026 CoHarness contributors
+directories:
+  output: dist
+files:
+  - lib/**/*
+  - shell/**/*
+  - package.json
+  - build/icon.png
+asar: true
+# No native modules today; keep the list explicit so a future dependency
+# forces a conscious review rather than silently unpacking half the tree.
+asarUnpack: []
+mac:
+  category: public.app-category.productivity
+  icon: build/icon.icns
+  artifactName: CoHarness-macOS-${arch}.${ext}
+  target:
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  # Unsigned development builds pass with identity: null via --unsigned;
+  # production signing injects CSC_LINK/CSC_KEY_PASSWORD through CI secrets.
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+win:
+  icon: build/icon.ico
+  artifactName: CoHarness-Windows-${arch}-Setup.${ext}
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: CoHarness
+linux:
+  icon: build/icon.png
+  category: Network
+  artifactName: CoHarness-Linux-${arch}.${ext}
+  target:
+    - target: AppImage
+      arch:
+        - x64
+        - arm64
+npmRebuild: false
+
+# AppImage/NSIS targets always emit latest-*.yml update metadata, which
+# requires a resolvable publish target even when --publish never blocks the
+# upload. This is also the feed electron-updater will read later.
+publish:
+  provider: github
+  owner: jsjm1986
+  repo: CoHarness

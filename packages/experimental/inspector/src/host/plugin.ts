@@ -1,12 +1,13 @@
 /** Host Cordis plugin for the cross-realm Inspector Worker and full fetch capture. */
 
-import { symbols, type Context } from '@deepseek-ai/cordis'
+import { symbols, Context } from '@deepseek-ai/cordis'
 import { fileURLToPath } from 'node:url'
 import { connect } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-client-connection'
+import { isCollaborationRequired } from '@deepseek-ai/dsh-collaboration'
 import type {} from '@deepseek-ai/dsh-execution-authority'
 import type {} from '@deepseek-ai/dsh-cmdline'
 import { resolveInspectorOptions, startInspector, type InspectorHandle, type InspectorOptions } from './bridge/controller.ts'
@@ -25,6 +26,10 @@ const MANAGED_DEBUGGING_ERROR = 'Inspector requires an independent local runtime
 
 /** Node's standard code for a feature the running platform cannot provide, such as `worker_threads` in a browser Worker host. */
 const FEATURE_UNAVAILABLE_ON_PLATFORM = 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'
+
+function inspectorRequestUrl(req: IncomingMessage): URL {
+  return new URL(req.url ?? '/', 'http://inspector.invalid')
+}
 
 export { InspectorStartupCleanupError, resolveInspectorOptions, startInspector } from './bridge/controller.ts'
 export type { InspectorAdmission, InspectorEndpoint, InspectorHandle, InspectorOptions, InspectorSpec } from './bridge/controller.ts'
@@ -83,7 +88,8 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
     }
     try {
       const authorityChanged = (service: string): void => {
-        if (service !== 'executionAuthority' && service !== 'executionAuthorityRequired') return
+        if (service !== 'executionAuthority' && service !== 'executionAuthorityRequired'
+          && service !== 'collaboration' && service !== 'collaborationRequired') return
         if (blocked || !managedDebugging(ctx)) return
         blocked = true
         startup.abort(new Error(MANAGED_DEBUGGING_ERROR))
@@ -93,7 +99,7 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
         })
       }
       disposers.push(ctx.on('internal/service', authorityChanged))
-      disposers.push(ctx.effect(() => ctx.root.on('internal/service', authorityChanged),
+      disposers.push(ctx.effect(() => ctx[Context.root].on('internal/service', authorityChanged),
         'experimental-inspector: root execution authority'))
       // Fork seam: exact-path Fetch routes do not exist here; the bootstrap is
       // a buffered GET on the streaming prefix below /api, behind the same
@@ -101,7 +107,32 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
       disposers.push(ctx.connection.http.handlePrefix(
         INSPECTOR_BOOTSTRAP_PATH,
         (req, res) => {
-          if (blocked) { res.writeHead(403).end(); return }
+          if (blocked || managedDebugging(ctx)) { res.writeHead(403).end(); return }
+          const prefix = INSPECTOR_BOOTSTRAP_PATH + '/stalls'
+          const path = inspectorRequestUrl(req).pathname
+          if (path === prefix || path.startsWith(prefix + '/')) {
+            if (!spec.profileStalls || worker?.captures === undefined) { res.writeHead(404).end(); return }
+            if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }).end(); return }
+            if (!ctx.connection.authorizeIndex(req, res)) return
+            const address = req.socket.remoteAddress
+            if (address !== '127.0.0.1' && address !== '::1' && address !== '::ffff:127.0.0.1') {
+              res.writeHead(403).end()
+              return
+            }
+            const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+            if (path === prefix) {
+              res.writeHead(200, { ...headers, 'content-type': 'application/json' }).end(JSON.stringify(worker.captures.list()))
+              return
+            }
+            const id = path.slice(prefix.length + 1)
+            const profile = /^[1-9]\d{0,15}$/u.test(id) ? worker.captures.get(id) : undefined
+            if (!profile) { res.writeHead(404).end(); return }
+            res.writeHead(200, {
+              ...headers, 'content-type': 'application/octet-stream',
+              'content-disposition': `attachment; filename="stall-${id}.cpuprofile"`,
+            }).end(profile)
+            return
+          }
           void bootstrapResponse(ready.promise, req, res)
         },
         { authority: 'trusted-host' },
@@ -136,6 +167,7 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
       disposers.push(ctx.provide('inspector', createInspectorService(handle.source)))
       disposers.push(ctx.on('webserver/index-inject', (table: IndexInjection[]) => {
         if (!blocked) table.push({ kind: 'global', name: '__DSH_INSPECTOR__', value: handle.endpoint.client })
+        if (!blocked && spec.profileStalls) table.push({ kind: 'global', name: '__DSH_INSPECTOR_STALLS__', value: true })
       }))
       const assets = serveStatic(fileURLToPath(new URL('./lib/devtools/',
         import.meta.resolve('@deepseek-ai/dsh-experimental-inspector/package.json'))), {
@@ -151,7 +183,7 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
             return
           }
           if (!ctx.connection.authorizeIndex(req, res)) return
-          const url = new URL(req.url ?? '/', 'http://inspector.invalid')
+          const url = inspectorRequestUrl(req)
           if (url.pathname === DEVTOOLS_PATH || url.pathname === `${DEVTOOLS_PATH}/`) {
             const location = `${url.pathname === DEVTOOLS_PATH ? 'devtools/' : ''}devtools_app.html${url.search}`
             res.writeHead(302, { location }).end()
@@ -194,7 +226,7 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
           }
           const endpoint = new URL(target)
           try {
-            const selected = readInspectorClientSelection(new URL(req.url ?? '/', 'http://inspector.invalid'))
+            const selected = readInspectorClientSelection(inspectorRequestUrl(req))
             if (selected === null) endpoint.searchParams.set(INSPECTOR_SOURCE_SCOPE_QUERY, 'host')
             else if (selected !== undefined) endpoint.searchParams.set(INSPECTOR_CLIENT_QUERY, selected)
           } catch (error) {
@@ -246,7 +278,8 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
 
 /** Host evaluation and shared fetch capture cannot preserve per-request execution restrictions. */
 function managedDebugging(ctx: Context): boolean {
-  return ctx.root.get('executionAuthorityRequired') === true || ctx.root.get('executionAuthority') !== undefined
+  return isCollaborationRequired(ctx) || isCollaborationRequired(ctx[Context.root])
+    || ctx[Context.root].get('executionAuthorityRequired') === true || ctx[Context.root].get('executionAuthority') !== undefined
     || ctx.get('executionAuthorityRequired') === true || ctx.get('executionAuthority') !== undefined
 }
 

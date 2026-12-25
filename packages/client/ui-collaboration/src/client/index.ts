@@ -7,6 +7,8 @@ import { clientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ClientContext, SessionCreateOptions, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -15,8 +17,23 @@ import {
   type CollaborationVisibility,
 } from './collaboration-client.ts'
 import {
+  SessionSharesClient, createBrowserSessionSharesTransport,
+} from './session-shares-client.ts'
+import { pinSharedSessionOpen } from './share-open.ts'
+import {
   ConversationShareAction, type ConversationShareInjected,
 } from './ConversationShareAction.tsx'
+import {
+  SessionExternalShareAction, type SessionExternalShareActionInjected,
+} from './SessionExternalShareAction.tsx'
+import {
+  SessionShareRowHover, SessionShareRowMenuItem, SessionShareRowTrailing,
+  type SessionShareRowInjected, type SessionShareRowMenuInjected,
+} from './SessionShareRowIndicators.tsx'
+import {
+  SessionShareOverlay, SharerSessionWarningDock,
+  type SessionShareOverlayInjected, type SharerWarningDockInjected,
+} from './SessionShareBanner.tsx'
 import { LogoutButton, type LogoutButtonInjected } from './LogoutButton.tsx'
 import {
   ReadOnlyComposer, type ProjectReadOnlyMatch,
@@ -34,7 +51,22 @@ export type {
   CollaborationScopeTarget, CollaborationVisibility, ConversationAccess, ConversationCollaboration,
   ConversationDetail, ConversationParticipant, ProjectInvitation, ProjectMembership, ProjectThemePolicy, UserSummary,
 } from './collaboration-client.ts'
+export type {
+  CreateSessionSharePayload, ExternalShareContext, SessionShareAudience, SessionShareCreatedView,
+  SessionShareDialogTarget, SessionShareMode, SessionSharePolicy, SessionSharesSnapshot,
+  SessionShareSummaryEntry, SessionShareToast, SessionShareView,
+} from './session-shares-client.ts'
 export type { ConversationShareActionProps, ConversationShareInjected } from './ConversationShareAction.tsx'
+export type { SessionExternalShareActionInjected, SessionExternalShareActionProps } from './SessionExternalShareAction.tsx'
+export type {
+  SessionShareRowHoverProps, SessionShareRowInjected,
+  SessionShareRowMenuInjected, SessionShareRowMenuProps, SessionShareRowTrailingProps,
+} from './SessionShareRowIndicators.tsx'
+export type {
+  SessionShareOverlayInjected, SessionShareOverlayProps, SharerWarningDockInjected, SharerWarningDockProps,
+} from './SessionShareBanner.tsx'
+export type { SessionShareDialogProps } from './SessionShareDialog.tsx'
+export type { IncomingSharesDialogProps } from './IncomingSharesDialog.tsx'
 export type { LogoutButtonInjected, LogoutButtonProps } from './LogoutButton.tsx'
 export type { ProjectReadOnlyMatch, ReadOnlyComposerProps } from './ReadOnlyComposer.tsx'
 export type { ScopeControlInjected, ScopeControlProps } from './ScopeControl.tsx'
@@ -79,7 +111,9 @@ export function apply(ctx: ClientContext): void {
     canNavigate,
     ...(softSwitch === undefined ? {} : { softSwitch }),
   }))
+  const sessionShares = new SessionSharesClient(createBrowserSessionSharesTransport())
   ctx.on('conversation/document-admission', (sessionId) => {
+    if (sessionShares.getSnapshot().isShareView) return 'deny'
     const snapshot = collaboration.getSnapshot()
     if (snapshot.context === undefined && snapshot.status === 'unavailable') return
     if (!snapshot.contextVerified || snapshot.context === undefined) return 'deny'
@@ -94,9 +128,38 @@ export function apply(ctx: ClientContext): void {
     return
   })
   const projectUiPolicy = ctx.get('projectUiPolicy')
+  let resetSummaryKey = (): void => {}
   ctx.effect(() => {
-    void collaboration.load()
+    let loadedSummaryKey: string | undefined
+    resetSummaryKey = (): void => { loadedSummaryKey = undefined }
+    if (sessionShares.getSnapshot().isShareView) {
+      void sessionShares.loadShareContext()
+    } else {
+      void collaboration.load()
+    }
     const syncPolicy = (): void => {
+      if (sessionShares.getSnapshot().isShareView) {
+        projectUiPolicy?.setAccountPermissions('shared')
+        const shareContext = sessionShares.getSnapshot().shareContext
+        if (shareContext !== undefined) {
+          ctx.sessions.setBaseRuntimeTarget?.(shareContext.runtimeKind === 'project' && shareContext.projectId !== undefined
+            ? {
+              kind: 'project',
+              projectId: shareContext.projectId,
+              projectName: shareContext.projectName ?? '',
+              runtimeId: shareContext.runtimeId,
+              nodeId: shareContext.nodeId,
+              nodeName: shareContext.nodeName,
+            }
+            : {
+              kind: 'personal',
+              runtimeId: shareContext.runtimeId,
+              nodeId: shareContext.nodeId,
+              nodeName: shareContext.nodeName,
+            })
+        }
+        return
+      }
       const snapshot = collaboration.getSnapshot()
       const context = snapshot.context
       projectUiPolicy?.setVerifiedAccountId(snapshot.contextVerified ? context?.user.id : undefined)
@@ -107,6 +170,13 @@ export function apply(ctx: ClientContext): void {
         ctx.sessions.setBaseRuntimeTarget?.(scope?.kind === 'project'
           ? { kind: 'project', projectId: scope.projectId, projectName: scope.projectName, ...location }
           : { kind: 'personal', ...location })
+      }
+      if (snapshot.contextVerified && context !== undefined && !snapshot.scopeBusy) {
+        const nextSummaryKey = `${String(context.user.id)}:${context.environment?.id ?? (scope?.kind === 'project' ? `project:${String(scope.projectId)}` : 'personal')}`
+        if (loadedSummaryKey !== nextSummaryKey) {
+          loadedSummaryKey = nextSummaryKey
+          void sessionShares.loadSummary()
+        }
       }
       const full = context?.user.role === 'admin' && context.fullAccess === true
       const auto = context?.autoReviewEligible === true
@@ -124,29 +194,41 @@ export function apply(ctx: ClientContext): void {
       })
     }
     const unsubscribe = collaboration.subscribe(syncPolicy)
+    const unsubscribeShares = sessionShares.subscribe(syncPolicy)
     syncPolicy()
     return () => {
       unsubscribe()
+      unsubscribeShares()
       projectUiPolicy?.set('personal')
       projectUiPolicy?.setVerifiedAccountId(undefined)
       projectUiPolicy?.setAccountPermissions('unknown')
       projectUiPolicy?.setStewardProjects([])
       collaboration.dispose()
+      sessionShares.dispose()
     }
   }, 'ui-collaboration: account context')
   ctx.on('connection/will-reset', (initialConnection) => {
-    if (!initialConnection) collaboration.invalidateContext()
+    if (!initialConnection && !sessionShares.getSnapshot().isShareView) {
+      resetSummaryKey()
+      collaboration.invalidateContext()
+    }
   })
   ctx.on('connection/reset', (initialConnection) => {
+    if (sessionShares.getSnapshot().isShareView) {
+      void sessionShares.loadShareContext()
+      return
+    }
     if (initialConnection === true) {
       if (!collaboration.getSnapshot().contextVerified) void collaboration.load()
       return
     }
+    resetSummaryKey()
     collaboration.invalidateContext()
     void collaboration.refresh()
   })
 
   ctx.on('sessions/prepare-create', async (_options, next): Promise<SessionCreateOptions> => {
+    if (sessionShares.getSnapshot().isShareView) throw new ProjectReadOnlyError()
     const prepared = await next()
     const snapshot = collaboration.getSnapshot()
     const target = prepared.runtimeTarget
@@ -203,6 +285,58 @@ export function apply(ctx: ClientContext): void {
     setProjectThemePolicy: (projectId, policy) => collaboration.setProjectThemePolicy(projectId, policy),
     listProjectSshTargets: projectId => collaboration.listProjectSshTargets(projectId),
     shareProjectSshTarget: (projectId, targetId, shared) => collaboration.shareProjectSshTarget(projectId, targetId, shared),
+    listIncomingShares: async () => {
+      await sessionShares.loadIncoming()
+      return sessionShares.getSnapshot().incomingShares
+    },
+  })
+  const openShareDialogFor = (sessionId: SessionId, title?: string): void => {
+    const resolvedTitle = title !== undefined && title.length > 0
+      ? title
+      : (ctx.sessions.list.getSnapshot().byId[sessionId]?.title ?? '')
+    sessionShares.openDialog(sessionId, resolvedTitle)
+  }
+  const shareHooks = { collaboration, sessionShares }
+  const shareRowInjected = (): SessionShareRowInjected => ({ hooks: shareHooks })
+  const shareRowMenuInjected = (): SessionShareRowMenuInjected => ({
+    hooks: shareHooks,
+    openShareDialog: openShareDialogFor,
+  })
+  const externalShareActionInjected = (): SessionExternalShareActionInjected => ({
+    hooks: shareHooks,
+    openShareDialog: openShareDialogFor,
+  })
+  const sharerWarningDockInjected = (): SharerWarningDockInjected => ({
+    hooks: shareHooks,
+    openShareDialog: openShareDialogFor,
+    revokeAllForSession: sessionId => sessionShares.revokeAllForSession(sessionId),
+    showToast: (text, tone) => { sessionShares.showToast(text, tone) },
+  })
+  // Shared-session auto-open: the share context can resolve before `session.list`
+  // lands, and `ctx.sessions.open` throws `sessions.select: unknown session` in
+  // that window — crashing the overlay through the slot ErrorBoundary. The pin
+  // watcher resolves the runtime-qualified key reactively and opens only once
+  // the row exists.
+  let cancelPendingSharedOpen: (() => void) | undefined
+  const openSharedSessionSafely = (sessionId: SessionId): void => {
+    cancelPendingSharedOpen?.()
+    cancelPendingSharedOpen = pinSharedSessionOpen(ctx.sessions, sessionId)
+  }
+  ctx.effect(() => () => {
+    cancelPendingSharedOpen?.()
+    cancelPendingSharedOpen = undefined
+  }, 'ui-collaboration: shared-open watch')
+  const shareOverlayInjected = (): SessionShareOverlayInjected => ({
+    hooks: shareHooks,
+    openSharedSession: openSharedSessionSafely,
+    leaveShare: () => sessionShares.leaveShare(),
+    closeDialog: () => { sessionShares.closeDialog() },
+    listForSession: (sessionId, signal) => sessionShares.listForSession(sessionId, signal),
+    createShare: input => sessionShares.createShare(input),
+    revokeShare: shareId => sessionShares.revokeShare(shareId),
+    listUsers: () => sessionShares.listUsers(),
+    showToast: (text, tone) => { sessionShares.showToast(text, tone) },
+    dismissToast: (id) => { sessionShares.dismissToast(id) },
   })
   const conversationInjected = (sessionId: SessionId): ConversationShareInjected => ({
     hooks,
@@ -264,6 +398,53 @@ export function apply(ctx: ClientContext): void {
     inject: conversationInjected,
   }, ConversationShareAction))
 
+  ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+    name: 'conversation.session.header.actions',
+    id: 'collaboration-external-share',
+    order: -10,
+    locale: NS,
+    inject: externalShareActionInjected,
+  }, SessionExternalShareAction))
+
+  ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
+    name: 'sidebar.session.row.trailing',
+    id: 'collaboration-external-share-trailing',
+    order: -10,
+    locale: NS,
+    inject: shareRowInjected,
+  }, SessionShareRowTrailing))
+
+  ctx.slots.inject('sidebar.session.row.hover', () => ctx.slots.register({
+    name: 'sidebar.session.row.hover',
+    id: 'collaboration-external-share-hover',
+    order: -10,
+    locale: NS,
+    inject: shareRowInjected,
+  }, SessionShareRowHover))
+
+  ctx.slots.inject('sidebar.workspaces.session.menu.item', () => ctx.slots.register({
+    name: 'sidebar.workspaces.session.menu.item',
+    id: 'collaboration-external-share-menu',
+    order: 250,
+    locale: NS,
+    inject: shareRowMenuInjected,
+  }, SessionShareRowMenuItem))
+
+  ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+    name: 'conversation.composer.dock',
+    id: 'collaboration-external-share-warning',
+    order: -50,
+    locale: NS,
+    inject: sharerWarningDockInjected,
+  }, SharerSessionWarningDock))
+
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'collaboration-external-share-overlay',
+    locale: NS,
+    inject: shareOverlayInjected,
+  }, SessionShareOverlay))
+
   ctx.slots.inject('conversation.session.header.titleMeta', () => ctx.slots.register({
     name: 'conversation.session.header.titleMeta',
     id: 'collaboration-session-computer',
@@ -275,15 +456,27 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => {
     let disposeComposer: (() => void) | undefined
     const reconcile = (): void => {
+      const shareSnap = sessionShares.getSnapshot()
+      const shareReadOnly = shareSnap.isShareView
+        && shareSnap.shareViewStatus === 'active'
+        && shareSnap.shareContext?.mode === 'ro'
       const scope = collaboration.getSnapshot().context?.scope
       const snapshot = collaboration.getSnapshot()
-      const readOnly = (scope?.kind === 'project' && scope.mode === 'ro') || snapshot.context?.projects.some(project => project.mode === 'ro') === true
+      const readOnly = shareReadOnly
+        || (scope?.kind === 'project' && scope.mode === 'ro')
+        || snapshot.context?.projects.some(project => project.mode === 'ro') === true
       if (readOnly && disposeComposer === undefined) {
         disposeComposer = ctx.slots.inject('conversation.composer', () => ctx.slots.register({
           name: 'conversation.composer',
           priority: 100,
           locale: NS,
           select: (owner: ComposerChainProps): ProjectReadOnlyMatch | null => {
+            const currentShare = sessionShares.getSnapshot()
+            if (currentShare.isShareView
+              && currentShare.shareViewStatus === 'active'
+              && currentShare.shareContext?.mode === 'ro') {
+              return 'share-read-only'
+            }
             const current = collaboration.getSnapshot()
             const id = conversationProject(current, owner.session?.sessionId)
             const project = current.context?.projects.find(project => project.projectId === id)
@@ -297,9 +490,11 @@ export function apply(ctx: ClientContext): void {
       }
     }
     const unsubscribe = collaboration.subscribe(reconcile)
+    const unsubscribeShares = sessionShares.subscribe(reconcile)
     reconcile()
     return () => {
       unsubscribe()
+      unsubscribeShares()
       disposeComposer?.()
     }
   }, 'ui-collaboration: read-only composer')

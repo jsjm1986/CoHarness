@@ -27,11 +27,14 @@ import {
   normalizeAccountPreferenceMutation,
 } from '../account-preferences.ts'
 import type { GatewayConfig } from '../config.ts'
+import type { ThreadMessageSettings } from '../thread-messages.ts'
 import { transaction } from './database.ts'
 import type { PostgresRuntimeContext } from './runtime-context.ts'
 import { lockActiveAccount, type ActiveAccount } from './account-authority.ts'
 
 interface PreferenceRow {
+  coding_view_enabled: boolean | null
+  coding_view_migrated_at: Date | null
   locale_preference: 'zh' | 'en' | null
   theme_preference: 'light' | 'dark' | 'system' | null
   busy_enter: 'queue' | 'steer' | null
@@ -53,6 +56,7 @@ interface PreferenceRow {
 }
 
 interface LegacyPreferences {
+  codingView?: boolean
   fonts?: Partial<Omit<AccountThemePreferences, 'preference'>>
   locale?: 'zh' | 'en'
   theme?: 'light' | 'dark' | 'system'
@@ -83,6 +87,7 @@ function legacyPreferences(value: unknown): LegacyPreferences {
   const root = object(value)
   if (root === undefined) return {}
   const locale = object(root.locale)?.preference
+  const codingView = object(root['ui-settings'])?.enabled
   const themeSection = object(root['ui-theme'])
   const theme = themeSection?.preference
   const fonts: Partial<Omit<AccountThemePreferences, 'preference'>> = {}
@@ -121,6 +126,7 @@ function legacyPreferences(value: unknown): LegacyPreferences {
   return {
     ...(Object.keys(fonts).length === 0 ? {} : { fonts }),
     ...(locale === 'zh' || locale === 'en' ? { locale } : {}),
+    ...(typeof codingView === 'boolean' ? { codingView } : {}),
     ...(theme === 'light' || theme === 'dark' || theme === 'system' ? { theme } : {}),
     ...(busyEnter === 'queue' || busyEnter === 'steer' ? { busyEnter } : {}),
     ...(chatContentWidth === undefined ? {} : { chatContentWidth }),
@@ -205,6 +211,7 @@ function viewOf(row: PreferenceRow): AccountPreferencesView {
   const linkOpening = storedEnum(row.link_opening, ACCOUNT_LINK_OPENINGS, 'linkOpening')
   const values: AccountPreferenceValues = {
     locale: row.locale_preference === null ? {} : { preference: row.locale_preference },
+    'ui-settings': { enabled: row.coding_view_enabled ?? ACCOUNT_PREFERENCE_DEFAULTS['ui-settings'].enabled },
     'ui-theme': { ...fonts, preference: row.theme_preference ?? ACCOUNT_PREFERENCE_DEFAULTS['ui-theme'].preference },
     'ui-conversation': {
       busyEnter: row.busy_enter ?? ACCOUNT_PREFERENCE_DEFAULTS['ui-conversation'].busyEnter,
@@ -218,6 +225,7 @@ function viewOf(row: PreferenceRow): AccountPreferencesView {
   }
   const overrides = {
     locale: row.locale_preference === null ? {} : { preference: row.locale_preference },
+    'ui-settings': row.coding_view_enabled === null ? {} : { enabled: row.coding_view_enabled },
     'ui-theme': {
       ...(row.theme_preference === null ? {} : { preference: row.theme_preference }),
       ...Object.fromEntries(FONT_FIELDS.filter(field => row[FONT_COLUMNS[field]] !== null).map(field => [field, fonts[field]])),
@@ -242,6 +250,7 @@ function viewOf(row: PreferenceRow): AccountPreferencesView {
 
 /** Every preference column projected into `PreferenceRow`; shared by the SELECT and RETURNING lists. */
 const PREFERENCE_COLUMNS = 'locale_preference,theme_preference,busy_enter,'
+  + 'coding_view_enabled,coding_view_migrated_at,'
   + 'chat_content_width,chat_full_width,chat_font_size,'
   + 'transcript_view,performance_usage,link_opening,'
   + 'font_size,code_font_size,terminal_font_size,text_font_family,code_font_family,terminal_font_family,theme_fonts_migrated_at'
@@ -278,6 +287,47 @@ export class PostgresAccountPreferencesService implements GatewayAccountPreferen
     })
   }
 
+  /**
+   * Read permissions in one query without importing unrelated settings on a directory lookup.
+   * @param publicIds - authenticated actor or creators of already visible conversations.
+   * @returns current choices keyed by public id, omitting ineligible accounts.
+   */
+  async threadMessageSettings(publicIds: readonly number[]): Promise<Map<number, ThreadMessageSettings>> {
+    const result = await this.context.pool.query<ThreadMessageSettings & { id: string }>(`SELECT u.public_id::text id,
+      COALESCE(p.thread_messages_enabled,true) enabled,
+      COALESCE(p.thread_messages_cross_project,false) "crossProject",
+      COALESCE(p.thread_messages_collaborators,false) collaborators
+      FROM harness.users u JOIN harness.organizations o ON u.organization_id=o.id AND o.status='active'
+      JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id AND m.status='active'
+      LEFT JOIN harness.user_preferences p ON p.organization_id=u.organization_id AND p.user_id=u.id
+      WHERE u.organization_id=$1 AND u.public_id=ANY($2::bigint[]) AND u.status='active' AND u.deleted_at IS NULL`,
+    [this.context.organizationId, publicIds])
+    return new Map(result.rows.map(({ id, ...settings }) => [Number(id), settings]))
+  }
+
+  /**
+   * Import existing account preferences before creating a row for a first explicit choice.
+   * @param user - account verified by a current browser principal.
+   * @param field - the one switch edited by the caller.
+   * @param value - its requested state. Other switches retain their latest committed values.
+   * @returns settings committed for that account.
+   */
+  async setThreadMessageSettings(user: UserRow, field: keyof ThreadMessageSettings, value: boolean): Promise<ThreadMessageSettings> {
+    return transaction(this.context.pool, async client => {
+      const account = await lockActiveAccount(client, this.context, user.id)
+      await this.ensureRow(client, account)
+      const result = await client.query<ThreadMessageSettings>(`UPDATE harness.user_preferences SET
+        thread_messages_enabled=CASE WHEN $3='enabled' THEN $4 ELSE thread_messages_enabled END,
+        thread_messages_cross_project=CASE WHEN $3='crossProject' THEN $4 ELSE thread_messages_cross_project END,
+        thread_messages_collaborators=CASE WHEN $3='collaborators' THEN $4 ELSE thread_messages_collaborators END,
+        revision=revision+1,updated_at=now() WHERE organization_id=$1 AND user_id=$2
+        RETURNING thread_messages_enabled enabled,thread_messages_cross_project "crossProject",thread_messages_collaborators collaborators`,
+      [this.context.organizationId, account.id, field, value])
+      if (result.rows[0] === undefined) throw new Error('thread message settings update returned no row')
+      return result.rows[0]
+    })
+  }
+
   async mutate(user: UserRow, input: AccountPreferenceMutation): Promise<AccountPreferencesView> {
     const mutation = normalizeAccountPreferenceMutation(input)
     return transaction(this.context.pool, async (client) => {
@@ -291,7 +341,9 @@ export class PostgresAccountPreferencesService implements GatewayAccountPreferen
         ? 'locale_preference'
         : mutation.namespace === 'ui-theme'
           ? THEME_COLUMNS[mutation.field]
-          : CONVERSATION_COLUMNS[mutation.field]
+          : mutation.namespace === 'ui-settings'
+            ? 'coding_view_enabled'
+            : CONVERSATION_COLUMNS[mutation.field]
       const value = mutation.operation === 'unset' ? null : mutation.value
       const result = await client.query<PreferenceRow>(`UPDATE harness.user_preferences
         SET ${column}=$3,revision=revision+1,updated_at=now()
@@ -314,20 +366,18 @@ export class PostgresAccountPreferencesService implements GatewayAccountPreferen
       WHERE organization_id=$1 AND user_id=$2
       FOR UPDATE`, [this.context.organizationId, internal])
     const current = existing.rows[0]
-    if (current !== undefined) return this.migrateFonts(client, account, current)
+    if (current !== undefined) return this.migrateDisplayPreferences(client, account, current)
 
     const legacy = await readLegacyPreferences(this.config, account.username)
-    const revision = legacy.locale !== undefined || legacy.theme !== undefined || legacy.busyEnter !== undefined
-      || legacy.chatContentWidth !== undefined || legacy.chatFullWidth !== undefined
-      || legacy.chatFontSize !== undefined || legacy.transcriptView !== undefined
-      || legacy.performanceUsage !== undefined || legacy.linkOpening !== undefined || legacy.fonts !== undefined ? 1 : 0
+    const revision = Object.keys(legacy).length === 0 ? 0 : 1
     const migratedAt = revision === 0 ? null : new Date()
     await client.query(`INSERT INTO harness.user_preferences(
       organization_id,user_id,locale_preference,theme_preference,busy_enter,
       chat_content_width,chat_full_width,chat_font_size,
       transcript_view,performance_usage,link_opening,revision,migrated_at,
-      font_size,code_font_size,terminal_font_size,text_font_family,code_font_family,terminal_font_family,theme_fonts_migrated_at
-    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,now())
+      font_size,code_font_size,terminal_font_size,text_font_family,code_font_family,terminal_font_family,theme_fonts_migrated_at,
+      coding_view_enabled,coding_view_migrated_at
+    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,now(),$20,now())
     ON CONFLICT (organization_id,user_id) DO NOTHING`, [
       this.context.organizationId,
       internal,
@@ -343,6 +393,7 @@ export class PostgresAccountPreferencesService implements GatewayAccountPreferen
       revision,
       migratedAt,
       ...FONT_FIELDS.map(field => legacy.fonts?.[field] ?? null),
+      legacy.codingView ?? null,
     ])
     const inserted = await client.query<PreferenceRow>(`SELECT ${PREFERENCE_COLUMNS},revision::text,migrated_at
       FROM harness.user_preferences
@@ -353,21 +404,25 @@ export class PostgresAccountPreferencesService implements GatewayAccountPreferen
     return row
   }
 
-  /** Import absent font fields once, preserving explicit account values and resets. */
-  private async migrateFonts(client: import('pg').PoolClient, account: ActiveAccount, row: PreferenceRow): Promise<PreferenceRow> {
-    if (row.theme_fonts_migrated_at !== null) return row
-    const missing = FONT_FIELDS.filter(field => row[FONT_COLUMNS[field]] === null)
-    const fonts = missing.length === 0 ? undefined : (await readLegacyPreferences(this.config, account.username)).fonts
-    const changed = missing.some(field => fonts?.[field] !== undefined)
+  /** Import each group once, preserving explicit account values and later resets. */
+  private async migrateDisplayPreferences(client: import('pg').PoolClient, account: ActiveAccount, row: PreferenceRow): Promise<PreferenceRow> {
+    if (row.theme_fonts_migrated_at !== null && row.coding_view_migrated_at !== null) return row
+    const missing = row.theme_fonts_migrated_at === null ? FONT_FIELDS.filter(field => row[FONT_COLUMNS[field]] === null) : []
+    const importCodingView = row.coding_view_migrated_at === null && row.coding_view_enabled === null
+    const legacy = missing.length > 0 || importCodingView ? await readLegacyPreferences(this.config, account.username) : {}
+    const fonts = missing.length > 0 ? legacy.fonts : undefined
+    const codingView = importCodingView ? legacy.codingView : undefined
+    const changed = codingView !== undefined || missing.some(field => fonts?.[field] !== undefined)
     const assignments = FONT_FIELDS.map((field, index) => `${FONT_COLUMNS[field]}=COALESCE(${FONT_COLUMNS[field]},$${String(index + 3)})`)
     const result = await client.query<PreferenceRow>(`UPDATE harness.user_preferences SET
-      ${assignments.join(',')},theme_fonts_migrated_at=now(),revision=revision+$9,
-      migrated_at=CASE WHEN $9=1 THEN COALESCE(migrated_at,now()) ELSE migrated_at END,updated_at=now()
+      ${assignments.join(',')},theme_fonts_migrated_at=COALESCE(theme_fonts_migrated_at,now()),
+      coding_view_enabled=COALESCE(coding_view_enabled,$9),coding_view_migrated_at=COALESCE(coding_view_migrated_at,now()),
+      revision=revision+$10,migrated_at=CASE WHEN $10=1 THEN COALESCE(migrated_at,now()) ELSE migrated_at END,updated_at=now()
       WHERE organization_id=$1 AND user_id=$2 RETURNING ${PREFERENCE_COLUMNS},revision::text,migrated_at`, [
-      this.context.organizationId, account.id, ...FONT_FIELDS.map(field => fonts?.[field] ?? null), changed ? 1 : 0,
+      this.context.organizationId, account.id, ...FONT_FIELDS.map(field => fonts?.[field] ?? null), codingView ?? null, changed ? 1 : 0,
     ])
     const migrated = result.rows[0]
-    if (migrated === undefined) throw new Error('account font preference migration returned no row')
+    if (migrated === undefined) throw new Error('account display preference migration returned no row')
     return migrated
   }
 }

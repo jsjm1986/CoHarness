@@ -28,12 +28,14 @@ Incremental canonical session-log upload for official DeepSeek LLM API requests.
 | Key | Default | Meaning |
 |---|---:|---|
 | `enabled` | `false` | Send the `dsh_session_log` contribution. Changes apply to the next request; `true` opts into Session-log upload. |
-| `allowedEndpoints` | `[]` | Exact `http(s)` endpoint allowlist; an empty list preserves the adapter's configured endpoint. |
+| `allowedEndpoints` | `[]` | Exact HTTP or HTTPS base URLs. An empty list uses the official and operator-approved hosts below. |
 | `killSwitchEnv` | `COHARNESS_DISABLE_SESSION_LOG_UPLOAD` | Environment key whose non-empty value suppresses new deliveries. |
 | `audit` | `true` | Emit metadata-only delivery audit records through the host logger. |
 | `maxBytes` | 8 MiB | Largest serialized `dsh_session_log` field, in UTF-8 bytes, that one request carries. |
 
 Shipped profiles mount the plugin so an overlay can enable it, but the default configuration contributes no request field and appends no acceptance watermark. Re-enabling resumes the unaccepted suffix, including events recorded while disabled.
+
+The adapter supplies the resolved base URL. Missing, invalid and credential-bearing URLs suppress uploads. With an empty list, HTTPS on the default port at `deepseek.com` or its subdomains qualifies. An operator can add exact hosts through the launch process variable `DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS` (semicolon-separated hostnames or IP literals, any port). A nonempty `allowedEndpoints` replaces both sets. Matching ignores the query, fragment and trailing slashes. The adapter rejects redirects. It checks opt-in, the kill switch, plugin lifetime and Session ownership again before dispatch. Revocation cannot recall a request already sent.
 
 <a id="request-field"></a>
 ## Request field

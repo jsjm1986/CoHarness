@@ -10,11 +10,13 @@ const packageRoot = fileURLToPath(new URL('../', import.meta.url))
 const testsRoot = fileURLToPath(new URL('./', import.meta.url))
 
 describe('Inspector execution layout', () => {
-  it('keeps Client and Host adapters mirrored apart from Client dictionaries and bottom controls', async () => {
-    const clientOnly = ['bridge/locales.ts', 'bottom/locales.ts', 'bottom/keyboard.ts']
+  it('mirrors shared adapters while the Client owns panel controls and the Host owns capture', async () => {
+    const clientOnly = ['bridge/locales.ts', 'bottom/locales.ts', 'bottom/keyboard.ts', 'contract.ts']
     const client = await sourceFiles('client')
     expect(clientOnly.every(file => client.includes(file))).toBe(true)
-    expect(client.filter(file => !clientOnly.includes(file))).toEqual(await sourceFiles('host'))
+    const host = await sourceFiles('host')
+    expect(host).toContain('bridge/captures.ts')
+    expect(client.filter(file => !clientOnly.includes(file))).toEqual(host.filter(file => file !== 'bridge/captures.ts'))
   })
 
   it('keeps Worker Client and Host backend paths mirrored', async () => {

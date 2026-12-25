@@ -5,6 +5,12 @@
 - 'button "Quality: Balanced"':
   - text: "Quality: Balanced"
   - img
+- button "Screenshot":
+  - img
+  - text: Screenshot
+- button "Clipboard":
+  - img
+  - text: Clipboard
 - button "Exit fullscreen":
   - img
 - button "Disconnect"

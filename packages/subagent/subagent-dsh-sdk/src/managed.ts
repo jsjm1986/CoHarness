@@ -1,7 +1,7 @@
 /** Private managed-child plugin inserted by the parent SDK provider. */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { LlmError, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { ResourceAdmissionError } from '@deepseek-ai/dsh-resource-budget'
 import { SDK_PARENT_CONTROL_ENV, controlChunk, controlConnection } from './control.ts'
@@ -33,17 +33,17 @@ export async function apply(ctx: Context): Promise<void> {
   const active = new Set<Promise<undefined>>()
   let available = true
   const budget = new ManagedSdkBudget(ctx, client, models)
-  if (ctx.root.get('resourceBudgetRequired') !== true) ctx.root.effect(() => ctx.root.provide('resourceBudgetRequired', true))
-  if (ctx.root.get('modelAccessRequired') !== true) ctx.root.effect(() => ctx.root.provide('modelAccessRequired', true))
-  if (ctx.root.get('modelAccess') === undefined) {
-    ctx.root.effect(() => ctx.root.provide('modelAccess', { decide: () => available ? { allowed: true as const }
+  if (ctx[Context.root].get('resourceBudgetRequired') !== true) ctx[Context.root].effect(() => ctx[Context.root].provide('resourceBudgetRequired', true))
+  if (ctx[Context.root].get('modelAccessRequired') !== true) ctx[Context.root].effect(() => ctx[Context.root].provide('modelAccessRequired', true))
+  if (ctx[Context.root].get('modelAccess') === undefined) {
+    ctx[Context.root].effect(() => ctx[Context.root].provide('modelAccess', { decide: () => available ? { allowed: true as const }
       : { allowed: false as const, reason: 'SDK parent authorization is unavailable.' } }))
   }
 
   // These root-owned guards survive plugin withdrawal, which must never restore local execution.
-  ctx.root.on('llm/stream', (options, next) => run(options, next), { global: true })
-  ctx.root.on('llm/delegated-stream', (options, next) => run(options, next), { global: true })
-  ctx.root.on('llm/authorize', async (options) => {
+  ctx[Context.root].on('llm/stream', (options, next) => run(options, next), { global: true })
+  ctx[Context.root].on('llm/delegated-stream', (options, next) => run(options, next), { global: true })
+  ctx[Context.root].on('llm/authorize', async (options) => {
     const model = models.getStore()
     if (!available || model === undefined) throw new LlmError('SDK model request lost its parent owner.', 'MODEL_POLICY_UNAVAILABLE')
     await client.post('/model/authorize', { id: model.id, options: wireOptions(options) }, options.signal)

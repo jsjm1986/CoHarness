@@ -193,14 +193,14 @@ export interface TokenUsage {
 
 /**
  * Request price of one ordered image occurrence under one exact model route's
- * request projection. Every occurrence resolves to the pair the wire actually
- * carries: provider visual tokens for a retained image, plus the model-visible
+ * request projection. The adapter estimates the visual tokens for a retained
+ * image from provider rules or a heuristic and supplies the model-visible
  * text sent with or instead of it (request-preview handle, offload placeholder,
- * or text-only substitution). The caller prices `text` with its own text
- * estimator so provider pricing never fixes a text tokenization.
+ * or text-only substitution). The caller adds its own estimate for this text
+ * to the estimated visual tokens.
  */
 export interface LlmImageRequestPrice {
-  /** Provider visual tokens for the retained request image; 0 when only text represents this occurrence. */
+  /** Estimated visual tokens for a retained image, or 0 when only text represents this occurrence. */
   visualTokens: number
   /** Model-visible text sent for this occurrence, to be priced by the caller's text estimator. */
   text: string
@@ -341,6 +341,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 export interface LlmDiscoveredModel {
   /** Model id the endpoint accepts. */
   id: string
+  /** What the model is called for, as disclosed or as its name shows; absent means nothing identifies it as other than a chat model. */
+  kind?: LlmModelKind
   /** Human-readable name when the endpoint supplies one. */
   name?: string
   /** Maximum combined request and response context, when disclosed. */
@@ -349,7 +351,29 @@ export interface LlmDiscoveredModel {
   maxTokens?: number
   /** Accepted input types when disclosed by the catalog or endpoint; absent means unknown. */
   inputModalities?: readonly ModelModality[]
+  /** Whether the model reasons, when disclosed; `true` without {@link reasoningEfforts} means no selectable level is known. */
+  reasoning?: boolean
+  /** Selectable reasoning levels when disclosed, each mapped to the value the endpoint accepts. Never includes `off`. */
+  reasoningEfforts?: Readonly<Record<string, string>>
 }
+
+/**
+ * What a model is called for. A `chat` model answers conversation requests; an
+ * `image-generation` model answers only the `image-generation` operation.
+ */
+export type LlmModelKind = 'chat' | 'image-generation'
+
+/**
+ * Request formats an image model may be served through. The model's provider
+ * decides the format, so one route protocol can carry any of them.
+ */
+export const LLM_IMAGE_APIS = [
+  'openai-images', 'openai-chat', 'openai-responses', 'google', 'openrouter', 'seedream',
+  'dashscope', 'minimax', 'siliconflow', 'xai', 'flux',
+] as const
+
+/** One of {@link LLM_IMAGE_APIS}. */
+export type LlmImageApi = typeof LLM_IMAGE_APIS[number]
 
 /** One adapter-discovered model; catalog membership is advisory, not request validation. */
 export interface LlmModelInfo {
@@ -361,6 +385,8 @@ export interface LlmModelInfo {
   name: string
   /** Optional user-facing distinction from otherwise similar models. */
   description?: string
+  /** What the model is called for; absent means `chat`. */
+  kind?: LlmModelKind
   /** Accepted request modalities; absent means unknown, while an explicit omission is negative capability. */
   inputModalities?: readonly ModelModality[]
   /** Declared mid-conversation system prompt handling; absent means only a leading system message is read. */
@@ -415,10 +441,10 @@ export interface LlmModelReasoningInfo {
 }
 
 /**
- * How a model applies a system prompt that changes mid-conversation.
- * `'in-history'`: the model reads the latest `system` message at any position
- * of `messages` as the complete effective system prompt, so a changed prompt
- * can follow the cached history instead of rewriting message 0.
+ * Whether a model accepts native system updates within conversation history.
+ * `'in-history'` preserves later system messages as additions or explicit
+ * supersession notices. Without it, the adapter uses its supported prompt or
+ * reminder format. This capability does not select system-section admission.
  */
 export type SystemPromptUpdate = 'in-history'
 
@@ -439,6 +465,8 @@ export interface LlmResolvedModelInfo extends LlmModelInfo {
   context?: LlmModelContext
   /** Adapter-configured per-request output cap materialized when callers omit one. */
   defaultMaxTokens?: number
+  /** Whether the adapter lowers each request's output cap to the room its input leaves; absent means the cap is sent unchanged. */
+  outputFitsContext?: true
   /** Adapter-owned selectable reasoning levels when exposed. */
   reasoning?: LlmModelReasoningInfo
   /** Declared mid-conversation system prompt handling; absent means only a leading system message is read. */
@@ -585,5 +613,7 @@ export interface GenerateOptions {
    * map the purpose to model-hidden transport metadata or purpose-specific
    * generation policy. Ordinary conversation requests leave it unset.
    */
-  purpose?: 'compaction' | 'session-title' | 'auto-review' | 'memory' | 'session-handoff' | 'web-search' | 'translation'
+  purpose?: 'compaction' | 'session-title' | 'auto-review' | 'memory' | 'session-handoff' | 'web-search' | 'image-generation' | 'translation' | 'timeline-report'
 }
+
+export type { MessageId, ToolCallId, ProviderRequestId, LlmAttemptId, ReasoningEffortId } from './brand.ts'

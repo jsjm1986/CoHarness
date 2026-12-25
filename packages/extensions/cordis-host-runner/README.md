@@ -73,6 +73,8 @@ The Host waits for in-flight approval replies and panel settlement before releas
 <a id="client-inspection"></a>
 ### Client inspection
 
+The Host registers `Service`, `Event`, `Config`, `Builtin` and `Tool` once with `ctx.cordisInspect`. They read the [API catalog](src/api-catalog.ts), the live [Loader configuration](src/inspect-config.ts), the sandbox declarations and the caller’s tools. They cannot invoke the inspected methods. Unloading the runner withdraws these providers.
+
 In a managed project, the Host announces a private identity on each authenticated event stream. Manifests and replies bind that identity to the same member's current request. The inspection tools read the verified executing member's manifests and send queries to that member's live pages with the matching provider. The query ends if its last eligible stream closes. Personal and standalone pages keep their existing timeout behavior.
 
 Client queries accept the first valid page response within `clientInspectTimeoutMs`. A failed page does not prevent another page from answering successfully. If no valid result arrives, the query rejects with the first Client failure or output-validation diagnostic; when no page answers, it asks the caller to open or reconnect the Harness page and retry. Cancellation and registry disposal also end pending queries. Reconnecting a page does not replay a missed request, so retry after the connection is restored. Host queries are unaffected by this timeout. Both platforms validate and deliver the same input. Omission supplies `{}`. Explicit `null` requires a schema that accepts it.

@@ -1174,6 +1174,7 @@ export class PluginManagerController {
    * spec again. Only the failed screen with pending names offers this.
    */
   private async approveBuildsAndRetry(): Promise<void> {
+    if (this.disposed) return
     const install = this.getSnapshot().install
     const pending = install.failure?.pendingBuilds
     if (install.phase !== 'failed' || install.subject === null || pending === undefined || pending.length === 0) return

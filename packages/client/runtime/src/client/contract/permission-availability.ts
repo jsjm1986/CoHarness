@@ -1,8 +1,8 @@
 /** Current-account permission choices combined with the owning connection's deployment fact. */
 import type { ObservableSnapshot } from './store.ts'
 
-/** Verified account qualifications; unknown never grants a privileged choice. */
-export type AccountPermissionAvailability = 'unknown' | 'standard' | 'auto' | 'full' | 'full-and-auto'
+/** Verified account qualifications; unknown never grants a privileged choice, and shared leaves every choice to the sharer. */
+export type AccountPermissionAvailability = 'unknown' | 'shared' | 'standard' | 'auto' | 'full' | 'full-and-auto'
 /** Standalone local deployments retain their configured choices. */
 export type PermissionAvailability = AccountPermissionAvailability | 'local'
 /** User-facing reason an account cannot select one privileged mode. */
@@ -15,6 +15,7 @@ export type PermissionUnavailableReason = 'unverified' | 'admin-required' | 'aut
  * @returns current selection availability without changing the Host catalog.
  */
 export function permissionAvailabilityFor(account: AccountPermissionAvailability, managed: boolean | undefined): PermissionAvailability {
+  if (account === 'shared') return account
   return managed === false ? 'local' : managed === true ? account : 'unknown'
 }
 
@@ -26,7 +27,8 @@ export function permissionAvailabilityFor(account: AccountPermissionAvailability
  */
 export function permissionUnavailableReason(preset: string, availability: PermissionAvailability): PermissionUnavailableReason | undefined {
   if (preset !== 'danger-full-access' && preset !== 'auto') return undefined
-  if (availability === 'local') return undefined
+  // The sharer's current mode stays usable by a share recipient; only switching is closed.
+  if (availability === 'local' || availability === 'shared') return undefined
   if (availability === 'unknown') return 'unverified'
   if (preset === 'danger-full-access') return availability === 'full' || availability === 'full-and-auto' ? undefined : 'admin-required'
   return availability === 'auto' || availability === 'full-and-auto' ? undefined : 'auto-ineligible'

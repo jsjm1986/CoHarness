@@ -1,10 +1,11 @@
 /** Immutable, Session-owned historical comparisons stored independently of recorder scratch space. @module */
 import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
 import { link, lstat, mkdir, open, realpath, rm, statfs, unlink } from 'node:fs/promises'
 import { dirname, join, parse, resolve } from 'node:path'
 import { z } from 'zod'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { WorkspaceChangesSummary, WorkspaceFileDiff, WorkspaceReviewId } from './types.ts'
+import type { ReviewPosition, WorkspaceChangesSummary, WorkspaceFileDiff, WorkspaceReviewId } from './types.ts'
 
 const count = z.number().int().nonnegative()
 const path = z.object({ path: z.string().min(1), display: z.string().min(1) })
@@ -49,6 +50,16 @@ const maxProbeDirectoryHandles = 4
 
 function digest(data: string | Buffer): string { return createHash('sha256').update(data).digest('hex') }
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' }
+
+const verificationSchema = z.object({
+  version: z.literal(1), key: z.string(), files: z.array(z.object({
+    sha256: z.string().regex(/^[0-9a-f]{64}$/u).nullable().optional(),
+  }).strict()),
+}).strict()
+
+function verificationKey(session: SessionId, review: WorkspaceReviewId, position: ReviewPosition): string {
+  return digest(JSON.stringify([session, review, position.createdAt, position.seq, position.time]))
+}
 
 function alignedFiles(record: {
   summary: { files: readonly { path: string; display: string }[] }
@@ -138,19 +149,56 @@ export class ReviewStore {
     recordSchema.parse(record)
     const id = digest(bytes), directory = await this.directory(record.sessionId, true), target = join(directory, `${id}.json`)
     await durableDirectory(directory)
+    await this.publish(target, bytes, async () => {
+      if (await this.read(record.sessionId, id) === undefined) throw new Error('Historical review disappeared during publication')
+    })
+    return id as WorkspaceReviewId
+  }
+
+  private async publish(target: string, bytes: Buffer, existing: () => Promise<void>): Promise<void> {
+    const directory = dirname(target)
     const temporary = join(directory, `.${randomUUID()}.pending`)
     try {
       const handle = await open(temporary, 'wx', 0o600)
       try { await handle.writeFile(bytes); await handle.sync() } finally { await handle.close() }
       try { await link(temporary, target) } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        if (await this.read(record.sessionId, id) === undefined) throw new Error('Historical review disappeared during publication')
+        await existing()
       }
       await syncDirectory(directory)
-      return id as WorkspaceReviewId
     } finally {
       try { await unlink(temporary) } catch (error) { if (!missing(error)) throw error }
     }
+  }
+
+  private async readBytes(sessionId: SessionId, file: string, signal?: AbortSignal): Promise<Buffer | undefined> {
+    let target: string
+    try {
+      const directory = await this.directory(sessionId)
+      await checkDirectory(directory)
+      target = join(directory, file)
+      const info = await lstat(target)
+      if (!info.isFile() || info.isSymbolicLink()) throw new Error('Historical review is not a regular file')
+    } catch (error) { if (missing(error)) return undefined; throw error }
+    const handle = await open(target, process.platform === 'win32' ? 'r' : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    let bytes: Buffer
+    try {
+      const info = await handle.stat()
+      if (!info.isFile()) throw new Error('Historical review is not a regular file')
+      const { size } = info
+      this.assertCapacity(size)
+      const buffer = Buffer.alloc(size + 1)
+      let offset = 0
+      while (offset < buffer.length) {
+        signal?.throwIfAborted()
+        const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset)
+        if (bytesRead === 0) break
+        offset += bytesRead
+      }
+      bytes = buffer.subarray(0, offset)
+      if (offset !== size) throw new Error('Historical review digest mismatch')
+      return bytes
+    } finally { await handle.close() }
   }
 
   /**
@@ -162,28 +210,9 @@ export class ReviewStore {
    */
   async read(sessionId: SessionId, id: string, signal?: AbortSignal): Promise<StoredReview | undefined> {
     if (!/^[a-f0-9]{64}$/u.test(id)) throw new Error('Invalid historical review identity')
-    let target: string
-    try {
-      target = join(await this.directory(sessionId), `${id}.json`)
-      const info = await lstat(target)
-      if (!info.isFile() || info.isSymbolicLink()) throw new Error('Historical review is not a regular file')
-    } catch (error) { if (missing(error)) return undefined; throw error }
-    const handle = await open(target, 'r')
-    let bytes: Buffer
-    try {
-      const { size } = await handle.stat()
-      this.assertCapacity(size)
-      const buffer = Buffer.alloc(size + 1)
-      let offset = 0
-      while (offset < buffer.length) {
-        signal?.throwIfAborted()
-        const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset)
-        if (bytesRead === 0) break
-        offset += bytesRead
-      }
-      bytes = buffer.subarray(0, offset)
-      if (offset !== size || digest(bytes) !== id) throw new Error('Historical review digest mismatch')
-    } finally { await handle.close() }
+    const bytes = await this.readBytes(sessionId, id + '.json', signal)
+    if (bytes === undefined) return undefined
+    if (digest(bytes) !== id) throw new Error('Historical review digest mismatch')
     const record = recordSchema.parse(JSON.parse(bytes.toString('utf8')) as unknown)
     if (record.sessionId !== sessionId || !alignedFiles(record)) throw new Error('Historical review ownership or file indices are inconsistent')
     const { summary } = record
@@ -195,6 +224,55 @@ export class ReviewStore {
       })),
       ...(summary.snapshot === undefined ? {} : { snapshot: summary.snapshot }),
     } }
+  }
+
+  /**
+   * Publish optional verification evidence after the Session announces an immutable review.
+   * @param session - Session owning the review.
+   * @param review - digest of the unchanged comparison data.
+   * @param position - Session creation time and exact announcing event.
+   * @param files - positionally aligned end-of-turn hashes or deletion markers.
+   */
+  async saveVerification(
+    session: SessionId, review: WorkspaceReviewId, position: ReviewPosition, files: readonly { readonly sha256?: string | null }[],
+  ): Promise<void> {
+    const directory = await this.directory(session)
+    await checkDirectory(directory)
+    const key = verificationKey(session, review, position)
+    const name = key + '.verification'
+    const payload = JSON.stringify(verificationSchema.parse({ version: 1, key, files }))
+    const bytes = Buffer.from(digest(payload) + '\n' + payload)
+    this.assertCapacity(bytes.length)
+    await this.publish(join(directory, name), bytes, async () => {
+      if (!(await this.readBytes(session, name))?.equals(bytes)) throw new Error('Conflicting verification evidence')
+    })
+  }
+
+  /**
+   * Read digest-checked, event-specific evidence without changing the historical review format.
+   * @param review - validated historical comparison.
+   * @param id - content digest stored in the Session.
+   * @param position - Session creation time and exact announcing event.
+   * @param signal - request cancellation.
+   * @returns one entry per file, or undefined for a review with no verification evidence.
+   */
+  async verification(
+    review: StoredReview, id: WorkspaceReviewId, position: ReviewPosition, signal: AbortSignal,
+  ): Promise<readonly { readonly sha256?: string | null }[] | undefined> {
+    const key = verificationKey(review.sessionId, id, position)
+    const bytes = await this.readBytes(review.sessionId, key + '.verification', signal)
+    if (bytes === undefined) return undefined
+    const payload = bytes.subarray(65)
+    if (bytes[64] !== 10 || bytes.toString('utf8', 0, 64) !== digest(payload)) throw new Error('Verification digest mismatch')
+    const input: unknown = JSON.parse(payload.toString('utf8'))
+    const record = verificationSchema.parse(input)
+    if (record.key !== key || record.files.length !== review.diffs.length) throw new Error('Verification evidence does not match review')
+    return record.files.map(({ sha256 }, index) => {
+      const diff = review.diffs[index]
+      if (sha256 === undefined) return {}
+      if (diff?.kind !== 'text' || diff.after !== (sha256 !== null)) throw new Error('Verification evidence does not match file')
+      return { sha256 }
+    })
   }
 
   /**

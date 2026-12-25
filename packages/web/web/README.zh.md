@@ -56,6 +56,8 @@ kind: "package-reference"
 <a id="selection"></a>
 ## 选择
 
+CoHarness 标准配置选用 `deepseek-search-api`。关闭 `routeSearchByModel` 时，手动选择的提供方沿用原优先级。项目管理者启用自动路由后，`deepseek-official` 和 `deepseek-account` 请求使用 Messages 搜索，其他路由及没有模型上下文的请求使用 Search API。目标提供方缺失时请求失败。手动选择和抓取提供方均保留原值。
+
 选择绝不依赖注册、配置或 HMR（热模块替换）顺序。能力要么具有显式提供方 id（配置 `searchProvider`／`fetchProvider`，或由环境变量 `$DSH_WEB_SEARCH_PROVIDER`／`$DSH_WEB_FETCH_PROVIDER` 提供相同字段），要么在恰好只注册一个可用提供方时自动选择。`search()`／`fetch()` 会在执行时解析提供方：
 
 | 情况 | 执行 |

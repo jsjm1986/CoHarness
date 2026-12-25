@@ -12,7 +12,7 @@
  */
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import { useAnchoredPosition } from '../src/useAnchoredPosition.ts'
 
 afterEach(() => {
@@ -52,30 +52,55 @@ function stubResizeObserver(): Recorded[] {
  * @param props - whether the panel is open.
  * @returns the anchor and, while open, the panel carrying the position.
  */
-function Host({ open }: { open: boolean }) {
+function Host({ open, anchored = true }: { open: boolean; anchored?: boolean }) {
   const anchorRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const position = useAnchoredPosition({ open, anchorRef, panelRef, gap: 4, margin: 12 })
   return (
     <>
-      <button ref={anchorRef} type="button">anchor</button>
+      {anchored && <button ref={anchorRef} type="button">anchor</button>}
       {open && <div ref={panelRef} data-testid="panel" style={position ?? { visibility: 'hidden' }} />}
     </>
   )
 }
 
 describe('useAnchoredPosition', () => {
+  it('observes just the hidden panel until a trigger becomes available', () => {
+    const made = stubResizeObserver()
+    const ui = render(<Host open anchored={false} />)
+    expect(made[0]?.observed).toEqual([ui.getByTestId('panel')])
+    expect(ui.getByTestId('panel').style.visibility).toBe('hidden')
+    ui.rerender(<Host open />)
+    act(() => { window.dispatchEvent(new Event('resize')) })
+    expect(ui.getByTestId('panel').style.top).toBe('4px')
+  })
+
   it('observes the panel while open and disconnects when it closes', () => {
     const made = stubResizeObserver()
     const ui = render(<Host open />)
 
     expect(made).toHaveLength(1)
-    expect(made[0]?.observed).toEqual([ui.getByTestId('panel')])
+    expect(made[0]?.observed).toEqual([ui.getByTestId('panel'), ui.getByText('anchor')])
     expect(made[0]?.disconnected).toBe(false)
 
     ui.rerender(<Host open={false} />)
 
     expect(made[0]?.disconnected).toBe(true)
+  })
+
+  it('follows a trigger displaced by streamed content without a scroll or resize', () => {
+    const made = stubResizeObserver()
+    const ui = render(<div data-chat-flow=""><Host open /></div>)
+    const anchor = ui.getByText('anchor')
+    expect(made[0]?.observed).toContain(anchor.parentElement)
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 50, 20, 12))
+    act(() => { made[0]?.callback([], {} as ResizeObserver) })
+    expect(ui.getByTestId('panel').style.top).toBe('66px')
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 80, 20, 12))
+    act(() => { window.dispatchEvent(new Event('scroll')) })
+    expect(ui.getByTestId('panel').style.top).toBe('96px')
+    act(() => { window.dispatchEvent(new Event('resize')) })
+    expect(ui.getByTestId('panel').style.top).toBe('96px')
   })
 
   it('replaces the panel when its own size changes', () => {

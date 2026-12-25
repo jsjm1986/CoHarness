@@ -426,6 +426,7 @@ it.skipIf(webSnapshotMode() === 'record')('keeps every recognizer preparation st
     { phase: 'ready' },
   ]
   const summaries: Readonly<Record<SpeechPreparationState['phase'], string>> = {
+    unavailable: 'Ask an administrator to configure dictation credentials',
     unprepared: 'First use downloads the local recognition models.', checking: 'Checking local resources…',
     downloading: 'Prepare recognition model', loading: 'Loading Review recognizer…', waking: 'Waking local speech recognition…',
     cancelling: 'Cancelling preparation…', cancelled: 'Preparation cancelled. Completed downloads are retained.',

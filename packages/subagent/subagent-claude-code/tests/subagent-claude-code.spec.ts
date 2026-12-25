@@ -398,7 +398,7 @@ describe('named persistent member routes', () => {
     }
   })
 
-  it('prepareContinuable resolves the request cwd when memberCwd is unset', async () => {
+  it('prepareMember resolves the request cwd when memberCwd is unset', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-claude-plugin-'))
     const ctx = new Context()
     try {
@@ -411,12 +411,12 @@ describe('named persistent member routes', () => {
       const resolution = vi.spyOn(await import('@deepseek-ai/dsh-subagent'), 'resolveChildExecution')
         .mockResolvedValue({ cwd: dir, target: 'local', remote: false, subprocess: ctx.subprocess })
       const signal = new AbortController().signal
-      await expect(provider.prepareContinuable!(withExecutionContext(ctx, {
+      await expect(provider.prepareMember!(withExecutionContext(ctx, {
         cwd: dir,
         sessionId: SessionId('continuable-child'),
         parent: fakeParent,
         signal,
-      }))).resolves.toEqual({})
+      }))).resolves.toBeUndefined()
       expect(resolution.mock.calls[0]![2]).toBe(dir)
       expect(resolution.mock.calls[0]![3]).toBe(signal)
     } finally {
@@ -474,12 +474,12 @@ describe('named persistent member routes', () => {
       await ctx.plugin(claudeCode, { stateDir: dir, ...remote ? { model: 'chosen-claude' } : {}, memberCwd: dir, env: { APPROVED: 'yes' } })
 
       const provider = ctx.subagents.getProvider('claude-code')!
-      await expect(provider.prepareContinuable!(withExecutionContext(ctx, {
+      await expect(provider.prepareMember!(withExecutionContext(ctx, {
         cwd: process.cwd(),
         sessionId: SessionId('continuable-child'),
         parent: fakeParent,
         signal: new AbortController().signal,
-      }))).resolves.toEqual({})
+      }))).resolves.toBeUndefined()
 
       await ctx.plugin(SessionStore)
       await ctx.plugin(AgentRegistry)

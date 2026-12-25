@@ -109,7 +109,9 @@ function SettingsPanel({ rows, renderSlot, t, activeId, onSelect, onClose, setti
                 aria-label={row.label}
                 onClick={() => { onSelect(row.id) }}
               >
-                {navIcon(row.id)}
+                {row.hasIcon
+                  ? <span className={css.navIcon} aria-hidden="true">{renderSlot('settings.section.icon', { size: 16 }, { only: row.id })}</span>
+                  : navIcon(row.id)}
                 <span className={css.navLabel}>
                   <span className={css.navLabelFull}>{row.label}</span>
                   <span className={css.navLabelCompact}>{compactNavLabel(row.id, row.label, t)}</span>

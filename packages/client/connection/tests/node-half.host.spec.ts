@@ -2,11 +2,14 @@
 import { EventEmitter, once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import { PassThrough, Readable } from 'node:stream'
+import { setImmediate } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { ApiProxy } from '@deepseek-ai/dsh-host-apiproxy/api'
+import { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import { SessionSeq } from '@deepseek-ai/dsh-session'
+import type { ApiProxy, HistoryEntry } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -164,6 +167,26 @@ describe('connection node half', () => {
       const renewed = browserCookie(reloaded, host)
       expect(reloaded.authorizeIndex(fakeRequest({ host, cookie: renewed }, '/'), fakeResponse().response)).toBe(true)
     } finally { await ctx.fiber.dispose() }
+  })
+
+  it('keeps its transport until a consumer that is still cleaning up has finished', async () => {
+    const { ctx, dispose } = await mounted()
+    const started = Promise.withResolvers<undefined>()
+    const finish = Promise.withResolvers<undefined>()
+    let withdrawn = false
+    try {
+      const consumer = await ctx.plugin({ inject: ['connection'], apply: (scope: Context) => {
+        scope.effect(() => async () => { started.resolve(undefined); await finish.promise })
+      } })
+      const consumerGone = consumer.dispose()
+      await started.promise
+      const providerGone = dispose().then(() => { withdrawn = true })
+      await setImmediate()
+      expect(withdrawn).toBe(false)
+      finish.resolve(undefined)
+      await Promise.all([consumerGone, providerGone])
+      expect(withdrawn).toBe(true)
+    } finally { finish.resolve(undefined); await ctx.fiber.dispose() }
   })
 
   it.each([false, true])('publishes the project tail cache permission only on explicit opt-in (%s)', async (enabled) => {
@@ -632,13 +655,23 @@ describe('connection node half', () => {
     const page = {
       events: [{
         event: {
-          type: 'assistant/message' as const,
-          seq: 10,
+          type: 'assistant/message',
+          seq: SessionSeq(10),
           time: 1010,
-          data: { content: [{ type: 'text' as const, text: 'done' }], source: { kind: 'model' as const } },
-          surfaceOp: 'append' as const,
+          data: {
+            stream: [],
+            turn: 1,
+            step: 1,
+            message: {
+              id: MessageId('00000000-0000-4000-8000-000000000010'),
+              role: 'assistant',
+              content: [{ type: 'text', text: 'done' }],
+              source: { kind: 'model', provider: 'fixture', model: 'test' },
+            },
+          },
+          surfaceOp: 'append',
         },
-      }],
+      } satisfies HistoryEntry],
       hasMore: false,
       omittedSpans: [{ startSeq: 2, endSeq: 9 }],
     }
@@ -1142,4 +1175,17 @@ it('keeps the admitted interaction mode bound until ingress unregisters', async 
     expect(observed).toEqual(['none'])
     expect(routes).toHaveLength(0)
   } finally { await ctx.fiber.dispose() }
+})
+
+it('exposes isTrustedRequest using the configured Host/Origin fence without authentication', async () => {
+  const { connection, dispose } = await mounted({ trustedHosts: ['harness.example.com'] }, undefined, '192.168.1.25')
+  try {
+    expect(connection.isTrustedRequest({ headers: { host: '127.0.0.1:3080' } })).toBe(true)
+    expect(connection.isTrustedRequest({ headers: { host: 'harness.example.com', origin: 'https://harness.example.com' } })).toBe(true)
+    expect(connection.isTrustedRequest({ headers: { host: '192.168.1.25:3080' } })).toBe(true)
+    expect(connection.isTrustedRequest({ headers: { host: 'evil.example.com' } })).toBe(false)
+    expect(connection.isTrustedRequest({ headers: { host: '127.0.0.1:3080', 'sec-fetch-site': 'cross-site' } })).toBe(false)
+  } finally {
+    await dispose()
+  }
 })

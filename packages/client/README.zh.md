@@ -29,9 +29,12 @@ dsh web GUI 的浏览器侧：shell 启动、浏览器与宿主通信、共享 U
 | [`ui-brand-official/`](ui-brand-official/README.zh.md) | 使用官方名称和标记填充通用浏览器品牌 slot。 |
 | [`ui-workspace/`](ui-workspace/README.zh.md) | 提供工作区选择与创建界面。 |
 | [`ui-conversation/`](ui-conversation/README.zh.md) | 展示当前对话及其输入界面。 |
+| [`ui-thread-messaging/`](ui-thread-messaging/README.zh.md) | 管理跨对话协作的账户权限。 |
 | [`ui-tool/`](ui-tool/README.zh.md) | 编排工具调用树和按工具键控的视图。 |
 | [`ui-workflow-run/`](ui-workflow-run/README.zh.md) | 把持久工作流运行回放为 Chat 嵌套折叠项，并只为实时子 Session 提供导航。 |
+| [`ui-compaction-threshold/`](ui-compaction-threshold/README.zh.md) | 在上下文面板中加入自动压缩位置滑动条。 |
 | [`ui-goal/`](ui-goal/README.zh.md) | 展示和管理当前目标。 |
+| [`ui-image-generation/`](ui-image-generation/README.zh.md) | 在对话中展示生成的图片，并编辑生图模型的选择。 |
 | [`ui-trajectory/`](ui-trajectory/README.zh.md) | 提供 agent（智能体）活动的其他视图。 |
 | [`ui-commands/`](ui-commands/README.zh.md) | 提供会话感知的命令发现与分发。 |
 | [`ui-input-trigger/`](ui-input-trigger/README.zh.md) | 协调内联命令和引用建议。 |

@@ -42,6 +42,10 @@ export interface WorkspaceFileTabInjected {
   nativeOpenAvailable: () => boolean
   /** Open a copy in the default application or locate the original through `host.openPath`. */
   openNativePath: (request: WorkspaceResourceOpenRequest, action: 'open' | 'reveal') => Promise<void>
+  /** Preflight and trigger a browser download for the previewed Workspace file. */
+  downloadFile?: (request: WorkspaceResourceOpenRequest) => Promise<boolean>
+  /** Open the global Save to My Documents dialog for the previewed Workspace file. */
+  saveToDocuments?: (request: WorkspaceResourceOpenRequest) => void
   readDocument: ReadWorkspaceDocument
   pdfT: PropsLocale<'sidebarPdf'>['t']
   officeT: PropsLocale<'sidebarOffice'>['t']
@@ -94,7 +98,7 @@ export function WorkspaceFileTab(props:
   PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<typeof NS> & InjectFace<WorkspaceFileTabInjected>) {
   const {
     sessionId, useTabInfo, runtimeTarget, useWorkspaceResource, reloadResource, revokeResource,
-    nativeOpenAvailable, openNativePath,
+    nativeOpenAvailable, openNativePath, downloadFile, saveToDocuments,
     readDocument, pdfT, officeT, markdownT, htmlT, excelT, excelLimits, t,
     readPreview, readBytesPreview, readFileBytes, renderHtml,
   } = props
@@ -124,26 +128,34 @@ export function WorkspaceFileTab(props:
   const line = params !== undefined && 'line' in params ? params.line : undefined
   if (!tab.visible) return null
   const key = `${request.address}:${String(tab.navigation.revision)}`
+  const onDownload = downloadFile === undefined ? undefined : () => downloadFile(request)
+  const onSaveToDocuments = saveToDocuments === undefined ? undefined : () => { saveToDocuments(request) }
   const actions = { close: t('previewClose'), reload: t('previewReload'), reconnecting: t('previewReloadReconnecting'),
     reconnectingNotice: t('previewReconnectingNotice'),
     reloadFailed: t('previewReloadFailed'), requestFailed: t('previewRequestFailed'), requestFailedRetained: t('previewRequestFailedRetained'),
+    download: t('previewDownload'), downloading: t('previewDownloading'), downloadFailed: t('previewDownloadFailed'),
+    saveToDocuments: t('previewSaveToDocuments'),
     changed: t('previewChanged') }
   if (isWorkspaceSpreadsheet(request.path)) return <WorkspaceExcelPreview
     key={key} request={request} resource={resource} read={readFileBytes} excelT={excelT} limits={excelLimits}
-    close={() => { tab.actions.close() }} labels={actions} />
+    close={() => { tab.actions.close() }} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments} labels={actions} />
   if (isWorkspaceDocument(request.path)) return <WorkspaceDocumentPreview
     key={key} request={request} resource={resource}
-    read={readDocument} view={props.pdfViewFor(tab.signal, request)} pdfT={pdfT} officeT={officeT} close={() => { tab.actions.close() }}
+    read={readDocument} view={props.pdfViewFor(tab.signal, request)} pdfT={pdfT} officeT={officeT}
+    close={() => { tab.actions.close() }} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments}
     labels={actions} />
   if (isWorkspaceHtml(request.path)) return <WorkspaceHtmlPreview
     key={key} request={request} resource={resource} read={readFileBytes} renderHtml={renderHtml} htmlT={htmlT}
-    close={() => { tab.actions.close() }} labels={actions} />
+    close={() => { tab.actions.close() }} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments}
+    labels={{ ...actions, openNewTab: t('previewOpenNewTab') }} />
   // Rendered blocks need not occupy the same lines as the Markdown source.
   if (line === undefined && isWorkspaceMarkdown(request.path)) return <WorkspaceMarkdownPreview
     key={key} request={request} resource={resource} read={readPreview} markdownT={markdownT}
-    close={() => { tab.actions.close() }} labels={{ ...actions, loading: t('previewLoading') }} />
+    close={() => { tab.actions.close() }} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments}
+    labels={{ ...actions, loading: t('previewLoading'), copyMarkdown: t('previewCopyMarkdown'), copied: t('previewCopied') }} />
   return <WorkspaceFilePreview key={key} request={request} initialLine={line} read={readPreview} readBytes={readBytesPreview}
-    resource={resource} close={() => { tab.actions.close() }} zoomLabels={zoomLabels} view={fileView}
+    resource={resource} close={() => { tab.actions.close() }} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments}
+    zoomLabels={zoomLabels} view={fileView}
     nativeOpen={nativeOpenAvailable() ? action => openNativePath(request, action) : undefined}
     labels={{ ...actions, previous: t('previewPrevious'), next: t('previewNext'), loading: t('previewLoading'), binary: t('previewBinary'),
       openNative: t('previewOpenNative'), revealOriginal: t('previewLocateOriginal'), imageAlt: name => t('previewImage', { name }), imageFailed: t('previewImageFailed') }} />

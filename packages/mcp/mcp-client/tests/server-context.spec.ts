@@ -33,6 +33,10 @@ describe('MCP server context', () => {
       })
     } })
     expect(renderPrompt(await ctx.systemPrompt.assemble())).toContain(instructions)
+    const notice = 'The earlier instructions supplied by MCP server "docs" no longer apply.'
+    expect((await ctx.systemPrompt.assemble()).sections).toContainEqual(expect.objectContaining({
+      name: 'mcp:docs', replacement: notice, retirement: notice, interpolate: false,
+    }))
     instructions = 'MCP server: docs\nUpdated instructions.'
     expect(renderPrompt(await ctx.systemPrompt.assemble())).toContain(instructions)
     await fiber.dispose()

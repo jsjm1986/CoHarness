@@ -23,6 +23,10 @@ export async function verifyReplacementDispatch(
   let current: Promise<void> | undefined
   const warnings: string[] = []
   const ctx = {
+    get(key: string) {
+      assert.equal(key, 'workspaceRegistry')
+      return { archivedSessionIds: [] }
+    },
     agents: {
       withoutInitiator: (work: () => Promise<void>) => {
         current = work()
@@ -33,7 +37,14 @@ export async function verifyReplacementDispatch(
     sessionController: {
       resolveAgent: async (id: string) => {
         assert.equal(id, session)
-        return { ok: true, agent: { session, followup: (message: (typeof messages)[number]) => messages.push(message) } }
+        return {
+          ok: true,
+          agent: {
+            session,
+            followup: (message: (typeof messages)[number]) => messages.push(message),
+            whenIdle: () => Promise.resolve(),
+          },
+        }
       },
     },
     sessions: {
@@ -83,6 +94,7 @@ export async function verifyReplacementDispatch(
     assert.notEqual(messages[0]!.id, originalMessage)
     runtime.requestDrive()
     await current
+    assert.deepEqual(warnings, [])
     assert.equal(messages.length, 1)
     const persisted = await store.read(
       binding,
@@ -100,8 +112,8 @@ export async function verifyReplacementDispatch(
       persisted.map((r) => r.id),
       [originalMessage, messages[0]!.id],
     )
-    return persisted.length
     await store.read(binding, (tx) => readProjectScheduleWitness(tx, binding, { maxRows: 5000, maxBytes: 32 << 20 }))
+    return persisted.length
   } finally {
     await runtime.dispose()
   }

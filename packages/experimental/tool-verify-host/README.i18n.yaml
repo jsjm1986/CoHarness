@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/tool-verify-host/README.md
+document:
+  en: 7b62b95e535656575916746c24236011cb2dd063
+  zh: 0dc7edc6e79a429661fe96e00e6399875ad12bca
+/:
+  en: aca927be3e7fdc45
+  zh: c7d56af8496e3955
+/deepseek-ai-dsh-experimental-tool-verify-host:
+  en: f6755c55285f69f5
+  zh: 4c3179036bff58ef
+/deepseek-ai-dsh-experimental-tool-verify-host/summary:
+  en: c1d2bcee9b0ce107
+  zh: 9a6af8f702084b20
+/deepseek-ai-dsh-experimental-tool-verify-host/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 364c80ee00a374ff
+/deepseek-ai-dsh-experimental-tool-verify-host/use-this-package:
+  en: 2ad462b2b6583e8f
+  zh: 261c0ecba8eafa30
+/deepseek-ai-dsh-experimental-tool-verify-host/understand-the-implementation:
+  en: 4e6df54b0d96d032
+  zh: e266429f60f4e659
+/deepseek-ai-dsh-experimental-tool-verify-host/further-exploration:
+  en: 4ecb7efa9b215cbe
+  zh: f2a0474c4d9bcad9
+/deepseek-ai-dsh-experimental-tool-verify-host/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-experimental-tool-verify-host/model-experience/dedicated-verification:
+  en: aa71e04a35e86d41
+  zh: ccfc7f9a5ccf19c0
+/deepseek-ai-dsh-experimental-tool-verify-host/model-experience/dedicated-verification/what-the-model-sees:
+  en: 2c5908c4408285ac
+  zh: 9fc4e5097738cbee
+/deepseek-ai-dsh-experimental-tool-verify-host/model-experience/dedicated-verification/token-effect:
+  en: 059b76f9fc820845
+  zh: 17f025e9d06bf0a1
+/deepseek-ai-dsh-experimental-tool-verify-host/model-experience/dedicated-verification/kv-cache-effect:
+  en: bebedba10e52236e
+  zh: 0b0873b1355a1d95
+/deepseek-ai-dsh-experimental-tool-verify-host/known-limitations-and-deferred-work:
+  en: 89b38b10b2cbba96
+  zh: 3e43af0b51bec118
+/deepseek-ai-dsh-experimental-tool-verify-host/known-limitations-and-deferred-work/dev-note:
+  en: 0225ba087c5266f3
+  zh: 4e706f1b2b984e63

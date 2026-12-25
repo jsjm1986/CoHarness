@@ -120,6 +120,8 @@ vendor manifest 守卫检查 `vendor/*/src` 下的改动是否连同对应的 `v
 
 除限定范围的暂存记录校验外，这些钩子有意不运行测试、快照、文档检查、构建或 `hygiene`。贡献者只运行一次[与改动行为相关的检查](../AGENTS.md#run-relevant-checks-locally)；CI 负责全量覆盖率门禁、构建产物冒烟测试，以及 Node 22.19、24 和 26 兼容性矩阵。
 
+pre-push hook 还会运行 `scripts/check-private-values.mjs`：如果仓库外的私有清单存在，且 `HEAD` 含有清单中的值，就拒绝推送。用 `DSH_PRIVATE_VALUES_FILE` 指定清单文件，每行一个值。
+
 贡献者可以选择运行 `pnpm run check:all`，执行除逐文件覆盖率车道与平台矩阵外的全部本地门禁（两者由 CI 负责）。该命令独立于 Git 钩子，也不是对 agent 的指令。
 
 ### CI 门禁

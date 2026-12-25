@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { SpeechPreparationOptions, SpeechProvider, SpeechProviderId, SpeechProviderInfo, SpeechSnapshot, SpeechSelectionPatch, SpeechRequest, SpeechSpec, Transcript } from './types.ts'
 
 export type * from './types.ts'
+export { SpeechTranscriptionError } from './failure.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -44,6 +45,17 @@ export default class SpeechToText extends Service {
     defaultProvider: z.string().min(1).required().volatile(),
     language: z.string().min(1).default('auto').volatile(),
   })
+
+  /**
+   * Tie a pending approval to this exact registration, including withdrawal and replacement under the same id.
+   * @param id - selected provider.
+   * @returns signal aborted when its registration ends.
+   */
+  providerLifetime(id: SpeechProviderId): AbortSignal {
+    const registration = this.providers.get(id)
+    if (!registration) throw new Error('Speech provider is unavailable')
+    return registration.lifetime.signal
+  }
 
   private readonly providers = new Map<SpeechProviderId, Registration>()
   private readonly removals = new Set<Promise<void>>()

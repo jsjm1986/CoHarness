@@ -86,7 +86,7 @@ const mermaid = (await import('mermaid')).default
 // (a secure config settable only via initialize) rather than trimming edges.
 // The graph passed 1000 the same way it passed 500, so the headroom doubles
 // again rather than being set to whatever the current count happens to be.
-mermaid.initialize({ startOnLoad: false, maxEdges: 2000 })
+mermaid.initialize({ startOnLoad: false, maxEdges: 4000 })
 for (const block of blocks) {
   try {
     await mermaid.parse(block.source, { suppressErrors: false })

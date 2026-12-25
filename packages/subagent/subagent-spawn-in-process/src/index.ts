@@ -9,7 +9,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {
-  ContinuableCreateSpec,
   ResolvedSubagentStartRequest,
   SubagentCapabilities,
   SubagentProvider,
@@ -56,11 +55,7 @@ class SpawnInProcessProvider implements SubagentProvider {
     return startInProcessRun(request, {})
   }
 
-  prepareContinuable(): Promise<ContinuableCreateSpec> {
-    // A spawned child starts fresh, so it contributes no seed; the continuation
-    // manager owns every later operation on it.
-    return Promise.resolve({})
-  }
+  readonly continuable = true
 }
 
 export function apply(ctx: Context, config: Config): void {

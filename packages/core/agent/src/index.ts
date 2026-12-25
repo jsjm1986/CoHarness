@@ -12,7 +12,7 @@ import { formatThrownValue } from '@deepseek-ai/dsh-util-values'
 import { isPromise } from 'node:util/types'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
-import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type { SessionData, SessionEvent, SessionId, SessionLogOffset, SessionParentSource } from '@deepseek-ai/dsh-session'
 import type { Agent } from './types.ts'
 import type { AgentOptions, SessionStartSource } from './runtime-types.ts'
 import { assertAgentExecutionAllowed } from './execution-admission.ts'
@@ -88,6 +88,8 @@ export interface CreateAgentOptions {
     /** Managed SSH target bound at creation; see `SessionHeader.sshTarget` in dsh-session. */
     readonly sshTarget?: number
   }
+  /** Parent log and exclusive cut to verify before storing a fork. */
+  readonly parentSource?: SessionParentSource
   /** Exact fork-inherited prefix length when the session metadata sets `isSeeded`. */
   readonly inheritedEventCount?: SessionLogOffset
   /**
@@ -209,6 +211,20 @@ export interface AgentFactory {
    * @returns the owned handle after setup, both announcements, and loop start complete.
    */
   resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle>
+  /**
+   * Publish from prepared data when the factory supports that data owner.
+   * @param ownerCtx - context that owns setup and the Agent lifetime.
+   * @param data - same-store immutable Session inputs.
+   * @param options - expected mode, optional live parent, setup and loop controls.
+   * @returns the live handle after publication and startup.
+   */
+  createFromData?(ownerCtx: Context, data: SessionData, options: CreateAgentFromDataOptions): Promise<AgentHandle>
+}
+
+/** Mode and live composition for previously prepared Session data. */
+export interface CreateAgentFromDataOptions extends Pick<CreateAgentOptions, 'parentAgent' | 'agentOptions' | 'setup' | 'signal'> {
+  /** Must match the supplied data. Restore also verifies the latest stored revision before admission. */
+  readonly mode: 'create' | 'restore'
 }
 
 /** Thrown when create/resume is called before an agent factory is registered. */
@@ -394,7 +410,7 @@ export class AgentRegistry extends Service {
    * @returns a caller-owned reservation, released after the whole removal operation settles.
    */
   reserveRemoval(ids: readonly SessionId[]): Disposable {
-    this.ctx.root.get('agentShutdownSignal')?.throwIfAborted()
+    this.ctx[Context.root].get('agentShutdownSignal')?.throwIfAborted()
     const selected = new Set(ids)
     for (const id of selected) {
       if (this.removing.has(id) || this.creations.has(id)) throw new Error(`Session "${id}" has a pending lifecycle operation`)
@@ -451,7 +467,9 @@ export class AgentRegistry extends Service {
    * @returns the handle after setup, rollback-covered publication, and loop start complete.
    */
   async create(options: CreateAgentOptions): Promise<AgentHandle> {
-    using _claim = this.creationClaim([options.sessionId, options.parentAgent?.id, options.meta?.parentSession])
+    using _claim = this.creationClaim([
+      options.sessionId, options.parentAgent?.id, options.meta?.parentSession, options.parentSource?.sessionId,
+    ])
     const ownerCtx = this.ctx
     // Re-trace a Service-backed factory through the accessing context
     // explicitly. This preserves AgentLoop's dependency origin while binding
@@ -477,6 +495,23 @@ export class AgentRegistry extends Service {
     const receiver = getTraceable(ownerCtx, target)
     // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply intentionally supplies the caller-traced receiver
     return await Reflect.apply(target.resume, receiver, [ownerCtx, options])
+  }
+
+  /**
+   * Acquire an Agent for a previously prepared Session under the caller's ownership.
+   * @param data - immutable inputs from the Session service of the registered factory.
+   * @param options - expected mode, optional live parent, setup and loop controls.
+   * @returns an owned handle after publication.
+   * @throws if the factory cannot use the data, the mode differs or the stored revision has changed.
+   */
+  async createFromData(data: SessionData, options: CreateAgentFromDataOptions): Promise<AgentHandle> {
+    using _claim = this.creationClaim([data.header.id, data.header.parentSession, data.parentSource?.sessionId, options.parentAgent?.id])
+    if (options.mode !== data.mode) throw new Error('Agent creation mode does not match Session data')
+    const { target } = this.requireFactory()
+    if (target.createFromData === undefined) throw new Error('agent factory does not support prepared Session data')
+    const receiver = getTraceable(this.ctx, target)
+    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply supplies the caller-traced receiver
+    return await Reflect.apply(target.createFromData, receiver, [this.ctx, data, options])
   }
 
   /**

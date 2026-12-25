@@ -29,6 +29,8 @@ kind: "package-reference"
 
 ### 部署前提
 
+启用二进制消费方前，部署支持 `fs.writeBytes` 的 helper。它校验 base64，执行远端权限与写入守卫，拒绝解码后超过 8 MiB 的写入。
+
 执行目标运行 Linux 或 macOS。Linux 或 macOS 上的 Harness 需要 OpenSSH 复用和服务器端 Unix 套接字转发。Windows 从 `PATH` 上的 Git for Windows 安装中查找 OpenSSH。也可通过 `sshExecutable` 选择支持二进制标准输入输出的 OpenSSH 可执行文件。Windows 使用密钥认证，且服务器需允许到 `127.0.0.1` 的本地 TCP 转发。在同一 SSH 账户下，若 `PermitOpen` 只列出 TCP 目的地，Linux 和 macOS 客户端的 Unix 套接字转发也会被阻止。
 
 启动前配置别名、认证和固定主机密钥。本服务严格检查主机密钥、禁用认证代理转发，且不提供交互认证。Linux 或 macOS 上将主机服务转发到远端回环端口时，服务器还需允许 TCP 远端转发并遵守请求的回环绑定（`GatewayPorts no` 或 `clientspecified`）。
@@ -53,6 +55,16 @@ Windows 客户端就绪需要 helper 支持回环 TCP 流协商。启用 Windows
 | `leaseMs` | `30000` | 辅助进程心跳租期，范围为 3000 至 600000 毫秒 |
 
 将验证后的 `ctx.ssh.ptcLaunch` 作为 [`NodePtcRuntime`](../../ptc-runtime/ptc-runtime-node/README.zh.md) 的 `launch` 配置。可执行文件部署包含 worker。脚本部署使用 PTC 时需要两个引导字段，仅使用文件系统和 Bash 时可以省略。脚本引导未配置时，getter 会拒绝访问。客户端在就绪前拒绝不匹配的协议版本、运行形式和 helper 摘要。固定版本的 helper 请按 [SSH 协议 4 迁移指南](../../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/ssh-path-metadata-protocol/guide.zh.md) 升级。
+
+### 专用验证机
+
+`ctx.verificationAuthorization.resolveForTool()` 针对项目、调用者、工具调用、目标和任务清单核对独立的管理员授权。可撤销的结果包含登记的主机 UUID 和固定命令参数。普通 `ctx.sshAuthorization` 服务不能授予验证权限，验证也不会切换会话的 SSH 目标。
+
+专用验证机需要提供 bubblewrap 或完整 Landlock 强制保护的 Linux 主机、新版辅助程序、位于登记规范路径的预备仓库、`PATH` 中可用的 Git 和完整生效的[本机沙箱](../../sandbox/sandbox-local/README.zh.md)。将登记的 UUID 作为唯一一行写入 `/etc/coharness/verification-id`。文件和目录均须归 root 所有，不能为符号链接，不能允许组或其他用户写入。辅助程序需能遍历目录和读取文件，文件只能有一个硬链接。使用单独的非特权 SSH 账号，授予预备仓库读取权和私有临时目录写入权。不要在该机存放凭据或无关数据，并在部署层限制网络访问。文件系统沙箱本身无法隔离网络或所有读取。
+
+无标记主机沿用普通 SSH 协议和现有客户端配置。有标记的新版辅助程序会拒绝通过任何别名发起的普通握手。专用连接必须收到匹配的 UUID 回显后才能发送数据。旧辅助程序不支持验证，改为专用主机之前须替换所有旧辅助程序入口。
+
+辅助程序在确认传输前检查沙箱是否可用并报告预备仓库的 Git 提交版本，复制对象前再次核对。它使用禁用钩子和拉取的 Git 底层命令，排除索引、未提交修改和未跟踪文件，并在独立新建的私有目录内应用用户选定的文本改动。专用 RPC 只允许在该目录执行一次完整受限的命令，禁止任意文件系统、Shell 和终端访问。关闭工作区会删除副本，断连或租期到期也会终止受管进程并删除私有目录。主机崩溃或清理失败后，管理员可能需要处理残留目录。树条目必须包含支持的 Git 对象、十进制字节数和安全的相对路径。辅助程序拒绝格式错误的批量响应，替换文件时保留可执行标志。
 
 -----
 

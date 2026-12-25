@@ -1,5 +1,5 @@
 /** Test fixtures using the same Loader updates as profile reconciliation. */
-import { Context, resolveConfig, type Plugin } from '@deepseek-ai/cordis'
+import { Context, type Plugin } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 
 function merge(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
@@ -26,7 +26,7 @@ export async function liveConfig(ctx: Context, plugin: Plugin, initial: object =
   await entry.fiber!.await()
   const replace = async (next: Record<string, unknown>) => {
     const fiber = entry.fiber!
-    resolveConfig(fiber.runtime!, fiber.ctx.waterfall(fiber, 'internal/config', next, () => next))
+    fiber.resolveConfig(next)
     await entry.update({ config: next })
     await entry.fiber!.await()
     ctx.emit('app-boot/config-reload')

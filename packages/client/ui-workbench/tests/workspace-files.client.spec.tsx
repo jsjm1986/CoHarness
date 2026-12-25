@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { WorkspaceFileBrowser } from '../src/client/components/WorkspaceFileBrowser.tsx'
+import { WorkspaceFileBrowser, type InsertWorkspaceFile } from '../src/client/components/WorkspaceFileBrowser.tsx'
 import type { WorkspaceBrowserOwner } from '../src/client/stores.ts'
 import type { WorkspaceFileEntry } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionId } from '@deepseek-ai/dsh-client-connection/client'
@@ -116,7 +116,72 @@ describe('WorkspaceFileBrowser edge paths', () => {
   })
 })
 
+describe('Workspace file insertion', () => {
+  const file = entry('guide.md', 'file')
+  const runtimeTarget = { kind: 'project' as const, projectId: 7 }
+  const list = async () => ({ entries: [entry('src', 'directory'), file], truncated: false })
+  const copy = { ...labels, insert: 'Insert' }
 
+  it('inserts a listed file once for its owning directory and closes only on confirmation', async () => {
+    const pending = Promise.withResolvers<boolean>()
+    const insert = vi.fn<InsertWorkspaceFile>(() => pending.promise)
+    const close = vi.fn()
+    const ui = render(<WorkspaceFileBrowser sessionId={sessionId} runtimeTarget={runtimeTarget} cwd="/project"
+      list={list} open={vi.fn()} insert={insert} close={close} labels={copy} />)
+    const button = await ui.findByRole('button', { name: 'Insert guide.md' })
+    expect(ui.queryByRole('button', { name: 'Insert src' })).toBeNull()
+    act(() => { button.click(); button.click() })
+    expect(insert).toHaveBeenCalledExactlyOnceWith({ sessionId, runtimeTarget, cwd: '/project' }, file, expect.any(AbortSignal))
+    expect(button).toHaveProperty('disabled', true)
+    expect(close).not.toHaveBeenCalled()
+    await act(async () => { pending.resolve(true) })
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('allows retry after denial and translates transport errors without exposing a remote path', async () => {
+    const insert = vi.fn<InsertWorkspaceFile>().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('/private'))
+    const close = vi.fn()
+    const open = () => { throw new Error('The preview is unavailable') }
+    const browser = (insertFailure?: string) => <WorkspaceFileBrowser sessionId={sessionId} runtimeTarget={runtimeTarget}
+      list={list} open={open} insert={insert} close={close} labels={{ ...copy, ...(insertFailure && { insertFailure }) }} />
+    const ui = render(browser())
+    const button = await ui.findByRole('button', { name: 'Insert guide.md' })
+    fireEvent.click(button)
+    expect((await ui.findByRole('alert')).textContent).toBe(labels.error)
+    expect(insert.mock.calls[0]![0]).toStrictEqual({ sessionId, runtimeTarget })
+    ui.rerender(browser('Cannot insert'))
+    fireEvent.click(button)
+    await ui.findByText('Cannot insert')
+    fireEvent.click(ui.getByRole('button', { name: 'guide.md' }))
+    expect(ui.getByRole('alert').textContent).toBe('The preview is unavailable')
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it.each(['success', 'denied', 'failure'])('cancels the old directory and ignores late %s after replacement', async (outcome) => {
+    const old = Promise.withResolvers<boolean>()
+    const current = Promise.withResolvers<boolean>()
+    const insert = vi.fn<InsertWorkspaceFile>().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+    const close = vi.fn()
+    const browser = (cwd: string) => <WorkspaceFileBrowser sessionId={sessionId} runtimeTarget={runtimeTarget}
+      cwd={cwd} list={list} open={vi.fn()} insert={insert} close={close} labels={copy} />
+    const ui = render(browser('/first'))
+    const action = () => ui.findByRole('button', { name: 'Insert guide.md' })
+    fireEvent.click(await action())
+    ui.rerender(browser('/second'))
+    expect(insert.mock.calls[0]![2].aborted).toBe(true)
+    const button = await action()
+    fireEvent.click(button)
+    await act(async () => {
+      if (outcome === 'failure') old.reject(new Error('old channel'))
+      else old.resolve(outcome === 'success')
+    })
+    expect(button).toHaveProperty('disabled', true)
+    expect(ui.queryByRole('alert')).toBeNull()
+    expect(close).not.toHaveBeenCalled()
+    await act(async () => { current.resolve(true) })
+    expect(close).toHaveBeenCalledOnce()
+  })
+})
 
 describe('WorkspaceFileBrowser cancellation', () => {
   it('ignores a resolved directory promise after unmount', async () => {

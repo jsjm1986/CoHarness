@@ -71,3 +71,10 @@ describe('tool-terminal rendering', () => {
     expect(boundTerminalText('x'.repeat(200), 32).endsWith('[output truncated]')).toBe(true)
   })
 })
+
+it('labels interactive Agent PTYs with the current input controller', () => {
+  expect(renderList([
+    { sessionId: TerminalSessionId('pty-5'), type: 'shell', control: 'user', status: { kind: 'running' } },
+    { sessionId: TerminalSessionId('pty-6'), type: 'shell', control: 'agent', status: { kind: 'running' } },
+  ], 1024)).toBe('pty-5 [shell] running control=user\npty-6 [shell] running control=agent')
+})

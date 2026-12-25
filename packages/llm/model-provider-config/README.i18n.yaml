@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/model-provider-config/README.md
 document:
-  en: d958e147e7c2f95ba840916ee9556d2acfe12e27
-  zh: 7d100d714e6fcc445f084223cd7127ca4cc73226
+  en: dc296381dd5b944430057973728b81bd76f40b8b
+  zh: 23042ed58f9def8cb380dc004bd83129853af878
 /:
   en: 6399f00a1cb403a7
   zh: 61495d48365178df
 /deepseek-ai-dsh-model-provider-config:
-  en: c83796c6a87bc255
-  zh: 6ac26dd5b5b03e57
+  en: d174b8e84ee08bef
+  zh: f698de70aa919358
 /deepseek-ai-dsh-model-provider-config/summary:
   en: d309cab261d7dfd6
   zh: 08989c657cfa383d

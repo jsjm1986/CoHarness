@@ -19,6 +19,11 @@ import { InspectorSourceRegistry, type SourceConnection } from './bridge/hub.ts'
 /** Live Worker runtime. */
 export interface InspectorWorkerRuntime {
   readonly endpoint: InspectorEndpointInfo
+  /**
+   * Check for a debugger pause before sampling a heartbeat gap.
+   * @returns whether an open DevTools session owns a pause.
+   */
+  paused(): boolean
   close(): Promise<void>
 }
 
@@ -49,7 +54,8 @@ export async function startInspectorWorker(boot: InspectorWorkerBoot<MessagePort
     boot.config.maxClientSourceBytes,
     boot.config.maxSourceFrameBytes,
   )
-  const realms = new InspectorRealmRegistry(new HostInspectorRealm('Host'), clientRuntime, clientSources)
+  const host = new HostInspectorRealm('Host')
+  const realms = new InspectorRealmRegistry(host, clientRuntime, clientSources)
   const cordisDom = new CordisDomBackend(cordisTrees)
   const cordisReader = createCordisRuntimeTreeReader(() => cordisTrees.readTree())
   const queries = new InspectorQueryRouter(cordisReader, boot.config.maxSourceFrameBytes)
@@ -90,6 +96,7 @@ export async function startInspectorWorker(boot: InspectorWorkerBoot<MessagePort
   let closed: Promise<void> | undefined
   return {
     endpoint,
+    paused: () => host.paused(),
     close(): Promise<void> {
       closed ??= (async () => {
         await endpointOwner.close()

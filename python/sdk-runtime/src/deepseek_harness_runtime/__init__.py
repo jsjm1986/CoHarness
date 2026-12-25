@@ -7,7 +7,6 @@ Node mode is explicit and never a fallback for a missing executable.
 
 from __future__ import annotations
 
-import json
 import os
 import platform
 import shutil
@@ -84,8 +83,11 @@ def bundled_runtime_path() -> Path:
             + _EXE_ACQUISITION_HINT
         )
     native = tag.replace("win-", "win32-").replace("macos-", "darwin-")
-    declared = json.loads(adapter.read_text(encoding="utf-8")).get("optionalDependencies", {})
-    engine = native if f"@deepseek-ai/libreoffice-kit-{native}" in declared else "wasm"
+    # Linux distribution targets are glibc builds; Kit 0.2.x publishes its Linux
+    # engines with a -glibc suffix and no longer ships a WASM fallback engine.
+    if native.startswith("linux-"):
+        native = f"{native}-glibc"
+    engine = native
     if not (office / "node_modules" / f"@deepseek-ai/libreoffice-kit-{engine}/prebuilds.json").is_file():
         raise FileNotFoundError(
             f"deepseek-harness-runtime-bin is missing the Office sidecar engine {engine} at {office}. "

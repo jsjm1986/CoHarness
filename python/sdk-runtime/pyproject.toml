@@ -9,13 +9,13 @@ description = "Pinned DeepSeek Harness runtime for the Python SDK"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
-authors = [{ name = "DeepSeek" }]
+authors = [{ name = "DeepSeek" }, { name = "CoHarness contributors" }]
 
 [project.urls]
-Homepage = "https://github.com/deepseek-ai/deepseek-harness"
-Documentation = "https://github.com/deepseek-ai/deepseek-harness/blob/master/python/sdk-runtime/README.md"
-Issues = "https://github.com/deepseek-ai/deepseek-harness/issues"
-Source = "https://github.com/deepseek-ai/deepseek-harness"
+Homepage = "https://github.com/jsjm1986/CoHarness"
+Documentation = "https://github.com/jsjm1986/CoHarness/blob/master/python/sdk-runtime/README.md"
+Issues = "https://github.com/jsjm1986/CoHarness/issues"
+Source = "https://github.com/jsjm1986/CoHarness"
 
 [project.scripts]
 dsh = "deepseek_harness_runtime:main"

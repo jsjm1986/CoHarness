@@ -138,11 +138,17 @@ export class RemoteStream<Item> implements AsyncIterable<RemoteStreamItem<Item>>
           if (isAborted(this.lifetime.signal)) return
           if (revision !== this.revision) continue
           if (!(error instanceof RemoteStreamCarrierError)) throw terminalStreamFailure(error)
+          // Expire page requests and late acknowledgements before waiting on a replacement Host.
+          generationAbort.abort(new Error(`${this.options.name} generation ended`))
+          const retryAbort = new AbortController()
+          this.generationAbort = retryAbort
           this.options.carrierFailed?.(error)
           if (revision !== this.revision) continue
           attempt++
           try {
-            await waitForRemoteStreamRetry(this.connection, error, attempt, signal)
+            await waitForRemoteStreamRetry(
+              this.connection, error, attempt, AbortSignal.any([this.lifetime.signal, retryAbort.signal]),
+            )
           } catch (retryError) {
             if (isAborted(this.lifetime.signal)) return
             if (revision !== this.revision) continue

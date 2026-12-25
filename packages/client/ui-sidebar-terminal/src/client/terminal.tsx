@@ -2,15 +2,19 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { Button, IconPlusOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconPlusOutline16, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { downloadTextFile, safeDownloadFilename } from '@deepseek-ai/dsh-client-runtime/client'
 import type { TerminalViewState, TerminalView } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
+import type { TerminalScreenActions } from './face.ts'
 import type {} from './locales.ts'
 import '@xterm/xterm/css/xterm.css'
 import css from './terminal.module.css'
 import { TerminalTheme } from './terminal-theme.ts'
 import { observeTerminalCursor } from './terminal-cursor.ts'
+import { observeImeCommits } from './terminal-ime.ts'
+import { readTerminalScrollback, registerTerminalLinkProvider } from './terminal-links.ts'
 
 type OpenTab = ReturnType<PropsRuntime<'sidebar.right.pane.tab'>['useTabInfo']>['tab']['actions']['openTab']
 type ScreenModel = Pick<TerminalView, 'write' | 'resize' | 'acknowledge'>
@@ -21,6 +25,8 @@ export interface TerminalBodyProps extends PropsLocale<'sidebarTerminal'> {
   useTerminal: (key: string) => TerminalViewState | undefined
   useTheme: (select: (value: ThemeSnapshot) => ThemeSnapshot) => ThemeSnapshot
   view: (key: string) => ScreenModel & Pick<TerminalView, 'mount' | 'refresh' | 'connect' | 'dismissInputNotice'>
+  bindActions?: (key: string, actions: TerminalScreenActions) => () => void
+  saveToDocuments?: (fileName: string, text: string) => void
 }
 
 /**
@@ -28,7 +34,9 @@ export interface TerminalBodyProps extends PropsLocale<'sidebarTerminal'> {
  * @param props - sidebar occurrence, model lookup and translated copy.
  * @returns the terminal screen and any pending or exceptional state.
  */
-export function TerminalBody({ useTabInfo, useTerminal, useTheme, view, t }: TerminalBodyProps): ReactNode {
+export function TerminalBody({
+  useTabInfo, useTerminal, useTheme, view, bindActions, saveToDocuments, t,
+}: TerminalBodyProps): ReactNode {
   const { tab, panel } = useTabInfo()
   const theme = useTheme(value => value)
   const model = view(tab.id)
@@ -73,7 +81,20 @@ export function TerminalBody({ useTabInfo, useTerminal, useTheme, view, t }: Ter
           : <Button variant="outline" size="sm" onClick={() => { model.connect() }}>{t('reconnect')}</Button>)}
         {ended && newTerminal}
       </div>}
-      {state.info !== undefined && <TerminalScreen state={state} model={model} visible={tab.visible} active={panel.active === true} label={t('title')} theme={theme} />}
+      {state.info !== undefined && (
+        <TerminalScreen
+          tabId={tab.id}
+          title={state.info.title}
+          state={state}
+          model={model}
+          visible={tab.visible}
+          active={panel.active === true}
+          label={t('title')}
+          theme={theme}
+          bindActions={bindActions}
+          saveToDocuments={saveToDocuments}
+        />
+      )}
       {state.inputUnconfirmed && state.info !== undefined && <div className={css.status}>
         <span role="status">{t('inputUnconfirmed')}</span>
         <Button variant="outline" size="sm" onClick={() => { model.dismissInputNotice() }}>{t('dismissNotice')}</Button>
@@ -85,13 +106,17 @@ export function TerminalBody({ useTabInfo, useTerminal, useTheme, view, t }: Ter
 }
 
 /* oxlint-disable typescript/no-non-null-assertion -- React sets the DOM ref, then these effects initialize and use the emulator. */
-function TerminalScreen({ state, model, visible, active, label, theme }: {
+function TerminalScreen({ tabId, title, state, model, visible, active, label, theme, bindActions, saveToDocuments }: {
+  tabId: string
+  title: string
   state: TerminalViewState
   model: ScreenModel
   visible: boolean
   active: boolean
   label: string
   theme: ThemeSnapshot
+  bindActions?: ((key: string, actions: TerminalScreenActions) => () => void) | undefined
+  saveToDocuments?: ((fileName: string, text: string) => void) | undefined
 }): ReactNode {
   const element = useRef<HTMLDivElement>(null)
   const terminal = useRef<Terminal | undefined>(undefined)
@@ -100,8 +125,8 @@ function TerminalScreen({ state, model, visible, active, label, theme }: {
   const lastRevision = useRef(0)
   const fontFamily = terminalFontFamily(theme.fontFamilies.terminal)
   const fontSize = theme.fontSizes.terminal
-  const current = useRef({ state, visible, fontFamily, fontSize })
-  current.current = { state, visible, fontFamily, fontSize }
+  const current = useRef({ title, state, visible, fontFamily, fontSize, saveToDocuments })
+  current.current = { title, state, visible, fontFamily, fontSize, saveToDocuments }
 
   useLayoutEffect(() => {
     const node = element.current!
@@ -112,6 +137,7 @@ function TerminalScreen({ state, model, visible, active, label, theme }: {
     const addon = new FitAddon()
     xterm.loadAddon(addon)
     xterm.open(node)
+    const links = registerTerminalLinkProvider(xterm)
     const palette = new TerminalTheme(xterm)
     colors.current = palette
     const cursor = observeTerminalCursor(xterm, node, palette)
@@ -120,6 +146,31 @@ function TerminalScreen({ state, model, visible, active, label, theme }: {
     fit.current = addon
     lastRevision.current = 0
     const input = xterm.onData((data) => { model.write(data) })
+    const ime = observeImeCommits(xterm, node)
+    const filename = (): string => safeDownloadFilename(current.current.title, 'terminal', 'txt')
+    const unbindActions = bindActions?.(tabId, {
+      copy: () => {
+        const selected = typeof xterm.getSelection === 'function' ? xterm.getSelection() : ''
+        const text = selected !== '' ? selected : readTerminalScrollback(xterm)
+        return text === '' ? Promise.resolve(false) : writeClipboard(text)
+      },
+      paste: async () => {
+        if (!current.current.state.writable) return false
+        const clipboard = (navigator as Partial<Navigator>).clipboard
+        if (clipboard === undefined) return false
+        const text = await clipboard.readText().catch(() => '')
+        if (!text) return false
+        model.write(text)
+        return true
+      },
+      exportScrollback: () => {
+        downloadTextFile(readTerminalScrollback(xterm), filename(), 'text/plain; charset=utf-8')
+      },
+      saveScrollback: () => {
+        current.current.saveToDocuments?.(filename(), readTerminalScrollback(xterm))
+      },
+      writable: () => current.current.state.writable,
+    })
     let resizeFrame: number | undefined
     const measure = (): void => {
       if (resizeFrame !== undefined) return
@@ -133,15 +184,18 @@ function TerminalScreen({ state, model, visible, active, label, theme }: {
     observer.observe(node)
     return () => {
       if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
+      unbindActions?.()
       observer.disconnect()
+      ime.dispose()
       input.dispose()
       cursor.dispose()
       palette.dispose()
+      links.dispose()
       xterm.dispose()
       terminal.current = undefined
       fit.current = undefined
     }
-  }, [model])
+  }, [model, bindActions, tabId])
 
   useLayoutEffect(() => {
     const style = getComputedStyle(element.current!)

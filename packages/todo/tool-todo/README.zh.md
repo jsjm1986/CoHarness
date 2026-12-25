@@ -45,6 +45,8 @@ kind: "package-reference"
 
 `allowParallelInProgress` 是必填项：每个组合都必须选择是否允许多个 todo 同时处于 `in_progress`。这是部署层的选择而非固定规则：并发的活跃任务是否合理，取决于工具无法观测的运行时并发情况。可能并行展开工作的 agent 使用 `true`，`false` 则强制执行单活跃项纪律。
 
+装配会话投影后，设置 `reminder.enabled: true` 可在连续 `reminder.intervalSteps` 条已完成的助手消息未更新待办且未触发提醒时提示复核列表。提醒默认关闭，间隔默认为 64 步。`reminder.maxReminderChars` 默认将完整消息限制为 16,384 个 UTF-16 代码单元。列表缩短时，空间允许就优先保留第一条未完成项。
+
 设为 `true` 时，模型应把所有正在处理的任务标为 `in_progress`，工具不限制这类任务的数量。设为 `false` 时，只要工作还在继续，模型就应保持恰好一项任务处于 `in_progress` 状态。工具校验允许零项或一项任务处于该状态，超过一项时返回 `Error: invalid todos: at most one task may be in_progress (got <n>)`。日志回放不限制进行中任务的数量。即使后来从 `true` 改为 `false`，此前保存的列表仍可回放。
 
 <a id="validation"></a>
@@ -61,6 +63,8 @@ kind: "package-reference"
 ## 会话投影
 
 当组合挂载了 `ctx.sessionProjections`（[`@deepseek-ai/dsh-session-projection`](../../session/session-projection/README.zh.md)）时，本包在一个注入的子插件中注册 `todos` 投影单元：`init` = `null`（尚无写入）、`apply` = 从每个 `todo/write` 取整表，并在每个 `turn/start` 清为 `null`（当前有效计划；`turn/end` 保留刚完成的清单；其余事件都返回同一个状态引用）、`view` = 恒等、`stateVersion` = 2。该键在本包中合并进 `SessionProjectionMap`（经 Service Definition 包的 `/types` 出口）；框架驱动该单元，载体通过历史尾页与 `session/projection` 推送帧提供该值。未挂载注册表的组合不受影响。生命周期理由见 [在下一轮次清空 todo 计划](../../../.agents/notes/implemented/feature/2026-07-28-todo-plan-clears-on-next-turn.zh.md)。
+
+宿主从检查点及后续事件恢复 `todoReminder` 计数器。未完成列表的提醒以 `user/message` 写入日志，来源为 `todo-reminder`，形式为 `snapshot`。提醒追加到模型上下文，保留原待办列表。
 
 <a id="export-shape"></a>
 ## 导出形状

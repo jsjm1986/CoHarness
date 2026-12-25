@@ -263,38 +263,32 @@ describe('turn outline projection unit', () => {
     expect('turnOutline' in ctx.sessionProjections.snapshot(session).values).toBe(false)
   })
 
-  it('rejects a persisted checkpoint whose turns are not strictly increasing', async () => {
+  it('rejects a disordered checkpoint on a suffix and rebuilds it from a complete log', async () => {
     const { ctx, session } = await harness(true)
+    session.append('turn/start', { turn: 1 })
+    appendPrompt(session, 'from log')
     const checkpoint = ctx.sessionProjections.checkpoint(session)
-    const row = checkpoint.turnOutline
-    expect(row).toBeDefined()
-    expect(() => ctx.sessionProjections.restore({
-      ...checkpoint,
-      turnOutline: {
-        ...row!,
-        val: {
-          turns: [
-            { turn: 2, seq: 1, prompt: '', response: '' },
-            { turn: 2, seq: 4, prompt: '', response: '' },
-          ],
-          promptSeen: false,
-          draft: '',
-        },
-      },
-    }, [], SessionLogOffset(0), session.header, session.inheritedEventCount)).toThrow(/strictly increasing/)
-    expect(() => ctx.sessionProjections.restore({
-      ...checkpoint,
-      turnOutline: {
-        ...row!,
-        val: {
-          turns: [
-            { turn: 1, seq: 1, prompt: 'ok', response: 'done' },
-            { turn: 2, seq: 4, prompt: '', response: '' },
-          ],
-          promptSeen: false,
-          draft: '',
-        },
-      },
-    }, [], SessionLogOffset(0), session.header, session.inheritedEventCount)).not.toThrow()
+    const row = checkpoint.turnOutline!
+    const invalid = {
+      turns: [
+        { turn: 2, seq: 0, prompt: '', response: '' },
+        { turn: 2, seq: 1, prompt: '', response: '' },
+      ],
+      promptSeen: false,
+      draft: '',
+    }
+    const damaged = { ...checkpoint, turnOutline: { ...row, val: invalid } }
+    expect(() => turnOutlineProjectionDefinition.stateSchema.parse(invalid)).toThrow(/strictly increasing/)
+    expect(() => ctx.sessionProjections.restore(
+      damaged, [], session.seq, session.header, session.inheritedEventCount,
+    )).toThrow(/strictly increasing/)
+    const rebuilt = ctx.sessionProjections.restore(
+      damaged, session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount,
+    )
+    expect(rebuilt.checkpoint).toEqual(checkpoint)
+    expect(rebuilt.snapshot.values.turnOutline).toEqual([{ turn: 1, seq: SessionSeq(0), prompt: 'from log', response: '' }])
+    expect(ctx.sessionProjections.restore(
+      checkpoint, [], session.seq, session.header, session.inheritedEventCount,
+    )).toEqual(rebuilt)
   })
 })

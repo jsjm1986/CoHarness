@@ -750,6 +750,17 @@ describe('normalizedSystemPrompts', () => {
     expect(normalizedSystemPrompts(log, { sessionIds: [], cwd: '/w' })).toEqual(['work in {{cwd}}', '', 'replaced'])
   })
 
+  it('pins every section in a multi-block system prompt and rejects a malformed trailing block', () => {
+    const text = { type: 'text', text: 'first' }
+    const log = [
+      '{"type":"session","id":"a","createdAt":5,"cwd":"/w"}',
+      systemMessage(0, { message: { role: 'system', content: [text, { type: 'text', text: 'second in /w' }] } }),
+      systemMessage(1, { message: { role: 'system', content: [text, null] } }),
+      '',
+    ].join('\n')
+    expect(normalizedSystemPrompts(log, { sessionIds: [], cwd: '/w' })).toEqual(['first\n\nsecond in {{cwd}}'])
+  })
+
   it('omits system/message records without a text block', () => {
     const log = [
       '{"type":"session","id":"a","createdAt":5,"cwd":"/w"}',

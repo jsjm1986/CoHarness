@@ -7,6 +7,12 @@ packages:
   - native/system/packages/*
   # Product assemblies over the package tier; apps/cli owns the `dsh` bin.
   - apps/*
+  # The desktop shell is a self-contained Electron product with its own npm
+  # lockfile: it shares no code with the workspace, and absorbing the
+  # electron/electron-builder closure (install scripts, release-age review,
+  # pinned transitive toolchain) into the monorepo graph would tax every
+  # install. See apps/desktop-shell/README.md.
+  - '!apps/desktop-shell'
   # Private package owning repository-level benchmark dependencies.
   - benchmarks
   - website
@@ -52,10 +58,9 @@ overrides:
   'baseline-browser-mapping@>=2 <2.11.0': '2.11.0'
   'brace-expansion@>=4 <5.0.12': '5.0.12'
   'dompurify@>=3.4.13 <3.4.16': '3.4.16'
-  # OAR 0.67.0's pi backends are qualified at 1.3.0 with the carried patch; a
-  # floating `^1.3.0` would resolve newer and silently lose it.
-  '@botiverse/oar>@earendil-works/pi-ai': '1.3.0'
-  '@botiverse/oar>@earendil-works/pi-coding-agent': '1.3.0'
+  # Match OAR's pi backends to the adapter and its version-specific patch.
+  '@botiverse/oar>@earendil-works/pi-ai': '1.9.0'
+  '@botiverse/oar>@earendil-works/pi-coding-agent': '1.9.0'
   '@deepseek-ai/cosmokit': 'link:vendor/cosmokit'
   '@deepseek-ai/schemastery': 'link:vendor/schemastery'
   # Two zod copies in one graph poison `~standard` schema typing (mcp-client's
@@ -105,19 +110,25 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/libreoffice-kit-wasm@0.1.1'
   # Fresh pi-ai releases carry the model catalog updates that are the whole
   # point of bumping it; waiting out the release age would defeat that.
-  - '@earendil-works/pi-ai@1.1.0'
-  - '@earendil-works/pi-ai@1.3.0'
-  - '@earendil-works/pi-telemetry@1.1.0'
-  - '@earendil-works/pi-telemetry@1.3.0'
-  - node-addon-native-custom-loader@0.1.6
-  - node-addon-require-builtin-darwin-arm64@0.1.6
-  - node-addon-require-builtin-darwin-x64@0.1.6
-  - node-addon-require-builtin-linux-arm64-gnu@0.1.6
-  - node-addon-require-builtin-linux-x64-gnu@0.1.6
-  - node-addon-require-builtin-win32-arm64-msvc@0.1.6
-  - node-addon-require-builtin-win32-ia32-msvc@0.1.6
-  - node-addon-require-builtin-win32-x64-msvc@0.1.6
-  - node-addon-require-builtin@0.1.6
+  - '@earendil-works/pi-ai@1.9.0'
+  - '@earendil-works/pi-agent-core@1.9.0'
+  - '@earendil-works/pi-coding-agent@1.9.0'
+  - '@earendil-works/pi-codemode@1.9.0'
+  - '@earendil-works/pi-mcp@1.9.0'
+  - '@earendil-works/pi-tui@1.9.0'
+  - '@earendil-works/pi-schema@1.9.0'
+  - '@earendil-works/pi-telemetry@1.9.0'
+  - node-addon-native-custom-loader@0.1.10
+  - node-addon-require-builtin-darwin-arm64@0.1.10
+  - node-addon-require-builtin-darwin-x64@0.1.10
+  - node-addon-require-builtin-linux-arm64-gnu@0.1.10
+  - node-addon-require-builtin-linux-x64-gnu@0.1.10
+  - node-addon-require-builtin-linux-arm64-musl@0.1.10
+  - node-addon-require-builtin-linux-x64-musl@0.1.10
+  - node-addon-require-builtin-win32-arm64-msvc@0.1.10
+  - node-addon-require-builtin-win32-ia32-msvc@0.1.10
+  - node-addon-require-builtin-win32-x64-msvc@0.1.10
+  - node-addon-require-builtin@0.1.10
   # The active pnpm supply-chain policy blocks this reviewed runtime closure
   # until its release-age window expires unless every exact package is exempt.
   - '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.263'
@@ -147,10 +158,10 @@ minimumReleaseAgeExclude:
 patchedDependencies:
   '@botiverse/oar@0.67.0': patches/@botiverse__oar@0.67.0.patch
   '@deepseek-ai/libreoffice-kit@0.1.1': patches/@deepseek-ai__libreoffice-kit@0.1.1.patch
-  '@earendil-works/pi-ai@1.1.0': patches/@earendil-works__pi-ai@1.1.0.patch
-  '@earendil-works/pi-ai@1.3.0': patches/@earendil-works__pi-ai@1.3.0.patch
+  '@earendil-works/pi-ai@1.9.0': patches/@earendil-works__pi-ai@1.9.0.patch
   '@fortune-sheet/core@1.0.4': patches/@fortune-sheet__core@1.0.4.patch
   '@fortune-sheet/react@1.0.4': patches/@fortune-sheet__react@1.0.4.patch
   '@yao-pkg/pkg@6.21.0': patches/@yao-pkg__pkg@6.21.0.patch
   exceljs@4.4.0: patches/exceljs@4.4.0.patch
+  micromark-util-edit-map@1.0.0: patches/micromark-util-edit-map@1.0.0.patch
   node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch

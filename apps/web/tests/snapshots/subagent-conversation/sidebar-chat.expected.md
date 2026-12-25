@@ -10,9 +10,12 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
 - paragraph: Event sourcing is a pattern where all changes to an application's state are stored as an immutable, append-only sequence of events, rather than persisting only the current state, enabling full auditability, temporal queries, and event-driven architectures.
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -28,7 +31,7 @@
   - img
 - button "Commands":
   - img
-- 'button "Access mode, current: Custom"'
+- 'button "Access mode, current: Custom"': Custom
 - button "6% of context used": 6%
 - button "Send message" [disabled]
 - group "Session statistics":

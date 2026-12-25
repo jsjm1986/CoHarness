@@ -8,7 +8,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionInteractions } from './interactions.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -30,7 +30,7 @@ export function bindRequestInteractions<T>(
   scope: ConnectionInteractions,
   next: () => Promise<T>,
 ): Promise<T> {
-  const root = ctx.root
+  const root = ctx[Context.root]
   const existing = root.get('requestInteractionScope')
   if (existing !== undefined) return existing.run(scope, next)
   const storage = new AsyncLocalStorage<ConnectionInteractions>()
@@ -47,5 +47,5 @@ export function bindRequestInteractions<T>(
  * @returns the bound mode, or `'answer'` outside this Host's request.
  */
 export function requestInteractions(ctx: Context): ConnectionInteractions {
-  return ctx.root.get('requestInteractionScope')?.getStore() ?? 'answer'
+  return ctx[Context.root].get('requestInteractionScope')?.getStore() ?? 'answer'
 }

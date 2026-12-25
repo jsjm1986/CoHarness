@@ -21,6 +21,10 @@ export const zh = {
   'preview.historyUnavailable': '无法读取会话历史',
   'preview.notFound': '未找到这份计划',
   'preview.expired': '临时计划预览已失效，请从仍在等待审批的卡片重新打开。',
+  'preview.copy': '复制全文',
+  'preview.copied': '已复制',
+  'preview.download': '下载 .md',
+  'preview.saveToDocuments': '保存到我的文档',
 } satisfies Record<string, string>
 
 /** The plan namespace key union. */
@@ -47,4 +51,8 @@ export const en = {
   'preview.historyUnavailable': 'Session history is unavailable',
   'preview.notFound': 'This plan was not found',
   'preview.expired': 'This temporary plan preview has expired. Reopen it from the pending review card.',
+  'preview.copy': 'Copy Markdown',
+  'preview.copied': 'Copied',
+  'preview.download': 'Download .md',
+  'preview.saveToDocuments': 'Save to My Documents',
 } satisfies Record<PlanKey, string>

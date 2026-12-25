@@ -6,9 +6,12 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Read files"
 - paragraph: DONE
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

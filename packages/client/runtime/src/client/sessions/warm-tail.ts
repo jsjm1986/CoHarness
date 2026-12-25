@@ -20,6 +20,28 @@ export { MAX_WARM_TAIL_EVENTS, warmTailLastSeq, type WarmTailSnapshot }
 export const MAX_WARM_TAIL_ENTRIES = 12
 
 /**
+ * Extend only the last marker, once on re-entry. A missing event, a new turn,
+ * or a message that could change the Host's excerpts requires a fresh index.
+ */
+function restoreNavigation(entry: WarmTailSnapshot): void {
+  const index = entry.historyNavigation
+  const { tailSeq, entries } = entry
+  if (index === undefined || tailSeq === null || index.asOfSeq >= tailSeq) return
+  delete entry.historyNavigation
+  const last = index.items.at(-1)
+  if (last === undefined || last.endSeq !== index.asOfSeq) return
+  for (let seq = tailSeq, i = entries.length - 1; seq > index.asOfSeq; seq--, i--) {
+    const event = entries[i]?.event
+    if (event?.seq !== seq) return
+    if (event.type !== 'step/start' && event.type !== 'step/end' && event.type !== 'tool/call'
+      && event.type !== 'tool/result' && !(event.type === 'assistant/message'
+        && last.response === undefined && event.data.message.content.every(part => part.type === 'tool-call'))) return
+    if (event.data.turn !== last.turn) return
+  }
+  entry.historyNavigation = { ...index, asOfSeq: tailSeq, items: index.items.with(-1, { ...last, endSeq: tailSeq }) }
+}
+
+/**
  * Bounded LRU cache of off-stage Session tail windows, maintained against live
  * mux frames and connection/account lifecycle transitions.
  */
@@ -81,7 +103,10 @@ export class WarmTailCache {
    */
   take(sessionId: SessionId): WarmTailSnapshot | undefined {
     const entry = this.entries.get(sessionId)
-    if (entry !== undefined) this.entries.delete(sessionId)
+    if (entry !== undefined) {
+      this.entries.delete(sessionId)
+      restoreNavigation(entry)
+    }
     return entry
   }
 
@@ -120,7 +145,9 @@ export class WarmTailCache {
     if (!entry.stale && event.seq === nextExpected && entry.entries.length < MAX_WARM_TAIL_EVENTS) {
       entry.entries.push(view === undefined ? { event } : { event, view })
       entry.tailSeq = event.seq
-      delete entry.historyNavigation
+      if (event.type === 'turn/start'
+        && (entry.liveHistory?.context !== undefined || entry.projections?.historyContext !== undefined)) entry.stale = true
+      if (entry.stale || event.type === 'turn/end' || entry.liveHistory === undefined) delete entry.historyNavigation
       return
     }
     entry.stale = true

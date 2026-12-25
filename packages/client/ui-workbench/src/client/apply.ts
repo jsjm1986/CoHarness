@@ -1,5 +1,6 @@
 /** Contributes workbench controls without importing the conversation renderer. */
-import { WorkspaceResourceError, clientSessionKey, runtimeTargetKey, commitSessionNavigation, parseClientSessionKey, parseWorkspaceResourceAddress, resolveWorkspacePath, workspacePathForResource, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
+import { formatFileMention } from '@deepseek-ai/dsh-file-reference/grammar'
+import { WorkspaceResourceError, clientSessionKey, downloadWorkspaceFile, runtimeTargetKey, commitSessionNavigation, parseClientSessionKey, parseWorkspaceResourceAddress, resolveWorkspacePath, uploadWorkspaceFile, workspacePathForResource, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
 import type { WorkspaceResourceOpenRequest, WorkspaceResourceSource, WorkspaceResourceTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ClientContext, ConversationViewport, ProjectUiPolicySnapshot, SessionId, SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -203,6 +204,24 @@ export function apply(ctx: ClientContext): void {
           if (!cwd) throw new Error('Session workspace is unavailable')
           await ctx.workspaces.openPath(resolveWorkspacePath(cwd, workspacePathForResource(cwd, request.path)), null, action)
         },
+        ...(connection === undefined ? {} : {
+          downloadFile: async (request) => {
+            const outcome = await downloadWorkspaceFile(connection, request.sessionId, request.path, {
+              target: request.runtimeTarget,
+            })
+            return outcome.ok
+          },
+        }),
+        ...(ctx.get('userDocSave') === undefined ? {} : {
+          saveToDocuments: (request) => {
+            ctx.get('userDocSave')?.open({
+              kind: 'workspace-file',
+              sessionId: request.sessionId,
+              path: request.path,
+              runtimeTarget: request.runtimeTarget,
+            })
+          },
+        }),
         renderHtml: async (data, read, request, lifetime, signal) =>
           createHtmlDocument(await packHtml(data, createReadHtmlRelative(read, request, lifetime), signal)),
         runtimeTarget,
@@ -248,7 +267,9 @@ export function apply(ctx: ClientContext): void {
     connection?.isLoopback === false
     && ctx.get('workspaceResources')?.hasProvider(ctx.sessions.runtimeTargetFor?.(sessionId) ?? { kind: 'base' as const }) === true
   const openFiles = (sessionId: SessionId) => () => {
+    const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
     ctx.slots.bindStore(chooser).actions.openBrowser({
+      ...(cwd === undefined ? {} : { cwd }),
       sessionId,
       runtimeTarget: ctx.sessions.runtimeTargetFor?.(sessionId) ?? { kind: 'base' as const },
     })
@@ -442,6 +463,27 @@ export function apply(ctx: ClientContext): void {
         openWorkspaceResource: (request: WorkspaceResourceOpenRequest) => {
           openResource(request)
         },
+        insertWorkspaceFile: async (owner: WorkspaceBrowserOwner, entry: import('@deepseek-ai/dsh-api-remotes/client').WorkspaceFileEntry, signal: AbortSignal) => {
+          const { sessionId, runtimeTarget, cwd } = owner
+          const current = () => !signal.aborted && cwd !== undefined
+            && ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd === cwd
+            && sameResourceRuntime(ctx.sessions.runtimeTargetFor?.(sessionId) ?? { kind: 'base' }, runtimeTarget)
+          const binding = ctx.sessions.binding(sessionId)
+          if (binding === undefined || !current() || entry.type !== 'file') return false
+          const mention = formatFileMention({ path: entry.path, kind: entry.type }, false)
+          if (mention === undefined) return false
+          const input = ctx.get('conversation')?.input.for(binding.ctx)
+          if (input === undefined) return false
+          const { draft, draftRev } = input.state.getSnapshot()
+          const target = runtimeTarget.kind === 'base' ? connection : connection?.forTarget?.(runtimeTarget)
+          if (target === undefined) return false
+          const { result } = await target.api.workspaceFiles.stat({ sessionId, path: entry.path }, signal)
+          if (!result.ok || result.value.type !== 'file' || result.value.version !== entry.version
+            || !current() || ctx.sessions.binding(sessionId) !== binding) return false
+          return input.insertReference({
+            source: 'reference', label: entry.name, ref: mention, appearance: 'file', clipboardText: mention,
+          }, { start: draft.length, end: draft.length, draftRev })
+        },
         listWorkspaceDirectory: async (owner: WorkspaceBrowserOwner, path: string, signal: AbortSignal) => {
           if (connection === undefined) throw new WorkspaceResourceError('access-revoked', 'Workspace connection is unavailable')
           const targetConnection = owner.runtimeTarget.kind === 'base'
@@ -452,6 +494,32 @@ export function apply(ctx: ClientContext): void {
           if (!response.result.ok) throw new WorkspaceResourceError(response.result.error.code, response.result.error.message)
           return response.result.value
         },
+        ...(connection === undefined ? {} : {
+          downloadWorkspaceFile: async (owner: WorkspaceBrowserOwner, entry: import('@deepseek-ai/dsh-api-remotes/client').WorkspaceFileEntry) => {
+            const outcome = await downloadWorkspaceFile(connection, owner.sessionId, entry.path, {
+              target: owner.runtimeTarget,
+              fileName: entry.name,
+            })
+            if (!outcome.ok) throw new Error(outcome.message)
+          },
+          uploadWorkspaceFile: async (owner: WorkspaceBrowserOwner, directory: string, file: File, signal: AbortSignal) => {
+            await uploadWorkspaceFile(connection, owner.sessionId, directory, file, {
+              target: owner.runtimeTarget,
+              signal,
+            })
+          },
+        }),
+        ...(ctx.get('userDocSave') === undefined ? {} : {
+          saveWorkspaceFileToDocuments: (owner: WorkspaceBrowserOwner, entry: import('@deepseek-ai/dsh-api-remotes/client').WorkspaceFileEntry) => {
+            ctx.get('userDocSave')?.open({
+              kind: 'workspace-file',
+              sessionId: owner.sessionId,
+              path: entry.path,
+              runtimeTarget: owner.runtimeTarget,
+              suggestedName: entry.name,
+            })
+          },
+        }),
 
       }
     },

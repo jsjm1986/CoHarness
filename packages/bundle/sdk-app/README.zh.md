@@ -25,6 +25,10 @@ kind: "package-bundle"
 
 启动提供方把 stdin EOF 接到启动器的有界成功关闭流程。SDK 协议 `shutdown`、SIGINT 与 SIGTERM 继续使用各自所属的 server 或启动器路径；dispose（资源释放）会排空根 profile 配置树与持久化。stdout 专用于按换行分隔的 JSON-RPC 帧。SDK 不提供 title 表层，因此本组合包禁用模型生成的会话标题；确定性的 fallback title 仍会持久化，但不发起辅助模型请求。继承的投影缓存会为 SDK 创建的会话写入检查点，供后续消费方使用；其持久性屏障会在发布缓存行前 flush 所覆盖的日志前缀，因此可能拆分原本会合并的 JSONL 行。部署通过 profile 组合包与 patch 文件选择另一套完整组合，而不是使用另一个应用 bin。
 
+存在主运行时或显式配置 Office CLI 时，SDK 启用 [office](../../skill/skill-office/README.zh.md) 和[文档工具](../../document/tool-document/README.zh.md)。主运行时提供装有 `pypdf` 的 Python。两者均未配置时，普通 SDK 启动不会启用 Office。显式 CLI 配置保留旧版技能目录。
+
+默认的 `sdk` profile 提供 `cordis_inspect` 与 `cordis_inspect_self` 两个只读检查工具。将 `tool-cordis` 条目的 `disabled` 设为 `true` 可同时移除这两个工具及其指令。MCP 管理器可在启动时连接已配置的服务器。[JSON-RPC 服务器](../../sdk/server/README.zh.md)控制初始化等待时长。需要按会话选择工具时，使用 [`sdk-preset`](../sdk-preset/README.zh.md)。
+
 | 配置 | 默认值 | 行为 |
 |---|---|---|
 | `profile` | `sdk` | 命令帮助中显示的 profile 名称；挂载此提供方的 bundle 会设置自己的随附 profile 名称。 |
@@ -48,7 +52,7 @@ profile 在第一方指导之前提供 `You are a coding agent powered by the {{
 
 #### Token 影响
 
-base 提示词段落与所选工具 schema 决定 token 用量；此 profile 额外添加一句 coding persona。
+该 profile 在基础提示词中添加编程角色、检查指令和工具 schema。已配置的 MCP 服务器也可提供指令和工具。
 
 #### KV Cache 影响
 

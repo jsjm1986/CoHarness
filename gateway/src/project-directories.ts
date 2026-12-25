@@ -125,6 +125,7 @@ function blockedDirectoryRoots(cfg: GatewayConfig, allowances?: {
     cfg.steward.sourcePath || undefined,
     cfg.steward.toolsPackage,
     cfg.desktopId === undefined ? undefined : cfg.desktopDriverPackage,
+    cfg.verificationPackage,
     cfg.modelGovernancePackage,
     cfg.guardPatch === '' ? undefined : dirname(cfg.guardPatch),
     cfg.defaultEnvFile === '' ? undefined : dirname(cfg.defaultEnvFile),

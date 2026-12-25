@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
+内置 `dsh-upgrade-plugin` 技能核对插件的已选版本和实际加载版本，区分发布版本切换与本地重新构建，并分别处理版本豁免和安装脚本授权。
+
 ```yaml
 - id: agent-preset-registry
   name: '@deepseek-ai/dsh-agent-preset-registry'

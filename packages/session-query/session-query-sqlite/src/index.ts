@@ -89,6 +89,17 @@ export const SESSION_QUERY_SQLITE_SNIPPET_CHARS = 240
 // One transient source change gets a retry; repeated churn fails rather than monopolizing the queue.
 const STABLE_OBSERVATION_ATTEMPTS = 2
 
+const UNREADABLE_SESSION_ERROR_NAMES = new Set([
+  'SessionFormatUnsupportedError',
+  'SessionFormatUnsupportedMigrationError',
+  'SessionFormatError',
+  'SessionPersistenceCorruptionError',
+])
+
+function isUnreadableSessionError(error: unknown): error is Error {
+  return error instanceof Error && UNREADABLE_SESSION_ERROR_NAMES.has(error.name)
+}
+
 /** SQLite module/handle opening phase; `never` disables full-text search entirely. */
 export type OpenAt = 'startup' | 'first-search' | 'never'
 
@@ -146,6 +157,7 @@ interface ObservedPersistedSession {
   header: SessionHeader
   revision: SessionPersistenceRevision
   loaded?: ObservedSession
+  unreadable?: boolean
 }
 
 interface PersistenceBinding {
@@ -204,8 +216,6 @@ interface CursorPayload {
 
 /** Concrete SQLite owner of the combined `ctx.sessionQuery` service. */
 export class SqliteSessionQueryEngine extends SessionQueryEngine {
-  static override inject = ['sessions']
-
   static Config: z<Config> = z.object({
     path: z.string().required(),
     openAt: z.union(['startup', 'first-search', 'never'] as const).default('startup'),
@@ -235,6 +245,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   private _globalGeneration = 0
   private _localGeneration = 0
   private readonly _liveFingerprints = new WeakMap<Session, { end: SessionLogOffset; value: string }>()
+  private readonly _unreadablePersisted = new Map<SessionId, SessionPersistenceRevision>()
   private _tail: Promise<void> = Promise.resolve()
   private _closed = false
   private _closePromise: Promise<void> | undefined
@@ -425,7 +436,10 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       : [...observation.persisted.values()].filter(entry => entry.loaded !== undefined)
     const persistentDeletes = observation.persistenceBinding.service === undefined
       ? []
-      : persistedRows.filter(row => !observation.persisted.has(row.id as SessionId))
+      : persistedRows.filter((row) => {
+        const entry = observation.persisted.get(row.id as SessionId)
+        return entry === undefined || entry.unreadable === true
+      })
     const liveChanges = [...observation.live.values()].filter((entry) => {
       const indexed = liveById.get(entry.header.id)
       const persisted = observation.persisted.has(entry.header.id) ? 1 : 0
@@ -490,6 +504,16 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       }
     }
 
+    if (pointerChanged) this._unreadablePersisted.clear()
+    for (const entry of observation.persisted.values()) {
+      if (entry.unreadable === true) this._unreadablePersisted.set(entry.header.id, entry.revision)
+      else if (entry.loaded !== undefined) this._unreadablePersisted.delete(entry.header.id)
+    }
+    if (sessionId === undefined) {
+      for (const id of this._unreadablePersisted.keys()) {
+        if (!observation.persisted.has(id)) this._unreadablePersisted.delete(id)
+      }
+    }
     if (hasWrites || pointerChanged) this._globalGeneration += 1
     if (pointerChanged) this._persistenceEpoch += 1
     this._localGeneration = nextLocalGeneration
@@ -522,8 +546,10 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
           persisted = materializePersistenceSnapshots(before)
           const changed = [...persisted.values()].filter(entry =>
             !initiallyLive.has(entry.header.id)
-            && (!canReuseIndexed || indexed.get(entry.header.id)?.revision !== entry.revision))
-          if (changed.length > 0) await this._inspectChanged(persistenceBinding, persistence, changed, signal)
+            && (!canReuseIndexed
+              || (indexed.get(entry.header.id)?.revision !== entry.revision
+                && (sessionId !== undefined || this._unreadablePersisted.get(entry.header.id) !== entry.revision))))
+          if (changed.length > 0) await this._inspectChanged(persistenceBinding, persistence, changed, signal, sessionId === undefined)
           if (this._persistenceBinding !== persistenceBinding) continue
           assertNotAborted(signal)
           const afterSnapshots = await this._persistenceSnapshots(persistence, signal, sessionId)
@@ -582,6 +608,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     persistence: SessionPersistence,
     changed: readonly ObservedPersistedSession[],
     signal: AbortSignal | undefined,
+    skipUnreadable: boolean,
   ): Promise<void> {
     const pending = changed.values()
     let failed = false
@@ -594,14 +621,27 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
           if (next.done) return
           const entry = next.value
           if (this.ctx.sessions.get(entry.header.id) !== undefined) continue
-          const loaded = await persistence.inspect(entry.header.id, signal)
-          assertNotAborted(signal)
-          if (!canInspect()) return
-          assertSessionHeadersCompatible(entry.header, loaded.meta)
-          entry.loaded = {
-            header: structuredClone(loaded.meta),
-            inheritedEventCount: loaded.inheritedEventCount,
-            documents: buildSessionEventSearchDocuments(loaded.meta.id, loaded.events),
+          try {
+            const loaded = await persistence.inspect(entry.header.id, signal)
+            assertNotAborted(signal)
+            if (!canInspect()) return
+            assertSessionHeadersCompatible(entry.header, loaded.meta)
+            entry.loaded = {
+              header: structuredClone(loaded.meta),
+              inheritedEventCount: loaded.inheritedEventCount,
+              documents: buildSessionEventSearchDocuments(loaded.meta.id, loaded.events),
+            }
+          } catch (error: unknown) {
+            if (skipUnreadable && isUnreadableSessionError(error)) {
+              entry.unreadable = true
+              this.ctx.logger.warn(
+                'Skipping unreadable persisted Session %s during search indexing: %s',
+                entry.header.id,
+                error.message,
+              )
+              continue
+            }
+            throw error
           }
         }
       } catch (error: unknown) {

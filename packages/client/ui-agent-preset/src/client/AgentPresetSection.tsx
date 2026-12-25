@@ -13,10 +13,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  Button, IconBrowseOutline16, IconCopyOutline16, IconFolderOpenOutline16, IconPlusOutline16, IconTrashOutline16,
-  Modal, Switch, Tag, Tooltip,
+  Button, IconBrowseOutline16, IconCheckOutline16, IconCopyOutline16, IconDownloadOutline16,
+  IconFolderOpenOutline16, IconPlusOutline16, IconTrashOutline16,
+  Modal, Switch, Tag, Tooltip, writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import {
+  downloadTextFile, safeDownloadFilename, type ObservableSnapshot, type SaveToDocumentsSource, type SnapshotStore,
+} from '@deepseek-ai/dsh-client-runtime/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { draftBlocker, type AgentPresetSectionState } from './section-store.ts'
 import { presetDisplayText, type AgentPresetSettingsKey } from './locales.ts'
@@ -28,7 +31,11 @@ export interface AgentPresetSectionInjected {
   hooks: {
     /** Page snapshot bound by the renderer as useAgentPresetSection. */
     agentPresetSection: SnapshotStore<AgentPresetSectionState>
+    /** Whether the optional Save to My Documents service is mounted. */
+    canSaveToDocuments?: ObservableSnapshot<boolean>
   }
+  /** Optional Save to My Documents opener for viewed preset YAML. */
+  saveToDocuments?: (source: SaveToDocumentsSource) => void
   /** Read the roster; called once when the section first renders. */
   load: () => Promise<void>
   /** Open one shipped preset's composition in the read-only viewer. */
@@ -67,7 +74,8 @@ export interface AgentPresetSectionInjected {
 export type AgentPresetSectionProps =
   PropsRuntime<'settings.section'>
   & PropsLocale<'settings.agentPreset'>
-  & InjectFace<AgentPresetSectionInjected>
+  & Omit<InjectFace<AgentPresetSectionInjected>, 'useCanSaveToDocuments'>
+  & { useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S }
 
 /** Copy-dialog sub-view props: the draft plus the actions that mutate it. */
 interface CopyDialogProps {
@@ -206,9 +214,11 @@ function readOnlyReasonKey(
  * @returns the section, or null when the deployment composes no presets.
  */
 export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
-  const { useAgentPresetSection, t, load } = props
+  const { useAgentPresetSection, useCanSaveToDocuments, saveToDocuments, t, load } = props
   const projectScope = props.settingsScope === 'project'
   const state = useAgentPresetSection(snapshot => snapshot)
+  const canSaveToDocuments = useCanSaveToDocuments?.(value => value) ?? (saveToDocuments !== undefined)
+  const [copiedYaml, setCopiedYaml] = useState(false)
   const [guide, setGuide] = useState<{
     content: NonNullable<ReturnType<typeof presetGuide>>
     page: PresetGuidePage
@@ -484,15 +494,65 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
       />
       <Modal
         open={state.view !== null}
-        onClose={() => { props.closeView() }}
+        onClose={() => { setCopiedYaml(false); props.closeView() }}
         title={state.view === null ? '' : `${t('view')} · ${viewedTitle}`}
         closeLabel={t('close')}
         description={t('composition')}
         className={css.dialog as string}
         footer={(
-          <Button variant="outline" autoFocus onClick={() => { props.closeView() }}>
-            {t('close')}
-          </Button>
+          <>
+            {state.view !== null && (
+              <>
+                <Button
+                  variant="ghost"
+                  icon={copiedYaml ? <IconCheckOutline16 size={14} /> : <IconCopyOutline16 size={14} />}
+                  onClick={() => {
+                    const content = state.view?.content
+                    if (content === undefined) return
+                    void writeClipboard(content).then((ok) => { if (ok) setCopiedYaml(true) })
+                  }}
+                >
+                  {copiedYaml ? t('copiedYaml') : t('copyYaml')}
+                </Button>
+                <Button
+                  variant="outline"
+                  icon={<IconDownloadOutline16 size={14} />}
+                  onClick={() => {
+                    const viewed = state.view
+                    if (viewed === null) return
+                    downloadTextFile(
+                      viewed.content,
+                      safeDownloadFilename(`${viewed.id}-agent.cordis`, 'agent.cordis', 'yml'),
+                      'text/yaml; charset=utf-8',
+                    )
+                  }}
+                >
+                  {t('downloadYaml')}
+                </Button>
+                {canSaveToDocuments && saveToDocuments !== undefined && (
+                  <Button
+                    variant="outline"
+                    icon={<IconBrowseOutline16 size={14} />}
+                    onClick={() => {
+                      const viewed = state.view
+                      if (viewed === null) return
+                      saveToDocuments({
+                        kind: 'text',
+                        fileName: safeDownloadFilename(`${viewed.id}-agent.cordis`, 'agent.cordis', 'yml'),
+                        mediaType: 'text/yaml; charset=utf-8',
+                        text: viewed.content,
+                      })
+                    }}
+                  >
+                    {t('saveToDocuments')}
+                  </Button>
+                )}
+              </>
+            )}
+            <Button variant="outline" autoFocus onClick={() => { setCopiedYaml(false); props.closeView() }}>
+              {t('close')}
+            </Button>
+          </>
         )}
       >
         {state.view === null

@@ -12,6 +12,10 @@ const EYE_OFF_PATH = `${EYE_CONTOUR}M2.5 2.5L13.5 13.5`
 interface ApiKeyInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'type' | 'className' | 'autoComplete'> {
   /** Unsaved input; stored credentials are never read into this field. */
   readonly value: string
+  /** The Host reports a saved writable key. Its value never enters the browser. */
+  readonly saved?: boolean
+  /** Stage a request to remove the saved key when the owner applies this form. */
+  readonly onClear?: () => void
   /** Section copy, including the same reveal labels as SecretText. */
   readonly t: (key: keyof typeof en) => string
 }
@@ -21,17 +25,45 @@ interface ApiKeyInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, '
  * @param props - current draft, input attributes, and translated control labels.
  * @returns a password input with an optional reveal button.
  */
-export function ApiKeyInput({ value, t, ...props }: ApiKeyInputProps): ReactNode {
+export function ApiKeyInput({ value, saved, onClear, t, ...props }: ApiKeyInputProps): ReactNode {
   const [revealedValue, setRevealedValue] = useState<string | undefined>()
-  const revealed = value.length > 0 && revealedValue === value
+  const [mode, setMode] = useState<'stored' | 'editing' | 'returnFocus'>('stored')
+  const revealed = value.length > 0 && revealedValue === value && !props.disabled
+  const settles = saved && !props['aria-invalid']
+  const leave = (focus: boolean): void => {
+    setRevealedValue(undefined)
+    setMode(focus ? 'returnFocus' : 'stored')
+  }
+  if (saved && mode !== 'editing') return (
+    <div className={styles['keyDisplay']}>
+      <span>{value === '' ? '••••••••' : t('keyReplacementPending')}</span>
+      <button type="button" disabled={props.disabled} autoFocus={mode === 'returnFocus'}
+        onClick={() => { setMode('editing') }}
+      >{t('keyReplace')}</button>
+      {onClear === undefined ? null : <button type="button" disabled={props.disabled}
+        onClick={() => { setMode('editing'); onClear() }}
+      >{t('keyClear')}</button>}
+    </div>
+  )
   return (
-    <div className={styles['keyInput']}>
+    <div className={styles['keyInput']} onBlur={(event) => {
+      if (settles && !event.currentTarget.contains(event.relatedTarget)) leave(false)
+    }}>
       <input
         {...props}
         className={`${styles['input']} ${value.length > 0 ? styles['keyInputFilled'] : ''}`}
         type={revealed ? 'text' : 'password'}
         autoComplete="new-password"
         value={value}
+        autoFocus={mode === 'editing' || props.autoFocus === true}
+        placeholder={saved ? t('keyReplacementPlaceholder') : props.placeholder}
+        onKeyDown={(event) => {
+          if (settles && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            leave(true)
+          }
+          props.onKeyDown?.(event)
+        }}
         onChange={(event) => {
           setRevealedValue(undefined)
           props.onChange?.(event)
@@ -43,6 +75,7 @@ export function ApiKeyInput({ value, t, ...props }: ApiKeyInputProps): ReactNode
         aria-label={t(revealed ? 'keyHide' : 'keyReveal')}
         aria-pressed={revealed}
         disabled={props.disabled}
+        onMouseDown={(event) => { event.preventDefault() }}
         onClick={() => { setRevealedValue(revealed ? undefined : value) }}
       >
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" aria-hidden="true">

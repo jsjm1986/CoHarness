@@ -1,7 +1,7 @@
 /** Browser-session authentication for the Host Connection carrier. */
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type { CredentialProvider, CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import {
@@ -81,7 +81,7 @@ function decodeBase64Url(value: string): Buffer | undefined {
  * @returns the in-memory authority of this Host root, independent of its cookie signing key.
  */
 export function hostLaunchAuthority(ctx: Context): BrowserLaunchAuthority {
-  const root = ctx.root
+  const root = ctx[Context.root]
   const existing = root.get('clientConnectionLaunchAuthority')
   if (existing !== undefined) return existing
   const token = encodeBase64Url(randomBytes(SECRET_BYTES))

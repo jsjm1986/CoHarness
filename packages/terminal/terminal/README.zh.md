@@ -27,6 +27,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+交互式提供方可接收已验证用户的输入。用户接管期间，智能体仍可读取保留的输出，但不能输入、发送信号或关闭该终端。只有同一用户可以明确交还控制权。会话销毁时仍会回收进程。
+
 当组合需要状态跨工具调用存活的终端会话时，挂载 `@deepseek-ai/dsh-terminal`。单独的服务本身没有用处：请与 `@deepseek-ai/dsh-terminal-bash` 之类的后端、`@deepseek-ai/dsh-tool-terminal` 之类的工具包配对，并在同一个组合中一起加载。
 
 ### 何时选择

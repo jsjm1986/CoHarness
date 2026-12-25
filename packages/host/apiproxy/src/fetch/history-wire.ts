@@ -44,6 +44,17 @@ function utf8JsonBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), 'utf8')
 }
 
+// A UTF-16 code unit needs at least one UTF-8 byte in a JSON string.
+// Skip full-page serialization when message text alone exhausts the target.
+function messageTextLength({ event }: HistoryEntry): number {
+  const content = event.type === 'user/message' ? event.data.content
+    : event.type === 'assistant/message' || event.type === 'tool/result' ? event.data.message.content : undefined
+  if (content === undefined) return 0
+  let length = 0
+  for (const part of content) if (part.type === 'text') length += part.text.length
+  return length
+}
+
 function appendGroupStarts(entries: readonly HistoryEntry[]): number[] {
   const starts: number[] = []
   for (const [index, { event }] of entries.entries()) {
@@ -93,11 +104,21 @@ function candidate(
   entries: readonly HistoryEntry[],
   cutOmitsPrefix: boolean,
   cutSeq?: number,
+  oldest = entries[0]?.event.seq,
 ): ServerResponse {
+  // Test each physical cut. The logical page can include a message that the
+  // byte target subsequently excludes. Normal tails pay no preview bytes.
+  let projections = value.projections
+  if (projections?.historyContext !== undefined) {
+    const { historyContext, ...baseline } = projections
+    if (oldest !== undefined && oldest <= (historyContext.previous?.startSeq ?? historyContext.startSeq)) {
+      projections = baseline
+    }
+  }
   return envelope(rpcId, toWireValue(
     entries,
     value.hasMore || cutOmitsPrefix,
-    value.projections,
+    projections,
     cutSeq === undefined ? value.omittedSpans : clipOmittedSpans(value.omittedSpans, cutSeq),
     value.executionRestriction,
     value.restoredSelection,
@@ -129,48 +150,56 @@ export function encodeHistoryServerResponse(
     throw new RangeError('history response target must be a positive safe integer')
   }
   const fullBody = candidate(rpcId, value, value.events, false)
-  if (utf8JsonBytes(fullBody) <= targetBytes) return fullBody
+  let textBudget = targetBytes
+  for (let i = 0; i < value.events.length; i++) {
+    textBudget -= messageTextLength(value.events[i] as HistoryEntry)
+    if (textBudget <= 0) break
+  }
+  if (textBudget > 0 && utf8JsonBytes(fullBody) <= targetBytes) return fullBody
 
   const starts = appendGroupStarts(value.events)
   if (starts.length === 0) return fullBody
 
-  // Every distinct cut adds a complete group. Earlier cuts can still fit
-  // even when a page contains hundreds of short messages.
-  const cutSeqs: number[] = []
-  let runningCut = Number.POSITIVE_INFINITY
-  for (let index = starts.length - 1; index >= 0; index -= 1) {
-    const nextCut = Math.min(runningCut, starts[index] as number)
-    if (nextCut === runningCut) continue
-    runningCut = nextCut
-    cutSeqs.push(nextCut)
-  }
-
-  const buildAt = (cutSeq: number): ServerResponse => candidate(
-    rpcId,
-    value,
-    suffixEntries(value.events, cutSeq),
-    omittedPrefix(value.events, cutSeq),
-    cutSeq,
-  )
-
-  // The newest group is indivisible and always returned even when over target.
-  const indivisible = buildAt(cutSeqs[0] as number)
-  if (utf8JsonBytes(indivisible) > targetBytes) return indivisible
-
-  let bestBody = indivisible
-  let low = 1
-  let high = cutSeqs.length - 1
-  while (low <= high) {
-    const mid = (low + high) >>> 1
-    const body = buildAt(cutSeqs[mid] as number)
-    if (utf8JsonBytes(body) <= targetBytes) {
-      bestBody = body
-      low = mid + 1
-    } else {
-      high = mid - 1
+  // A response cannot fit when the records alone exceed the target. Count
+  // each record at most once while moving the cut backward. Commas cost one
+  // byte each. The envelope measurement below includes the array brackets.
+  const cuts: { seq: number; first: number; bytes: number }[] = []
+  let first = value.events.length
+  let bytes = 0
+  groups: for (let i = starts.length - 1; i >= 0; i--) {
+    const seq = starts[i] as number
+    if (seq >= (cuts.at(-1)?.seq ?? Infinity)) continue
+    while (first > 0) {
+      const entry = value.events[first - 1] as HistoryEntry
+      if (entry.event.seq < seq) break
+      if (messageTextLength(entry) >= targetBytes - bytes) break groups
+      bytes += utf8JsonBytes(entry) + (first === value.events.length ? 0 : 1)
+      if (bytes > targetBytes) break groups
+      first--
     }
+    cuts.push({ seq, first, bytes })
   }
-  return bestBody
+
+  // Removing the previews can shrink a larger suffix. Probe the transition
+  // first so both branches of the binary search have a fixed projection size.
+  const context = value.projections?.historyContext
+  const start = context?.previous?.startSeq ?? context?.startSeq
+  let low = 0
+  let high = cuts.length - 1
+  let probe = start === undefined ? 0 : Math.max(0, cuts.findIndex(cut => cut.seq <= start))
+  let best = starts.at(-1) as number
+  while (low <= high) {
+    const cut = cuts[probe] as (typeof cuts)[number]
+    const header = candidate(rpcId, value, [], cut.first > 0, cut.seq, value.events[cut.first]?.event.seq)
+    if (cut.bytes + utf8JsonBytes(header) <= targetBytes) {
+      best = cut.seq
+      low = probe + 1
+    } else {
+      high = probe - 1
+    }
+    probe = (low + high) >>> 1
+  }
+  return candidate(rpcId, value, suffixEntries(value.events, best), omittedPrefix(value.events, best), best)
 }
 
 function isRecordObject(value: unknown): value is Record<string, unknown> {

@@ -108,7 +108,7 @@ export async function inspectApiRemoteSession(
   ctx: Context,
   sessionId: SessionId,
   signal?: AbortSignal,
-): Promise<{ meta: SessionHeader; inheritedEventCount: SessionLogOffset; events: SessionEvent[] }> {
+): Promise<{ meta: SessionHeader; inheritedEventCount: SessionLogOffset; persistedEventCount?: SessionLogOffset; events: SessionEvent[] }> {
   signal?.throwIfAborted()
   const persistence = ctx.get('sessionPersistence')
   if (persistence === undefined) {
@@ -133,7 +133,10 @@ export async function inspectApiRemoteSession(
   if (inspected.meta.cwd === undefined) {
     throw new ApiRemoteSessionNotFound(`session "${sessionId}" not found`)
   }
-  return { meta: inspected.meta, inheritedEventCount: inspected.inheritedEventCount, events: [...inspected.events] }
+  return {
+    meta: inspected.meta, inheritedEventCount: inspected.inheritedEventCount, events: [...inspected.events],
+    ...inspected.persistedEventCount === undefined ? {} : { persistedEventCount: inspected.persistedEventCount },
+  }
 }
 
 /**

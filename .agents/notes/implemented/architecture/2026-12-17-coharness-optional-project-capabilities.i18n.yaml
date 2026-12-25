@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-17-coharness-optional-project-capabilities.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-17-coharness-optional-project-capabilities.md
+document:
+  en: 18fafbc748a452e8b6015ca9f3a97ec626c3d34d
+  zh: ba0c9ee480070e7b18fe8d1e7215b40a9983e214
+/agent-note-coharness-separates-verification-from-the-session-host:
+  en: 3e2773ccfbc7088e
+  zh: 877cdefc6fd73394
+/agent-note-coharness-separates-verification-from-the-session-host/problem:
+  en: c7a5ece52945d2d5
+  zh: 558aae96cd175d14
+/agent-note-coharness-separates-verification-from-the-session-host/decision:
+  en: 4fccd8e15046f985
+  zh: c0223268039a0d6f
+/agent-note-coharness-separates-verification-from-the-session-host/alternatives-considered:
+  en: 321dc8b925c786f8
+  zh: a291ce8c3f385797
+/agent-note-coharness-separates-verification-from-the-session-host/consequences:
+  en: 3d50aa635d40c2bb
+  zh: b3abc322f834b334

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subagent/subagent-acp/README.md
 document:
-  en: 93894887a7931575839f177adaf883ca9ce11c4c
-  zh: ec1ceae005bf6f81add50daa34275ffa65d4c033
+  en: 7cff7e67580c23bc600c7e54b645c920e4e57b34
+  zh: c2e73f35fbde8928e6b700770110aa879a65c53f
 /:
   en: 6bd98361309cf951
   zh: 61495d48365178df
@@ -24,11 +24,11 @@ document:
   en: 8842d7a7d9c76e35
   zh: 9783566036db6acc
 /deepseek-ai-dsh-subagent-acp/configuration:
-  en: ad51dd6bd67e10e0
-  zh: f53cad0816baa9d7
+  en: a41dc68678ce54ba
+  zh: 998a4d4756d9461b
 /deepseek-ai-dsh-subagent-acp/persistent-members-resume:
-  en: fda8f4111916d766
-  zh: 83d070ba93d2e0a9
+  en: 5970d155b9235cd5
+  zh: 0a105864661aa8ee
 /deepseek-ai-dsh-subagent-acp/stop-reason-mapping:
   en: 45b2968fa828e67c
   zh: 9b86400f6ff65d91

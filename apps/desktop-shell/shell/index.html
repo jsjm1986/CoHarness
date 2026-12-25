@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; font-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CoHarness</title>
+  <link rel="stylesheet" href="shell.css">
+</head>
+<body>
+  <main class="page">
+    <header class="brand">
+      <img class="brand-logo" src="firefly.svg" alt="CoHarness">
+      <div class="brand-text">
+        <h1 class="brand-name">CoHarness</h1>
+        <p class="brand-sub" data-i18n="subtitle">连接到你的组织</p>
+      </div>
+    </header>
+
+    <section id="server-list-section" class="servers" hidden>
+      <h2 class="section-title" data-i18n="servers">服务器</h2>
+      <ul id="server-list" class="server-list"></ul>
+    </section>
+
+    <section class="add" id="add-section">
+      <h2 class="section-title" data-i18n="addTitle">添加服务器</h2>
+      <form id="add-form" class="add-form" novalidate>
+        <div class="field-row">
+          <input id="server-input" class="field" type="text" autocomplete="off" spellcheck="false"
+                 data-i18n-placeholder="placeholder" placeholder="harness.example.com">
+          <button id="add-button" class="primary" type="submit" data-i18n="add">添加</button>
+        </div>
+        <p id="form-message" class="message" role="status"></p>
+        <div id="unverified-row" class="unverified-row" hidden>
+          <button id="add-anyway-button" class="secondary" type="button" data-i18n="addAnyway">仍然添加</button>
+        </div>
+      </form>
+    </section>
+
+    <footer class="footer">
+      <span id="version-label" class="version"></span>
+      <a class="footer-link" href="https://github.com/jsjm1986/CoHarness/releases" data-i18n="downloads">应用下载</a>
+    </footer>
+  </main>
+  <script src="shell.js"></script>
+</body>
+</html>

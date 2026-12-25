@@ -9,10 +9,12 @@ import {
   Monitor,
   ScreenShare,
   Network,
+  ClipboardCheck,
   Terminal,
   Puzzle,
   Rocket,
   ScrollText,
+  Share2,
   ShieldCheck,
   Sparkles,
   Users,
@@ -34,6 +36,7 @@ import { PendingEditsProvider, useProtectedNavigation } from './pending-edits.ts
 import { zh as computerZh, en as computerEn } from './computer.copy.ts'
 
 const ArchivesPage = lazyPage(async () => ({ default: (await import('./pages/ArchivesPage.tsx')).ArchivesPage }))
+const SessionSharesPage = lazyPage(async () => ({ default: (await import('./pages/SessionSharesPage.tsx')).SessionSharesPage }))
 const AuditPage = lazyPage(async () => ({ default: (await import('./pages/AuditPage.tsx')).AuditPage }))
 const DeploymentPage = lazyPage(async () => ({ default: (await import('./pages/DeploymentPage.tsx')).DeploymentPage }))
 const DesktopsPage = lazyPage(async () => ({ default: (await import('./pages/DesktopsPage.tsx')).DesktopsPage }))
@@ -50,6 +53,7 @@ const PluginsPage = lazyPage(async () => ({ default: (await import('./pages/Plug
 const ProjectDetailPage = lazyPage(async () => ({ default: (await import('./pages/ProjectDetailPage.tsx')).ProjectDetailPage }))
 const ProjectListPage = lazyPage(async () => ({ default: (await import('./pages/ProjectListPage.tsx')).ProjectListPage }))
 const RemoteDesktopPage = lazyPage(async () => ({ default: (await import('./pages/RemoteDesktopPage.tsx')).RemoteDesktopPage }))
+const VerificationPage = lazyPage(async () => ({ default: (await import('./pages/VerificationPage.tsx')).VerificationPage }))
 const SshPage = lazyPage(async () => ({ default: (await import('./pages/SshPage.tsx')).SshPage }))
 const StewardPage = lazyPage(async () => ({ default: (await import('./pages/StewardPage.tsx')).StewardPage }))
 const TerminalsPage = lazyPage(async () => ({ default: (await import('./pages/TerminalsPage.tsx')).TerminalsPage }))
@@ -167,8 +171,10 @@ const ADMIN_PAGES: RouteObject[] = [
   { path: 'usage', element: <UsagePage /> },
   { path: 'documents', element: <DocumentsPage /> },
   { path: 'archives', element: <ArchivesPage /> },
+  { path: 'session-shares', element: <SessionSharesPage /> },
   { path: 'terminals', element: <TerminalsPage /> },
   { path: 'ssh', element: <SshPage /> },
+  { path: 'verification-hosts', element: <VerificationPage /> },
   { path: 'deployment', element: <DeploymentPage /> },
   { path: 'steward', element: <StewardPage /> },
   { path: 'webhooks', element: <WebhooksPage /> },
@@ -193,8 +199,10 @@ const NAV_ITEMS: Array<{ to: string; labelKey: ChromeCopyKey; icon: LucideIcon; 
   { to: '/usage', labelKey: 'navUsage', icon: ChartNoAxesCombined },
   { to: '/documents', labelKey: 'navDocuments', icon: FileText },
   { to: '/archives', labelKey: 'navArchives', icon: Archive },
+  { to: '/session-shares', labelKey: 'navSessionShares', icon: Share2 },
   { to: '/terminals', labelKey: 'navTerminals', icon: Terminal },
   { to: '/ssh', labelKey: 'navSsh', icon: Network },
+  { to: '/verification-hosts', labelKey: 'navVerification', icon: ClipboardCheck },
   { to: '/deployment', labelKey: 'navDeployment', icon: Rocket },
   { to: '/steward', labelKey: 'navSteward', icon: ShieldCheck },
   { to: '/webhooks', labelKey: 'navWebhooks', icon: Webhook },

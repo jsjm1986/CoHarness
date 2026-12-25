@@ -792,7 +792,7 @@ describe('tool-call scheduler: failure quiescence', () => {
 
     expect(errors).toHaveLength(1)
     expect(errors[0]).toBeInstanceOf(AggregateError)
-    expect(errors[0]).toMatchObject({ cause: failure, errors: [failure, recoveryFailure] })
+    expect(errors[0]).toMatchObject({ cause: failure, errors: [failure, { name: 'AggregateError', errors: [recoveryFailure] }] })
     expect(events(agent).filter(event => event.type === 'tool/result')).toEqual([])
     expect(events(agent).at(-1)).toMatchObject({ data: { reason: { kind: 'error', error: { code: 'UNKNOWN' } } } })
   })

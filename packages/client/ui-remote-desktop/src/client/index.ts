@@ -1,5 +1,6 @@
 /** Register the human remote-desktop tab type and its consent/RFB body. */
 import type { Context } from '@deepseek-ai/cordis'
+import { observeUserDocSave } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-api-remote-desktop-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -58,6 +59,7 @@ export function apply(ctx: Context): void {
     },
     RemoteDesktopGuide,
   )), 'ui-remote-desktop.guide')
+  const canSaveToDocuments = observeUserDocSave(ctx)
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     {
       name: 'sidebar.right.pane.tab', key: id, locale: namespace,
@@ -65,6 +67,15 @@ export function apply(ctx: Context): void {
         status: (target, signal) => ctx.remoteDesktops.status(sessionId, target, signal),
         confirm: (target, level, signal) => ctx.remoteDesktops.confirm(sessionId, target, level, signal),
         attach: (target, level, signal) => ctx.remoteDesktops.attach(sessionId, target, level, signal),
+        hooks: { canSaveToDocuments },
+        saveScreenshotToDocuments: (fileName, bytes) => {
+          ctx.get('userDocSave')?.open({
+            kind: 'blob',
+            fileName,
+            mediaType: 'image/png',
+            loadBytes: () => Promise.resolve(bytes),
+          })
+        },
         openScreen: (container, url, options) => {
           // noVNC stays out of the registration module: a stream pays the import
           // only when it actually opens, so mounting the sidebar costs nothing.
@@ -83,6 +94,10 @@ export function apply(ctx: Context): void {
             rfb.addEventListener('credentialsrequired', (event) => {
               const types = (event as CustomEvent<{ types?: string[] }>).detail.types
               options.onCredentialsRequired?.(types ?? ['password'])
+            })
+            rfb.addEventListener('clipboard', (event) => {
+              const text = (event as CustomEvent<{ text?: string }>).detail.text
+              if (typeof text === 'string') options.onClipboard?.(text)
             })
             rfb.addEventListener('disconnect', () => { if (!localClose) options.onDisconnected?.() })
             return rfb
@@ -104,6 +119,7 @@ export function apply(ctx: Context): void {
               })
             },
             sendCtrlAltDel: () => { void ready.then((rfb) => { rfb?.sendCtrlAltDel() }) },
+            sendClipboard: (text) => { void ready.then((rfb) => { rfb?.clipboardPasteFrom(text) }) },
             disconnect: () => { localClose = true; void ready.then((rfb) => { rfb?.disconnect() }) },
           }
         },

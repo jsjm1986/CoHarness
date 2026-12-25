@@ -732,6 +732,31 @@ describe('WebSearchCardController', () => {
       await controller.dispose()
     })
 
+    it('saves automatic routing independently of manual providers and credentials', async () => {
+      const host = stubSettingsScope<WebSearchSettings>()
+      const credentials = credentialsApi(false)
+      const { scopes, web } = webSearchScopes(host)
+      acceptSelection(web)
+      const value = { searchProvider: 'custom-search', fetchProvider: 'custom-fetch' }
+      web.publish({ status: 'ready', writable: true, value, user: value })
+      host.publish({ status: 'ready', writable: true, value: { maxUses: 5 } })
+      const controller = new WebSearchCardController(scopes, credentials.api)
+      const face = controller.inject()
+      const state = () => face.hooks.webSearchCard.getSnapshot()
+      expect(state().routeSearchByModel).toBe(false)
+      face.edit('routeSearchByModel', 'true')
+      face.discard()
+      expect(state().routeSearchByModel).toBe(false)
+      for (const enabled of [true, false]) {
+        face.edit('routeSearchByModel', String(enabled))
+        face.save()
+        await vi.waitFor(() => { expect(state()).toMatchObject({ dirty: false, saving: false, routeSearchByModel: enabled }) })
+        expect(web.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['routeSearchByModel'], value: enabled }])
+        expect(web.scope.getSnapshot().value).toMatchObject(value)
+      }
+      await controller.dispose()
+    })
+
     it('stages both provider selections, discards them, and clears them back to the shipped defaults', async () => {
       const host = stubSettingsScope<WebSearchSettings>()
       const credentials = credentialsApi(false)

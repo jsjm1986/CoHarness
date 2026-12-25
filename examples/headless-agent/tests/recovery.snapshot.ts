@@ -38,7 +38,7 @@ it('keeps restored root and child inboxes read-only while a new conversation rec
     const sourcePaths = ts.readConfigFile(join(repo, 'tsconfig.base.json'), path => ts.sys.readFile(path)).config as { compilerOptions: { paths: Record<string, string[]> } }
     const moduleFile = (name: string, parent = new URL('../recovery.cordis.snapshot.yml', import.meta.url).href): string => {
       const file = name.startsWith('.') || name.startsWith('file:') ? fileURLToPath(new URL(name, parent)) : source && sourcePaths.compilerOptions.paths[name]?.[0] !== undefined
-        ? resolve(repo, sourcePaths.compilerOptions.paths[name][0]) : createRequire(installAnchor).resolve(name)
+        ? resolve(repo, sourcePaths.compilerOptions.paths[name][0]) : createRequire(join(profile.layers[0]!.packageDir, 'package.json')).resolve(name)
       return statSync(file).isDirectory() ? join(file, 'index.ts') : file
     }
     const inspection = inspectRecoveryComposition({ entries, trustedEntries, parentURL: new URL('../recovery.cordis.snapshot.yml', import.meta.url).href,

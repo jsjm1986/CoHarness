@@ -30,6 +30,8 @@ Idle permanent removal uses the factory-owned `tryDisposeIdle()` operation. It c
 <a id="service-agentloop-ctx-key-agentloop"></a>
 ## Service: `AgentLoop` (ctx key: `agentLoop`)
 
+Agent creation and resume use the calling scope’s `ctx.agents` registry, including configured startup and the `ctx.agentLoop.create` compatibility entry. If preparation fails before `step/start`, the driver restores unentered messages to their original queues. Cancellation restores them only with `keepInbox`. Explicit rejection consumes the claim.
+
 ### Public API
 
 The driver checks the root-owned [execution admission](../agent/README.md#create-or-resume-an-agent) before preparing or loading a Session. Restored historical identities cannot consume retained inbox messages through configured or programmatic Agents; fresh identities follow the ordinary loop and permission checks.
@@ -91,7 +93,7 @@ Insertion checks the resulting message count and byte size. Taking or removing m
 
 Each changed queue records one normalized `agent/inbox/spliced` event. Claiming or clearing both queues admits the two events together. A step publishes `step/start` separately, then admits its initial system message and accepted input together. If admission fails, the driver restores unentered messages at the front of their original queues. A writer that refuses further events defers recovery until resume. The projection registry folds that event synchronously, so the live projection reflects the splice when `Session.append()` returns. Insertions, edits, removals, claiming, and cancellation replay through the same standard splice coordinates. Ordinary removals carry `outcome: 'canceled'` and emit `agent/inbox/discarded { message }`; claiming uses pure deletions with no outcome and emits `agent/inbox/claimed`. Every insertion emits `agent/inbox/inserted { message }`. `MessageId` stays unique across both pending lists. The byte quota counts UTF-8 JSON and reuses the measured sizes of retained immutable messages. Consumers that need a removed message use the claimed or discarded notification instead of depending on a pre-splice `session/event` view.
 
-AgentLoop requires the session-projection registry (`sessionProjections` is in its inject list) and registers the host-only `turnBoundary` projection on it. That projection records the open turn and latest step boundaries for authority readers without adding a second event stream.
+AgentLoop registers `turnBoundary` with `sessionProjections`. Its Host state tracks the open turn and the latest step boundaries. For the open and last closed turns it also records the sequence numbers of the first human input and last assistant message appended to the transcript. Text stays in the Session log. The client view contains the latest turn number, start sequence, start and optional end timestamps, and summed milliseconds of closed turns. A matching `turn/end` adds its nonnegative interval once, including cancellations and failures. Step changes reuse the client value.
 
 <a id="understand-the-implementation"></a>
 ### Loop lifecycle (`agent.ts`)
@@ -137,7 +139,7 @@ A history-only step uses the recorded Session surface and preserves both inbox q
 
 #### What the model sees
 
-For each step, the loop sends the session's derived messages and visible tool schemas. Non-empty `system/message` nodes carry the prompt, with the latest as the effective version; an empty rendering clears all prompt versions from derived history. It supplies `provider`, `model`, and `cwd` variable values but no additional fixed prose. The `cwd` variable names the Session's original project directory; the effective directory is the `working-directory:current` runtime context.
+For each step, the loop sends the session's derived messages and visible tool schemas. Non-empty `system/message` nodes carry the prompt. With `source.sections`, the loop joins text blocks with blank lines for comparison so the first request can retain its original source attribution. An empty rendering clears all prompt versions from derived history. It supplies `provider`, `model`, and `cwd` variable values but no additional fixed prose. The `cwd` variable names the Session's original project directory; the effective directory is the `working-directory:current` runtime context. A prompt without section metadata triggers a fresh comparison against the complete rendering.
 
 #### Token effect
 

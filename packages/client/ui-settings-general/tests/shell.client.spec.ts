@@ -51,6 +51,7 @@ const CHILD_SPECS = {
   'settings.action': { kind: 'list', scope: 'root' },
   'settings.close': { kind: 'single', scope: 'root' },
   'settings.section': { kind: 'list', scope: 'root' },
+  'settings.section.icon': { kind: 'list', scope: 'root' },
   'settings.onboarding': { kind: 'list', scope: 'root' },
 } as const
 
@@ -104,6 +105,12 @@ describe('ui-settings apply', () => {
     await Promise.resolve()
     expect(listener).toHaveBeenCalled()
     expect(sections.getSnapshot()).not.toBe(rows)
+    const offIcon = b.slots.register({ name: 'settings.section.icon', id: 'b' } as never, () => null)
+    await Promise.resolve()
+    expect(sections.getSnapshot().find(row => row.id === 'b')).toEqual({ id: 'b', order: 1, label: 'B', hasIcon: true })
+    offIcon()
+    await Promise.resolve()
+    expect(sections.getSnapshot().find(row => row.id === 'b')).toEqual({ id: 'b', order: 1, label: 'B' })
     off()
   })
 

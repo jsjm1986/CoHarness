@@ -258,6 +258,7 @@ describe('SessionProjectionCache write policy', () => {
     const reopened = await harness({ root: first.root })
     expect(reopened.cache.cachedSnapshot(session.header, SessionLogOffset(0))).toEqual({
       asOfSeq: 0,
+      meta: { 'cache-test/marks': { seq: 0, stateVersion: 1, registered: true, error: false } },
       values: { 'cache-test/marks': { marks: ['fresh'] } },
     })
   })
@@ -581,7 +582,7 @@ describe('SessionProjectionCache listing read', () => {
     const { cache } = await harness({ root })
 
     expect(cache.cachedSnapshot(headerOf(SessionId('before-first-event')), SessionLogOffset(0)))
-      .toEqual({ asOfSeq: -1, values: { 'cache-test/marks': { marks: [] } } })
+      .toEqual({ asOfSeq: -1, meta: { 'cache-test/marks': { seq: -1, stateVersion: 1, registered: true, error: false } }, values: { 'cache-test/marks': { marks: [] } } })
   })
 
   it('refuses a checkpoint folded from another Session format generation', async () => {
@@ -617,6 +618,7 @@ describe('SessionProjectionCache listing read', () => {
 
     expect(cache.cachedSnapshot(header, SessionLogOffset(0))).toEqual({
       asOfSeq: 4,
+      meta: { 'cache-test/marks': { seq: 4, stateVersion: 1, registered: true, error: false } },
       values: { 'cache-test/marks': { marks: ['wire'] } },
     })
     expect(JSON.stringify(cache.cachedSnapshot(header, SessionLogOffset(0))))
@@ -633,7 +635,7 @@ describe('SessionProjectionCache listing read', () => {
     const id = SessionId('listed')
     // Matching header: values plus the watermark the client seeds under.
     expect(cache.cachedSnapshot(headerOf(id), SessionLogOffset(0)))
-      .toEqual({ asOfSeq: 4, values: { 'cache-test/marks': { marks: ['t'] } } })
+      .toEqual({ asOfSeq: 4, meta: { 'cache-test/marks': { seq: 4, stateVersion: 1, registered: true, error: false } }, values: { 'cache-test/marks': { marks: ['t'] } } })
     // A recreated id (different createdAt): the record is unrelated — no block.
     expect(cache.cachedSnapshot(headerOf(id, 777), SessionLogOffset(0))).toBeUndefined()
     // Unknown id: no block.
@@ -704,7 +706,7 @@ describe('SessionProjectionCache listing read', () => {
     const id = SessionId('pre-lineage')
     // Unseeded caller: the absent lineage is exactly its identity — served.
     expect(cache.cachedSnapshot(headerOf(id), SessionLogOffset(0)))
-      .toEqual({ asOfSeq: 4, values: { 'cache-test/marks': { marks: ['kept'] } } })
+      .toEqual({ asOfSeq: 4, meta: { 'cache-test/marks': { seq: 4, stateVersion: 1, registered: true, error: false } }, values: { 'cache-test/marks': { marks: ['kept'] } } })
     // Seeded caller: the lineage-less record cannot vouch for the cut — refused.
     expect(cache.cachedSnapshot({ ...headerOf(id), isSeeded: true }, SessionLogOffset(2)))
       .toBeUndefined()
@@ -796,6 +798,48 @@ describe('SessionProjectionCache cold-read seeding', () => {
     return events
   }
 
+  it.each(['prepared', 'cold'])('rebuilds a %s view from the log when a stored state cannot be rendered', async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    roots.push(root)
+    const meta = headerOf(SessionId('legacy-view'))
+    const key = secondaryMarksUnit.key
+    await seedRecord(root, meta.id, {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(1), val: { marks: ['stale'] } },
+      [key]: { ver: 1, seq: SessionSeq(1), val: { marks: ['obsolete'] } },
+    })
+    const { cache, ctx } = await harness({ root })
+    ctx.sessionProjections.register({
+      ...secondaryMarksUnit,
+      wire: {
+        ...secondaryMarksUnit.wire,
+        view(state: MarksState) {
+          if (state?.marks.includes('obsolete')) throw new Error('incompatible cached view')
+          return state ?? { marks: [] }
+        },
+      },
+    })
+    const events = storedLog([['fresh']])
+    const session = Session.create(meta.id, events, meta)
+    const refreshed = mode === 'cold' ? whenWritten(ctx, meta.id) : undefined
+    const snapshot = mode === 'cold'
+      ? cache.coldSnapshot(meta, SessionLogOffset(0), events)
+      : cache.hydratePrepared(session, events)
+    expect(snapshot.values[key]).toEqual({ marks: ['fresh'] })
+    expect(snapshot.values['cache-test/marks']).toEqual({ marks: ['fresh'] })
+    if (mode === 'prepared') {
+      expect(snapshot.asOfSeq).toBe(2)
+      expect(ctx.sessionProjections.snapshot(session)).toMatchObject({ asOfSeq: 3, values: snapshot.values })
+    }
+    if (refreshed !== undefined) await refreshed
+  })
+
+  it('surfaces a missing log prefix directly when there is no checkpoint to discard', async () => {
+    const { cache } = await harness()
+    const meta = headerOf(SessionId('missing-prefix'))
+    expect(() => cache.coldSnapshot(meta, SessionLogOffset(0), storedLog([['fresh']]).slice(1)))
+      .toThrow('cannot restore across missing seq 0')
+  })
+
   it('hydratePrepared seeds from a matching row and retries from the exact log on a malformed one', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
     roots.push(root)
@@ -815,6 +859,7 @@ describe('SessionProjectionCache cold-read seeding', () => {
     const seededSession = Session.create(seeded.id, events, seeded)
     expect(cache.hydratePrepared(seededSession, events)).toEqual({
       asOfSeq: 2,
+      meta: { 'cache-test/marks': { seq: 2, stateVersion: 1, registered: true, error: false } },
       values: { 'cache-test/marks': { marks: ['cached'] } },
     })
 
@@ -824,6 +869,7 @@ describe('SessionProjectionCache cold-read seeding', () => {
     const fallbackSession = Session.create(fallback.id, events, fallback)
     expect(cache.hydratePrepared(fallbackSession, events)).toEqual({
       asOfSeq: 2,
+      meta: { 'cache-test/marks': { seq: 2, stateVersion: 1, registered: true, error: false } },
       values: { 'cache-test/marks': { marks: ['fresh'] } },
     })
 
@@ -832,6 +878,7 @@ describe('SessionProjectionCache cold-read seeding', () => {
     const bareSession = Session.create(bare.id, events, bare)
     expect(cache.hydratePrepared(bareSession, events)).toEqual({
       asOfSeq: 2,
+      meta: { 'cache-test/marks': { seq: 2, stateVersion: 1, registered: true, error: false } },
       values: { 'cache-test/marks': { marks: ['fresh'] } },
     })
   })
@@ -893,13 +940,14 @@ describe('SessionProjectionCache cold-read seeding', () => {
     const refreshed = whenWritten(ctx, meta.id)
     expect(cache.coldSnapshot(meta, SessionLogOffset(0), storedLog([['fresh']]))).toEqual({
       asOfSeq: 2,
+      meta: { 'cache-test/marks': { seq: 2, stateVersion: 1, registered: true, error: false } },
       values: { 'cache-test/marks': { marks: ['fresh'] } },
     })
     await refreshed
     expect((await storedRows(root, meta.id))?.['cache-test/marks']?.val).toEqual({ marks: ['fresh'] })
   })
 
-  it('propagates a full-log projection failure when there is no checkpoint to discard', async () => {
+  it('retains the last accepted prefix of a failed unit beside healthy cold projections', async () => {
     const { cache, ctx } = await harness()
     const failure = new Error('projection cannot interpret the stored log')
     ctx.sessionProjections.register({
@@ -909,9 +957,16 @@ describe('SessionProjectionCache cold-read seeding', () => {
     const restore = vi.spyOn(ctx.sessionProjections, 'restore')
     const meta = headerOf(SessionId('cold-fold-failure'))
 
-    expect(() => cache.coldSnapshot(meta, SessionLogOffset(0), storedLog([['fresh']]))).toThrow(failure)
+    const refreshed = whenWritten(ctx, meta.id)
+    const snapshot = cache.coldSnapshot(meta, SessionLogOffset(0), storedLog([['fresh']]))
+    expect(snapshot.error).toBe(failure)
+    expect(snapshot.meta['cache-test/secondary-marks']).toEqual({ seq: -1, stateVersion: 1, registered: true, error: true })
+    expect(snapshot.values['cache-test/marks']).toEqual({ marks: ['fresh'] })
     expect(restore).toHaveBeenCalledOnce()
-    expect(cache.checkpointRevision(meta.id)).toBeUndefined()
+    await refreshed
+    const cached = cache.cachedSnapshot(meta, SessionLogOffset(0))
+    expect(cached?.meta['cache-test/secondary-marks']).toEqual({ seq: -1, stateVersion: 1, registered: true, error: false })
+    expect(cached?.asOfSeq).toBe(-1)
   })
 
   it('coldSnapshot write-back is fail-soft: a failed durable write logs and never throws', async () => {

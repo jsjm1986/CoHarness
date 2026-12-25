@@ -30,6 +30,8 @@ import LocalSandboxProvider from '@deepseek-ai/dsh-sandbox-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import * as ToolWorkingDirectory from '@deepseek-ai/dsh-tool-working-directory'
+import ApprovalService from '@deepseek-ai/dsh-user-approval'
+import * as ToolVerifyHost from '@deepseek-ai/dsh-experimental-tool-verify-host'
 import * as ToolWorktree from '@deepseek-ai/dsh-experimental-tool-worktree'
 import { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { ImageAttachmentLimits, ImageAttachmentRef, SaveImageAttachment, StoredImageAttachment } from '@deepseek-ai/dsh-attachment'
@@ -43,6 +45,7 @@ import LlmRuntime from '@deepseek-ai/dsh-llm'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentProvider } from '@deepseek-ai/dsh-subagent'
 import { registerListSubagentModels } from '../packages/subagent/tool-subagent/src/list-models.ts'
+import { ThreadWaits } from '../packages/session/thread-messaging/src/wait.ts'
 import * as ToolSubagentControl from '@deepseek-ai/dsh-tool-subagent-control'
 import * as ToolSubagentListAgents from '@deepseek-ai/dsh-tool-subagent-control/list-agents'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
@@ -56,6 +59,7 @@ import * as ToolPwshPersistent from '@deepseek-ai/dsh-tool-pwsh-persistent'
 import CordisHostRunner from '@deepseek-ai/dsh-cordis-host-runner'
 import * as ToolCordis from '@deepseek-ai/dsh-tool-cordis'
 import * as ToolPresent from '@deepseek-ai/dsh-tool-present'
+import * as ToolDocument from '@deepseek-ai/dsh-tool-document'
 import * as ToolOffice from '@deepseek-ai/dsh-tool-office'
 import type { OfficeKit } from '@deepseek-ai/dsh-office-kit'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
@@ -87,6 +91,8 @@ import * as ToolSubagentOar from '@deepseek-ai/dsh-experimental-tool-subagent-oa
 import * as ToolTeam from '@deepseek-ai/dsh-experimental-tool-agent-team'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
+import ImageGeneration from '@deepseek-ai/dsh-image-generation'
+import * as ToolImageGeneration from '@deepseek-ai/dsh-tool-image-generation'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
 import WorkflowEngine from '@deepseek-ai/dsh-workflow'
 import type { WorkflowRun, WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
@@ -142,7 +148,7 @@ function registerCatalogSubagentProvider(ctx: Context, name: string): void {
     inheritsParentContext: false,
     start: () => Promise.reject(new Error('tool-catalog provider cannot start a child')),
     // Declared so consumers configured for continuable background mode mount.
-    prepareContinuable: () => Promise.reject(new Error('tool-catalog provider cannot prepare a child')),
+    continuable: true,
   }
   ctx.subagents.registerProvider(provider)
 }
@@ -531,6 +537,20 @@ const TOOL_PACKAGES: ToolPackage[] = [
       'In a project-space runtime (Gateway-managed sessions) the scope parameter is omitted from every schema and each tool addresses the shared project scope; the catalog above shows the personal-space variant shipped by the CLI presets.',
   },
   {
+    pkg: '@deepseek-ai/dsh-tool-document',
+    dir: 'tool-document',
+    source: 'packages/document/tool-document/src/index.ts',
+    requires: ['ctx.workingDirectory', 'ctx.tools', 'ctx.fs', 'ctx.agents', 'ctx.officeKit', 'ctx.attachments and ctx.llm for document_render'],
+    writes: ['tool/call', 'tool/result with rendered image attachments', 'temporary converted files in the Office kit output store'],
+    async mount(ctx) {
+      // Schema harvest never renders or converts a document.
+      ctx.provide('officeKit', {} as OfficeKit)
+      await ctx.plugin(AgentRegistry)
+      await ctx.plugin(ToolDocument)
+    },
+    note: 'Loads after the office skill or a previous document or Office tool declaration. PDF rendering can use Poppler or LibreOffice Kit.',
+  },
+  {
     pkg: '@deepseek-ai/dsh-tool-office',
     dir: 'tool-office',
     source: 'packages/document/tool-office/src/index.ts',
@@ -542,7 +562,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(AgentRegistry)
       await ctx.plugin(ToolOffice)
     },
-    note: 'Declared to an Agent from the step after it successfully loads an Office skill, and kept while the previous request header declares an Office tool. Admitted calls fail with the Office service\'s unavailable error when LibreOffice Kit is not installed.',
+    note: 'Compatibility plugin for existing scripts. Use either this plugin or the document tools in one agent.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-ralph',
@@ -626,6 +646,18 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries).',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-thread-messaging',
+    dir: 'thread-messaging',
+    source: 'packages/session/thread-messaging/src/wait.ts',
+    requires: ['ctx.tools', 'ctx.apiProxy', 'send_message in the same preset'],
+    writes: ['tool/call', 'tool/result'],
+    mount(ctx) {
+      new ThreadWaits(ctx, () => { throw new Error('schema only') }, 10000).install(ctx)
+      return Promise.resolve()
+    },
+    note: 'The Web bundle mounts this tool alongside send_message. Only root Agents can wait on their own admitted chat tasks.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-jobs',
@@ -712,6 +744,26 @@ const TOOL_PACKAGES: ToolPackage[] = [
     note: 'Reads or changes the calling Session directory. Existing shells and processes retain their own directories; origin metadata and permission roots stay fixed.',
   },
   {
+    pkg: '@deepseek-ai/dsh-experimental-tool-verify-host',
+    dir: 'tool-verify-host',
+    source: 'packages/experimental/tool-verify-host/src/index.ts',
+    requires: ['ctx.tools', 'ctx.approval', 'ctx.sandboxPolicy', 'ctx.workspaceChanges', 'ctx.verificationAuthorization'],
+    writes: ['tool/call', 'approval/asked', 'approval/answered', 'tool/result'],
+    async mount(ctx) {
+      await ctx.plugin(ApprovalService)
+      await ctx.plugin(SandboxPolicy)
+      ctx.provide('workspaceChanges', {
+        removeStored: () => Promise.resolve(), summary: () => undefined, diff: () => Promise.resolve(undefined),
+      })
+      ctx.provide('verificationAuthorization', {
+        resolveForTool() { throw new Error('Verification unavailable during schema collection') },
+        onInvalidated() { return { [Symbol.dispose]() {} } },
+      })
+      await ctx.plugin(ToolVerifyHost, { enabled: true })
+    },
+    note: 'Managed projects only. An administrator registers the dedicated host and approved tasks. Each transfer and foreground run requires the operator to review the selected changes, directory and command.',
+  },
+  {
     pkg: '@deepseek-ai/dsh-experimental-tool-worktree',
     dir: 'tool-worktree',
     source: 'packages/experimental/tool-worktree/src/index.ts',
@@ -720,10 +772,12 @@ const TOOL_PACKAGES: ToolPackage[] = [
     async mount(ctx) {
       ctx.provide('worktrees', {
         create: () => Promise.reject(new Error('gen-tool-catalog: worktree creation is unavailable during schema harvest')),
+        enter: () => Promise.reject(new Error('gen-tool-catalog: entering a worktree is unavailable during schema harvest')),
+        exit: () => Promise.reject(new Error('gen-tool-catalog: leaving a worktree is unavailable during schema harvest')),
       })
       await ctx.plugin(ToolWorktree)
     },
-    note: 'Explicit experimental composition only. Creates a new branch and checkout from a pinned local commit under existing write permissions, then changes the Session directory. Leaving retains the branch and checkout.',
+    note: 'Explicit experimental composition only. Enter an existing worktree or create a branch and checkout from a pinned local commit under existing write permissions. Exit returns the Session to its original directory and retains the branch and checkout.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-workflow',
@@ -751,6 +805,20 @@ const TOOL_PACKAGES: ToolPackage[] = [
       // Schema harvest never prepares a payload; the directory need not exist.
       await ctx.plugin(ToolWorkspaceDependencies, { source: resolve(root, '.tmp/tool-catalog/primary-runtime') })
     },
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-image-generation',
+    dir: 'tool-image-generation',
+    source: 'packages/image/tool-image-generation/src/index.ts',
+    requires: ['ctx.tools', 'ctx.imageGeneration', 'ctx.attachments', 'ctx.fs', 'ctx.workingDirectory'],
+    writes: ['tool/call', 'image/generation-request', 'tool/result with the generated image attachment', 'one new file when save_path is set'],
+    async mount(ctx) {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(CatalogAttachmentStore)
+      await ctx.plugin(ImageGeneration, {})
+      await ctx.plugin(ToolImageGeneration, {})
+    },
+    note: 'Offered only in steps where an image model is available to the runtime. Every call sends one request and is never retried.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-web',

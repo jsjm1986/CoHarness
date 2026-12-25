@@ -82,11 +82,15 @@ it('completes an admitted write against its original store during provider repla
   const pending = f.service.begin({ key, interaction: { notify: vi.fn(), prompt: vi.fn() } }), outcome = Promise.allSettled([pending])
   await entered.promise
   const retiring = f.credentialsFiber.dispose()
+  let retired = false
+  void retiring.then(() => { retired = true })
   try {
     await setImmediate()
-    const replacement = await f.ctx.plugin(MemoryCredentials)
+    expect(retired).toBe(false)
     release.resolve(undefined)
     await expect(pending).resolves.toEqual({ status: 'authorized' })
+    await retiring
+    const replacement = await f.ctx.plugin(MemoryCredentials)
     expect(await original.readRecord(key)).toEqual(grant)
     expect(await f.ctx.credentials.readRecord(key)).toBeUndefined()
     await replacement.dispose()
@@ -174,7 +178,9 @@ it('reports a settlement dispatch observer failure after draining a cancelled fl
     f.service.cancel(key)
     await expect(pending).resolves.toEqual({ status: 'cancelled' })
     release.resolve(undefined)
-    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(failure) })
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ name: 'AggregateError', errors: [failure] }))
+    })
     expect(f.service.describe(key)?.inFlight).toBe(false)
   } finally { release.resolve(undefined); await pending; warn.mockRestore() }
 })

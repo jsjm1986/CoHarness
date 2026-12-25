@@ -4,6 +4,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - navigation "Turn navigation":
@@ -21,7 +23,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Read files"
+- button "Read files" [expanded]
 - button "Thinking The user wants me to read a.txt and b.txt, then reply with \"DONE\". Let me do both reads in parallel.":
   - img
   - img
@@ -42,6 +44,10 @@
   - text: Thinking Both files have been read. a.txt contains "alpha" and b.txt contains "beta". I'll now reply with DONE as instructed.
 - paragraph: DONE
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

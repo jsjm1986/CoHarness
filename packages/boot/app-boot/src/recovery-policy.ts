@@ -5,8 +5,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Context, Fiber } from '@deepseek-ai/cordis'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
-import { applyEntryPatches, entryListSchema, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
-import { load } from 'js-yaml'
+import { applyEntryPatches, parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { bundlePatchPaths, createRuntimeResolution, readProfileManifest, resolveBundleDir } from './profile.ts'
 import { barePackageName } from './profile-resolution/resolver.ts'
 import { recoveryCanonical as canonical, recoveryHash as hash } from './recovery-digest.ts'
@@ -263,10 +262,10 @@ export function installRecoveryPolicy(
   freeze(copy)
   installAdmission(ctx, copy.oldSessionIds)
   ctx.effect(() => ctx.provide('recoveryPolicy', copy), 'recovery composition permission')
-  ctx.on('internal/config', function (this: Fiber, _config: unknown, next: () => unknown): unknown {
-    const entry = this.entry
-    const plugin = this.runtime?.callback as Record<PropertyKey, unknown> | undefined
-    if (entry !== undefined && this.parent.fiber.entry !== entry && plugin?.[GROUP_MARKER]
+  ctx.on('internal/config', (fiber: Fiber, next: () => unknown): unknown => {
+    const entry = fiber.entry
+    const plugin = fiber.runtime?.callback as Record<PropertyKey, unknown> | undefined
+    if (entry !== undefined && fiber.parent.fiber.entry !== entry && plugin?.[GROUP_MARKER]
       && !isInspectedGroup(entry.options) && entry.options.name !== 'cordis:include') {
       throw new Error('Recovery requires an inspected group or the bootstrap Include')
     }
@@ -279,7 +278,7 @@ export function installRecoveryPolicy(
  * @returns Literal entry rows; no plugin or expression is evaluated.
  */
 export function readRecoveryPresetEntries(filename: string): EntryOptions[] {
-  const parsed: unknown = load(readFileSync(filename, 'utf8'), { schema: entryListSchema })
+  const parsed: unknown = parseEntryYaml(readFileSync(filename, 'utf8'))
   if (!Array.isArray(parsed)) throw new Error('Recovery preset must contain a static entry list')
   return parsed as EntryOptions[]
 }
@@ -302,7 +301,7 @@ export interface RecoveryProfileInput {
  */
 export async function inspectRecoveryProfile(input: RecoveryProfileInput): Promise<RecoveryInspection> {
   const patches = (text: string): PatchOptions[] => {
-    const parsed: unknown = load(text, { schema: entryListSchema })
+    const parsed: unknown = parseEntryYaml(text)
     if (!Array.isArray(parsed)) throw new Error('Recovery configuration must contain a patch list')
     return parsed as PatchOptions[]
   }
@@ -329,7 +328,7 @@ export async function inspectRecoveryProfile(input: RecoveryProfileInput): Promi
     return localModule(name, pathToFileURL(entry.declarer).href)
   }
   const actual = [...bundlePatches, ...[join(input.profileDir, 'cordis.patch.yml'), join(input.home, 'cordis.patch.yml')].flatMap(file => existsSync(file) ? read(file) : [])]
-  const effective = applyEntryPatches([], actual, () => {})
+  const effective = applyEntryPatches([], actual, () => {}).data
   const derivePresetRoot = (rows: EntryOptions[]): void => {
     const registry = rows.find(row => row.id === 'agent-preset-registry')
     if (registry === undefined) return
@@ -339,7 +338,7 @@ export async function inspectRecoveryProfile(input: RecoveryProfileInput): Promi
   }
   derivePresetRoot(effective)
   const presetRows = (input.presetFiles ?? []).flatMap(readRecoveryPresetEntries)
-  const trustedEntries = [...applyEntryPatches([], trustedPatches, () => {}), ...presetRows]
+  const trustedEntries = [...applyEntryPatches([], trustedPatches, () => {}).data, ...presetRows]
   derivePresetRoot(trustedEntries)
   const parentURL = pathToFileURL(join(input.profileDir, 'package.json')).href
   const trustedDirectories = new Map((input.trustedPackageDirectories ?? []).map((dir) => {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { GH_COMMANDS } from '@deepseek-ai/dsh-experimental-forge-github/src/commands.ts'
 import ForgeService from '@deepseek-ai/dsh-experimental-forge'
 import SessionStore, { appendPluginRecord, pluginRecordOf, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
@@ -255,6 +256,8 @@ describe('forgeSession watch', () => {
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(ForgeService)
     await ctx.plugin(ForgeSessionService)
+    ctx.forgeSession.registerCommands(GH_COMMANDS)
+    await settle()
     const session = ctx.sessions.create()
     create(session, 'create', pullUrl(7))
     const listener = vi.fn<SessionChangeRequestsListener>()

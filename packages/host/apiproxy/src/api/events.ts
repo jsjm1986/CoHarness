@@ -146,6 +146,8 @@ export type MuxFrame =
     type: 'session/subscribed'
     sessionId: SessionId
     lastSeq: number
+    /** Fresh host wall time for a running session, including reconnects without a history gap. */
+    serverNow?: number
     assistantStream?: SessionAssistantStreamBaseline
   }
   | { type: 'approval/requested'; sessionId: SessionId; approvalId: ApprovalRequestId; toolName: string; callId?: ToolCallId; reason?: string; displayReason?: { readonly en: string; readonly [locale: string]: string } }
@@ -235,6 +237,12 @@ export type HostFrame =
    */
   | { type: 'host/pinned-sessions-changed'; pinnedSessionIds: SessionId[] }
   | { type: 'host/workspace-file-changed'; sessionId: SessionId; path: string; present: boolean; version?: string }
+  /**
+   * The set of client-visible session projection units registered on this host
+   * changed (for example after a live plugin enable or disable). Clients
+   * invalidate cached projection baselines and re-read open session tails.
+   */
+  | { type: 'host/projections-changed' }
   /**
    * One allowlisted host cordis event forwarded verbatim. The allowlist is
    * owned by `@deepseek-ai/dsh-api-remotes` (`API_REMOTE_FORWARDED_EVENTS`),

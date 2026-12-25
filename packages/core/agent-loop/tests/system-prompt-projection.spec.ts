@@ -40,6 +40,42 @@ function replaceOf(seq: number): SurfaceIntent {
 }
 
 describe('SystemPromptProjection', () => {
+  it('adopts an unchanged legacy head and uses attributed deltas for subsequent changes', async (test) => {
+    const ctx = await sessionStore()
+    test.onTestFinished(() => ctx.fiber.dispose())
+    const session = ctx.sessions.create(SessionId('legacy-head'))
+    const first = { name: 'policy', order: 0, text: 'Read only.' }
+    const other = { name: 'mode', order: 1, text: 'Plan.' }
+    const text = 'Read only.\n\nPlan.'
+    commit(session, 1, new SystemPromptProjection(session).reserve(text)[0])
+    const restored = new SystemPromptProjection(session)
+    expect(restored.project(text, CONTINUING, [first, other])).toEqual([])
+    const [delta] = restored.project('Read only.\n\nReview.', CONTINUING, [first, { ...other, text: 'Review.' }])
+    expect(delta).toMatchObject({
+      intent: { surfaceOp: 'append' },
+      message: { content: [{ text: 'The following replaces the earlier instructions from mode.' }, { text: 'Review.' }] },
+    })
+  })
+
+  it('rebuilds changed legacy instructions at the head and retires the older tail', async (test) => {
+    const ctx = await sessionStore()
+    test.onTestFinished(() => ctx.fiber.dispose())
+    const session = ctx.sessions.create(SessionId('legacy-tail'))
+    const existing = new SystemPromptProjection(session)
+    const head = commit(session, 1, existing.reserve('Legacy instructions.')[0])
+    appendUser(session, 'start')
+    const tail = commit(session, 2, existing.project('Revised instructions.', CONTINUING)[0])
+    const sections = [{ name: 'policy', order: 0, text: 'Read only.' }, { name: 'mode', order: 1, text: 'Plan.' }]
+    const text = 'Read only.\n\nPlan.'
+    const changes = new SystemPromptProjection(session).project(text, CONTINUING, sections)
+    expect(changes.map(change => change.intent)).toEqual([replaceOf(tail.seq), replaceOf(head.seq)])
+    for (const change of changes) commit(session, 3, change)
+    expect(session.deriveMessages().map(message => message.content)).toEqual([
+      [{ type: 'text', text: 'Read only.' }, { type: 'text', text: 'Plan.' }], [{ type: 'text', text: 'start' }],
+    ])
+    expect(new SystemPromptProjection(session).project(text, CONTINUING, sections)).toEqual([])
+  })
+
   it('clears multiblock and nontext system nodes rather than treating them as dormant', async () => {
     const ctx = await sessionStore()
     try {
@@ -235,5 +271,93 @@ describe('SystemPromptProjection', () => {
     expect(session.deriveMessages().map(message => message.role)).toEqual(['user'])
     expect(projection.project('', CONTINUING)).toEqual([])
     expect(projection.project('v3', REPLACING).map(commit => commit.message.content)).toEqual([[{ type: 'text', text: 'v3' }]])
+  })
+})
+
+describe('named system instructions', () => {
+  it('keeps an identical sectioned head through admission and restore, then replaces changed text', async () => {
+    const ctx = await sessionStore()
+    try {
+      const session = ctx.sessions.create(SessionId('sectioned-head'))
+      const policy = { name: 'policy', order: 0, text: 'Keep files local.' }
+      const resource = { name: 'resource', order: 1, text: 'Use index.', retirement: 'Stop using index.' }
+      const sections = [policy, resource]
+      const text = 'Keep files local.\n\nUse index.'
+      const initial = new SystemPromptProjection(session)
+      const head = commit(session, 1, initial.reserve(text, sections)[0])
+      expect(head.data.message.source.sections).toHaveLength(2)
+      appendUser(session, 'start')
+      expect(initial.project(text, REPLACING, sections)).toEqual([])
+      const restored = new SystemPromptProjection(session)
+      expect(restored.project(text, NEW_SERIES, sections)).toEqual([])
+      const changed = 'Keep files local.\n\nUse search.'
+      const next = [policy, { ...resource, text: 'Use search.' }]
+      const changes = restored.project(changed, REPLACING, next)
+      expect(changes).toHaveLength(1)
+      expect(changes[0]?.intent).toEqual(replaceOf(head.seq))
+      commit(session, 2, changes[0])
+      expect(new SystemPromptProjection(session).project(changed, REPLACING, next)).toEqual([])
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('records only the changed source with its replacement and rebuilds on a route change', async () => {
+    const ctx = await sessionStore()
+    try {
+      const session = ctx.sessions.create(SessionId('prompt-sources'))
+      const stable = { name: 'policy', order: 0, text: 'Keep files local.' }
+      const prior = { name: 'mode', order: 1, text: 'Plan only.', replacement: 'New mode.' }
+      const current = { ...prior, text: 'Implement.' }
+      const original = new SystemPromptProjection(session)
+      commit(session, 1, original.reserve('Keep files local.\n\nPlan only.', [stable, prior])[0])
+      appendUser(session, 'start')
+      const restored = new SystemPromptProjection(session)
+      const update = commit(session, 2, restored.project('Keep files local.\n\nImplement.', CONTINUING, [stable, current])[0])
+      expect(update.data.message).toMatchObject({
+        content: [{ type: 'text', text: 'New mode.' }, { type: 'text', text: 'Implement.' }],
+        source: { sections: [{ name: 'mode', state: 'active', order: 1, noticeIndex: [0], contentIndex: 1 }] },
+      })
+      const resumed = new SystemPromptProjection(session)
+      expect(resumed.project('Keep files local.\n\nImplement.', CONTINUING, [stable, current])).toEqual([])
+      const rebuilt = resumed.project('Keep files local.\n\nImplement.', REPLACING, [stable, current])
+      expect(rebuilt).toHaveLength(2)
+      for (const change of rebuilt) commit(session, 3, change)
+      expect(session.deriveMessages().filter(message => message.role === 'system').map(message => message.content))
+        .toEqual([[{ type: 'text', text: 'Keep files local.\n\nImplement.' }]])
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('retires a removed source once and keeps a pending assembly out of the committed state', async () => {
+    const ctx = await sessionStore()
+    try {
+      const session = ctx.sessions.create(SessionId('prompt-retirement'))
+      const first = { name: 'first', order: 0, text: 'One.' }
+      const temporary = { name: 'temporary', order: 1, text: 'Two.', retirement: 'Stop using two.' }
+      const projection = new SystemPromptProjection(session)
+      commit(session, 1, projection.reserve('One.\n\nTwo.', [first, temporary])[0])
+      const [retire] = projection.project('One.', CONTINUING, [first])
+      expect(retire?.message).toMatchObject({
+        content: [{ type: 'text', text: 'Stop using two.' }],
+        source: { sections: [{ name: 'temporary', state: 'retired', noticeIndex: [0] }] },
+      })
+      expect(projection.project('One.\n\nTwo.', CONTINUING, [first, temporary])).toEqual([])
+      commit(session, 2, retire)
+      expect(new SystemPromptProjection(session).project('One.', CONTINUING, [first])).toEqual([])
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('resets the whole prompt on a complete persona change and consolidates after compaction', async () => {
+    const ctx = await sessionStore()
+    try {
+      const session = ctx.sessions.create(SessionId('prompt-complete'))
+      const projection = new SystemPromptProjection(session)
+      const initial = [{ name: 'a', order: 0, text: 'A' }, { name: 'b', order: 1, text: 'B' }]
+      const persona = [{ name: 'complete', order: 0, text: 'Persona', complete: true }]
+      commit(session, 1, projection.reserve('A\n\nB', initial)[0])
+      const update = commit(session, 2, projection.project('Persona', CONTINUING, persona)[0])
+      expect(update.data.message.source).toMatchObject({ reset: true, complete: true })
+      const rebuild = projection.project('Persona', NEW_SERIES, persona)
+      for (const change of rebuild) commit(session, 3, change)
+      expect(session.deriveMessages().map(message => message.content)).toEqual([[{ type: 'text', text: 'Persona' }]])
+    } finally { await ctx.fiber.dispose() }
   })
 })

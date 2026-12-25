@@ -55,6 +55,9 @@
     },
     {
       "path": "../../boot/app-boot"
+    },
+    {
+      "path": "../../util/output-retention"
     }
   ]
 }

@@ -5,6 +5,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - button "System prompt":
@@ -17,7 +19,7 @@
   - img
 - status: Completed
 - "button \"Completed in {{duration}}\" [disabled]"
-- button "Asked questions"
+- button "Asked questions" [expanded]
 - button "Context injection runtime-context":
   - img
   - img
@@ -40,6 +42,10 @@
   - img
 - paragraph: "Got it: BANANA and ORANGE."
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

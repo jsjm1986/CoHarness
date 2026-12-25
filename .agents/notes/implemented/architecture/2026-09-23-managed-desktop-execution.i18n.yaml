@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-23-managed-desktop-execution.md
 document:
-  en: 5d2cfc539bf6337570db2c247c456ebff25934c7
-  zh: ea72d4cb2ef355e134ddf6988dc74a09031a23be
+  en: e5d8bcaeb2e7f2b3d2316fe40315ad9e2f0ad148
+  zh: c753bc7b836998e07554f558eff3f0d733726ef5
 /agent-note-enforce-deployment-authority-before-desktop-driver-calls:
   en: a770c851388c3b39
   zh: e6729c81215614ca
@@ -12,14 +12,14 @@ document:
   en: d53216f3b1fc4448
   zh: b72cb20183be6b7a
 /agent-note-enforce-deployment-authority-before-desktop-driver-calls/decision:
-  en: be08b36d3144ea9f
-  zh: 286f176f36490f86
+  en: 5bbdb2e21e8a62f8
+  zh: c53d9aa021f68b12
 /agent-note-enforce-deployment-authority-before-desktop-driver-calls/alternatives-considered:
   en: addc6f66bf215900
   zh: ba9a3807fee87da5
 /agent-note-enforce-deployment-authority-before-desktop-driver-calls/related-decisions:
-  en: a54675a0efbc325e
-  zh: d47a6ad7b4954b32
+  en: 5e03ab6ea897358f
+  zh: 4171fe7a8108425e
 /agent-note-enforce-deployment-authority-before-desktop-driver-calls/consequences:
-  en: 22f9190f65ce728d
-  zh: 78cffd61e28d0c8c
+  en: 7339503e1582baa0
+  zh: b128492bd427fb0a

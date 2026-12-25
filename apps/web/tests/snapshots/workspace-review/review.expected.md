@@ -8,4 +8,10 @@
   - img
 - button "Open review.txt in sidebar":
   - img
+- button "Download current file":
+  - img
+- button "Save to My Documents":
+  - img
+- button "Download patch (.diff)":
+  - img
 - text: "@@ -1,1 +1,2 @@ 1 - before the turn 1 + after the turn 2 + and one more line"

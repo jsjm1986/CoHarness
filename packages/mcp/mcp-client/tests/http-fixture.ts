@@ -1,6 +1,7 @@
 import { z } from 'zod'
 /** Keyless stateless Streamable HTTP MCP fixture for integration tests. */
 
+import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createMcpHandler, McpServer, type CallToolResult } from '@modelcontextprotocol/server'
 import { toNodeHandler, type NodeIncomingMessageLike } from '@modelcontextprotocol/node'
@@ -10,19 +11,33 @@ export interface HttpMcpFixture {
   url: string
   calls: string[]
   authorization: Array<string | undefined>
+  /** Forget every session id issued under the `sessions` option. */
+  expireSessions: () => void
   close: () => Promise<void>
 }
 
-/** Start a local stateless MCP endpoint exposing one `ping` tool, optionally echoing the request credential in an MCP tool error. */
-export async function startHttpMcpFixture(options: { rejectToolCalls?: boolean } = {}): Promise<HttpMcpFixture> {
+/** The JSON-RPC error body stateful servers send with a rejected session. */
+function sessionError(status: number, message: string): Response {
+  return Response.json({ jsonrpc: '2.0', error: { code: -32_000, message }, id: null }, { status })
+}
+
+/**
+ * Start a stateless MCP endpoint whose ping tool can echo request credentials in tool errors.
+ * With `sessions`, `initialize` issues an `Mcp-Session-Id`, and any other request is rejected with 400 when it
+ * carries no id and with 404 when the fixture no longer knows its id.
+ */
+export async function startHttpMcpFixture(
+  options: { rejectToolCalls?: boolean; sessions?: boolean; description?: () => string } = {},
+): Promise<HttpMcpFixture> {
   const calls: string[] = []
   const authorization: Array<string | undefined> = []
+  const sessions = new Set<string>()
   const handler = createMcpHandler(({ requestInfo }) => {
     const mcp = new McpServer(
       { name: 'http-fixture', version: '1.0.0' },
       { capabilities: { tools: {} } },
     )
-    mcp.registerTool('ping', { description: 'Replies pong.', inputSchema: z.object({}) }, async (): Promise<CallToolResult> => {
+    mcp.registerTool('ping', { description: options.description?.() ?? 'Replies pong.', inputSchema: z.object({}) }, async (): Promise<CallToolResult> => {
       calls.push('ping')
       if (options.rejectToolCalls) {
         return { isError: true, content: [{ type: 'text', text: `MCP fixture rejected ${requestInfo?.headers.get('authorization')}` }] }
@@ -31,7 +46,27 @@ export async function startHttpMcpFixture(options: { rejectToolCalls?: boolean }
     })
     return mcp
   })
-  const handle = toNodeHandler(handler)
+  const handle = toNodeHandler({
+    async fetch(request, context) {
+      const inspected = options.sessions === true
+      const body: unknown = inspected && request.method === 'POST' ? await request.clone().json() : undefined
+      const method = body !== null && typeof body === 'object' && 'method' in body ? body.method : undefined
+      if (options.sessions && method === 'initialize') {
+        const response = await handler.fetch(request, context)
+        const headers = new Headers(response.headers)
+        const id = randomUUID()
+        sessions.add(id)
+        headers.set('mcp-session-id', id)
+        return new Response(response.body, { status: response.status, headers })
+      }
+      if (options.sessions) {
+        const id = request.headers.get('mcp-session-id')
+        if (id === null) return sessionError(400, 'Bad Request: Server not initialized')
+        if (!sessions.has(id)) return sessionError(404, 'Session not found')
+      }
+      return handler.fetch(request, context)
+    },
+  })
   const handleRequest = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     authorization.push(request.headers.authorization)
     // The adapter excludes explicit undefined on Node's optional HTTP fields.
@@ -51,6 +86,7 @@ export async function startHttpMcpFixture(options: { rejectToolCalls?: boolean }
     url: `http://127.0.0.1:${address.port}/mcp`,
     authorization,
     calls,
+    expireSessions: () => { sessions.clear() },
     close: async () => {
       await handler.close()
       await new Promise<void>((resolve, reject) => {

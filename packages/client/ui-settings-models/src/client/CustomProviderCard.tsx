@@ -29,6 +29,7 @@ import { validatePiAiModels } from './DeepSeekModelsEditor.tsx'
 import { ModelListEditor } from './ModelListEditor.tsx'
 import type { ModelDiscoveryProbe, ModelDraft } from './ModelListEditor.tsx'
 import { deriveKeyRef, messageOf } from './store.ts'
+import { protocolNeedsKey } from './protocol-rules.ts'
 import { protocolLabel } from './protocol-label.ts'
 import type { en } from './locales.ts'
 import type { RescueModelsStore } from './rescue-store.ts'
@@ -134,12 +135,12 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   // Rows are checked by the same per-row validator the editor cards use, so a
   // bad row is named by its position here too. Capacities have route-level
   // fallbacks; what a route cannot default is at least one model.
-  const modelFailure = validatePiAiModels(models)
+  const modelFailure = validatePiAiModels(models, protocol)
   // The typed key with paste whitespace removed. A blank field yields an empty
   // string, which the create path reads as "no key supplied" — a route may
   // legitimately authenticate through the provider's own ambient discovery.
   const keyValue = keyDraft.trim()
-  const keyFailure = committed && !keyValue ? 'keyRequired' : apiKeyFailure(keyDraft)
+  const keyFailure = (committed || protocolNeedsKey(protocol)) && !keyValue ? 'keyRequired' : apiKeyFailure(keyDraft)
   const ready = routeId.length > 0 && !routeInvalid && !routeTaken
     && normalizedBaseURL.length > 0 && !baseUrlInvalid && models.length > 0 && modelFailure === undefined
     && keyFailure === undefined && (!props.scoped || keyValue.length > 0)

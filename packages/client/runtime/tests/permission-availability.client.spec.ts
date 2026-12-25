@@ -15,6 +15,11 @@ describe('permission availability', () => {
     expect(permissionUnavailableReason('auto', 'full')).toBe('auto-ineligible')
   })
 
+  it('keeps the sharer\'s mode usable for a share recipient on every deployment', () => {
+    for (const managed of [undefined, true, false]) expect(permissionAvailabilityFor('shared', managed)).toBe('shared')
+    expect(permissionUnavailableReason('danger-full-access', 'shared')).toBeUndefined()
+  })
+
   it('observes only eligibility changes and the owning connection generation', () => {
     const account = new ProjectUiPolicyRuntime()
     account.setAccountPermissions('full-and-auto')

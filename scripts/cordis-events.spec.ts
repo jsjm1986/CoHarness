@@ -40,19 +40,18 @@ it('runs a once callback only in the first dispatch that reaches it', () => {
   expect(listener.mock.calls).toEqual([[1]])
 })
 
-it('prepends fiber-local update hooks and removes each by its own disposer', () => {
+it('registers fiber-local update hooks and removes each by its own disposer', () => {
   const ctx = fixture()
   const order: string[] = []
-  const tail = ctx.on('internal/update', (_config, _save, next) => { order.push('tail'); next() })
-  const first = ctx.on('internal/update', (_config, _save, next) => { order.push('first'); next() }, true)
-  ctx.on('internal/update', (_config, _save, next) => { order.push('second'); next() }, { prepend: true })
-  const update = () => { ctx.waterfall(ctx.fiber, 'internal/update', {}, false, () => { order.push('end') }) }
+  const first = ctx.on('internal/update', (_config, next) => { order.push('first'); return next() })
+  const second = ctx.on('internal/update', (_config, next) => { order.push('second'); return next() })
+  const update = () => { void ctx.waterfall(ctx.fiber, 'internal/update', {}, () => { order.push('end') }) }
   update()
   expect(first()).toBe(true)
   expect(first()).toBe(false)
-  expect(tail()).toBe(true)
   update()
-  expect(order).toEqual(['second', 'first', 'tail', 'end', 'second', 'end'])
+  expect(second()).toBe(true)
+  expect(order).toEqual(['first', 'second', 'end', 'second', 'end'])
 })
 
 it('distinguishes parallel and synchronous dispatch in diagnostics', async () => {
@@ -75,7 +74,7 @@ it('removes duplicate registrations newest first without invalidating independen
   expect(first()).toBe(false)
   expect(list.delete(item)).toBe(false)
   const older = list.push(item)
-  const newer = list.push(item, true)
+  const newer = list.push(item)
   expect(older()).toBe(true)
   expect(list.delete(item)).toBe(true)
   expect(newer()).toBe(false)
@@ -120,12 +119,15 @@ it('keeps distinct schema defaults for object plugins sharing an apply callback'
   expect(ctx.registry.has(first)).toBe(false)
 })
 
-it('passes explicit falsy service configuration to merge in precedence order', () => {
+it('passes explicit falsy service intercept metadata to merge in precedence order', () => {
   class Example extends Service<unknown> {
-    Config = { merge: (...values: unknown[]) => values }
+    override [Service.mergeIntercept](...values: unknown[]) {
+      return values
+    }
   }
-  const service = new Example(fixture(), 'merge-example')
-  expect(service[Service.resolveConfig](false, 0)).toEqual([false, 0])
-  expect(service[Service.resolveConfig]('', false)).toEqual(['', false])
-  expect(service[Service.resolveConfig]()).toEqual([])
+  const ctx = fixture()
+  const service = new Example(ctx, 'merge-example')
+  const child = ctx.intercept('merge-example', false).intercept('merge-example', 0)
+  expect(service[Service.resolveIntercept].call(Object.assign(Object.create(service), { ctx: child }))).toEqual([false, 0])
+  expect(service[Service.resolveIntercept]()).toEqual([])
 })

@@ -1,5 +1,6 @@
 /** Load xterm only after a terminal body is mounted. */
 import { lazy, Suspense, type ReactNode } from 'react'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TerminalBodyProps } from './terminal.tsx'
 
 const LoadedTerminalBody = lazy(async () => ({ default: (await import('./terminal.tsx')).TerminalBody }))
@@ -9,6 +10,8 @@ const LoadedTerminalBody = lazy(async () => ({ default: (await import('./termina
  * @param props - Terminal body props supplied by the sidebar slot.
  * @returns the deferred terminal renderer.
  */
-export function LazyTerminalBody(props: TerminalBodyProps): ReactNode {
-  return <Suspense fallback={null}><LoadedTerminalBody {...props} /></Suspense>
+export function LazyTerminalBody(props: Omit<TerminalBodyProps, 'useTheme'> & Pick<GlobalStandardProps, 'useTheme'>): ReactNode {
+  const { useTheme } = props
+  if (!useTheme) throw new Error('The terminal requires the theme root hook')
+  return <Suspense fallback={null}><LoadedTerminalBody {...props} useTheme={useTheme} /></Suspense>
 }

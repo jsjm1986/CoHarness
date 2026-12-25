@@ -9,13 +9,21 @@ kind: "package-reference"
 
 会话领域：骨架（标题栏／标签页／编辑器／空状态）、聊天视图（分组步骤摘要流、流式尾部隔离与轮次状态）、编辑器 dock（与输入区一同 sticky 的会话统计行）、输入区 dock（队列行加 todo 计划条）、详情壳层，以及按 scope 寻址的 ConversationController。工具展示属于 [`ui-tool`](../ui-tool/README.zh.md)。 每个输入框由会话作用域和对话插件共同持有。任一方卸载时会移除输入监听并释放草稿租约。视口会等待依赖插件清理完毕，再释放暂存窗格。
 
-打开聊天时先显示最近一页历史。向上滚到已加载历史的开头会请求更早一页，加载完成后保留原阅读位置。最近消息未占满视口时，也可以使用「加载更早」。
+会话状态按钮在面板关闭时仍显示进行中和待处理的数量。面板初次使用时收起，展开后在宽窗口停靠于正文旁，在窄窗口临时覆盖正文。浏览器按已验证的账号保存停靠、分区排序和折叠偏好。插件通过 `ctx.sessionPanelActivities.register` 注册可订阅的活动，并用 `ctx.effect` 管理释放函数。最后一个视图卸载时会取消订阅。
+
+输入框为空时，按上方向键可召回已加载的最近一条用户消息，跳过跨对话转发的内容。上下方向键跳过相邻的重复消息，手动编辑后退出历史浏览。选中单条消息中的文字并点击「引用到输入框」会向当前会话追加 Markdown 引用。选区包含思考行时不显示引用按钮。拖入的会话经过目标会话的解析器确认后才会变成引用。这些操作均不发送消息。
+
+`conversation.input.placeholder` 链按会话 ID 为可编辑的空输入框提供提示。没有匹配项时，默认提示仍是输入框的无障碍名称。`conversation.chat.user-actions` 在已持久化且有明确轮次起点的用户消息旁为复制按钮添加同级操作。宿主提供正文、附件数量、轮次起点序号和可用的消息 ID。分支会话在最后一个标记继承的 `session/end-seed` 处显示历史分隔线。
+
+打开聊天时先显示最近一页。运行中可显示标有「预览」的上轮提问、上轮回复及本轮提问。只读预览在本轮结束后保留，直到原文到达或新一轮开始。本地回显只替换提交 ID 匹配的预览。跨对话消息标注发送方类型。消息气泡与轮次预览均隐藏模型使用的标记。轮次不完整时，仍可按所选的工作详情模式查看已加载的步骤。只有已结束且有展开控件的轮次才可整轮折叠。
+
+使用「补齐本轮」定位缺失的轮首，使用「加载更早」查看更早消息，加载失败后可点「重试」。运行中和窄窗口内也能使用这些控件。空闲时滚到顶部会自动请求更早一页。除非主动跳转到某一轮，加载更早消息时保留阅读位置。跳转等待期间即使本轮已结束，仍定位到提问处。主动回到底部会取消待执行的跳转。
 
 当前轮次满一秒后，COHARNESS 活动指示旁显示用时。轮次结束后，助手回复页脚显示总用时。
 
 在多电脑模式下，标签页在所选 Runtime 准备会话时即可输入，收到回执后才把文字交给目标会话。准备中断后，当前标签页在单会话视图和工作台都提供「继续草稿」入口。已确认的草稿和引用保存在所属节点。复制标签页后，首次编辑会使用独立的写入标识。提示词持久受理后即可继续输入，已提交轮次和附件仍按事件更新。 预设或插件准备失败时，页面保留可见草稿，并提示先请管理员检查再重试。状态只使用本地化类别，不展示服务端诊断。既有 `data-conversation-intent` 对应准备操作 ID，`data-intent-failure` 只提供安全类别。 已验证的页面在连接重新校验期间，在当前编辑器保留本页编辑过的输入。仅在账号、会话、Runtime 和电脑相符后恢复同步。已恢复的个人对话可在 Host 描述到达前接受编辑。标签页会保留这些文字，直到核验到同一归属。
 
-压缩（compaction）在检查点自身的消息流位置渲染为一行折叠标记，不替换其上方的 transcript（文本记录）。自动压缩使用「上下文已压缩」标题。每个已加载对应 `compaction/summary` 事件的完成标记都会显示被替换条目数量和估算 token 数量，并可点击展开摘要。手动 `/compact` 开始时显示为运行中的 `compact` 行；成功结算后，其显式摘要事件引用会在保持同一 React key 的前提下把该命令折叠进检查点行。完成的检查点静止时保留上下文压缩（context compaction）图标，仅在悬停或键盘聚焦时将其替换为收起／展开指示图标。输入被拒绝、没有可压缩历史、取消和失败时仍使用通用命令行及处理器撰写的文本。配对绝不依赖相邻关系，因为压缩运行期间可能注入持久上下文。面向模型的带框检查点载荷绝不渲染；被引用的 `compaction/summary` 事件位于已加载窗口之外时，检查点仍然可见但不可展开。
+压缩（compaction）在检查点自身的消息流位置渲染为一行折叠标记，不替换其上方的 transcript（文本记录）。自动压缩使用「上下文已压缩」标题。自动压缩进行中会显示运行行，直到结束；失败时留下一行，说明稍后重试还是已经暂停；取消时不留痕迹。每个已加载对应 `compaction/summary` 事件的完成标记都会显示被替换条目数量和估算 token 数量，并可点击展开摘要。手动 `/compact` 开始时显示为运行中的 `compact` 行；成功结算后，其显式摘要事件引用会在保持同一 React key 的前提下把该命令折叠进检查点行。完成的检查点静止时保留上下文压缩（context compaction）图标，仅在悬停或键盘聚焦时将其替换为收起／展开指示图标。输入被拒绝、没有可压缩历史、取消和失败时仍使用通用命令行及处理器撰写的文本。配对绝不依赖相邻关系，因为压缩运行期间可能注入持久上下文。面向模型的带框检查点载荷绝不渲染；被引用的 `compaction/summary` 事件位于已加载窗口之外时，检查点仍然可见但不可展开。
 
 常驻会话壳会跨无会话与会话状态切换而保留。没有当前会话时，它会锁定消息操作，并让整张虚线编辑器卡片成为根作用域 `conversation.hero.workspace` Workspace picker 的入口；textarea 保持只读且支持键盘操作。Hero 前方的标记是独立的根作用域 `conversation.hero.brand.mark` slot，未被占用时回退到 CoHarness 标记。选择 Workspace 会打开该空间最新的可见历史会话；没有历史时才连接或复用由 Host 拥有的空白会话，而且不会替换会话壳。根组件始终拥有同一个滚动容器与 Hero／编辑器子树；首个会话到达时，彼此独立的严格会话页头和主体 outlet 只填入各自区域，因此 Workspace picker、滚动主体、编辑器 seat 与 textarea 都保留原有 React 和 DOM identity。Hero 中存在未发送草稿时，切换 Workspace 会先要求确认；确认只对当时的草稿生效。切换期间编辑或更改附件后，草稿留在原会话。目标会话已有内容时，转移会保留两边的草稿，包括编辑器挂载前保存的文本。同一运行时的空白目标可接收未更改的草稿——文本加上在目标会话重新铸造的结构化引用记录——以及已就位的图片与已完成的文档草稿；仍在上传中的文档无法在不停用其传输的情况下迁移，因此保留在原会话中。活跃阶段，会话标题栏作为普通列 chrome，仅显示当前会话标题和视图标签；fork 谱系仍保留为会话数据，不投影到标题栏。其下滚动容器（`data-conversation-scroll`）承载流动排版的各视图与 sticky 编辑器栈（统计 dock＋输入区 dock＋输入栏）。该滚动容器无条件预留自己的滚动条槽，选用编辑器 overlay 的视图也仍把它保留为滚动容器，因此无论对话记录是否滚动、无论展示哪个视图标签，输入卡片都保持同一个横向位置（[决策](../../../.agents/notes/implemented/bug-fix/2026-08-04-composer-tab-gutter-reservation.zh.md)）。textarea 上的滚轮会链式处理：限高草稿先在本地滚动，到达边缘后再转交给该宿主。只有 Safari 会在原生编辑缩短草稿并留下陈旧软换行溢出时执行绘制前恢复；草稿增长、程序化更新与其他浏览器都不会为这项恢复读取布局（[决策](../../../.agents/notes/implemented/bug-fix/2026-08-13-safari-textarea-soft-wrap-reflow.zh.md)）。
 
@@ -31,7 +39,7 @@ Hero 本身就是“新建对话”入口——它的编辑器即草稿——因
 
 在 compact 视口下，AppFrame 顶栏拥有手机级 Session 标题；常驻 Session header 保留 action、utility seat 和视图 Tab，但不再重复完整的 breadcrumb 标题。Chat 流会在最后一行下方预留实际悬浮重叠的 composer 高度；compact 统计 dock 只显示轮次／步骤摘要与统计入口，完整耗时和 token 分组在手机 Sheet 中展开，从而不挤占阅读行。ContextMeter 明细也使用同一套 Sheet 几何。输入触发器、命令和模型选择菜单使用共享的手机 Sheet 几何，同时保留既有焦点和提交路径。
 
-回到底部按钮位于正文旁的行末留白区。紧凑布局保留轮次统计和顶栏辅助操作的无障碍名称与操作入口。统计浮层以可视视口限制高度，详情可滚动。已加载且展开的行始终可用于浏览器查找、跨行选择和轮次导航。导航摘要在 160 个 UTF-16 单元内保留完整字素。启用减少动态效果时，回到底部按钮跳过入场动画。
+回到底部按钮位于正文旁的行末留白区。紧凑布局保留轮次统计和顶栏辅助操作的无障碍名称与操作入口。统计浮层以可视视口限制高度，详情可滚动。已加载且展开的行始终可用于浏览器查找、跨行选择和轮次导航。导航摘要在 160 个 UTF-16 单元内保留完整字素。以触控为主或启用减少动态效果时，回到底部按钮跳过入场动画。触屏上每个可见的轮次标记独占 44px 高的一行。仅当侧边留白能容纳标记和可能出现的宽度调节柄时，导航栏才会显示。视口较矮时，可在输入区上方滚动阅读展开的上下文。
 
 键盘弹出后，如果剩余高度不足以同时显示会话标题和输入区，对话根容器允许滚动隐藏标题。内容区在剩余框架高度内保留最多两行触摸目标所需的高度，使各宽度模式下的草稿输入区仍可滚动到可见位置。当输入区达到自身滚动视区的高度时，它进入普通文档流；正文尾部和悬浮导航不再为已不重叠的输入区预留空间。输入区与滚动视区的尺寸变化都会更新这一判断，包括浏览器页面缩放和面板调整。工作台每行保留面板标题与输入目标所需的高度；键盘占据更多高度时，可滚动工作台将工具栏移出视区。
 
@@ -40,6 +48,8 @@ Hero 本身就是“新建对话”入口——它的编辑器即草稿——因
 `ctx.conversation.firstEditableComposer` 在客户端生命周期内报告首个已绘制且可编辑的输入区。插件可通过这个只读快照，在用户能够输入后安排可选工作。
 
 以触摸为主要输入方式时，打开会话或解除输入锁定后，由用户主动聚焦输入区来唤起键盘。桌面输入区恢复焦点，并在内部将光标滚动到可见位置。
+
+输入区使用半透明的选区底色，让浅色和深色主题下选中的草稿文字与行内引用都保持可见。
 
 触屏横屏视口高度不超过 320 CSS 像素时，输入区向软键盘请求显示「发送」操作。该操作走现有的 Enter 提交流程，包含输入法候选确认保护。编辑器始终支持多行草稿和 Shift+Enter 换行。
 
@@ -95,9 +105,13 @@ Think 行默认保持折叠。流式摘要通过节流后的横向滚动跟随�
 
 `QueueDock` 是 `order: 20` 的末端 input-dock 条目。队列为空时隐藏；只有一个待处理项时直接渲染该行；存在两个或更多待处理项时，默认收起为 `"<n> 条排队消息"` 表头，其按钮可展开或收起完整列表。表头暴露 `aria-expanded` 和 `aria-controls`；展开后的列表以 180px 为高度上限，并可滚动；短视口下缩为一行触控目标的高度，确保输入区仍可操作。粗指针设备上的行在所有宽度下均为 44px 控件预留空间。存在进行中的编辑或变更时，列表行会保持可见；队列清空后，下一次出现队列时会恢复默认收起状态。普通会话中的每条可见行仍是单行预览，并显示持久图片缩略图，同时提供针对精确单次入队项的编辑、删除和严格 steering 操作；本地 queued 提交回显会在 Host 携带匹配 `rpcId` 的队列项到达前，保持浏览器预览显示在同一个 dock 中。`rpcId` 属于存活 transcript 回显的队列行完全不进入 dock——该提交已在 Chat 中渲染，其入队项不得在 dock 中重复出现。已寻址 subagent 则保留只读行，因为其继续执行传输不提供 Queue 变更。如果严格 steering 输给已关闭的窗口，原单次入队项会留在 Queue 中正常投递；如果驱动器已经认领该项，正常投递就已开始。这两种已收敛的竞态都不显示失败，传输和未知错误仍会显示。批量插话跳过已消失的单条消息，队列关闭时停止。保存按钮和回车键共用一次待完成的编辑。等待保存回执时输入的新文字会保留在编辑器中，可以另行保存。
 
+排队消息在编辑时离开队列，输入框会把改过但未发出的文字追加到已有草稿。保存中的编辑会等回执后再处理，已接受的内容不会重复追加。`IConversation.captureDraftAppender` 返回的写入函数会再次核对原会话绑定、账号、运行时、节点和写入权限。输入框锁定或只读时拒绝恢复。
+
 Chat 的事件定义通过持久的 inbox splice 链和当前领取集合识别 next-step steering 与 next-turn 唤醒输入：被认领的非人类 Turn 开场消息渲染为独立的 `turn-trigger` 行，标题按来源本地化，且始终位于可折叠过程窗口之外；同一认领中的人类消息仍保持 steering 或 user 分类（[决策](../../../.agents/notes/implemented/bug-fix/2026-10-18-turn-trigger-and-turn-end-anchored-tail.zh.md)）。
 
-每个 Turn 都会获得一个合成的 `turn-process` Conversation 节点，呈现在其开场输入与过程证据之间——即使日志中的 `turn/start` 先于该输入，控件仍位于开场人类输入之后——并且只在 Turn 关闭后才绘制标签：正常完成的 Turn 显示 `已完成` 或附带运行时长的 `已完成，用时 …`，已停止的 Turn 显示 `已停止`，失败的 Turn 显示 `处理失败`；消息、工具调用与 subagent 计数挂在 `data-turn-process-*` 属性上。进行中、已停止、失败以及含穿插输入的 Turn 保持证据挂载且不可折叠；没有证据的控件仅渲染为普通标签。Chat 构建器把 Turn 中助手回复之间的其余证据划分为过程分组：同时携带推理与回复的 Assistant 节点把推理部分归入分组、回复部分留在外面，分组标题取自主导活动类别并附带有界任务详情。工作详情模式的 `stepGrouping` 决定哪些 Turn 显示分组标题——compact 与 standard 下所有 Turn、detailed 下仅已关闭的 Turn（最新完成的 Turn 在下一次输入前保持平铺）、verbose 下不分组；`liveProcessDetail` 只为展开中的分组标题附加正在运行的调用任务详情。折叠已完成的 Turn 会隐藏从第一条过程证据到定稿答案锚点之间的全部成员——答案步骤自身的行内推理随窗口折叠而回复保留在外——折叠的成员保持挂载以接收实时更新，同时其展开项重置为收起。输入级行（user、steering、`turn-trigger`）与 Turn 级行（system prompt、developer message、inbox next step、过程控件、turn tail、turn error、max-tokens）从不加入窗口；独立的 model-retry 行不加入分组，但仍随其 Turn 一起折叠。折叠轮次也会隐藏最终消息内的推理，保留回答正文，即使该轮没有单独的过程行。
+悬停或点按用时可查看本轮开始时间。缺少时间依据时仅显示运行状态。会话统计弹窗中的累计执行时长包含当前轮，排除轮次之间的空闲。紧凑模式的统计入口在有速度数据时显示速度。分页省略最近一轮的开始事件时，[Host 计时投影](../../core/agent-loop/README.zh.md)仍能提供该轮结束后的用时。
+
+每个 Turn 都会获得一个合成的 `turn-process` Conversation 节点，呈现在其开场输入与过程证据之间——即使日志中的 `turn/start` 先于该输入，控件仍位于开场人类输入之后——并且只在 Turn 关闭后才绘制标签：正常完成的 Turn 显示 `已完成` 或附带运行时长的 `已完成，用时 …`，已停止的 Turn 显示 `已停止`，失败的 Turn 显示 `处理失败`；消息、工具调用与 subagent 计数挂在 `data-turn-process-*` 属性上。进行中、已停止、失败以及含穿插输入的 Turn 保持证据挂载且不可折叠；没有证据的控件仅渲染为普通标签。Chat 构建器把 Turn 中助手回复之间的其余证据划分为过程分组：同时携带推理与回复的 Assistant 节点把推理部分归入分组、回复部分留在外面，分组标题取自主导活动类别并附带有界任务详情。工作详情模式的 `stepGrouping` 决定哪些 Turn 显示分组标题——compact 与 standard 下所有 Turn、detailed 下仅已关闭的 Turn（分组默认展开，启用延后折叠时最新完成的 Turn 在下一次输入前保持平铺）、verbose 下不分组；`liveProcessDetail` 只为展开中的分组标题附加正在运行的调用任务详情。折叠已完成的 Turn 会隐藏从第一条过程证据到定稿答案锚点之间的全部成员——答案步骤自身的行内推理随窗口折叠而回复保留在外——折叠的成员保持挂载以接收实时更新，同时其展开项重置为收起。输入级行（user、steering、`turn-trigger`）与 Turn 级行（system prompt、developer message、inbox next step、过程控件、turn tail、turn error、max-tokens）从不加入窗口；独立的 model-retry 行不加入分组，但仍随其 Turn 一起折叠。折叠轮次也会隐藏最终消息内的推理，保留回答正文，即使该轮没有单独的过程行。
 
 本地回显在提交期间显示「发送中…」。若[回执确认](../runtime/README.zh.md#pending-queue-projection)早于匹配的队列项或消息，回显显示「电脑已收到」。回合指示器独立反映实时回合状态。
 
@@ -135,9 +149,9 @@ composer 的文档控件通过浏览器附加命令打开文档管理器；conve
 
 输入栏为 `'conversation.input.plan'`（位于本地 access 模式控件右侧）和 `'conversation.input.model'`（渲染在 pending 指示器与发送／停止控件之前）声明会话作用域的单实例 seat，并为 overlay、dock、left 和 right 输入扩展声明列表 slot。各功能包拥有相应控件及其状态；ui-conversation 提供放置位置、`locked` owner prop 和标准 slot share。前置加号按钮是 Command launcher，而非附件入口：它要求当前会话的 `InputTriggerController` 基于 textarea 当前 selection，只打开 `/` trigger 的 `command` source，同时 ui-input-trigger 既有的 `MenuView` 仍是唯一的浮层菜单与 pick 路径。不引入 File 行、file input、上传协议或第二套菜单组件。当 `plan` 投影的有效目标为 plan mode 时，InputBar 将文本框 placeholder 切换为 plan 任务措辞，经本包注册的 `conversation` locale 命名空间（`placeholder.plan` / `hint.plan` 键）本地化，并与已认领 `/plan` 命令的提示逐字共用同一份文案（经标准套件 `useProjection` 读取的 host 折叠值；owner 提供的 placeholder 优先）。另一个会话视图活跃时，待处理的 composer 接管仍保持挂载，使被阻塞的 agent（智能体）仍能收到回答；没有待处理交互时，活跃会话的 composer 归 Chat 所有。composer bar slot 本身为 `session-maybe`：没有当前会话时，同一个 bar 会让消息操作保持不可交互（machine face 均缺席、`disabled` owner prop），整张虚线卡片可经指针打开现有 Workspace picker，只读 textarea 也可通过 Enter 或 Space 打开。禁用控件会把指针事件交给卡片，卡片也会拦下 `pointerdown`，避免已打开 picker 的外点关闭与重新打开发生竞态。它不会换入一棵平行树，因此选择 Workspace 时 textarea DOM 不会被销毁；严格会话作用域的控件 seat 在会话存在之前保持为空。
 
-composer 统计 pill 的 token 账目来自经标准套件 `useProjection` 读取的通用 token-meter 投影 `tokenUsage`：计费输入为未缓存输入、缓存读取与缓存写入之和；缓存命中率以缓存读取除以该总量。仪表盘 pill 显示全日志轮次、步骤和解码吞吐，点击后展开 LLM／工具用时与 TTFT 明细；数据库 pill 显示准确的累计 token 总量和缓存命中率，点击后展开输入、缓存和输出分桶。所有数字都来自全日志的 `sessionStats` 投影（Host 端从步边界、首 token chunk、紧凑 `assistant/attempt` 记录、工具配对与已组装消息折算），因此分页与压缩都无法改变；未组合该单元的装配回退为对可见节点做窗口折算，其字段与投影一一对应。缺少 timing 边界或 usage 采样的步骤会退出延迟数字而不是使其失真；压缩使已加载窗口不再包含 assistant 节点时，持久计数、token 与上下文分组仍保持可见。轮次、步骤、耗时、缓存与 token 标签使用同一命名空间。只要准确记账可用，已结算轮次的 assistant footer 会出现用量 pill，显示总量和缓存命中率，并点击展开提供方／模型、输入、缓存、输出与推理明细；footer 会在用量 pill 旁放置独立的本轮用时与速度 pill；有记录时，点击它可查看准确的用时、首 token 和解码速度明细。未组合 token-meter 的部署会省略 token 分组；compact 下 pill 收缩为图标触控目标，打开的 dialog 仍保留完整文字。上下文占用率渲染为 composer 尾部的 ContextMeter：模型座位之后的一枚 14px 占用圆环，由 `contextPressure` 供数，仅当分子与路由容量都已知时才渲染；点击弹出的面板把「已用百分比」标题与 `~已用 / 容量` 数字，与来自 `contextBreakdown` 投影、带 `~` 前缀的启发式组成明细行（系统提示词、工具、对话消息）及分色分段进度条并列；compact 下该明细使用共享手机 Sheet 遮罩和几何。圆环与标题读取 `projectedTokens`——把提供方样本沿此后表层的增减推进到当下——因此压缩会立刻反映出来，而不必再等一整轮；组成明细行仍是纯启发式，因此加起来依然不等于标题数字（[原理](../../llm/token-meter/README.zh.md)）。占用率是刻意为之的近似值：分子与容量是两个相互独立的「后写覆盖」投影字段，并非同一次请求的原子观测。同一步骤重试时，回合尾栏和窗口统计从步骤开始计至各次尝试中的首个 token，再用最终输出 token 数除以首个 token 至完成的时长计算解码速率。正文只展示最终回复。
+composer 统计 pill 的 token 账目来自经标准套件 `useProjection` 读取的通用 token-meter 投影 `tokenUsage`：计费输入为未缓存输入、缓存读取与缓存写入之和；缓存命中率以缓存读取除以该总量。仪表盘 pill 显示全日志轮次、步骤和解码吞吐，点击后展开 LLM／工具用时与 TTFT 明细；数据库 pill 显示准确的累计 token 总量和缓存命中率，点击后展开输入、缓存和输出分桶。所有数字都来自全日志的 `sessionStats` 投影（Host 端从步边界、首 token chunk、紧凑 `assistant/attempt` 记录、工具配对与已组装消息折算），因此分页与压缩都无法改变；未组合该单元的装配回退为对可见节点做窗口折算，其字段与投影一一对应。缺少 timing 边界或 usage 采样的步骤会退出延迟数字而不是使其失真；压缩使已加载窗口不再包含 assistant 节点时，持久计数、token 与上下文分组仍保持可见。轮次、步骤、耗时、缓存与 token 标签使用同一命名空间。只要准确记账可用，已结算轮次的 assistant footer 会出现用量 pill，显示总量和缓存命中率，并点击展开提供方／模型、输入、缓存、输出与推理明细；footer 会在用量 pill 旁放置独立的本轮用时与速度 pill；有记录时，点击它可查看准确的用时、首 token 和解码速度明细。未组合 token-meter 的部署会省略 token 分组；compact 下 pill 收缩为图标触控目标，打开的 dialog 仍保留完整文字。上下文占用率渲染为 composer 尾部的 ContextMeter：模型座位之后的一枚 14px 占用圆环，由 `contextPressure` 供数，仅当分子与路由容量都已知时才渲染；点击弹出的面板把「已用百分比」标题与 `~已用 / 容量` 数字，与来自 `contextBreakdown` 投影、带 `~` 前缀的启发式组成明细行（系统提示词、工具、对话消息）及分色分段进度条并列；compact 下该明细使用共享手机 Sheet 遮罩和几何。其他插件可以通过 `conversation.context.marker` 在进度条上绘制标记，通过 `conversation.context.control` 在明细行下方加入控件。圆环与标题读取 `projectedTokens`——把提供方样本沿此后表层的增减推进到当下——因此压缩会立刻反映出来，而不必再等一整轮；组成明细行仍是纯启发式，因此加起来依然不等于标题数字（[原理](../../llm/token-meter/README.zh.md)）。占用率是刻意为之的近似值：分子与容量是两个相互独立的「后写覆盖」投影字段，并非同一次请求的原子观测。同一步骤重试时，回合尾栏和窗口统计从步骤开始计至各次尝试中的首个 token，再用最终输出 token 数除以首个 token 至完成的时长计算解码速率。正文只展示最终回复。
 
-`src/client/` 按领域组织。`contract/` 是 slot 声明、组合 props 与跨领域类型的共享表层；`skeleton/`、`chat/`、`input/`、`queue/` 和 `settings/` 保持内部实现，`apply.ts` 是它们的组装点。`/client` 导出表层只包含 loader entry、service class 和 contract 类型；组件与 store factory 经 slot 注册抵达页面。
+`src/client/apply.ts` 组装对话的各个领域。`contract/` 定义 slot、组合 props 和共享类型。`skeleton/` 渲染 Session 标题栏及其状态面板，`panel/` 管理各插件贡献的活动。`chat/`、`input/`、`queue/` 和 `settings/` 各自封装内部实现。`/client` 入口导出 loader 入口、服务类和共享类型。组件和 store factory 通过 slot 注册接入页面。
 
 完成的一轮会物化一个有序的 `turn-tail` Conversation Node，锚定在记录在案的 `turn/end` seq 加 finalized-followup 合成偏移，因此收尾 Assistant 之后落账的已认领 steering 或 context 仍渲染在页脚之上。该行的动作区默认悬停显示，仅当本轮最后一个有意义内容是 assistant 回复时才常显；branch 交给 Host 的是记录在案的边界 seq。它由引擎维护的 `TurnLocation` 提供收尾 Assistant 和 Turn data；renderer 在该 Node 的 IconActions 之前渲染 `conversation.chat.turnTail` chain，并派发包含 Turn、收尾 seq 和 `openFile` 的 `TurnTailOwnerProps`。本包只拥有空位；`@deepseek-ai/dsh-client-ui-deliverables` 把改写工具的 `locations` 累积到 Turn data，并拥有产物行、chip 上限和文案，因此把该插件从 cordis.yml 中组合掉即可关闭该交互面，空位以零成本渲染为空。收尾正文经由同一个开关参与其中：chat 视图向可选的 `chatFileMentions` service（ctx.get；由同一插件提供）索取收尾消息的行内代码词表，并把结果接进 MarkdownText 的 `fileMentions` seam——service 缺席时正文保持死文本。同一份定稿 Markdown 还从 chat 视图获得 `fileImages`：独立的本地图片显示有界预览并打开共享灯箱，经鉴权文件路由相对被查看的工作区解析。指向图片的文件链接保留其侧边栏激活，并在指针悬停驻留或键盘聚焦后显示缩略预览；Escape 关闭缩略预览。加载失败的图片保留本地化状态与其描述文本；不做重复图片过滤。
 

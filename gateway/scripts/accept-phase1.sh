@@ -76,10 +76,10 @@ check "register governed model" "204" "$(curl -s -o /dev/null -w '%{http_code}' 
 check "enable governed provider" "204" "$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR_ADMIN" -H "Origin: $ORIGIN" -H 'content-type: application/json' -X PUT -d '{"provider":"org-deepseek","displayName":"DeepSeek","driver":"pi-ai","protocol":"openai-completions","baseURL":"https://api.deepseek.com","authMode":"none","status":"enabled"}' "$ORIGIN/admin/api/model-providers")"
 check "set role usage quota" "204" "$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR_ADMIN" -H "Origin: $ORIGIN" -H 'content-type: application/json' -X PUT -d '{"subjectType":"role","subjectId":"user","tokenLimit":1000,"companyCostMicrosLimit":10000000}' "$ORIGIN/admin/api/quotas")"
 
-wait_ready() { # wait_ready <jar> — first hit answers 503/waiting page while booting; poll to 200
+wait_ready() { # wait_ready <jar> — first hit answers 503/waiting page while booting; follow canonical 302 selector redirect to 200
   local code=""
   for _ in $(seq 1 120); do
-    code="$(curl -s -o /dev/null -w '%{http_code}' -b "$1" "$ORIGIN/")"
+    code="$(curl -sL -o /dev/null -w '%{http_code}' -b "$1" "$ORIGIN/")"
     [ "$code" = "200" ] && break
     sleep 0.5
   done

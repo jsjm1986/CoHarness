@@ -381,8 +381,8 @@ export function apply(ctx: Context, config: Config): void {
     }
     if (exec.parent !== undefined) {
       if (touches.length > 0) {
-        const parentTouches = executionTouches.get(exec.parent)
-        if (parentTouches === undefined) executionTouches.set(exec.parent, touches)
+        const parentTouches = executionTouches.get(exec.parent.token)
+        if (parentTouches === undefined) executionTouches.set(exec.parent.token, touches)
         else parentTouches.push(...touches)
       }
       return

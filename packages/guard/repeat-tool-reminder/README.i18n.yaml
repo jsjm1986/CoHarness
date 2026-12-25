@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/guard/repeat-tool-reminder/README.md
 document:
-  en: db0ba0aafe350dfd5208adc832a6e1c32ed21878
-  zh: 43c94b6c19e203028e478cb86d909024f79ee16f
+  en: a507e425bd7ba50e43806f86b1e4ec555a70d543
+  zh: d3f45ba9b1fe115af1eb7934701de770787d298a
 /:
   en: 571e18b80167e1b9
   zh: 61495d48365178df
@@ -18,8 +18,8 @@ document:
   en: 69da687a777a3b25
   zh: fdd3d7707c351e3c
 /deepseek-ai-dsh-repeat-tool-reminder/config:
-  en: 1486b0b9aa31c722
-  zh: 118d1ec58a9a1207
+  en: 019c035ab343c0cf
+  zh: 3598990aa4869537
 /deepseek-ai-dsh-repeat-tool-reminder/chain-semantics:
   en: 40a2f7e5f33aae0a
   zh: 9c4223ff82f60066

@@ -176,7 +176,7 @@ try {
   await actor.run('interactive-owner', async () => {
     if (nested) {
       const id = SessionId('ssh-model-member')
-      await provider.prepareContinuable({ parent: parent.agent, sessionId: id, cwd: root, signal: new AbortController().signal })
+      await provider.prepareMember({ parent: parent.agent, sessionId: id, cwd: root, signal: new AbortController().signal })
       child = await ctx.agents.create({ sessionId: id, meta: { cwd: root, sshTarget: 17, parentSession: parent.agent.id },
         agentOptions: provider.agentRouteDefaults, setup })
       await ctx.sessions.flush(child.agent.session)
@@ -187,7 +187,7 @@ try {
     }
     if (mode === 'member') {
       const id = SessionId('ssh-model-member')
-      await provider.prepareContinuable({ parent: parent.agent, sessionId: id, cwd: root, signal: new AbortController().signal })
+      await provider.prepareMember({ parent: parent.agent, sessionId: id, cwd: root, signal: new AbortController().signal })
       child = await ctx.agents.create({ sessionId: id, meta: { cwd: root, sshTarget: 17, parentSession: parent.agent.id }, setup })
       const messages = []
       for (let turn = 0; turn < 2; turn++) {

@@ -26,6 +26,7 @@ import { checkPostgresReadiness } from './runtime-context.ts'
 import { readResponseBytes } from '../response-budget.ts'
 import { ProgressReplayError, type PostgresProgressUsage, type ProgressModelRequest, type ProgressRequestOutcome } from './progress-usage.ts'
 import { lockAdministrator } from './administrator-authority.ts'
+import { imageModelSql } from './image-model-sql.ts'
 
 /** One journal line attributed back to its source conversation. */
 export interface ProgressItem {
@@ -1017,7 +1018,7 @@ export class PostgresProgressService {
 
   /**
    * Administrator-facing digest route setting plus the enabled
-   * openai-completions candidates the selector may offer.
+   * openai-completions chat candidates the selector may offer.
    * @param actorUserId - authenticated public administrator id, retained through the read.
    * @returns current pin and candidate routes in `provider/model` form
    */
@@ -1038,6 +1039,7 @@ export class PostgresProgressService {
          JOIN harness.model_providers p
            ON p.organization_id=c.organization_id AND p.provider_key=c.provider_key
          WHERE c.organization_id=$1 AND c.enabled AND p.status='enabled' AND p.protocol='openai-completions'
+           AND NOT ${imageModelSql('p', 'c')}
          ORDER BY c.provider_key, c.model_key`, [this.context.organizationId]),
     ])
     return {
@@ -1064,6 +1066,7 @@ export class PostgresProgressService {
            JOIN harness.model_providers p
              ON p.organization_id=c.organization_id AND p.provider_key=c.provider_key
            WHERE c.organization_id=$1 AND c.enabled AND p.status='enabled' AND p.protocol='openai-completions'
+             AND NOT ${imageModelSql('p', 'c')}
              AND c.provider_key || '/' || c.model_key = $2 FOR SHARE OF c,p`,
           [this.context.organizationId, model])
         if (found.rowCount === 0) throw new GatewayInputError('digest-model-unavailable')

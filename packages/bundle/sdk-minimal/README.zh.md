@@ -34,6 +34,8 @@ dsh --profile sdk-minimal
 
 `DSH_CONTEXT_WINDOW` 为不在适配器建议目录中的模型设置后备容量。`DSH_SYSTEM_PROMPT` 替换默认 persona。SDK 初始化请求是唯一的模型选择依据，并覆盖环境默认值。
 
+本独立 profile 省略 Cordis 检查工具与权限预设服务。恢复时请省略可选的权限覆盖参数。[`sdk-preset` profile](../sdk-preset/README.zh.md) 另有 `minimal` 智能体预设，沿用完整的 SDK 宿主服务。
+
 使用 `dsh plugin --profile sdk-minimal` 管理持久外部依赖。Profile、home 与有序 `--patch` 文件可以替换完整默认配置树中的配置项，或在该配置树上方插入 bundle。随附模板只在启动时应用 patch。
 
 `plugin-package-inventory-deepseek` 条目默认为 `enabled: false`。如需在模型请求中附带插件包清单，请通过显式补丁修改该设置。

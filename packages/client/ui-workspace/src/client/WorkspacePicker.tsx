@@ -9,7 +9,7 @@
  * occupant's own create-folder affordance already covers creating one.
  */
 import type { ReactNode, RefObject } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Button, IconFolderClose16, IconPlusOutline16, Menu, Modal, type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -17,6 +17,7 @@ import {
   DirectoryBrowseError,
   type DirectoryListing, type SessionRuntimeTarget, type WorkspaceId, type WorkspaceListState, type WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { DirectoryFlowOwnerProps, WorkspacePickerProps } from './contract/slots.ts'
 import css from './WorkspacePicker.module.css'
@@ -91,6 +92,14 @@ export function WorkspacePickFlow({
 }: WorkspacePickFlowProps) {
   const workspaceSnapshot = useWorkspaces(state => state)
   const workspaces = workspaceSnapshot.items
+  const [query, setQuery] = useState('')
+  const { computerGroups, workspaceRuntimeIds } = workspaceSnapshot
+  const search = useMemo(() => new TextSearchIndex(workspaces, item => ({
+    fuzzy: [item.title, computerGroups?.find(group =>
+      group.runtime.runtimeId === workspaceRuntimeIds?.[item.workspaceId])?.runtime.nodeName],
+    substring: [item.path, item.workspaceId],
+  })), [workspaces, computerGroups, workspaceRuntimeIds])
+  useLayoutEffect(() => { if (!open) setQuery('') }, [open])
   const flowRuntime = useRef<SessionRuntimeTarget | null>(null)
   const getAnchorRect = useCallback(
     () => anchorRef?.current?.getBoundingClientRect() ?? null,
@@ -130,7 +139,7 @@ export function WorkspacePickFlow({
   // (divider + always visible); otherwise it IS the menu.
   const pinAdd = !addOnly && workspaces.length > 0
   const items: MenuEntry[] = pinAdd
-    ? workspaces.map(workspace => ({
+    ? search.search(query).map(workspace => ({
       id: workspace.workspaceId,
       label: workspaceSnapshot.computerGroups === undefined ? workspace.title : <span className={css.workspaceLabel}>
         <span>{workspace.title}</span>
@@ -144,7 +153,7 @@ export function WorkspacePickFlow({
   // Nothing listed and nothing to add with (a composition that mounts this
   // package without any directory-picker): an empty popover would claim a
   // choice that does not exist, so the anchor gesture shows nothing at all.
-  const menuIsEmpty = items.length === 0
+  const menuIsEmpty = !pinAdd && items.length === 0
 
   const closeModal = (): void => {
     setErrorOpen(false)
@@ -261,6 +270,14 @@ export function WorkspacePickFlow({
         open={menuOpen}
         anchor={null}
         items={items}
+        header={pinAdd && <>
+          <input
+            type="search" value={query} className={css.search}
+            onChange={(event) => { setQuery(event.target.value) }}
+            aria-label={t('picker.search')} placeholder={t('picker.search')}
+          />
+          {items.length === 0 && <div className={css.menuStatus} role="status">{t('picker.noMatches')}</div>}
+        </>}
         {...pinAdd ? { footer: addEntries } : {}}
         selectedId={selectedId}
         onSelect={handleSelect}

@@ -113,6 +113,112 @@ const mark = (session: Session, marks: string[]): SessionEvent =>
   session.append('test/mark', { marks })
 
 describe('SessionProjectionRegistry drive', () => {
+  it('publishes the final batch watermark despite an observer reading ahead of the view pass', async () => {
+    const { ctx, session } = await harness()
+    ctx.sessionProjections.register(marksUnit())
+    ctx.sessionProjections.register(countUnit())
+    const reads: unknown[] = []
+    const frames: unknown[] = []
+    ctx.on('session/event', (current) => {
+      reads.push(ctx.sessionProjections.getProjections(current).values['test/marks'])
+    }, { prepend: true })
+    ctx.sessionProjections.onEventChanged((_current, changes, seq) => { frames.push({ changes, seq }) })
+    session.append([['test/mark', { marks: ['a'] }], ['test/mark', { marks: ['b'] }]])
+    expect(reads).toEqual([{ marks: ['b'] }, { marks: ['b'] }])
+    expect(frames).toEqual([{ changes: [{ key: 'test/marks', val: { marks: ['b'] } }], seq: 1 }])
+    expect(session.readonlyView().getState('test/count')?.value).toBe(2)
+    expect(ctx.sessionProjections.getProjections(session.readonlyView(), ['test/count'])).toEqual({
+      values: {}, asOfSeq: 1, meta: { 'test/count': { seq: 1, stateVersion: 1, registered: true, error: false } },
+    })
+  })
+
+  it('keeps failures local, reports each stopped unit once and checkpoints only its accepted prefix', async () => {
+    const { ctx, session } = await harness()
+    const warning = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const failure = new Error('test fold halted')
+    const unit = marksUnit()
+    const apply = vi.fn((state: MarksState, event: SessionEvent) => {
+      if (event.seq === 1) throw failure
+      return unit.apply(state, event)
+    })
+    ctx.sessionProjections.register({ ...unit, apply })
+    ctx.sessionProjections.register(countUnit())
+    const frames: unknown[] = []
+    ctx.sessionProjections.onEventChanged((_current, changes) => { frames.push(changes) })
+    mark(session, ['accepted'])
+    mark(session, ['bad'])
+    mark(session, ['later'])
+    const snapshot = ctx.sessionProjections.getProjections(session)
+    expect(snapshot.asOfSeq).toBe(2)
+    expect(snapshot.error).toBe(failure)
+    expect(snapshot.meta).toEqual({
+      'test/marks': { seq: 0, stateVersion: 1, error: true, registered: true },
+      'test/count': { seq: 2, stateVersion: 1, error: false, registered: true },
+    })
+    expect(snapshot.values).toEqual({ 'test/marks': { marks: ['accepted'] } })
+    expect(apply).toHaveBeenCalledTimes(2)
+    expect(frames).toHaveLength(1)
+    expect(warning).toHaveBeenCalledOnce()
+    expect(() => ctx.sessionProjections.stateOf(session, 'test/marks')).toThrow(failure)
+    expect(ctx.sessionProjections.stateOf(session, 'test/count')).toBe(3)
+    const rows = ctx.sessionProjections.checkpoint(session)
+    expect(rows['test/marks']).toEqual({ ver: 1, seq: 0, val: { marks: ['accepted'] } })
+    const events = session.readonlyView().snapshotEvents()
+    expect(ctx.sessionProjections.restore(rows, events, SessionLogOffset(0), session.header, SessionLogOffset(0)).snapshot)
+      .toEqual(snapshot)
+  })
+
+  it('never promotes a host-only failure to a client value or a snapshot error', async () => {
+    const { ctx, session } = await harness()
+    const privateError = new Error('private')
+    ctx.sessionProjections.register({ ...countUnit(), apply() { throw privateError } })
+    ctx.sessionProjections.register(marksUnit())
+    mark(session, ['visible'])
+    const snapshot = ctx.sessionProjections.snapshot(session)
+    expect(snapshot.meta['test/count']).toMatchObject({ seq: -1, error: true })
+    expect(snapshot).not.toHaveProperty('error')
+    expect(snapshot.values).toEqual({ 'test/marks': { marks: ['visible'] } })
+    expect(session.readonlyView().getStates().error).toBe(privateError)
+  })
+
+  it('restores versioned host states without requiring a projection or exposing a value', async () => {
+    const { ctx, session } = await harness()
+    const apply = vi.fn((count: number) => count + 1)
+    ctx.sessionData.register({ key: 'host-count', init: () => 0, apply, stateSchema: z.number(), stateVersion: 4 })
+    ctx.sessionData.register({ key: 'transient', init: () => 0, apply: (count: number) => count + 1 })
+    mark(session, ['first'])
+    mark(session, ['second'])
+    const checkpoint = ctx.sessionProjections.checkpoint(session)
+    expect(checkpoint).toEqual({ 'host-count': { ver: 4, seq: 1, val: 2 } })
+    const floor = ctx.sessionProjections.restoreFloor(checkpoint)
+    expect(floor).toBe(1)
+    mark(session, ['third'])
+    const tail = session.readonlyView().snapshotEvents(floor)
+    apply.mockClear()
+    const cold = ctx.sessionProjections.restore(checkpoint, tail, SessionLogOffset(1), session.header, session.inheritedEventCount)
+    expect(cold.checkpoint).toEqual({ 'host-count': { ver: 4, seq: 2, val: 3 } })
+    expect(cold.snapshot).toEqual({ asOfSeq: 2, values: {}, meta: {} })
+    expect(apply).toHaveBeenCalledOnce()
+  })
+
+  it('discards one unusable checkpoint without refolding valid siblings', async () => {
+    const { ctx, session } = await harness()
+    const marks = marksUnit()
+    const count = countUnit()
+    const apply = vi.fn<typeof count.apply>((state, event) => count.apply(state, event))
+    ctx.sessionProjections.register(marks)
+    ctx.sessionProjections.register({ ...count, apply })
+    mark(session, ['real'])
+    const events = session.readonlyView().snapshotEvents()
+    apply.mockClear()
+    const { snapshot } = ctx.sessionProjections.restore({
+      'test/marks': { seq: SessionSeq(0), ver: 1, val: { marks: 1 } },
+      'test/count': { seq: SessionSeq(0), ver: 1, val: 1 },
+    }, events, SessionLogOffset(0), session.header, SessionLogOffset(0))
+    expect(snapshot.values).toEqual({ 'test/marks': { marks: ['real'] } })
+    expect(apply).not.toHaveBeenCalled()
+  })
+
   it('drives a registered unit over committed events and snapshots the current value', async () => {
     const { ctx, session } = await harness()
     ctx.sessionProjections.register(marksUnit())
@@ -316,7 +422,7 @@ describe('SessionProjectionRegistry drive', () => {
       changedKeys.push(key)
     })
     session.append('turn/start', { turn: 1 })
-    expect(changedKeys).toEqual([])
+    expect(changedKeys).toEqual(['test/marks'])
     expect(ctx.sessionProjections.stateOf(session, 'test/count')).toBe(1)
     expect(ctx.sessionProjections.snapshot(session).values).toEqual({ 'test/marks': { marks: [] } })
   })
@@ -417,13 +523,14 @@ describe('SessionProjectionRegistry drive', () => {
     expect(ctx.sessionProjections.restoreFloor(rows)).toBe(SessionLogOffset(after.seq))
     expect(ctx.sessionProjections.viewCheckpoint(rows)).toEqual({})
     const events = [released, after]
+    const meta = { 'test/count': { seq: after.seq, stateVersion: 1, error: false, registered: true } }
     expect(ctx.sessionProjections.restore(rows, events, SessionLogOffset(0), RESTORE_HEADER, SessionLogOffset(0))).toEqual({
-      snapshot: { asOfSeq: after.seq, values: {} },
+      snapshot: { asOfSeq: after.seq, values: {}, meta },
       checkpoint: { 'test/count': { ver: 1, seq: after.seq, val: 2 } },
     })
     const prepared = ctx.sessions.prepare(SessionId('projection-hydrate-released'), { seed: events })
     const hydrated = ctx.sessionProjections.hydrate(prepared, rows, events, SessionLogOffset(0))
-    expect(hydrated).toEqual({ asOfSeq: after.seq, values: {} })
+    expect(hydrated).toEqual({ asOfSeq: after.seq, values: {}, meta })
     expect(ctx.sessionProjections.hydrate(prepared, rows, events, SessionLogOffset(0))).toEqual(hydrated)
     expect(ctx.sessionProjections.checkpoint(prepared)).not.toHaveProperty('test/marks')
   })
@@ -744,5 +851,65 @@ describe('SessionProjectionRegistry drive', () => {
       stateVersion: 1,
     })
     expect(() => ctx.sessionProjections.snapshot(session)).toThrow()
+  })
+
+  it('notifies registration listeners only when wire-visible keys enter or leave the registry', async () => {
+    const { ctx } = await harness()
+    const observed: Array<{ key: string; caller: Context }> = []
+    const stop = ctx.sessionProjections.onRegistrationChanged((key, caller) => {
+      observed.push({ key, caller })
+    })
+
+    // Host-only units do not notify client-facing registration listeners.
+    const disposePrivate = ctx.sessionProjections.register({
+      key: 'test/count',
+      stateSchema: z.number(),
+      init: () => 0,
+      apply: state => state,
+      stateVersion: 1,
+    })
+    expect(observed).toHaveLength(0)
+    disposePrivate()
+    expect(observed).toHaveLength(0)
+
+    // Wire-visible units fire on 0 -> 1 and 1 -> 0, not on shared 1 -> 2 / 2 -> 1 refs.
+    const unit = {
+      key: 'test/marks' as const,
+      stateSchema: z.object({ marks: z.array(z.string()) }).nullable(),
+      init: () => null as MarksState,
+      apply: (state: MarksState) => state,
+      wire: {
+        viewSchema: z.object({ marks: z.array(z.string()) }),
+        view: (state: MarksState) => state ?? { marks: [] },
+      },
+      stateVersion: 1,
+    }
+    let childUid = -1
+    let disposeFirst!: () => void
+    const childFiber = ctx.plugin({
+      inject: ['sessionProjections'],
+      apply(childCtx) {
+        childUid = childCtx.fiber.uid!
+        disposeFirst = childCtx.sessionProjections.register(unit)
+      },
+    })
+    await childFiber.await()
+    expect(observed).toHaveLength(1)
+    expect(observed[0]!.key).toBe('test/marks')
+    expect(observed[0]!.caller.fiber.uid).toBe(childUid)
+    expect(observed[0]!.caller.fiber.uid).not.toBe(ctx.fiber.uid)
+    const disposeSecond = ctx.sessionProjections.register(unit)
+    expect(observed).toHaveLength(1)
+    disposeFirst()
+    expect(observed).toHaveLength(1)
+    disposeSecond()
+    expect(observed).toHaveLength(2)
+    expect(observed[1]!.key).toBe('test/marks')
+    expect(observed[1]!.caller.fiber.uid).toBe(ctx.fiber.uid)
+
+    stop()
+    const disposeThird = ctx.sessionProjections.register(unit)
+    disposeThird()
+    expect(observed).toHaveLength(2)
   })
 })

@@ -14,7 +14,7 @@ import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { HostFrame } from './api/events.ts'
 import type { RpcError, RpcRequest, RpcResponse, RpcResult } from './api/rpc.ts'
-import type { DownloadsApi } from './api/downloads.ts'
+import type { DownloadsApi, WorkspaceFileUploadResult } from './api/downloads.ts'
 import type { WorkspaceFileEntry, WorkspaceFilesApi, WorkspaceFileStat } from './api/workspace-files.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -37,6 +37,152 @@ export const DEFAULT_WORKSPACE_FILE_MAX_ENTRIES = 2_000
 
 /** Default number of Client metadata records retained per runtime. */
 export const DEFAULT_WORKSPACE_FILE_MAX_RESOURCES = 512
+/** Default maximum bytes accepted by one Workspace file upload (50 MiB). */
+export const DEFAULT_WORKSPACE_FILE_UPLOAD_MAX_BYTES = 50 * 1024 * 1024
+/** Chunk size for streaming Workspace file downloads. */
+const WORKSPACE_DOWNLOAD_CHUNK_BYTES = 256 * 1024
+/** Maximum automatic collision suffixes (`name (1).ext` .. `name (999).ext`) tried during upload. */
+const MAX_UPLOAD_NAME_ATTEMPTS = 1_000
+
+const EXTENSION_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  css: 'text/css; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  diff: 'text/x-diff; charset=utf-8',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  gif: 'image/gif',
+  gz: 'application/gzip',
+  htm: 'text/html; charset=utf-8',
+  html: 'text/html; charset=utf-8',
+  jpeg: 'image/jpeg',
+  jpg: 'image/jpeg',
+  js: 'text/javascript; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  jsx: 'text/javascript; charset=utf-8',
+  log: 'text/plain; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+  mp3: 'audio/mpeg',
+  mp4: 'video/mp4',
+  ogg: 'audio/ogg',
+  patch: 'text/x-diff; charset=utf-8',
+  pdf: 'application/pdf',
+  png: 'image/png',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  svg: 'image/svg+xml',
+  tar: 'application/x-tar',
+  ts: 'text/typescript; charset=utf-8',
+  tsx: 'text/typescript; charset=utf-8',
+  txt: 'text/plain; charset=utf-8',
+  wav: 'audio/wav',
+  webm: 'video/webm',
+  webp: 'image/webp',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xml: 'application/xml; charset=utf-8',
+  yaml: 'application/yaml; charset=utf-8',
+  yml: 'application/yaml; charset=utf-8',
+  zip: 'application/zip',
+}
+
+function mediaTypeForFilename(fileName: string): string {
+  const dot = fileName.lastIndexOf('.')
+  if (dot <= 0 || dot === fileName.length - 1) return 'application/octet-stream'
+  return EXTENSION_MEDIA_TYPES[fileName.slice(dot + 1).toLowerCase()] ?? 'application/octet-stream'
+}
+
+function attachmentContentDisposition(fileName: string): string {
+  const cleaned = fileName.replaceAll(/[\r\n\0]/gu, '_')
+  const ascii = cleaned.replaceAll(/[^\x20-\x7e]/gu, '_').replaceAll(/[\\"]/gu, '_')
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(cleaned)}`
+}
+
+function validateUploadFileName(name: string): string {
+  if (name.length === 0 || name.length > 255 || name === '.' || name === '..'
+    || /[/\\\u0000-\u001f\u007f]/u.test(name)) {
+    throw new FileFailure({
+      code: 'bad-request',
+      message: 'Upload filename must be a single valid file name.',
+      details: { issues: [] },
+    })
+  }
+  return name
+}
+
+function * candidateUploadNames(name: string): Generator<string> {
+  yield name
+  const dot = name.lastIndexOf('.')
+  const hasExtension = dot > 0 && dot < name.length - 1
+  const stem = hasExtension ? name.slice(0, dot) : name
+  const ext = hasExtension ? name.slice(dot) : ''
+  for (let index = 1; index < MAX_UPLOAD_NAME_ATTEMPTS; index += 1) {
+    yield `${stem} (${String(index)})${ext}`
+  }
+}
+
+function httpStatusForError(error: RpcError): number {
+  switch (error.code) {
+    case 'collaboration-forbidden':
+    case 'ssh/forbidden':
+    case 'workspace-file/outside-workspace':
+      return 403
+    case 'workspace-file/not-found':
+    case 'workspace-file/unknown-session':
+      return 404
+    case 'workspace-file/too-large':
+      return 413
+    case 'workspace-file/stale-version':
+      return 409
+    case 'cancelled':
+      return 499
+    case 'workspace-file/not-directory':
+    case 'workspace-file/not-regular-file':
+    case 'workspace-file/unsupported-address':
+    case 'bad-request':
+      return 400
+    default:
+      return 500
+  }
+}
+
+async function readBoundedUploadBytes(
+  body: ReadableStream<Uint8Array> | null,
+  maxBytes: number,
+  sessionId: SessionId,
+  path: string,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  if (body === null) return new Uint8Array(0)
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      const next = await reader.read()
+      if (next.done) break
+      total += next.value.byteLength
+      if (total > maxBytes) {
+        await Promise.allSettled([reader.cancel()])
+        throw new FileFailure({
+          code: 'workspace-file/too-large',
+          message: `Uploaded file exceeds the ${String(maxBytes)} byte limit.`,
+          details: { sessionId, path, limit: maxBytes },
+        })
+      }
+      chunks.push(next.value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const combined = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    combined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return combined
+}
 
 type FileFailureCode = 'workspace-file/not-found' | 'workspace-file/outside-workspace'
   | 'workspace-file/not-directory' | 'workspace-file/not-regular-file' | 'workspace-file/not-text'
@@ -104,13 +250,14 @@ function wireVersion(version: FsVersion): string {
 /** Maximum parallel directory-entry metadata reads per Workspace file listing by default. */
 export const DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY = 32
 
-interface Limits { maxBytes: number; maxLines: number; maxEntries: number; statConcurrency: number }
+interface Limits { maxBytes: number; maxLines: number; maxEntries: number; statConcurrency: number; maxUploadBytes: number }
 interface ReadOptions {
   maxBytes: number | undefined
   maxLines: number | undefined
   maxEntries: number | undefined
   statConcurrency?: number | undefined
-  authorize(sessionId: SessionId): Promise<{ authority: CollaborationAuthority | undefined } | { error: RpcError }>
+  maxUploadBytes?: number | undefined
+  authorize(sessionId: SessionId, mode?: 'read' | 'write'): Promise<{ authority: CollaborationAuthority | undefined } | { error: RpcError }>
   validateRoot(cwd: string, authority: CollaborationAuthority | undefined): Promise<string>
   principalSignal(signal: AbortSignal, authority: CollaborationAuthority | undefined): AbortSignal
   /**
@@ -155,6 +302,27 @@ async function locate(
   if (!fs.contains(root, target)) refuse('workspace-file/outside-workspace', sessionId, path)
   await ctx.serial('workspace-files/authorize', sessionId, fs.processPath(target))
   const inspection = await fs.inspectPath(target, lookupPath, cwd, signal)
+  if (inspection.kind === 'symlink') {
+    // Each directory link must stay inside the same authorized root. A file link
+    // remains opaque. Reads below use the original resolved target, never the alias.
+    let prefix = '.'
+    for (const segment of path.split('/')) {
+      prefix += '/' + segment
+      const info = await fs.lstat(prefix, { cwd }, signal)
+      if (info === undefined) refuse('workspace-file/not-found', sessionId, path)
+      if (info.type !== 'symlink') continue
+      const directory = await fs.resolve(prefix, { cwd, signal })
+      if (!fs.contains(root, directory)) refuse('workspace-file/outside-workspace', sessionId, path)
+      await ctx.serial('workspace-files/authorize', sessionId, fs.processPath(directory))
+      if ((await fs.stat(directory, signal))?.type !== 'directory') refuse('workspace-file/outside-workspace', sessionId, path)
+    }
+    const canonical = fs.processPath(target)
+    const base = fs.processPath(root)
+    const normalized = (/^[A-Za-z]:|^\\\\/u.test(base) ? win32 : posix).relative(base, canonical).replaceAll('\\', '/')
+    const verified = await fs.inspectPath(target, normalized ? './' + normalized : '.', base, signal)
+    if (verified.kind !== 'found') refuse(PATH_INSPECTION_FAILURES[verified.kind], sessionId, path)
+    return { fs, cwd, root, target, info: verified.info, path, sessionId }
+  }
   if (inspection.kind !== 'found') refuse(PATH_INSPECTION_FAILURES[inspection.kind], sessionId, path)
   return { fs, cwd, root, target, info: inspection.info, path, sessionId }
 }
@@ -203,12 +371,17 @@ function readFailure(error: unknown, sessionId: SessionId, path: string, signal:
  * @returns unary methods using the existing RPC error and cancellation behavior.
  */
 export function createWorkspaceFilesApi(ctx: Context, options: ReadOptions):
-WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
+WorkspaceFilesApi & {
+  readMedia: NonNullable<DownloadsApi['workspaceMedia']>
+  downloadFile: NonNullable<DownloadsApi['workspaceFile']>
+  uploadFile: NonNullable<DownloadsApi['workspaceFileUpload']>
+} {
   const limits: Limits = {
     maxBytes: options.maxBytes ?? DEFAULT_WORKSPACE_FILE_MAX_BYTES,
     maxLines: options.maxLines ?? DEFAULT_WORKSPACE_FILE_MAX_LINES,
     maxEntries: options.maxEntries ?? DEFAULT_WORKSPACE_FILE_MAX_ENTRIES,
     statConcurrency: options.statConcurrency ?? DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY,
+    maxUploadBytes: options.maxUploadBytes ?? DEFAULT_WORKSPACE_FILE_UPLOAD_MAX_BYTES,
   }
   for (const [name, value] of Object.entries(limits)) {
     if (!Number.isSafeInteger(value) || value < 1 || value >= Number.MAX_SAFE_INTEGER) throw new RangeError(`workspaceFiles: ${name} must be a positive safe integer below MAX_SAFE_INTEGER`)
@@ -220,6 +393,57 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
     await Promise.allSettled([...pending])
   }, 'apiproxy: Workspace file reads')
 
+  async function resolveWorkspaceContext(
+    sessionId: SessionId,
+    mode: 'read' | 'write',
+    baseSignal: AbortSignal,
+    onSignal: (signal: AbortSignal) => void,
+  ): Promise<
+    | { authority: CollaborationAuthority | undefined; signal: AbortSignal; fs: FileSystem; cwd: string; headerCwd: string }
+    | { error: RpcError }
+  > {
+    baseSignal.throwIfAborted()
+    const authorized = await options.authorize(sessionId, mode)
+    if ('error' in authorized) return { error: authorized.error }
+    const signal = options.principalSignal(baseSignal, authorized.authority)
+    onSignal(signal)
+    signal.throwIfAborted()
+    const header = await headerOf(ctx, sessionId, signal)
+    if (header?.cwd === undefined) throw new FileFailure({ code: 'workspace-file/unknown-session', message: 'Session workspace is unavailable.', details: { sessionId } })
+    let fs: FileSystem
+    let cwd: string
+    if (header.sshTarget === undefined) {
+      const host = ctx.get('fs')
+      if (host === undefined) throw new Error('FS unavailable')
+      fs = host
+      cwd = await options.validateRoot(header.cwd, authorized.authority)
+    } else {
+      // The workspace lives on the session's remote execution realm. Reads
+      // reach it through the session's mounted agent — a cold session
+      // resumes first, re-running this caller's SSH admission — and the
+      // realm provider's own resolve/contains enforce the remote boundary,
+      // so the host project-root check does not apply to a remote cwd.
+      if (options.agent === undefined) {
+        throw new FileFailure({ code: 'workspace-file/unknown-session', message: 'Session workspace is unavailable.', details: { sessionId } })
+      }
+      const found = await options.agent(sessionId)
+      if ('error' in found) return { error: found.error }
+      const remote = environmentForAgent(ctx, found.agent, 'fs')
+      if (remote === undefined) throw new Error('SSH-bound session has no realm filesystem')
+      fs = remote
+      cwd = header.cwd
+    }
+    return { authority: authorized.authority, signal, fs, cwd, headerCwd: header.cwd }
+  }
+
+  function resolveLiteralEntry(input: string, path: string, cwd: string, sessionId: SessionId): boolean {
+    const localEntry = /^[A-Za-z][\w+.-]*:/u.test(path)
+    if (localEntry && (!cwd.startsWith('/') || input !== `./${path}` || !/^[A-Za-z][\w+.-]*:[^/]/u.test(path))) {
+      unsupportedAddress(sessionId)
+    }
+    return localEntry
+  }
+
   async function read<T>(sessionId: SessionId, input: string, external: AbortSignal | undefined,
     operation: (file: LocatedFile, signal: AbortSignal) => Promise<T>,
     fromCwd?: typeof workspaceMediaPath, maxBytes = limits.maxBytes): Promise<RpcResult<T>> {
@@ -228,50 +452,19 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
     let path = '.'
     const work = (async (): Promise<RpcResult<T>> => {
       try {
-        signal.throwIfAborted()
-        const authorized = await options.authorize(sessionId)
-        if ('error' in authorized) return { ok: false, error: authorized.error }
-        signal = options.principalSignal(signal, authorized.authority)
-        signal.throwIfAborted()
         if (fromCwd === undefined) path = relativePath(input, sessionId)
-        const header = await headerOf(ctx, sessionId, signal)
-        if (header?.cwd === undefined) throw new FileFailure({ code: 'workspace-file/unknown-session', message: 'Session workspace is unavailable.', details: { sessionId } })
-        if (fromCwd !== undefined) path = fromCwd(header.cwd, input, sessionId)
-        let fs: FileSystem
-        let cwd: string
-        if (header.sshTarget === undefined) {
-          const host = ctx.get('fs')
-          if (host === undefined) throw new Error('FS unavailable')
-          fs = host
-          cwd = await options.validateRoot(header.cwd, authorized.authority)
-        } else {
-          // The workspace lives on the session's remote execution realm. Reads
-          // reach it through the session's mounted agent — a cold session
-          // resumes first, re-running this caller's SSH admission — and the
-          // realm provider's own resolve/contains enforce the remote boundary,
-          // so the host project-root check does not apply to a remote cwd.
-          if (options.agent === undefined) {
-            throw new FileFailure({ code: 'workspace-file/unknown-session', message: 'Session workspace is unavailable.', details: { sessionId } })
-          }
-          const found = await options.agent(sessionId)
-          if ('error' in found) return { ok: false, error: found.error }
-          const remote = environmentForAgent(ctx, found.agent, 'fs')
-          if (remote === undefined) throw new Error('SSH-bound session has no realm filesystem')
-          fs = remote
-          cwd = header.cwd
-        }
-        const localEntry = fromCwd === undefined && /^[A-Za-z][\w+.-]*:/u.test(path)
-        if (localEntry && (!cwd.startsWith('/') || input !== `./${path}` || !/^[A-Za-z][\w+.-]*:[^/]/u.test(path))) {
-          unsupportedAddress(sessionId)
-        }
-        const literal = fromCwd !== undefined || localEntry
+        const resolved = await resolveWorkspaceContext(sessionId, 'read', signal, (next) => { signal = next })
+        if ('error' in resolved) return { ok: false, error: resolved.error }
+        const { authority, fs, cwd, headerCwd } = resolved
+        if (fromCwd !== undefined) path = fromCwd(headerCwd, input, sessionId)
+        const literal = fromCwd !== undefined || resolveLiteralEntry(input, path, cwd, sessionId)
         const file = await locate(ctx, fs, cwd, path, sessionId, signal, literal)
         const value = await operation(file, signal)
         const current = await locate(ctx, fs, cwd, path, sessionId, signal, literal)
         if (current.target.targetKey !== file.target.targetKey || current.info.version !== file.info.version) refuse('workspace-file/stale-version', sessionId, path)
         // Access may be revoked while provider I/O is in flight. No bytes are returned until this recheck succeeds.
-        if (authorized.authority !== undefined) {
-          try { await authorized.authority.authorize(sessionId, 'read') } catch (error: unknown) {
+        if (authority !== undefined) {
+          try { await authority.authorize(sessionId, 'read') } catch (error: unknown) {
             return { ok: false, error: collaborationRefusal(error, 'read', sessionId) }
           }
         }
@@ -285,6 +478,167 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
     try { return await work } finally { completed.abort(); pending.delete(work) }
   }
 
+  async function downloadFile(
+    request: { sessionId: SessionId; path: string; head?: boolean },
+    external: AbortSignal,
+  ): Promise<Response> {
+    const { sessionId, path: input, head = false } = request
+    let signal = AbortSignal.any([lifetime.signal, external])
+    let path = '.'
+    const setup = (async (): Promise<Response> => {
+      try {
+        path = relativePath(input, sessionId)
+        const resolved = await resolveWorkspaceContext(sessionId, 'read', signal, (next) => { signal = next })
+        if ('error' in resolved) {
+          return new Response(head ? null : resolved.error.message, { status: httpStatusForError(resolved.error) })
+        }
+        const { authority, fs, cwd } = resolved
+        const literal = resolveLiteralEntry(input, path, cwd, sessionId)
+        const file = await locate(ctx, fs, cwd, path, sessionId, signal, literal)
+        if (file.info.type !== 'file') refuse('workspace-file/not-regular-file', sessionId, file.path)
+        if (authority !== undefined) await authority.authorize(sessionId, 'read')
+        signal.throwIfAborted()
+        const fileName = posix.basename(file.path)
+        const headers = new Headers({
+          'content-type': mediaTypeForFilename(fileName),
+          'content-disposition': attachmentContentDisposition(fileName),
+          'cache-control': 'private, no-store',
+          'x-content-type-options': 'nosniff',
+          ...(file.info.size === undefined ? {} : { 'content-length': String(file.info.size) }),
+        })
+        if (head) return new Response(null, { status: 200, headers })
+        const chunkSize = Math.min(WORKSPACE_DOWNLOAD_CHUNK_BYTES, limits.maxBytes)
+        const streamCancel = new AbortController()
+        const streamSignal = AbortSignal.any([signal, streamCancel.signal])
+        const streamDone = Promise.withResolvers<undefined>()
+        pending.add(streamDone.promise)
+        const finishStream = (): void => {
+          pending.delete(streamDone.promise)
+          streamDone.resolve(undefined)
+        }
+        let offset = 0
+        const body = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            try {
+              streamSignal.throwIfAborted()
+              if (file.info.size !== undefined && offset >= file.info.size) {
+                controller.close()
+                finishStream()
+                return
+              }
+              const chunk = await file.fs.readByteRange(
+                file.target,
+                { offset, length: chunkSize, expectedVersion: file.info.version },
+                streamSignal,
+              )
+              if (chunk.byteLength === 0) {
+                controller.close()
+                finishStream()
+                return
+              }
+              offset += chunk.byteLength
+              controller.enqueue(chunk)
+              if (chunk.byteLength < chunkSize || (file.info.size !== undefined && offset >= file.info.size)) {
+                controller.close()
+                finishStream()
+              }
+            } catch (error: unknown) {
+              finishStream()
+              controller.error(error)
+            }
+          },
+          cancel() {
+            streamCancel.abort()
+            finishStream()
+          },
+        })
+        return new Response(body, { status: 200, headers })
+      } catch (error: unknown) {
+        const failure = readFailure(error, sessionId, path, signal, limits.maxBytes)
+        return new Response(head ? null : failure.message, { status: httpStatusForError(failure) })
+      }
+    })()
+    pending.add(setup)
+    try { return await setup } finally { pending.delete(setup) }
+  }
+
+  async function uploadFile(
+    request: {
+      sessionId: SessionId
+      directory: string
+      name: string
+      body: ReadableStream<Uint8Array> | null
+      contentLength?: number
+    },
+    external: AbortSignal,
+  ): Promise<Response> {
+    const { sessionId, directory: dirInput, name, body, contentLength } = request
+    const completed = new AbortController()
+    let signal = AbortSignal.any([lifetime.signal, completed.signal, external])
+    let path = '.'
+    const work = (async (): Promise<Response> => {
+      try {
+        if (contentLength !== undefined && contentLength > limits.maxUploadBytes) {
+          throw new FileFailure({
+            code: 'workspace-file/too-large',
+            message: `Uploaded file exceeds the ${String(limits.maxUploadBytes)} byte limit.`,
+            details: { sessionId, path, limit: limits.maxUploadBytes },
+          })
+        }
+        const validName = validateUploadFileName(name)
+        path = relativePath(dirInput, sessionId)
+        const resolved = await resolveWorkspaceContext(sessionId, 'write', signal, (next) => { signal = next })
+        if ('error' in resolved) {
+          return new Response(resolved.error.message, { status: httpStatusForError(resolved.error) })
+        }
+        const { authority, fs, cwd } = resolved
+        const dir = await locate(ctx, fs, cwd, path, sessionId, signal, false)
+        if (dir.info.type !== 'directory') refuse('workspace-file/not-directory', sessionId, dir.path)
+        const bytes = await readBoundedUploadBytes(body, limits.maxUploadBytes, sessionId, dir.path, signal)
+        if (authority !== undefined) {
+          try { await authority.authorize(sessionId, 'write') } catch (error: unknown) {
+            const refusal = collaborationRefusal(error, 'write', sessionId)
+            return new Response(refusal.message, { status: httpStatusForError(refusal) })
+          }
+        }
+        signal.throwIfAborted()
+        for (const candidate of candidateUploadNames(validName)) {
+          const rel = dir.path === '.' ? candidate : `${dir.path}/${candidate}`
+          const target = await fs.resolve(`./${rel}`, { cwd, signal })
+          if (!fs.contains(dir.root, target)) refuse('workspace-file/outside-workspace', sessionId, rel)
+          await ctx.serial('workspace-files/authorize', sessionId, fs.processPath(target))
+          const existing = await fs.lstat(rel, { cwd }, signal)
+          if (existing !== undefined) continue
+          try {
+            const outcome = await fs.writeBytes(target, bytes, { kind: 'createIfAbsent' }, signal)
+            const agent = ctx.get('agents')?.get(sessionId)
+            if (agent !== undefined) {
+              ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, { agent })
+            }
+            const payload: WorkspaceFileUploadResult = {
+              path: rel,
+              name: candidate,
+              bytes: bytes.byteLength,
+              version: wireVersion(outcome.version),
+            }
+            return Response.json(payload, { status: 201, headers: { 'cache-control': 'no-store' } })
+          } catch (error: unknown) {
+            if (error instanceof FsError && (error.code === 'FS_NOT_OBSERVED' || error.code === 'FS_NOT_REGULAR_FILE')) {
+              continue
+            }
+            throw error
+          }
+        }
+        return new Response('A unique filename could not be allocated in this directory.', { status: 409 })
+      } catch (error: unknown) {
+        const failure = readFailure(error, sessionId, path, signal, limits.maxUploadBytes)
+        return new Response(failure.message, { status: httpStatusForError(failure) })
+      }
+    })()
+    pending.add(work)
+    try { return await work } finally { completed.abort(); pending.delete(work) }
+  }
+
   async function unary<T>(request: RpcRequest<{ sessionId: SessionId; path?: string }>, signal: AbortSignal | undefined,
     operation: (file: LocatedFile, signal: AbortSignal) => Promise<T>): Promise<RpcResponse<T>> {
     const { sessionId, path = '.' } = request.payload
@@ -292,6 +646,8 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
   }
 
   return {
+    downloadFile,
+    uploadFile,
     readMedia: ({ sessionId, path, head, maxBytes }, signal) => read(sessionId, path, signal, async (file, abort) => {
       if (file.info.type !== 'file') refuse('workspace-file/not-regular-file', sessionId, file.path)
       const size = file.info.size
@@ -370,8 +726,21 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
             if (denial.code === 'collaboration-forbidden' && denial.details.reason === 'forbidden') continue
             throw error
           }
-          const info = await file.fs.lstat(item.path, { cwd: file.cwd }, signal)
-          if (info === undefined || info.type === 'symlink' || info.type === 'other') continue
+          let info = await file.fs.lstat(item.path, { cwd: file.cwd }, signal)
+          if (info === undefined || info.type === 'other') continue
+          if (info.type === 'symlink') {
+            const target = await file.fs.resolve('./' + item.path, { cwd: file.cwd, signal })
+            if (!file.fs.contains(file.root, target) || file.fs.contains(target, file.target)) continue
+            try {
+              await ctx.serial('workspace-files/authorize', file.sessionId, file.fs.processPath(target))
+            } catch (error: unknown) {
+              const denial = readFailure(error, file.sessionId, item.path, signal, limits.maxBytes)
+              if (denial.code === 'collaboration-forbidden' && denial.details.reason === 'forbidden') continue
+              throw error
+            }
+            info = await file.fs.stat(target, signal)
+            if (info?.type !== 'directory') continue
+          }
           results[index] = {
             name: item.name,
             path: item.path,

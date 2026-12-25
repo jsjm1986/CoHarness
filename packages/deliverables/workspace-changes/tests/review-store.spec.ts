@@ -225,3 +225,40 @@ it('purges one released Session without deleting another owner or accepting a no
   await expect(store.remove(sessionId)).rejects.toThrow('not an owned directory')
   expect(await store.read(second.sessionId, other)).toBeDefined()
 })
+
+it('binds optional fingerprints to the exact Session generation and event, retaining original review bytes', async () => {
+  const { directory, store } = await fixture()
+  const id = await store.save(review)
+  expect(id).toBe(sha(JSON.stringify(review)))
+  const position = { createdAt: 1, seq: 2, time: 3 }
+  const signal = new AbortController().signal
+  const files = [{ sha256: sha('new') }]
+  expect(await store.verification(review, id, position, signal)).toBeUndefined()
+  await store.saveVerification(sessionId, id, position, files)
+  await store.saveVerification(sessionId, id, position, files)
+  expect(await store.verification(review, id, position, signal)).toEqual(files)
+  for (const patch of [{ createdAt: 5 }, { seq: 3 }, { time: 4 }]) {
+    expect(await store.verification(review, id, { ...position, ...patch }, signal)).toBeUndefined()
+  }
+  expect(await store.save(review)).toBe(id)
+  expect(await store.read(sessionId, id)).toEqual(review)
+  await expect(store.saveVerification(sessionId, id, position, [{}])).rejects.toThrow('Conflicting')
+  const file = (await readdir(directory)).find(name => name.endsWith('.verification'))!
+  const original = await readFile(join(directory, file), 'utf8')
+  await writeFile(join(directory, file), original.replace(sha('new'), sha('old')))
+  await expect(store.verification(review, id, position, signal)).rejects.toThrow('digest')
+  expect(await store.read(sessionId, id)).toEqual(review)
+  await store.remove(sessionId)
+  await expect(readdir(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('rejects optional evidence with a missing index or a false deletion', async () => {
+  const { store } = await fixture()
+  const id = await store.save(review)
+  const signal = new AbortController().signal
+  for (const [seq, files] of [[], [{ sha256: null }]].entries()) {
+    const position = { createdAt: 1, seq, time: 3 }
+    await store.saveVerification(sessionId, id, position, files)
+    await expect(store.verification(review, id, position, signal)).rejects.toThrow('does not match')
+  }
+})

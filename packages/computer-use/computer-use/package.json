@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-computer-use",
   "description": "Exclusive named computer-use provider registration",
-  "version": "0.2.1-rc.1.coharness.1",
+  "version": "0.3.0-rc.4",
   "publishConfig": {
     "access": "public"
   },
@@ -28,6 +28,10 @@
     "./types": {
       "types": "./lib/types/types.d.ts",
       "default": "./lib/types/types.js"
+    },
+    "./frame": {
+      "types": "./lib/types/frame.d.ts",
+      "default": "./lib/types/frame.js"
     }
   },
   "files": [
@@ -37,6 +41,9 @@
     "lib/types/**/*.d.ts"
   ],
   "license": "Apache-2.0",
+  "dependencies": {
+    "sharp": "^0.35.5"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-brand": "workspace:*",

@@ -49,6 +49,33 @@ Migration [096](migrations/096_execution_runtime_namespace.sql) includes the dur
 
 Migration [160](migrations/160_resource_diagnostics.sql) adds per-cause scheduler refusal counts and timestamps transitions into uncertain occupation. Older uncertain rows keep an unknown start time. The existing registration function signature remains callable. The diagnostic overload returns the observed blocker and credit state. No age or heartbeat releases a permit.
 
+Migration [161](migrations/161_verification_hosts.sql) adds a separate inventory for verification machines and grants for specific projects and operators. New installations start with empty tables. New machines start disabled. The database prevents a registered compute node or ordinary SSH address from being reused for verification in the same organization. Revocation notifies the assigned node without disconnecting ordinary SSH sessions.
+
+Migration [162](migrations/162_account_coding_view.sql) adds an optional coding view override and an import timestamp to `harness.user_preferences`. The first preference transaction imports a boolean `ui-settings.enabled` from the account’s personal settings file if the account has no explicit choice. Reset restores the default of showing coding views. The timestamp prevents a later read from importing the old choice again.
+
+Migration [163](migrations/163_account_thread_messages.sql) stores thread messaging permissions in `harness.user_preferences`. Accounts can message their own conversations in one project or personal Workspace by default. Cross-project delivery and messaging between collaborators each require a separate opt-in.
+
+Migration [164](migrations/164_document_catalog_invalidation_scope.sql) tags `document_catalog` access invalidations with `documentCatalog: true` so active document transfers still cancel immediately while unrelated sessions, event streams, and the mutating trash/restore/move response remain intact.
+
+Migration [165](migrations/165_session_shares.sql) adds organization share policies (`harness.session_share_policies`), time-bounded session share grants (`harness.session_shares`), and guest cookie sessions (`harness.session_share_guests`), with access invalidation triggers tagged by `shareId` or `sharePolicy: true` for immediate revocation without disrupting unrelated streams.
+
+Applied migrations must match the release filenames and checksums. Version 161 identifies verification hosts and 162 identifies coding views. If the ledger records coding views at 161 or thread messages at 162, the upgrade stops without changing the ledger or account data. The deployment CLI can still record the failed attempt. After applying 163, use a rollback package that recognizes the complete 163 ledger.
+
+When rebuilding into 163 from an encrypted governance package at 159, either supported 160, 161 or 162, the Gateway reads the source version’s preference columns and uses the default thread messaging permissions. Packages from 162 onward preserve the coding view choice and import timestamp. Packages at 163 also preserve all three messaging switches.
+
+## Upgrading from 160
+
+Before activating a release, run `pnpm run pg:deploy status` in the candidate Gateway directory with the target database and organization configured. At 160, ordinary startup and `pg:migrate` stop. Read the migration names and checksums, preserve a verified independent backup of the database and managed files, enter maintenance for every organization and wait for writer convergence. Use `pnpm run pg:deploy apply` only after all writers have stopped or are physically isolated. Confirm that status shows no pending SQL, drift or relocation. Verify both releases against that ledger before leaving maintenance.
+
+Invoke the deployment commands only through the `pnpm run pg:*` scripts, which pin `--tsconfig tsconfig.run.json`. A bare `node --import tsx` invocation in the Gateway directory auto-discovers the typecheck `tsconfig.json`, whose paths target `.d.ts` declaration files, and fails module resolution on the `.ts` re-exports inside them.
+
+| Status | Effect of the coordinated apply |
+| --- | --- |
+| `migration_maintenance=resource` | Preserve 160 and its admission evidence. Install the empty verification tables at 161. |
+| `migration_maintenance=verification` and `migration_relocations=160->161` | Move the matching ledger row to 161 without repeating verification SQL. Retain its timestamp, machines and grants. Apply the missing resource SQL at 160 in the same transaction. |
+
+A mismatch in prior history, SQL identity, table inventory, field types, trigger timing and conditions, routine bodies and settings, or the admission index definition blocks the transition. The verification variant also requires `verification_hosts.enabled` to be `boolean NOT NULL DEFAULT false`. Existing machines retain their state. Inspect the package and the source ledger before retrying. Never edit an applied checksum to bypass the check. Both variants of encrypted governance packages use their own inventory. Reconstruction excludes machine grants and transient evidence. A 159 or 160 package requires a separate compatible backup for rollback.
+
 ## Import a Gateway SQLite snapshot
 
 Always import an online SQLite backup, not a copied live WAL database:

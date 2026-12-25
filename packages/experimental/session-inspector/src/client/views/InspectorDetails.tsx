@@ -1,12 +1,15 @@
 /** Locally resizable raw-data panel; pointer capture owns the drag lifetime. */
 
 import { useId, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { downloadTextFile } from '@deepseek-ai/dsh-client-runtime/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import css from './inspector.module.css'
 
 /** Raw text and owner callbacks for one Inspector's detail panel. */
 export type InspectorDetailsProps = PropsLocale<'session-inspector'> & {
   readonly text: string
+  readonly exportText?: string | undefined
+  readonly onSaveToDocuments?: ((text: string) => void) | undefined
   readonly failed?: boolean
   readonly children?: ReactNode
   readonly close: () => void
@@ -26,8 +29,9 @@ function clampPercent(value: number): number { return Math.max(15, Math.min(80, 
  * @param props - Complete raw text, localized labels, and close callback.
  * @returns Detail text with a pointer- and keyboard-operated horizontal separator.
  */
-export function InspectorDetails({ text, failed, children, close, t }: InspectorDetailsProps) {
+export function InspectorDetails({ text, exportText, onSaveToDocuments, failed, children, close, t }: InspectorDetailsProps) {
   const id = useId()
+  const downloadable = failed ? '' : (exportText ?? text)
   const panel = useRef<HTMLDivElement>(null)
   const drag = useRef<DetailDrag | null>(null)
   const [percent, setPercent] = useState(40)
@@ -68,7 +72,23 @@ export function InspectorDetails({ text, failed, children, close, t }: Inspector
         }
         event.preventDefault()
       }} />
-    <div className={css.toolbar}><span>{t('table.raw')}</span><button type="button" onClick={close}>{t('table.close')}</button></div>
+    <div className={css.toolbar}>
+      <span>{t('table.raw')}</span>
+      {downloadable !== '' && (
+        <button
+          type="button"
+          onClick={() => { downloadTextFile(downloadable, 'inspector-record.json', 'application/json; charset=utf-8') }}
+        >
+          {t('table.exportJson')}
+        </button>
+      )}
+      {downloadable !== '' && onSaveToDocuments !== undefined && (
+        <button type="button" onClick={() => { onSaveToDocuments(downloadable) }}>
+          {t('table.saveToDocuments')}
+        </button>
+      )}
+      <button type="button" onClick={close}>{t('table.close')}</button>
+    </div>
     {children === undefined ? <pre role={failed ? 'alert' : undefined}>{text}</pre>
       : <div className={css.objectDetails}>{children}</div>}
   </div>

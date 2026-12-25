@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "定时器服务",
-    "description": "Cordis 定时器服务。"
+    "title": "计时服务",
+    "description": "为其他插件提供延时和周期执行能力。"
   }
 }

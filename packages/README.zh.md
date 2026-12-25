@@ -27,6 +27,7 @@ harness 由 `packages/` 能力组组成。各组 README 列出组内的包。
 | [`schedule/`](schedule/README.zh.md) | 仅限会话内的定时后续操作 | 产品：稳定 API |
 | [`identity/`](identity/README.zh.md) | 共享匿名身份 | 产品：稳定 API |
 | [`llm/`](llm/README.zh.md) | LLM 服务及提供方适配器 | 产品：稳定 API |
+| [`image/`](image/README.zh.md) | 图片生成：服务与工具 | 产品：稳定 API |
 | [`subprocess/`](subprocess/README.zh.md) | 子进程能力系列：Service Definition + 本地进程树提供方 | 产品：稳定 API |
 | [`shell/`](shell/README.zh.md) | Bash 能力系列：执行器 seam、本地实现、面向模型的工具 | 产品：稳定 API |
 | [`terminal/`](terminal/README.zh.md) | 按所有者隔离的持久 PTY、本地提供方和模型工具 | 产品：稳定 API |

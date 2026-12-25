@@ -1,4 +1,4 @@
-import type { ObservableSnapshot, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ObservableSnapshot, SaveToDocumentsSource, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionLogDownloadState } from './controller.ts'
@@ -6,15 +6,23 @@ import { NS } from './locales.ts'
 
 /** Browser operations and state injected into the Session Header contribution. */
 export interface SessionLogDownloadDialogInjected {
-  hooks: { sessionLogDownload: ObservableSnapshot<SessionLogDownloadState> }
+  hooks: {
+    sessionLogDownload: ObservableSnapshot<SessionLogDownloadState>
+    canSaveToDocuments?: ObservableSnapshot<boolean>
+  }
   request: (sessionId: SessionId) => Promise<void>
   dismiss: (sessionId: SessionId) => void
+  downloadMarkdown?: (sessionId: SessionId) => void
+  saveMarkdownToDocuments?: (sessionId: SessionId) => void
+  saveZipToDocuments?: (sessionId: SessionId) => Promise<void>
+  saveToDocuments?: (source: SaveToDocumentsSource) => void
 }
 
 export type SessionLogDownloadDialogProps =
   PropsRuntime<'conversation.session.header.utilities'>
   & PropsLocale<typeof NS>
-  & InjectFace<SessionLogDownloadDialogInjected>
+  & Omit<InjectFace<SessionLogDownloadDialogInjected>, 'useCanSaveToDocuments'>
+  & { useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S }
 
 /**
  * Modal shared by the Session Header button and this browser's `/export` command.
@@ -22,9 +30,10 @@ export type SessionLogDownloadDialogProps =
  * @returns the modal portal contribution.
  */
 export function SessionLogDownloadDialog({
-  sessionId, useSessionLogDownload, dismiss, t,
+  sessionId, useSessionLogDownload, useCanSaveToDocuments, dismiss, downloadMarkdown, saveMarkdownToDocuments, t,
 }: SessionLogDownloadDialogProps) {
   const entry = useSessionLogDownload(state => state.bySession[String(sessionId)])
+  const canSave = useCanSaveToDocuments?.(value => value) ?? (saveMarkdownToDocuments !== undefined)
 
   const status = entry?.status
   const open = entry?.open === true
@@ -43,7 +52,21 @@ export function SessionLogDownloadDialog({
       title={title}
       description={description}
       closeLabel={t('dialog.close')}
-      footer={<Button variant="primary" onClick={() => { dismiss(sessionId) }}>{t('dialog.close')}</Button>}
+      footer={(
+        <>
+          {status === 'error' && downloadMarkdown !== undefined && (
+            <Button variant="outline" onClick={() => { dismiss(sessionId); downloadMarkdown(sessionId) }}>
+              {t('dialog.exportMarkdown')}
+            </Button>
+          )}
+          {status === 'error' && canSave && saveMarkdownToDocuments !== undefined && (
+            <Button variant="outline" onClick={() => { dismiss(sessionId); saveMarkdownToDocuments(sessionId) }}>
+              {t('dialog.saveMarkdown')}
+            </Button>
+          )}
+          <Button variant="primary" onClick={() => { dismiss(sessionId) }}>{t('dialog.close')}</Button>
+        </>
+      )}
     />
   )
 }

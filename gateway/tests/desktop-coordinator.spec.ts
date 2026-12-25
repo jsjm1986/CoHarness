@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import {
   DEFAULT_DESKTOP_COORDINATOR_CONFIG,
@@ -45,7 +45,7 @@ function harness(options: { now?: () => number; generations?: Record<string, num
     grantTtlMs: 1_000,
     stoppingTtlMs: 2_000,
     queueTtlMs: 5_000,
-    queueCapacity: 2,
+    queueCapacity: 2, idleTtlMs: 1_800_000,
   }, undefined, options.now ?? (() => now))
   return { db, repo, coordinator, advance: (ms: number) => { now += ms } }
 }
@@ -152,6 +152,50 @@ describe('DesktopCoordinator', () => {
     await coordinator.acquire(claims({ runtimeId: 9, userId: 9 }), { ...desktop, requestId: 'r3' })
     await expect(coordinator.acquire(claims({ runtimeId: 10, userId: 10 }), { ...desktop, requestId: 'r4' }))
       .rejects.toMatchObject({ code: 'queue-full' })
+  })
+
+  it('releases a grant that was promoted after the cancelled request last polled', async () => {
+    const { coordinator } = harness()
+    await coordinator.initialize()
+    const at = (runId: string) => ({ ...desktop, requestId: runId, runId })
+    const first = await coordinator.acquire(claims(), at('holder')) as { grantId: string }
+    await coordinator.acquire(claims(), at('second'))
+    await coordinator.acquire(claims(), at('third'))
+    await coordinator.release(claims(), first.grantId, 'holder')
+    expect(await coordinator.cancel(claims(), at('second'))).toBe(true)
+    expect(await coordinator.status(claims(), at('second'))).toMatchObject({ status: 'released' })
+    expect(await coordinator.status(claims(), at('third'))).toMatchObject({ status: 'granted' })
+    expect(await coordinator.cancel(claims(), at('second'))).toBe(false)
+  })
+
+  it('reports the current place in line after earlier requests leave', async () => {
+    const { coordinator } = harness()
+    await coordinator.initialize()
+    const at = (runId: string) => ({ ...desktop, requestId: runId, runId })
+    await coordinator.acquire(claims(), at('holder'))
+    expect(await coordinator.acquire(claims(), at('second'))).toMatchObject({ status: 'queued', position: 1 })
+    expect(await coordinator.acquire(claims(), at('third'))).toMatchObject({ status: 'queued', position: 2 })
+    await coordinator.cancel(claims(), at('second'))
+    expect(await coordinator.status(claims(), at('third'))).toMatchObject({ status: 'queued', position: 1 })
+    expect(await coordinator.acquire(claims(), at('third'))).toMatchObject({ status: 'queued', position: 1 })
+  })
+
+  it('audits who watched a held desktop without accepting another workflow or a released start', async () => {
+    const write = vi.fn()
+    const { repo } = harness()
+    const coordinator = new DesktopCoordinator(repo, { generationOf: async () => 1 }, DEFAULT_DESKTOP_COORDINATOR_CONFIG, { write })
+    await coordinator.initialize()
+    const grant = await coordinator.acquire(claims(), { ...desktop, requestId: 'r', runId: 'root' }) as { grantId: string }
+    write.mockClear()
+    await coordinator.recordView(claims(), grant.grantId, { userId: 7, phase: 'start' }, 'root')
+    await expect(coordinator.recordView(claims(), grant.grantId, { userId: 7, phase: 'start' }, 'other')).rejects.toMatchObject({ code: 'forbidden' })
+    await coordinator.release(claims(), grant.grantId, 'root')
+    await expect(coordinator.recordView(claims(), grant.grantId, { userId: 7, phase: 'start' }, 'root')).rejects.toMatchObject({ code: 'forbidden' })
+    await coordinator.recordView(claims(), grant.grantId, { userId: 7, phase: 'end', frames: 3 }, 'root')
+    expect(write.mock.calls.map(([entry]) => [entry.action, entry.userId, JSON.parse(entry.detail)])).toEqual([
+      ['desktop.view.start', 7, { resourceKey: 'node-a/seat-1', grantId: grant.grantId }],
+      ['desktop.view.end', 7, { resourceKey: 'node-a/seat-1', grantId: grant.grantId, frames: 3 }],
+    ])
   })
 
   it('cancels a queued request and promotes the next in FIFO order', async () => {

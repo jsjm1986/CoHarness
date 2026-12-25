@@ -103,6 +103,8 @@ turn/end
 
 `turn/*`、`step/*`、`user/message`、`assistant/*` 和 `tool/*` 是持久会话事件；其余是分属三个事件域的实时扩展点。`agent/pre-step`、`agent/request`、`llm/stream` 和三个 `tools/*` 事件是 waterfall（瀑布式事件），其监听器必须调用 `next()` 才能委托下去；`agent/turn-stopping` 是 serial 事件，没有 `next()`。
 
+发起请求前，`system/message` 会记录生效的指令。对于含 `source.sections` 的提示词，循环用空行连接各文本块，再与当前渲染结果比较。文本相同时保留原事件和请求序列。会话在追加和重放时都会校验分区索引和文本块。对于没有标注来源的旧提示词，循环会重新确定各分区的归属。
+
 每个 LLM 服务持有自己的[循环请求归属](../packages/llm/llm/README.zh.md#understand-the-implementation)。外部编排适配器对外层步骤使用 `llm/orchestration`。轮次内的每个实际模型请求分别经过模型 waterfall、授权、容量准入与用量归属；[LLM 流式子系统](subsystems/llm-streaming.zh.md)定义注册类型。
 
 恢复准入由根组合持有：Agent 注册表和默认驱动器在加载 Preset、构造 Agent 或消费 inbox 前拒绝历史身份。只读历史不需要 Agent。[Agent 服务](../packages/core/agent/README.zh.md#create-or-resume-an-agent)定义该扩展点；[恢复组合](../packages/boot/app-boot/README.zh.md)控制哪些插件可以挂载。
@@ -115,7 +117,7 @@ turn/end
 
 同步的 `agent/before-inbox-claim` 扩展点可以保留收件箱并暂停当前步骤，也可以根据已提交的会话历史进入该步骤。项目决定的专属轮次使用已提交历史，普通输入仍留在队列中。普通首步的唤醒输入如果已被移除，本轮会在领取上下文和运行步骤前插件之前结束。后台上下文由下一条唤醒输入领取。从两个队列领取输入时，两次移除一起提交。若首批消息无法写入历史，驱动器立即归还已领取的输入，写入中断时则在恢复会话时归还。
 
-`agent/pre-step` 决定模型看到什么。监听器可以改写已领取的消息，也可以直接拒绝它们；首次领取被拒绝或被改写为空时，仍会关闭一个不含步骤的持久轮次，因此日志会记录这次尝试。每个步骤读取插件注册的提示词片段和工具 schema，且每次请求准入尝试都会刷新已注册的运行时上下文——已接纳组装的片段、schema 与变量保持绑定，而 provider 提供的上下文文本会被重新求值并作为新快照提交。
+步骤准备失败或取消时要求保留收件箱，驱动器会归还已领取的输入。若 `agent/pre-step` 明确拒绝，驱动器仍会消费这批输入并结束未进入步骤的轮次。步骤准入后，重试沿用提示词来源、变量、路由和工具选择。每次请求准入都会刷新运行时上下文，并将指令变化写入会话。
 
 详情见[时序图](agent-lifecycle.zh.md)、[工具流水线](tool-execution-pipeline.zh.md)和[取消与错误恢复](subsystems/core.zh.md#the-agent-handle)。AgentLoop 发布操作在回滚处理范围内等待串行 `agent/created` 初始化完成；它是唯一的启动初始化事件，setup 与发布通过维护任务暂存唤醒输入，成功后才放行。卸载在 Agent teardown 期间保留所需资源；[agent-loop](../packages/core/agent-loop/README.zh.md#understand-the-implementation)定义顺序。
 
@@ -137,11 +139,13 @@ turn/end
 
 一个 **seam** 是一项可替换能力，包含三种角色：声明接口的 **Service Definition**、实现它的 **Service Provider**，以及使用它的 **Consumer**（通常是面向模型的工具）。一个包可以合并承担多个角色，但单一角色本身不是 seam；添加一项能力意味着把三者一并设计（[能力图](capability-seams.zh.md)）。
 
-seam 正是替换一个提供方就能改变整个产品的原因。文件系统与进程提供方共享同一个执行世界，因此把它们指向远程沙箱，也就把 Bash、PTY 和 LSP 一并搬了过去，无需提供方专用 fork。[subagent 提供方](subsystems/subagent.zh.md)在同一个接口之后同样千差万别，从新建一个子 agent，到把一个轮次委派给另一个产品。
+文件系统与进程提供方共享同一个执行世界，因此把它们指向远程沙箱，也就把 Bash、PTY 和 LSP 一并搬了过去，无需提供方专用 fork。[subagent 提供方](subsystems/subagent.zh.md)在同一个接口之后同样千差万别，从新建一个子 agent，到把一个轮次委派给另一个产品。
 
 [实验性 Agent Teams](subsystems/agent-team.zh.md) 是 `ctx.agentTeams` 上的私有显式启用协作 seam，在可继续 subagent 之上提供持久 roster、任务板和 mailbox。
 
 ## 浏览器呈现
+
+Host 根据 `turn/start` 和 `turn/end` 计算[轮次用时](../packages/core/agent-loop/README.zh.md)。浏览器在本地更新用时，加载截断的历史时可显示[只读预览](../packages/host/apiproxy/README.zh.md)。
 
 [客户端运行时](../packages/client/runtime/README.zh.md)保留当前 Session 和显式 staged 集合，共用一条连接及有界历史窗口。[对话插件](../packages/client/ui-conversation/README.zh.md)拥有 Session 渲染权并提供根作用域 viewport 能力；可选的 [Workspace 工作台](../packages/client/ui-workbench/README.zh.md)通过其 slots 组合最多四个面板。账户目录遵循 ACL 过滤，并通过 SessionRuntimePool 按需启动目标运行时，因此每个面板拥有独立 principal、事件流和 scope 资源。面板选择只改变浏览器视图状态，Session 日志、模型请求、sandbox 策略和 Collaboration 授权仍由原有模块负责。
 

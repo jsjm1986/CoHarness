@@ -103,3 +103,25 @@ it('ignores competing pointers and missing geometry and releases capture on comp
   expect(captured.size).toBe(0)
   ui.container.append(panel)
 })
+
+it('downloads and saves raw JSON from the detail panel when non-failed', () => {
+  const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:inspector-json')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const onSave = vi.fn()
+  const ui = render(
+    <InspectorDetails
+      text=""
+      exportText={'{"ok":true}\n'}
+      onSaveToDocuments={onSave}
+      close={vi.fn()}
+      t={makeTranslate(en)}
+    />,
+  )
+  fireEvent.click(ui.getByRole('button', { name: en['table.exportJson'] }))
+  expect(createObjectURL).toHaveBeenCalledOnce()
+  expect(click).toHaveBeenCalledOnce()
+  fireEvent.click(ui.getByRole('button', { name: en['table.saveToDocuments'] }))
+  expect(onSave).toHaveBeenCalledWith('{"ok":true}\n')
+  vi.restoreAllMocks()
+})

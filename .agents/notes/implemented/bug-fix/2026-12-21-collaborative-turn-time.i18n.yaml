@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-21-collaborative-turn-time.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-21-collaborative-turn-time.md
+document:
+  en: 94035b5e12163e12943ae24d6111a3cb9ef75ae5
+  zh: 1014a82dba981c778ea3084d79605edb8509cf4e
+/agent-note-keep-turn-time-across-collaboration-and-history-paging:
+  en: a58a938d0ad77b2c
+  zh: 1ec94908124999fc
+/agent-note-keep-turn-time-across-collaboration-and-history-paging/problem:
+  en: 5687b4a5964bf986
+  zh: 7ce60b7a9f732d61
+/agent-note-keep-turn-time-across-collaboration-and-history-paging/decision:
+  en: 28228aad88e7be49
+  zh: ebd1d08335f813c0
+/agent-note-keep-turn-time-across-collaboration-and-history-paging/alternatives-considered:
+  en: 581bf086388f2d12
+  zh: 809be06d3ff57880
+/agent-note-keep-turn-time-across-collaboration-and-history-paging/consequences:
+  en: 06254a2c360ffe6e
+  zh: 222b074b85ddf250

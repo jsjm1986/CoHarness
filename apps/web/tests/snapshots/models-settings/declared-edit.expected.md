@@ -13,6 +13,9 @@
     - button "Agent 预设":
       - img
       - text: Agent 预设
+    - button "跨对话通信":
+      - img
+      - text: 跨对话通信
     - button "已归档会话":
       - img
       - text: 已归档会话
@@ -54,16 +57,47 @@
           - text: 模型目录 已自定义模型目录
           - button "恢复默认模型"
           - button "获取可用模型"
+          - button "上移模型 1" [disabled]:
+            - img
+          - button "下移模型 1":
+            - img
           - textbox "模型 ID 1":
             - /placeholder: 模型 ID
-            - text: acme-large
+            - text: acme-efficient
           - textbox "显示名称 1":
             - /placeholder: 显示名称
           - button "容量 1"
           - button "删除模型 1"
+          - button "上移模型 2":
+            - img
+          - button "下移模型 2" [disabled]:
+            - img
+          - textbox "模型 ID 2":
+            - /placeholder: 模型 ID
+            - text: acme-large
+          - textbox "显示名称 2":
+            - /placeholder: 显示名称
+          - button "容量 2"
+          - button "删除模型 2"
           - button "添加模型"
       - button "取消"
       - button "保存"
   - button "添加提供方":
     - img
     - text: 添加提供方
+  - region "图片生成":
+    - heading "图片生成" [level=3]
+    - paragraph: 对话中生成和修改图片时使用的模型。
+    - paragraph: 还没有可用的生图模型。在上方添加或编辑服务商，拉取模型，或在模型的“容量”里把用途改为“生成图片”。
+    - text: 生图模型
+    - combobox "生图模型":
+      - option "自动（—）" [selected]
+    - text: 默认尺寸
+    - combobox "默认尺寸"
+    - paragraph: 可以写比例（16:9）、清晰度（2K）、两者一起（16:9 2K），或像素（1536x1024）。留空由模型决定，对话中也可以另外指定。
+    - text: 默认质量
+    - combobox "默认质量":
+      - option "自动" [selected]
+      - option "低（更快）"
+      - option "中"
+      - option "高（更慢）"

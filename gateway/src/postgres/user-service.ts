@@ -390,6 +390,7 @@ export class PostgresUserService {
       await client.query('DELETE FROM harness.user_quotas WHERE user_id=$1', [row.id])
       await client.query('DELETE FROM harness.computer_use_permissions WHERE organization_id=$1 AND user_id=$2', [this.context.organizationId, row.id])
       await client.query('DELETE FROM harness.terminal_session_grants WHERE organization_id=$1 AND user_id=$2', [this.context.organizationId, row.id])
+      await client.query('DELETE FROM harness.verification_host_grants WHERE organization_id=$1 AND user_id=$2', [this.context.organizationId, row.id])
       await client.query('DELETE FROM harness.ssh_access_policies WHERE organization_id=$1 AND user_id=$2', [this.context.organizationId, row.id])
       await client.query('DELETE FROM harness.steward_access_policies WHERE organization_id=$1 AND user_id=$2', [this.context.organizationId, row.id])
       await client.query('DELETE FROM harness.terminal_access_policies WHERE organization_id=$1 AND user_id=$2', [this.context.organizationId, row.id])

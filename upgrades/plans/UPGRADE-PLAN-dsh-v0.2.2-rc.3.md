@@ -49,7 +49,7 @@
 | S9 | 兼容性与回滚 | 格式层契约已验证:v2–v6 全代夹具在 HEAD 回放(162 份 v6 + 更早代际);HEAD 写出的 v7 在旧构建上由 `SessionFormatUnsupportedMigrationError` 明确拒绝(catalog.spec 锁定);SSH/PTC 本轮无协议协商面变化。**物理 master 构建双向演练未做**(资源约束),登记为缺口 |
 | S10 | 真实 key 功能验证 | **阻塞**:见下节外部依赖 |
 | S11 | 真实用户旅程 | **阻塞**:同上 |
-| S12 | 平台矩阵与外部环境 | **阻塞**:harness.maycran.com 502;Windows 原生验证未在本轮执行 |
+| S12 | 平台矩阵与外部环境 | **阻塞**:harness.example.com 502;Windows 原生验证未在本轮执行 |
 
 ## 复核修复批次(独立审查发现并已落地)
 
@@ -64,7 +64,7 @@
 ## 外部依赖与登记缺口
 
 1. **真实模型验证(S10/S11)阻塞**:仓库 `.env` 的 `DEEPSEEK_API_KEY` 已被 API 拒绝(401 invalid);`~/.dsh/.credentials.yaml` 中另一把 key 有效(`/models` 200)但账户余额为零(`402 Insufficient Balance`,含 `deepseek-flash`/`deepseek-v4-pro` 两个可用模型)。需要充值或提供有余额的 key;`.env` 的失效 key 同时建议替换。
-2. **公网部署验证(S12)阻塞**:`https://harness.maycran.com/` 返回 502,需要重新部署后验收。
+2. **公网部署验证(S12)阻塞**:`https://harness.example.com/` 返回 502,需要重新部署后验收。
 3. **物理回滚演练缺口**:master 构建需要独立 worktree + install + build(磁盘约束未执行);格式层拒绝契约已有测试锁定,物理双向演练登记待补。
 4. **Windows 原生验证**:本轮未执行;持久目标见 ACCEPTANCE-RUNBOOK。
 

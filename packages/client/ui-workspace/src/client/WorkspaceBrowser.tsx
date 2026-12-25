@@ -315,7 +315,7 @@ function workspaceGroupHalf(e: { clientY: number; currentTarget: HTMLElement }):
 
 type SessionTreeProps = Pick<
   WorkspaceBrowserProps,
-  'useSessions' | 'startSession' | 'insertWorkspaceBefore' | 'insertSessionBefore' | 'renderSlot' | 't' | 'usePanelInfo'
+  'useSessions' | 'startSession' | 'trackDrag' | 'insertWorkspaceBefore' | 'insertSessionBefore' | 'renderSlot' | 't' | 'usePanelInfo'
 > & {
   runtimeId?: string | undefined
   /** The computer has not published a Workspace directory; an empty list is still unknown. */
@@ -347,6 +347,7 @@ type SessionTreeProps = Pick<
   onRenameRequest: (workspaceId: WorkspaceId, currentTitle: string) => void
   /** Open the browser-owned delete-confirmation dialog for a real Workspace group. */
   onDeleteRequest: (workspaceId: WorkspaceId, currentTitle: string) => void
+  onArchiveRequest?: ((workspaceId: WorkspaceId, currentTitle: string) => void) | undefined
   /** Raise the session rename request (a row title double-click; the menu entry raises the same). */
   onSessionRenameRequest: (sessionId: SessionNode['id'], currentTitle: string) => void
   /** One Session chosen from search that must be exposed and scrolled into view. */
@@ -405,8 +406,8 @@ function EmptySessions({ rowState, onLeaveArchivedOnly, t, directoryPending }: P
 
 /** The scrolling session tree; unmounting drops the sessions subscription and expand-all state. */
 function SessionTree({
-  useSessions, usePanelInfo, startSession, open, prefetch, workspaces, rowState, onLeaveArchivedOnly, nestWorkspaces,
-  onRenameRequest, onDeleteRequest, onSessionRenameRequest, revealSessionId, onSessionRevealed,
+  useSessions, usePanelInfo, startSession, trackDrag, open, prefetch, workspaces, rowState, onLeaveArchivedOnly, nestWorkspaces,
+  onRenameRequest, onDeleteRequest, onArchiveRequest, onSessionRenameRequest, revealSessionId, onSessionRevealed,
   insertWorkspaceBefore, insertSessionBefore, orderBy, workspaceReady, newShortcut, listBaseline, onRetryList,
   groupExpansion, setGroupExpanded,
   sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder,
@@ -777,6 +778,9 @@ function SessionTree({
               /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                 if (group.workspaceId !== undefined) onRenameRequest(group.workspaceId, group.label)
               },
+              ...onArchiveRequest === undefined ? {} : { archiveIdle: () => {
+                if (group.workspaceId !== undefined) onArchiveRequest(group.workspaceId, group.label)
+              } },
               delete: () => {
               /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                 if (group.workspaceId !== undefined) onDeleteRequest(group.workspaceId, group.label)
@@ -798,6 +802,7 @@ function SessionTree({
           const dragProps = {
             start: () => {
               sessionDropCommitted.current = false
+              trackDrag?.(node.id)
               setDrag({ accountKey: group.key, sessionId: node.id, pinned: node.pinned, over: null })
             },
             active: compatibleTarget,
@@ -812,7 +817,7 @@ function SessionTree({
               commitSessionDrag(drag, { id: node.id, half: normalizeHalf(half) })
             },
             end: () => {
-              if (drag?.over !== null && drag?.over !== undefined) commitSessionDrag(drag, drag.over)
+              if (!trackDrag?.(undefined) && drag?.over !== null && drag?.over !== undefined) commitSessionDrag(drag, drag.over)
               else setDrag(null)
               sessionDropCommitted.current = false
             },
@@ -901,7 +906,7 @@ function SessionTree({
 
 /** The flat "In one list" body: every session is one draggable top-level row. */
 function FlatList({
-  useSessions, usePanelInfo, open, prefetch, onSessionRenameRequest, revealSessionId, onSessionRevealed, rowState,
+  useSessions, usePanelInfo, trackDrag, open, prefetch, onSessionRenameRequest, revealSessionId, onSessionRevealed, rowState,
   orderBy, workspaceReady, sessionOrderByAccount, sessionUpdatedAtByAccount, listBaseline, onRetryList,
   syncSessionOrderAccount, setSessionOrder, renderSlot, t, runtimeId, directoryPending,
 }: Pick<
@@ -909,6 +914,7 @@ function FlatList({
   | 'useSessions'
   | 'usePanelInfo'
   | 'open'
+  | 'trackDrag'
   | 'prefetch'
   | 'onSessionRenameRequest'
   | 'revealSessionId'
@@ -1022,6 +1028,7 @@ function FlatList({
               drag={{
                 start: () => {
                   dropCommitted.current = false
+                  trackDrag?.(node.id)
                   setDrag({ accountKey: FLAT_SESSION_ORDER_KEY, sessionId: node.id, pinned: node.pinned, over: null })
                 },
                 active,
@@ -1033,7 +1040,7 @@ function FlatList({
                   if (drag !== null) commitDrag(drag, { id: node.id, half: normalizeHalf(half) })
                 },
                 end: () => {
-                  if (drag?.over !== null && drag?.over !== undefined) commitDrag(drag, drag.over)
+                  if (!trackDrag?.(undefined) && drag?.over !== null && drag?.over !== undefined) commitDrag(drag, drag.over)
                   else setDrag(null)
                   dropCommitted.current = false
                 },
@@ -1193,6 +1200,8 @@ export function WorkspaceBrowser({
   notifyArchivedNotOpenable,
   renameWorkspace,
   deleteWorkspace,
+  archiveIdle,
+  trackDrag,
   insertWorkspaceBefore,
   unarchiveSession,
   insertSessionBefore,
@@ -1575,6 +1584,18 @@ export function WorkspaceBrowser({
 
   // Delete dialog is separate from the row so a successful removal can
   // unmount that row without tearing down the in-flight confirmation state.
+  const [archiveTarget, setArchiveTarget] = useState<{ workspaceId: WorkspaceId; title: string } | null>(null)
+  const [archiveStatus, setArchiveStatus] = useState<import('./archive-idle.ts').ArchiveResult | 'busy' | null>(null)
+  const requestArchive = archiveIdle === undefined ? undefined : (workspaceId: WorkspaceId, title: string) => {
+    setArchiveTarget({ workspaceId, title })
+    setArchiveStatus(null)
+  }
+  const closeArchive = () => { if (archiveStatus !== 'busy') setArchiveTarget(null) }
+  const confirmArchive = () => {
+    if (archiveIdle === undefined || archiveTarget === null || archiveStatus !== null) return
+    setArchiveStatus('busy')
+    void archiveIdle(archiveTarget.workspaceId).then(setArchiveStatus)
+  }
   const [deleteTarget, setDeleteTarget] = useState<{ workspaceId: WorkspaceId; title: string } | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteCommittedId, setDeleteCommittedId] = useState<WorkspaceId | null>(null)
@@ -1624,7 +1645,8 @@ export function WorkspaceBrowser({
     }
     const setOrder = (key: string, order: string[]): void => { actions.setSessionOrder(accountKey(key), order) }
     return groupBy === 'flat'
-      ? <FlatList useSessions={useCurrentSessions} usePanelInfo={usePanelInfo} open={guardedOpen} prefetch={guardedPrefetch}
+      ? <FlatList useSessions={useCurrentSessions} usePanelInfo={usePanelInfo}
+        trackDrag={trackDrag} open={guardedOpen} prefetch={guardedPrefetch}
         runtimeId={runtimeId} directoryPending={directoryPending}
         onSessionRenameRequest={requestSessionRename} revealSessionId={revealSessionId} onSessionRevealed={acknowledgeSessionReveal}
         rowState={rowState} orderBy={orderBy} workspaceReady={workspacePhase === 'ready'}
@@ -1638,13 +1660,14 @@ export function WorkspaceBrowser({
         nestWorkspaces={groupBy === 'workspace-tree'} groupExpansion={{ ...groupExpansion, [UNGROUPED_KEY]: groupExpansion[accountKey(UNGROUPED_KEY)] ?? false }} setGroupExpanded={(key, expanded) => { actions.setGroupExpanded(accountKey(key), expanded) }}
         sessionOrderByAccount={orders} sessionUpdatedAtByAccount={timestamps}
         syncSessionOrderAccount={syncOrder} setSessionOrder={setOrder}
-        rowState={rowState} onLeaveArchivedOnly={() => { actions.setArchivedFilter('default') }} startSession={startSession} open={guardedOpen} prefetch={guardedPrefetch}
+        rowState={rowState} onLeaveArchivedOnly={() => { actions.setArchivedFilter('default') }} startSession={startSession} trackDrag={trackDrag} open={guardedOpen} prefetch={guardedPrefetch}
         workspaceReady={workspacePhase === 'ready'} listBaseline={listBaseline} onRetryList={retryLists}
         insertWorkspaceBefore={insertWorkspaceBefore} insertSessionBefore={insertSessionBefore}
         orderBy={orderBy} home={home} renderSlot={renderSlot} t={t}
         onRenameRequest={(workspaceId, currentTitle) => {
           setRenameTarget({ workspaceId, currentTitle }); setRenameDraft(currentTitle); setRenameError(null)
         }}
+        onArchiveRequest={requestArchive}
         onDeleteRequest={(workspaceId, title) => { setDeleteTarget({ workspaceId, title }); setDeleteError(null) }} />
   }
   const computersById = new Map<string, { id: string; name: string; runtimes: NonNullable<typeof computerGroups>[number][] }>()
@@ -1923,7 +1946,8 @@ export function WorkspaceBrowser({
           : groupBy === 'flat'
             ? (
               <FlatList
-                useSessions={useCurrentSessions} usePanelInfo={usePanelInfo} open={guardedOpen} prefetch={guardedPrefetch}
+                useSessions={useCurrentSessions} usePanelInfo={usePanelInfo}
+                trackDrag={trackDrag} open={guardedOpen} prefetch={guardedPrefetch}
                 onSessionRenameRequest={requestSessionRename}
                 revealSessionId={revealSessionId}
                 onSessionRevealed={acknowledgeSessionReveal}
@@ -1959,7 +1983,7 @@ export function WorkspaceBrowser({
                 rowState={rowState}
                 onLeaveArchivedOnly={() => { actions.setArchivedFilter('default') }}
                 startSession={startSession}
-                open={guardedOpen}
+                trackDrag={trackDrag} open={guardedOpen}
                 prefetch={guardedPrefetch}
                 workspaceReady={workspacePhase === 'ready'}
                 listBaseline={listBaseline}
@@ -1975,6 +1999,7 @@ export function WorkspaceBrowser({
                   setRenameDraft(currentTitle)
                   setRenameError(null)
                 }}
+                onArchiveRequest={requestArchive}
                 onDeleteRequest={(workspaceId, title) => {
                   setDeleteTarget({ workspaceId, title })
                   setDeleteError(null)
@@ -2021,6 +2046,23 @@ export function WorkspaceBrowser({
         {renameError !== null && <div className={css.renameError} role="alert">{renameError}</div>}
       </Modal>
 
+      <Modal
+        open={archiveTarget !== null}
+        onClose={closeArchive}
+        closeLabel={t('close')}
+        title={t('archiveIdle.action')}
+        {...archiveTarget === null ? {} : { description: t('archiveIdle.desc', { name: archiveTarget.title }) }}
+        footer={<>
+          <Button variant="outline" disabled={archiveStatus === 'busy'} onClick={closeArchive}>
+            {archiveStatus === null ? t('cancel') : t('close')}
+          </Button>
+          {archiveStatus === null && <Button onClick={confirmArchive}>{t('archiveIdle.action')}</Button>}
+        </>}
+      >
+        {archiveStatus !== null && <div className={css.deleteStatus} role="status">
+          {archiveStatus === 'busy' ? t('archiveIdle.busy') : t('archiveIdle.result', { ...archiveStatus })}
+        </div>}
+      </Modal>
       <Modal
         open={deleteTarget !== null}
         onClose={closeDelete}

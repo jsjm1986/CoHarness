@@ -320,6 +320,7 @@ describe('compact configuration and defaults', () => {
       maxTokens: 65_536,
       compactionRetries: 1,
       maxOverflowRetries: 1,
+      maxPressureFailures: 3,
       modelPolicies: [],
       auto: true,
     })
@@ -513,6 +514,7 @@ describe('compact configuration and defaults', () => {
       [{ modelPolicies: [{ provider: MODEL, model: MODEL, headroomTokens: -1 }] }, /headroomTokens.*non-negative integer/],
       [{ compactionRetries: -1 }, /compactionRetries/],
       [{ maxOverflowRetries: -1 }, /maxOverflowRetries/],
+      [{ maxPressureFailures: 0 }, /maxPressureFailures/],
       [{ auto: 'yes' }, /auto must be a boolean/],
       [{ summarizationProvider: 1 }, /summarizationProvider must be a string/],
       [{ summarizationModel: 1 }, /summarizationModel must be a string/],
@@ -857,9 +859,11 @@ describe('pressure measurement and retention', () => {
     const compact = service(compactConfig, ctx)
     const measure = vi.spyOn(ctx.tokenMeter, 'measure')
     const stop = new Error('stop after first decision')
-    vi.spyOn(compact, 'compactRegion').mockRejectedValueOnce(stop)
+    const session = conversation(4)
+    // The transaction's opening marker is the first write after the decision.
+    vi.spyOn(session, 'append').mockImplementationOnce(() => { throw stop })
 
-    await expect(compactIfNeeded(compact, conversation(4))).rejects.toBe(stop)
+    await expect(compactIfNeeded(compact, session)).rejects.toBe(stop)
     expect(measure).toHaveBeenCalledTimes(1)
   })
 
@@ -1461,7 +1465,7 @@ describe('default one-shot summarizer', () => {
       purpose: 'compaction',
     })
     const instruction = adapter.lastOptions?.messages.at(-1)?.content[0]
-    expect(instruction?.type === 'text' ? instruction.text : '').toContain('## Primary Request and Intent')
+    expect(instruction?.type === 'text' ? instruction.text : '').toContain('Current progress and key decisions made')
   })
 
   it('replays the conversation prefix and appends the instruction as the final message', async () => {
@@ -1495,9 +1499,9 @@ describe('default one-shot summarizer', () => {
     expect(messages.slice(0, -1)).toEqual([system, prefix])
     const last = messages.at(-1)?.content[0]
     const lastText = last?.type === 'text' ? last.text : ''
-    expect(lastText).toContain('Write concise English engineering prose.')
-    expect(lastText).toContain('numeric values, function signatures, and syntax fragments.')
-    expect(lastText).toContain('## Primary Request and Intent')
+    expect(lastText).toContain('What remains to be done (clear next steps)')
+    expect(lastText).toContain('Output only the checkpoint text: do not call any tool.')
+    expect(lastText).toContain('Current progress and key decisions made')
   })
 
   it('applies the routed model policy without changing the replayed prefix', async () => {
@@ -1543,9 +1547,19 @@ describe('default one-shot summarizer', () => {
     expect(policyAdapter.lastOptions?.messages.slice(0, -1)).toEqual([system, prefix])
   })
 
-  it('resolves the latest routed provider/model before the AgentOptions pair', async () => {
-    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, 'routed')
+  it('keeps the last answering route when a later destination rejected the request', async () => {
+    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const session = conversation(1)
+    session.append('request/header', { header: { config: { provider: 'unanswered', model: 'smaller' } }, reason: 'initial' })
+    const restored = Session.create(session.id, session.snapshotEvents(), session.header)
+    const result = await compact.runSummarize(promptInput('history'), agent(restored, 'fallback'))
+    expect(result).toMatchObject({ provider: MODEL, model: MODEL })
+    expect(adapter.lastOptions).toMatchObject({ provider: MODEL, model: MODEL })
+  })
+
+  it('resolves the latest routed provider/model before the AgentOptions pair without an answer', async () => {
+    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, 'routed')
+    const session = Session.create(SessionId('unanswered-route'))
     session.append('request/header', {
       header: { config: { provider: 'routed', model: 'routed' } },
       reason: 'initial',
@@ -1555,6 +1569,23 @@ describe('default one-shot summarizer', () => {
     expect(output.model).toBe('routed')
     expect(adapter.lastOptions?.provider).toBe('routed')
     expect(adapter.lastOptions?.model).toBe('routed')
+  })
+
+  it.each([true, false])('summarizes an imported assistant message without a model name (route present %s)', async (routed) => {
+    const { compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
+    const session = Session.create(SessionId('legacy-route'))
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    session.append('assistant/message', {
+      stream: [], turn: 1, step: 1,
+      message: createMessage({
+        role: 'assistant', content: [{ type: 'text', text: 'imported' }],
+        source: { kind: 'model', provider: 'imported', model: '' },
+      }),
+    }, { surfaceOp: 'append' })
+    if (routed) session.append('request/header', { header: { config: { provider: MODEL, model: MODEL } }, reason: 'initial' })
+    const owner = agent(session, routed ? 'fallback' : MODEL)
+    await expect(compact.runSummarize(promptInput('history'), owner)).resolves.toMatchObject({ provider: MODEL, model: MODEL })
   })
 
   it('records the model actually dispatched after one-shot stream routing', async () => {

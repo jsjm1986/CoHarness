@@ -1,0 +1,15 @@
+- insert:
+    - id: text-to-speech
+      name: '@deepseek-ai/dsh-experimental-text-to-speech'
+      config:
+        defaultProvider: deepseek-tts
+    - id: text-to-speech-deepseek
+      name: '@deepseek-ai/dsh-experimental-text-to-speech-deepseek'
+      config:
+        enabled: !!js process.env.COHARNESS_CLOUD_READ_ALOUD === '1'
+        endpoint: !!js process.env.COHARNESS_CLOUD_READ_ALOUD_ENDPOINT ?? 'https://api.deepseek.com/v1/tools/tts'
+        credentialRef: !!js process.env.COHARNESS_CLOUD_READ_ALOUD_CREDENTIAL_REF ?? 'DEEPSEEK_API_KEY'
+    - id: read-aloud
+      name: '@deepseek-ai/dsh-experimental-read-aloud'
+    - id: ui-read-aloud
+      name: '@deepseek-ai/dsh-experimental-client-ui-read-aloud'

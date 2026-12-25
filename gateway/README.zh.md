@@ -12,6 +12,8 @@ DeepSeek Harness 公网化门户网关：PostgreSQL 支撑的登录/会话、用
 - `npm run dev` 通过 tsx 启动源码，`npm run build` 生成生产入口 `lib/index.js`。`npm run typecheck` 检查 Gateway 源码、测试及测试导入的 Runtime 模块。CI 运行 `npm test` 执行单元测试，运行 `npm run test:postgres` 验证 PostgreSQL。PostgreSQL 套件在 `HGW_TEST_DATABASE_URL` 指定的可丢弃数据库上串行执行，并替换其中的 `harness` schema。
 - 以源码启动离线 Session 恢复 worker 时使用 Gateway 的运行时 tsconfig。生产使用编译后的 JavaScript 和该发布中已安装的 Runtime 依赖。
 - PostgreSQL 夹具 URI 必须显式选择以 `_test`、`_accept` 或 `_acceptance` 结尾的数据库；检查的是驱动实际解析出的名称，凭据或查询字段中的后缀不提供资格。必需命令包含项目管理者、管理员、账户、邀请及删除 HTTP 回放。增量组织夹具保留其他组织数据；重置 schema 的迁移与恢复套件要求独占数据库。 单独运行的 spec、诊断及子夹具使用同一选择器；必需启动夹具在运行时准备前拒绝缺失配置。
+- 在共享主机上保留现有服务运行。启动和个人策略测试自行选择第一个 Runtime 端口。[接管检查](../.agents/notes/implemented/testing/2026-12-20-gateway-rehearsal-isolation.zh.md)验证调度恢复后的消息投递。
+- 将 `HGW_TEST_RESTIC` 指向 Restic 可执行文件即可启用[对端恢复演练](tests/peer-backup-postgres.spec.ts)。审批和历史记录检查单独运行。在 Windows 测试机上，只有获准创建临时 SYSTEM 任务后才能设置 `HGW_TEST_WINDOWS_SCHEDULED_TASKS=1`。[测试脚本](tests/fixtures/windows-agent-task-arguments.ps1)确认本次任务、进程和目录均已清理才报告成功。
 - 托管执行：在仓库根目录，将 `HGW_TEST_DATABASE_URL` 指向可丢弃的 PostgreSQL 数据库，再运行 `pnpm run test:gateway:execution`。它需要工作区和 Gateway 运行时依赖，先用普通 Node 检查编译产物的 Runtime 压力准入，再通过真实 Loader 和 HTTP 授权验证，无需模型 API Key；CI 在 Gateway 相关变更时于现有消费者任务中执行它。
 - Web 生命周期：工作区构建后，在本目录运行 `npm run test:built-web-assembly`，并用 `HGW_TEST_DATABASE_URL` 指向名称以 `_test`、`_accept` 或 `_acceptance` 结尾的可丢弃数据库。`npm run test:local-web-assembly` 选择源码启动器。两者通过登录、个人／共享范围选择、不改变执行活跃时间的带修订资源 GET/HEAD、手动停止拒绝、Gateway 崩溃恢复与正常关闭验证发布的 Web 配置，无需模型 API Key。CI 在消费者构建后运行编译产物场景。在仓库根运行 `HGW_TEST_PG_BINDIR=<PostgreSQL-bin> node gateway/tests/run-node-content-postgres.mjs --web-assembly` 会为编译场景持有一次性本地数据库集群；`--assets` 选择聚焦授权和实时撤权的数据库套件。
 
@@ -341,6 +343,16 @@ Gateway 子进程继承过滤后的宿主工具设置。调用方通过环境注
 
 发现、版本探测和解压共用子进程环境过滤。停止会取消命名配置的准备请求和连接器注册，Gateway 关闭还会取消安装。下载失败会关闭响应与文件流；安装先在目标文件系统中验证可执行候选文件，再替换已有二进制。
 
+## 专用验证机
+
+设置 `HGW_VERIFICATION_HOSTS=on` 并重启网关和普通团队项目运行时，加载[验证工具](../packages/experimental/tool-verify-host/README.zh.md)。在「管理端 → 验证机」登记独立 Linux 机器、干净的 Git 基线仓库、已安装的 Node 和 SSH 辅助程序路径、辅助程序 SHA-256、带名称的命令参数数组及项目与账号授权对。将页面显示的 UUID 写入该机由 root 所有且不可改写的 `/etc/coharness/verification-id` 文件，再启用机器。将验证机编号和任务名提供给获准操作者。验证机应隔离生产凭据和敏感网络，完整文件沙箱无法限制所有读取或网络访问。
+
+操作者须具备当前项目写权限、计算权限和独立授权，并使用人工审批模式。首次确认绑定会话、账号、主机配置版本和目录。每次运行另行确认具体传输清单和命令。编辑后机器停用并撤销现有授权。节点治理恢复包排除验证机配置与授权。现有 SSH 登记和会话头无需转换。
+
+## 单窗口电脑操作试点
+
+配置 `HGW_DESKTOP_ID` 后，根据[窗口操作](../packages/experimental/cua-window/README.zh.md)将 `HGW_CUA_WINDOW` 设为含 `helperPath`、`helperSha256` 和 `applications` 的 JSON 对象。选用此提供方前需清除 MCP 驱动覆盖项。`preview` 默认为 false。单独开启后，已确认的操作者可请求当前应用选定窗口的单帧预览。清除该变量后，下次启动时恢复既有桌面提供方。
+
 ## 管理端与项目授权
 
 普通改密在 `/account/password` 验证当前密码，并沿用登录限制。存储要求的首次改密使用当前有效登录。成功后保留该登录、撤销其他会话，且仅清理匹配已替换的初始管理员密码的引导文件。[浏览器改密升级说明](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/browser-password-confirmation/guide.zh.md)
@@ -421,7 +433,7 @@ Admin 页面标题在浏览器标签页中标识当前页面。较长的账号�
 
 构建后的审计浏览器检查需要临时 `HGW_TEST_DATABASE_URL`、调用方提供的 Playwright 模块文件及浏览器可执行文件。构建 Gateway 和 Admin 后，在 Gateway 目录运行 `node tests/run-built-audit-ui.mjs <gateway-lib> <admin-build> <playwright-module-file> <browser-executable>`。它在两个存储、桌面和窄屏下比较维护的无密钥记录；可选 `DSH_AUDIT_BROWSER_SCREENSHOTS` 保留渲染截图。
 
-项目逻辑设置与服务器资源使用不同的所有权路径。`/account/api/preferences` 按账户保存语言、外观、六项字体字段和会话展示偏好，即使当前处于项目作用域也仍然属于个人。偏好事务会保留当前账号、成员及组织资格；资格撤销的请求返回403。无法读取旧设置时返回503，不提交默认值，因此存储修复后可以重试迁移。账号偏好不要求电脑执行授权，参见[升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/account-preferences/guide.zh.md)。`/account/api/projects/:id/configuration` 返回项目主题策略和能力标记；项目 owner 与组织管理员可以更新它。`/account/api/projects/:id/model-settings` 及其凭据/发现子路径通过加密 PostgreSQL 行和 revision 栅栏管理项目 Provider。其他成员看到的项目设置面板保持只读，但仍会解释每项所有权边界。`/admin` 只汇总这些设置并链接到选定的项目作用域；目录路径、挂载、生命周期、额度和组织模型授权仍由管理员操作。
+项目逻辑设置与服务器资源使用不同的所有权路径。`/account/api/preferences` 按账户保存语言、外观、六项字体字段、代码工作视图和会话展示偏好，即使当前处于项目作用域也仍然属于个人。偏好事务会保留当前账号、成员及组织资格；资格撤销的请求返回403。无法读取旧设置时返回503，不提交默认值，因此存储修复后可以重试迁移。账号偏好不要求电脑执行授权，参见[升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/account-preferences/guide.zh.md)。`/account/api/projects/:id/configuration` 返回项目主题策略和能力标记；项目 owner 与组织管理员可以更新它。`/account/api/projects/:id/model-settings` 及其凭据/发现子路径通过加密 PostgreSQL 行和 revision 栅栏管理项目 Provider。其他成员看到的项目设置面板保持只读，但仍会解释每项所有权边界。`/admin` 只汇总这些设置并链接到选定的项目作用域；目录路径、挂载、生命周期、额度和组织模型授权仍由管理员操作。
 
 项目目录、详情、配置与项目邀请在准备完成后再次核验浏览器资格。成员资格或电脑授权撤回时不发布已准备的项目数据；所有者、主题与 `canManage` 采用当前权限，包括角色或所有权变化的情况。项目所属电脑变化后需要重新读取。配置能力采用当前权限，保留的 Steward 空间不声明成员管理能力。项目邀请列表在管理权失效后不再返回其他账号之间的邀请；仍有资格的成员保留本人收发邀请的历史。自定义协作适配器遵循[项目权限指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-manager-authority/guide.zh.md)。
 
@@ -565,6 +577,12 @@ Android 使用已有令牌切换账号时，必须用 `previousRegistrationId` �
 未配置的推送提供方会记录投递失败，并保留设备注册。只有 FCM 明确返回 `UNREGISTERED` 时才注销设备，通用 HTTP 404 保留注册。重复提交数据库追加或修复批次时，只重试已有认领记录的投递。草稿转为正式会话后，仍带原草稿标记的重试必须匹配已记录的批次和其余元数据。个人 Runtime 通过认证后，在会话刷新成功时报告本地完成回合。Gateway 根据 Runtime 分配确定所有者，在认领设备时复查计算机使用许可。
 
 ## 项目协作对话
+
+跨对话通信插件使用 `POST /internal/runtime/thread-messages`。浏览器通过签名身份读取和修改[账户权限](deploy/postgres/README.zh.md)。查找和投递需要智能体的 `scopeId`，来源根对话的执行作用域内必须只有一名已验证的执行者。两端都必须是本节点上可写且未关闭的根对话。每次更新只原子修改一项权限。关闭跨项目发送时，个人对话须在同一本地或 SSH 主机上，且同属唯一的工作区，或都未归入工作区且工作目录明确相同。个人目录按所有者和会话 ID 索引工作区归属。跨项目投递要求两端创建者相同。协作者必须位于同一项目中且双方均已开启协作。范围排除其他创建者的私有根对话和 Steward 空间。
+
+查找时只读目录元数据，无需启动 Runtime。查询最多 1,024 个 UTF-16 代码单元，可匹配标题、会话 ID 或目标标识。每次查找从各目标 Runtime 读取一页有上限的目录数据，跨项目查找最多读取一页本机可用的 Runtime 分配记录。结果最多包含 50 个标题及对应的项目名称和目标标识。`truncated` 为真时可缩小查询范围。会话 ID 最多占 256 个 UTF-8 字节。Gateway 只启动选定目标，复核两端权限后，通过 `steer` 或 `queue` 受理去掉首尾空白后最多 8,000 个 UTF-16 代码单元的正文。每次 `delivery` 发起任务或回应上一步。回信交换收发双方，校验原执行人、回执、步骤和正文摘要。相同请求 ID（最多 128 个字符）复用持久化入队标识。成功响应只确认已受理，不返回对话记录。
+
+`wait` 按原任务回执等待，执行权限与投递相同。Gateway 只访问已运行的目标，在申请实例租约前拒绝重复等待和循环等待，并在返回状态前复核权限。连接断开时释放租约并清除等待关系。等待不会传递消息正文、工具输出、审批内容或其他参与人数据。
 
 内部 `stopAll()` 辅助方法保留 systemd 单元。停止本地 Runtime 时，worker 在单个目标失败后继续处理，全部结算后按 worker 顺序报告第一个失败 worker 的首个错误。外部截止时间中断清理时，仍可恢复独立的本地所有者。参见 [worker 失败决定](../.agents/notes/implemented/bug-fix/2026-09-17-stop-all-worker-failures.zh.md)。
 

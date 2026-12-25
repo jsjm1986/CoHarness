@@ -226,7 +226,7 @@ export function chatSnapshotFixture(input: {
         time: timing?.endTime ?? endSeq,
         data: { turn, reason: { kind: input.turnEndReasons?.get(turn) ?? 'completed' } },
       } as never,
-      status: endSeq === undefined ? 'open' : 'closed',
+      status: endSeq !== undefined ? 'closed' : timing === undefined && startSeq === undefined ? 'unknown' : 'open',
       steps: EMPTY,
       data,
     })

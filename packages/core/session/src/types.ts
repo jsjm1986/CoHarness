@@ -160,12 +160,20 @@ export interface SessionHeader {
   readonly sshTarget?: number
 }
 
+/** Inclusive start at zero and exclusive persisted end of the parent's copied prefix. */
+export interface SessionParentSource {
+  readonly sessionId: SessionId
+  readonly endSeq: SessionLogOffset
+}
+
 /**
  * Options for creating a {@link Session} via the store. `seed` replays/forks
  * an existing event log; `meta` carries the caller-supplied storage fields the
  * store folds into a {@link SessionHeader}.
  */
 export interface CreateSessionOptions {
+  /** Optional persisted parent prefix to verify before the child acquires storage. */
+  readonly parentSource?: SessionParentSource
   /** Initial replay or fork history supplied at construction. */
   readonly seed?: readonly SessionEvent[]
   /**

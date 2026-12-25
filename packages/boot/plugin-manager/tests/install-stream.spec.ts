@@ -28,8 +28,8 @@ it('subscribes before synchronous output and excludes other installations', asyn
     { type: 'progress', progress: { requestId: id, phase: 'installing' } },
     { type: 'log', chunk }, { type: 'result', value: result },
   ])
-  expect(ctx.events._hooks['plugin-manager/install-log']).toHaveLength(0)
-  expect(ctx.events._hooks['plugin-manager/install-state']).toHaveLength(0)
+  expect(ctx.events._hooks['plugin-manager/install-log']).toBeUndefined()
+  expect(ctx.events._hooks['plugin-manager/install-state']).toBeUndefined()
 })
 
 it('waits for delayed output and preserves a rejected operation', async () => {

@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+绑定也识别嵌套在 PTC 内的 shell 调用。CLI 解析采用当前注册的提供方规则。历史绑定和明确隐藏的记录继续保存在会话日志中，卸载提供方只撤回对应规则。
+
 将服务与 forge 注册表、一个提供方以及 Session 投影注册表一起挂载。
 
 ```yaml

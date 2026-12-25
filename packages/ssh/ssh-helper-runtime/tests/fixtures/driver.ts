@@ -48,6 +48,13 @@ try {
   assert.equal(streamed, 'second\n你好\n')
   assert((await ctx.fs.listDir(await ctx.fs.resolve(root))).some(entry => entry.name === 'sample.txt'))
   await assert.rejects(ctx.fs.writeText(target, 'denied', undefined, undefined, { mode: 'read-only', workspaceRoot: root }))
+  const binary = await ctx.fs.resolve(`${root}/sample.bin`)
+  const bytes = Uint8Array.from([0, 13, 10, 255])
+  const created = await ctx.fs.writeBytes(binary, bytes, { kind: 'createIfAbsent' })
+  assert.equal(created.operation, 'create')
+  await assert.rejects(ctx.fs.writeBytes(binary, Uint8Array.of(1), { kind: 'createIfAbsent' }))
+  await assert.rejects(ctx.fs.writeBytes(binary, Uint8Array.of(2), undefined, undefined, { mode: 'read-only', workspaceRoot: root }))
+  assert.deepEqual([...await ctx.fs.readBytes(binary, undefined, bytes.length)], [...bytes])
   checks.push('guarded-files-and-streams')
 
   const options = { cwd: root, graceMs: 1000, stdio: { stdin: 'ignore', stdout: { maxBytes: 65_536 }, stderr: { maxBytes: 65_536 } } } as const
@@ -94,12 +101,13 @@ try {
   const bindings = [{ global: 'tools', functions: { echo: async (input: unknown) => String(input) } }]
   const policy = { mode: 'danger-full-access', workspaceRoot: root } as const
   const result = await runtime.run(runtime.resolve({
-    program: 'const fs=await import("node:fs/promises"); await fs.writeFile("ptc.txt","embedded"); console.log("worker-output"); return {value:await tools.echo("bridge"),env:Object.keys(process.env),executable:process.execPath,cwd:process.cwd()};',
+    program: 'const fs=await import("node:fs/promises"); await fs.writeFile("ptc.txt","embedded"); console.log("worker-output"); inspect("checked"); return {value:await tools.echo("bridge"),env:Object.keys(process.env),executable:process.execPath,cwd:process.cwd()};',
     bindings, cwd: root, sandboxPolicy: policy,
   }))
   assert.equal(result.error, undefined, JSON.stringify(result))
   assert.deepEqual(result.value, { value: 'bridge', env: [], executable: hello.executable, cwd: root })
   assert(result.logs.join('').includes('worker-output'))
+  assert(result.output?.some(block => block.type === 'text' && block.text === 'checked\n'))
   assert.equal(await ctx.fs.readText(await ctx.fs.resolve(`${root}/ptc.txt`)), 'embedded')
   const locked = await runtime.run(runtime.resolve({
     program: 'const fs=await import("node:fs"); const {tryLockExclusive}=await import("@deepseek-ai/node-addon-system/flock"); const fd=fs.openSync("native-lock","w"); try { await tryLockExclusive(fd); return "locked" } finally { fs.closeSync(fd) }',

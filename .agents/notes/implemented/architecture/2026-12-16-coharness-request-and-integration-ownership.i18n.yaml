@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-16-coharness-request-and-integration-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-16-coharness-request-and-integration-ownership.md
+document:
+  en: 87d9b1ef1ee1203b37fd6075d36ce97ea6a7e913
+  zh: 2aa0a47d5e5518dc83dcfea552ff02b06a84bd1f
+/agent-note-coharness-preserves-administrator-choices-at-request-time:
+  en: d7b01fd306ccb3f9
+  zh: 734872d9e76a6dfa
+/agent-note-coharness-preserves-administrator-choices-at-request-time/problem:
+  en: 2caca5f5cff6ebce
+  zh: a987fe188fa6910f
+/agent-note-coharness-preserves-administrator-choices-at-request-time/decision:
+  en: a35cf4bc6687c990
+  zh: c67a72f7fa65d128
+/agent-note-coharness-preserves-administrator-choices-at-request-time/alternatives-considered:
+  en: fe7b53eba4edaf34
+  zh: 74a614e23a70be43
+/agent-note-coharness-preserves-administrator-choices-at-request-time/consequences:
+  en: ffed6317d43f46ca
+  zh: 1af964c13f605540

@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/image/README.md
+document:
+  en: 6796da4fd520a9ec01600436828ede329138b65b
+  zh: 0e2be88f3fd96492bd08cfeb6031eb202ae454f2
+/:
+  en: a3b291f9205d175c
+  zh: 67f61a14eca7f9cd
+/image-image-generation:
+  en: 8ff9fece6aa57b1e
+  zh: 93c81cb637c78b1c
+/image-image-generation/summary:
+  en: d6171776f8b31533
+  zh: 2bb7a6b9ef118f7f

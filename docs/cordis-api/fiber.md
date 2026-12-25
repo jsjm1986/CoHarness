@@ -14,9 +14,7 @@ A fiber is one loaded plugin instance: its lifecycle state, validated config, an
  * `execute` runs immediately; the disposers it produces are collected and
  * run (in reverse order) either when the returned disposer is called or
  * when the fiber unloads, whichever comes first. Calling the disposer twice
- * is a no-op. Cancellation waits for an in-flight async iterator step,
- * closes the iterator when it supports `return()`, then runs the collected
- * disposers. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is
+ * is a no-op. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is
  * already disposed, and `TypeError` if `execute` returns an invalid shape.
  *
  * @param execute — the effect body; see {@link Effect} for accepted shapes.
@@ -32,7 +30,7 @@ effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects
 
 Register a cleanup-aware effect on this fiber.
 
-`execute` runs immediately; the disposers it produces are collected and run (in reverse order) either when the returned disposer is called or when the fiber unloads, whichever comes first. Calling the disposer twice is a no-op. Cancellation waits for an in-flight async iterator step, closes the iterator when it supports `return()`, then runs the collected disposers. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is already disposed, and `TypeError` if `execute` returns an invalid shape.
+`execute` runs immediately; the disposers it produces are collected and run (in reverse order) either when the returned disposer is called or when the fiber unloads, whichever comes first. Calling the disposer twice is a no-op. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is already disposed, and `TypeError` if `execute` returns an invalid shape.
 
 - `execute` — the effect body; see `Effect` for accepted shapes.
 - `label` — effect label shown in `getEffects()` diagnostics.
@@ -40,7 +38,7 @@ Register a cleanup-aware effect on this fiber.
 
 **Returns** a disposer that tears the effect down and settles once done.
 
-[Source](../../vendor/cordis/src/fiber.ts#L429)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### ctx.fiber
 
@@ -51,15 +49,15 @@ fiber: Fiber
 
 The fiber (plugin runtime instance) that owns this context.
 
-[Source](../../vendor/cordis/src/fiber.ts#L12)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ## The Fiber class
 
 Runtime instance of one plugin application.
 
-A fiber tracks dependency state, validated config, lifecycle effects, and cleanup for the plugin context returned by `ctx.plugin()`.
+A fiber tracks dependency state, raw and effective config, lifecycle effects, and cleanup for the plugin context returned by `ctx.plugin()`.
 
-[Source](../../vendor/cordis/src/fiber.ts#L183)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.uid
 
@@ -70,7 +68,7 @@ public uid: number | null
 
 Unique id within the registry; 0 for the root fiber, `null` once disposed.
 
-[Source](../../vendor/cordis/src/fiber.ts#L185)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.ctx
 
@@ -81,29 +79,29 @@ public readonly ctx: Context
 
 The context this fiber's plugin runs in (extends the parent context).
 
-[Source](../../vendor/cordis/src/fiber.ts#L187)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.config
 
 ```ts cordis-catalog
-/** The validated plugin config (updated by `update()`). */
+/** Raw plugin input retained for the next activation. */
 public config: any
 ```
 
-The validated plugin config (updated by `update()`).
+Raw plugin input retained for the next activation.
 
-[Source](../../vendor/cordis/src/fiber.ts#L189)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.state
 
 ```ts cordis-catalog
-/** State transitions emit `internal/status`. Observer errors are logged independently. */
+/** Current lifecycle state; transitions emit `internal/status`. */
 public state
 ```
 
-State transitions emit `internal/status`. Observer errors are logged independently.
+Current lifecycle state; transitions emit `internal/status`.
 
-[Source](../../vendor/cordis/src/fiber.ts#L193)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.dispose
 
@@ -114,18 +112,29 @@ public readonly dispose: () => Promise<void>
 
 Dispose this fiber: unload the plugin, then settle once cleanup finished.
 
-[Source](../../vendor/cordis/src/fiber.ts#L195)
+[Source](../../vendor/cordis/src/fiber.ts)
 
-### fiber.store
+### fiber.committed
 
 ```ts cordis-catalog
-/** Snapshot of required service implementations while loaded; `undefined` otherwise. */
-public store: Dict<Impl> | undefined
+/** Required implementations retained through dependent teardown. */
+public committed: Readonly<Dict<Impl>> | undefined
 ```
 
-Snapshot of required service implementations while loaded; `undefined` otherwise.
+Required implementations retained through dependent teardown.
 
-[Source](../../vendor/cordis/src/fiber.ts#L197)
+[Source](../../vendor/cordis/src/fiber.ts)
+
+### fiber.provisions
+
+```ts cordis-catalog
+/** Service implementations owned by this fiber, including isolated provisions. */
+public readonly provisions: Set<Impl>
+```
+
+Service implementations owned by this fiber, including isolated provisions.
+
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.inertia
 
@@ -136,7 +145,7 @@ public inertia: Promise<void> | undefined
 
 The in-flight load/unload transition, if one is currently running.
 
-[Source](../../vendor/cordis/src/fiber.ts#L199)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.name
 
@@ -147,7 +156,7 @@ get name()
 
 The plugin's display name, inherited from the nearest named ancestor, else `'root'`.
 
-[Source](../../vendor/cordis/src/fiber.ts#L337)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.assertActive()
 
@@ -165,7 +174,7 @@ Throw if the fiber has already been disposed.
 
 **Returns** nothing when the fiber is still active.
 
-[Source](../../vendor/cordis/src/fiber.ts#L352)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.effect(execute, label?, options?)
 
@@ -176,9 +185,7 @@ Throw if the fiber has already been disposed.
  * `execute` runs immediately; the disposers it produces are collected and
  * run (in reverse order) either when the returned disposer is called or
  * when the fiber unloads, whichever comes first. Calling the disposer twice
- * is a no-op. Cancellation waits for an in-flight async iterator step,
- * closes the iterator when it supports `return()`, then runs the collected
- * disposers. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is
+ * is a no-op. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is
  * already disposed, and `TypeError` if `execute` returns an invalid shape.
  *
  * @param execute — the effect body; see {@link Effect} for accepted shapes.
@@ -194,7 +201,7 @@ effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects
 
 Register a cleanup-aware effect on this fiber.
 
-`execute` runs immediately; the disposers it produces are collected and run (in reverse order) either when the returned disposer is called or when the fiber unloads, whichever comes first. Calling the disposer twice is a no-op. Cancellation waits for an in-flight async iterator step, closes the iterator when it supports `return()`, then runs the collected disposers. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is already disposed, and `TypeError` if `execute` returns an invalid shape.
+`execute` runs immediately; the disposers it produces are collected and run (in reverse order) either when the returned disposer is called or when the fiber unloads, whichever comes first. Calling the disposer twice is a no-op. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is already disposed, and `TypeError` if `execute` returns an invalid shape.
 
 - `execute` — the effect body; see `Effect` for accepted shapes.
 - `label` — effect label shown in `getEffects()` diagnostics.
@@ -202,7 +209,7 @@ Register a cleanup-aware effect on this fiber.
 
 **Returns** a disposer that tears the effect down and settles once done.
 
-[Source](../../vendor/cordis/src/fiber.ts#L429)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.getEffects()
 
@@ -219,7 +226,55 @@ Return metadata for currently registered effects.
 
 **Returns** one `EffectMeta` tree per labeled live effect.
 
-[Source](../../vendor/cordis/src/fiber.ts#L591)
+[Source](../../vendor/cordis/src/fiber.ts)
+
+### fiber.rawConfig
+
+```ts cordis-catalog
+/** Raw input retained for the next activation, without evaluating expressions or validating it. */
+get rawConfig(): unknown
+```
+
+Raw input retained for the next activation, without evaluating expressions or validating it.
+
+[Source](../../vendor/cordis/src/fiber.ts)
+
+### fiber.effectiveConfig
+
+```ts cordis-catalog
+/**
+ * The object passed to plugin activation or the latest successful update that retained the instance.
+ * Candidate resolution does not publish it; volatile updates retain its references.
+ * Undefined before activation and readable after unload; callers requiring a live instance check `state`.
+ */
+get effectiveConfig(): unknown
+```
+
+The object passed to plugin activation or the latest successful update that retained the instance. Candidate resolution does not publish it; volatile updates retain its references. Undefined before activation and readable after unload; callers requiring a live instance check `state`.
+
+[Source](../../vendor/cordis/src/fiber.ts)
+
+### fiber.resolveConfig(config)
+
+```ts cordis-catalog
+/**
+ * Evaluate and validate a candidate using this fiber's `internal/config` hooks and runtime schema.
+ * Does not publish the result, replace raw input, or commit running volatile references.
+ * Required injections must be available when a hook uses them.
+ * @param config Raw candidate input.
+ * @returns The candidate's resolved config, retaining the schema's result identity.
+ * @throws {ValidationError} when the runtime schema rejects the candidate; hook errors propagate.
+ */
+resolveConfig(config: unknown): unknown
+```
+
+Evaluate and validate a candidate using this fiber's `internal/config` hooks and runtime schema. Does not publish the result, replace raw input, or commit running volatile references. Required injections must be available when a hook uses them.
+
+- `config` — Raw candidate input.
+
+**Returns** The candidate's resolved config, retaining the schema's result identity.
+
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.await()
 
@@ -237,7 +292,7 @@ Wait for current lifecycle work and rethrow startup errors.
 
 **Returns** this fiber, once it has settled into a stable state.
 
-[Source](../../vendor/cordis/src/fiber.ts#L735)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.restart()
 
@@ -255,36 +310,29 @@ Dispose and immediately reload this plugin with its current config.
 
 **Returns** a promise resolving once the reload settled.
 
-[Source](../../vendor/cordis/src/fiber.ts#L749)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ### fiber.update(config, noSave?)
 
 ```ts cordis-catalog
 /**
- * Validate and apply new config, then restart the plugin.
- *
- * On an active fiber, validation and the `internal/update` waterfall
- * precede the raw config change. A hook that handles an update without
- * delegating owns any config it wants to retain for a future restart.
- *
- * @param config — the new raw config; validated before anything restarts.
- * @param noSave — hint for persistence hooks not to write the change back.
- * @returns nothing; the restart runs behind the `internal/update` waterfall.
- * @throws {ValidationError} when the new config fails validation.
+ * Resolve a candidate, retain its raw config and apply it through the update waterfall.
+ * @param config Raw config; pending fibers defer resolution until activation.
+ * @param noSave Suppress the persistence notification when true.
+ * @returns The awaited update/restart result, or undefined when a synchronous listener handles it.
+ * @throws {ValidationError} when an active fiber's candidate is invalid.
  */
-update(config: any, noSave = false)
+update(config: any, noSave = false): Awaitable<void>
 ```
 
-Validate and apply new config, then restart the plugin.
+Resolve a candidate, retain its raw config and apply it through the update waterfall.
 
-On an active fiber, validation and the `internal/update` waterfall precede the raw config change. A hook that handles an update without delegating owns any config it wants to retain for a future restart.
+- `config` — Raw config; pending fibers defer resolution until activation.
+- `noSave` — Suppress the persistence notification when true.
 
-- `config` — the new raw config; validated before anything restarts.
-- `noSave` — hint for persistence hooks not to write the change back.
+**Returns** The awaited update/restart result, or undefined when a synchronous listener handles it.
 
-**Returns** nothing; the restart runs behind the `internal/update` waterfall.
-
-[Source](../../vendor/cordis/src/fiber.ts#L770)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ## Effect
 
@@ -305,7 +353,7 @@ type Effect<T = any> =
   | AsyncEffect<T>
 ```
 
-[Source](../../vendor/cordis/src/fiber.ts#L83)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ## Disposable
 
@@ -323,7 +371,7 @@ Disposers run in reverse registration order when the owning fiber unloads; they 
 type Disposable<T = any> = () => T
 ```
 
-[Source](../../vendor/cordis/src/fiber.ts#L74)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ## EffectMeta
 
@@ -339,7 +387,7 @@ interface EffectMeta {
 }
 ```
 
-[Source](../../vendor/cordis/src/fiber.ts#L96)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ## CordisError
 
@@ -365,7 +413,7 @@ namespace CordisError {
 }
 ```
 
-[Source](../../vendor/cordis/src/fiber.ts#L156)
+[Source](../../vendor/cordis/src/fiber.ts)
 
 ## ValidationError
 
@@ -381,8 +429,32 @@ class ValidationError extends TypeError {
    *
    * @param issues — the standard-schema issues, one message line each.
    */
-  constructor(issues: readonly StandardSchemaV1.Issue[])
+  constructor(public issues: readonly StandardSchemaV1.Issue[])
+
+  /**
+   * Test whether a value is a config `ValidationError`, including one from another copy of Cordis.
+   *
+   * @param error — the value to test.
+   * @returns `true` if `error` carries the global validation-error brand.
+   */
+  static is(error: unknown): error is ValidationError
+
+  /**
+   * Convert an issue path to plain property keys.
+   *
+   * @param path — the standard-schema issue path; segments may be `{ key }` objects.
+   * @returns the property keys, or an empty array when the issue has no path.
+   */
+  static normalizePath(path: StandardSchemaV1.Issue['path'] = [])
+
+  /**
+   * Format an issue path as a dotted string.
+   *
+   * @param path — the standard-schema issue path.
+   * @returns the keys joined with `.`.
+   */
+  static formatPath(path: StandardSchemaV1.Issue['path'])
 }
 ```
 
-[Source](../../vendor/cordis/src/fiber.ts#L19)
+[Source](../../vendor/cordis/src/fiber.ts)

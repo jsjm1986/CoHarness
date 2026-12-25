@@ -69,6 +69,14 @@ Replay owner for one service-wide estimator and isolated per-session folds.
 
 ```ts cordis-catalog
 /**
+ * Read the last model route whose request produced a durable assistant message.
+ * A rejected request alone never advances this route.
+ * @param session - durable conversation history.
+ * @returns a detached request route, or undefined when no answer has a matching header.
+ */
+answeredRoute(session: Session): { provider: string; model: string } | undefined
+
+/**
  * Measure current request pressure and surface through the durable tail.
  *
  * Provider usage is reused only when the latest successful call's canonical

@@ -24,7 +24,7 @@ it('waits for settlement when a scheduled listener asks for the advertised revis
     retainOnArchive: () => false,
     projectionState: () => ({
       created: [{ owned: true, worktree: { path: 'fixture', branch: 'test', baseCommit: 'base', repositoryRoot: 'fixture' } }],
-      inheritedEventCount: 0,
+      entered: [], inheritedEventCount: 0,
     }),
     exclusiveCheckout: vi.fn(),
     removeCheckout: vi.fn(),

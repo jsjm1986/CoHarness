@@ -35,6 +35,8 @@ Host 下载端点会在 `readRaw` 前 flush 活动的根 Session，因此斜杠�
 
 浏览器 ZIP 导出要求持久化提供方支持按会话读取原始产物（`supportsRawArtifacts`）。JSONL 后端提供此能力。SQLite 后端不提供此能力，下载路由返回 HTTP 501。
 
+会话顶栏菜单同时提供客户端 Markdown 对话记录导出与保存到我的文档（与 ZIP 下载及 ZIP 保存到我的文档并列），并在工作区会话行的更多菜单注册 `sidebar.workspaces.session.menu.item` 快捷入口。多电脑请求通过 `addressRuntimeUrl` 寻址目标运行时；当后端拒绝原始 ZIP 导出时，错误弹窗提供一键导出或保存 Markdown 的替代入口。
+
 ### 组合
 
 ```yaml

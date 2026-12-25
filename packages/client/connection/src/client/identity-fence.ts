@@ -139,14 +139,17 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
   const mount = documentUrl?.origin === origin && origin !== 'null' ? new URL('.', documentUrl).pathname : '/'
   const routePath = (url: URL): string => url.origin === origin && mount !== '/' && url.pathname.startsWith(mount)
     ? `/${url.pathname.slice(mount.length)}` : url.pathname
-  const privatePath = (path: string): boolean => path === '/api' || path.startsWith('/api/') || path.startsWith('/account/api/')
+  const bootstrap = new URLSearchParams(search)
+  const shareId = bootstrap.get('dshShare')
+  const privatePath = (path: string): boolean => shareId !== null
+    ? path === '/api' || path.startsWith('/api/') || path.startsWith('/share/api/')
+    : path === '/api' || path.startsWith('/api/') || path.startsWith('/account/api/')
   const navigation = globalThis.performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const protocol = navigation?.nextHopProtocol
   const admitBackground = protocol === 'h2' || protocol?.startsWith('h3') ? undefined : http1BackgroundAdmission()
   let principal: number | undefined
   let invalid = false
   let runtime: ClientRuntimeTarget | undefined
-  const bootstrap = new URLSearchParams(search)
   let runtimeKnown = false
   const runtimeReady = Promise.withResolvers<undefined>()
   const lifetime = new AbortController()
@@ -179,9 +182,15 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
     } finally { signal.removeEventListener('abort', abort) }
   }
   const scopeSensitive = (path: string): boolean => path === '/api' || path.startsWith('/api/')
-    || ['/account/api/context', '/account/api/workbench/context', '/account/api/workbench/catalog', '/account/api/usage', '/account/api/activity'].includes(path)
+    || ['/account/api/context', '/account/api/workbench/context', '/account/api/workbench/catalog', '/account/api/usage', '/account/api/activity',
+      '/account/api/session-shares', '/account/api/session-shares/summary'].includes(path)
+    || path.startsWith('/account/api/session-shares/') && path.endsWith('/revoke')
   const pinRuntime = (url: URL, target?: ClientRuntimeTarget): void => {
     const path = routePath(url)
+    if (shareId !== null && (path === '/api' || path.startsWith('/api/') || path === '/share/api/context')
+      && !url.searchParams.has('dshShare')) {
+      url.searchParams.set('dshShare', shareId)
+    }
     if (!scopeSensitive(path) || url.searchParams.has('dshRuntime') || url.searchParams.has('dshTarget')
       || path.startsWith('/api/documents') && url.searchParams.has('dshNode')) return
     const owner = target ?? runtime
@@ -240,7 +249,7 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
         const id = Number(identity)
         if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== identity) { invalidate(); throw new BrowserIdentityChanged() }
         confirm(id)
-      } else if (response.status === 401 && principal !== undefined) {
+      } else if (shareId === null && response.status === 401 && principal !== undefined) {
         invalidate(); throw new BrowserIdentityChanged()
       }
       ready.resolve()
@@ -276,9 +285,9 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
     privateUrl: (value, target) => {
       lifetime.signal.throwIfAborted()
       const url = new URL(value, documentBase)
-      if (url.origin !== origin || !privatePath(routePath(url)) || principal === undefined) return value
+      if (url.origin !== origin || !privatePath(routePath(url)) || (principal === undefined && shareId === null)) return value
       pinRuntime(url, target)
-      url.searchParams.set('dshPrincipal', String(principal))
+      if (principal !== undefined) url.searchParams.set('dshPrincipal', String(principal))
       return value.startsWith('/') && !value.startsWith('//') ? `${url.pathname}${url.search}${url.hash}` : url.toString()
     },
     dispose: () => { invalid = true; lifetime.abort(new Error('Client Connection disposed')); cleanups.clear() },

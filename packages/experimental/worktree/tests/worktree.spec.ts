@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs'
 import { access, mkdir, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { pluginRecordOf } from '@deepseek-ai/dsh-session'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import WorktreeService from '../src/index.ts'
@@ -25,6 +26,112 @@ async function repo(): Promise<string> {
 }
 
 describe('creating and entering retained worktrees', () => {
+  it('lets a detached entry supersede a previous branch and exits the deepest recorded directory', async () => {
+    const root = await repo()
+    const pool = join(root, '.agents', 'worktrees')
+    const path = join(pool, 'detached')
+    await git(root, 'worktree', 'add', '--detach', path, 'HEAD')
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root)
+    const entry = { path, repositoryRoot: root }
+    const other = { path: join(pool, 'sibling'), repositoryRoot: root }
+    appendPluginRecord(agent.session, 'plugin:worktree/entered', { ...entry, path: '' })
+    appendPluginRecord(agent.session, 'plugin:worktree/entered', { ...entry, branch: 'old' })
+    appendPluginRecord(agent.session, 'plugin:worktree/entered', other)
+    expect(await ctx.worktrees.enter(agent, { name: 'detached' })).toEqual(entry)
+    expect(ctx.sessionProjections.stateOf(agent.session, 'worktree')?.entered).toEqual([other, entry])
+    appendPluginRecord(agent.session, 'plugin:worktree/entered', { path: pool, repositoryRoot: root })
+    expect(await ctx.worktrees.exit(agent)).toEqual(entry)
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+    await expect(ctx.worktrees.exit(agent)).rejects.toMatchObject({ code: 'WORKTREE_NOT_ENTERED' })
+  })
+
+  it('enters a registered worktree by name, returns from it, and refuses names the pool does not hold', async () => {
+    const root = await repo()
+    const path = join(root, '.agents', 'worktrees', 'topic')
+    await git(root, 'worktree', 'add', '-b', 'topic', path, 'HEAD')
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root)
+    const { signal } = new AbortController()
+    await expect(ctx.worktrees.enter(agent, { name: '../topic' }, signal)).rejects.toMatchObject({ code: 'WORKTREE_INVALID_ARGUMENT' })
+    await expect(ctx.worktrees.enter(agent, { name: 'absent' }, signal)).rejects.toMatchObject({ code: 'WORKTREE_NOT_FOUND' })
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+    const entered = { path, branch: 'topic', repositoryRoot: root }
+    expect(await ctx.worktrees.enter(agent, { name: 'topic' }, signal)).toEqual(entered)
+    expect(await ctx.worktrees.exit(agent, signal)).toEqual(entered)
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+  })
+
+  it('returns from a worktree it created to the checkout the creation started from', async () => {
+    const root = await repo()
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root)
+    const created = await ctx.worktrees.create(agent, { name: 'topic' })
+    expect(await ctx.worktrees.exit(agent)).toEqual(created)
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+  })
+
+  it('keeps the working directory when the projection disappears during exit', async () => {
+    const root = await repo()
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root)
+    const [fiber] = [...ctx.registry.get(WorktreeService)!.fibers]
+    const ensure = vi.spyOn(ctx.workingDirectory, 'ensure').mockImplementationOnce(async () => {
+      await fiber!.dispose()
+      return root
+    })
+    try {
+      await expect(ctx.worktrees.exit(agent)).rejects.toMatchObject({ code: 'WORKTREE_UNAVAILABLE' })
+      expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+    } finally {
+      ensure.mockRestore()
+    }
+  })
+
+  it('requires a remote-tracking ref and fetches from its longest configured remote name', async () => {
+    const root = await repo()
+    const remote = await repo()
+    await git(remote, 'commit', '--allow-empty', '-m', 'remote advance')
+    await git(root, 'remote', 'add', 'team', root)
+    // Current `git remote add` refuses a nested name while the configuration
+    // keeps meaning what it always did; write the legacy shape directly.
+    await git(root, 'config', 'remote.team/sub.url', remote)
+    await git(root, 'config', 'remote.team/sub.fetch', '+refs/heads/*:refs/remotes/team/sub/*')
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root)
+    for (const from of ['main', 'refs/remotes/other/main']) {
+      await expect(ctx.worktrees.create(agent, { name: 'topic', from, fetch: true })).rejects.toMatchObject({ code: 'WORKTREE_INVALID_ARGUMENT' })
+    }
+    const phases: string[] = []
+    const result = await ctx.worktrees.create(agent, { name: 'topic', from: 'refs/remotes/team/sub/main', fetch: true }, undefined, phase => phases.push(phase))
+    expect(phases).toEqual(['fetch', 'prepare', 'checkout'])
+    expect(result.baseCommit).toBe(await git(remote, 'rev-parse', 'HEAD'))
+    expect(await git(root, 'rev-parse', 'refs/remotes/team/sub/main')).toBe(result.baseCommit)
+  })
+
+  it.each(['provider', 'cancellation'])('retains the checkout and preserves a %s failure during checkout', async (kind) => {
+    const root = await repo()
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root)
+    const controller = new AbortController()
+    const failure = kind === 'provider'
+      ? new HarnessError('provider unavailable', 'PROVIDER_UNAVAILABLE')
+      : Object.assign(new Error('checkout stopped'), { name: 'AbortError' })
+    const creation = ctx.worktrees.create(agent, { name: 'topic' }, controller.signal, (phase) => {
+      if (phase !== 'checkout') return
+      if (kind === 'cancellation') controller.abort(new Error('caller cancelled'))
+      throw failure
+    })
+    await expect(creation).rejects.toMatchObject({
+      cause: failure, name: failure.name,
+      ...failure instanceof HarnessError ? { code: failure.code } : {},
+    })
+    await expect(creation).rejects.toThrow('checkout and branch are retained')
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+    expect(await git(root, 'branch', '--list', 'topic')).toContain('topic')
+    expect(existsSync(join(root, '.agents', 'worktrees', 'topic', '.git'))).toBe(true)
+  })
+
   it('pins HEAD, preserves source edits and index, enters the new branch, and ignores its new pool', async () => {
     const root = await repo()
     ctx = await harness(root)
@@ -72,6 +179,7 @@ describe('creating and entering retained worktrees', () => {
     }
     ctx = await harness(root, { directory: 'pool' })
     const agent = testAgent(ctx, root)
+    if (part === 'pool') await expect(ctx.worktrees.enter(agent, { name: 'topic' })).rejects.toMatchObject({ code: 'WORKTREE_INVALID_ARGUMENT' })
     await expect(ctx.worktrees.create(agent, { name: 'nested/topic' })).rejects.toThrow(/pool|symbolic link/)
     expect(await readdir(inside)).toEqual([])
     expect(await git(outside, 'status', '--porcelain')).toBe('')
@@ -340,7 +448,7 @@ describe('creating and entering retained worktrees', () => {
     await expect(ctx.worktrees.create(agent, { name: 'occupied' })).rejects.toThrow('path already exists')
     await expect(ctx.worktrees.create(agent, { name: 'missing', from: 'unavailable' })).rejects.toThrow('command failed')
     await expect(ctx.worktrees.create(agent, { name: '../escape' })).rejects.toThrow('relative Git branch')
-    await expect(ctx.worktrees.create(agent, { name: 'invalid name' })).rejects.toThrow('command failed')
+    await expect(ctx.worktrees.create(agent, { name: 'invalid name' })).rejects.toMatchObject({ code: 'WORKTREE_INVALID_ARGUMENT' })
     await expect(ctx.worktrees.create(agent, { from: '' })).rejects.toThrow('from must name')
     expect(ctx.workingDirectory.get(agent.session)).toBe(root)
     expect(await git(root, 'worktree', 'list', '--porcelain')).not.toContain('/occupied')

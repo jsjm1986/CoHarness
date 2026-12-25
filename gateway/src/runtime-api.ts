@@ -19,7 +19,9 @@ import {
   isSessionSurfaceOp,
 } from '@deepseek-ai/dsh-session-format/surface'
 import { CollaborationDeniedError } from './collaboration.ts'
+import { CollaborationReadCache, type CachedReadableSession } from './collaboration-read-cache.ts'
 import { runtimeRemoteDesktop } from './runtime-remote-desktop-api.ts'
+import { runtimeThreadMessages, type ThreadMessageServices } from './thread-messages.ts'
 import { RemoteDesktopServiceError, type RemoteDesktopService } from './remote-desktop-service.ts'
 import type { GatewayDesktopBroker } from './remote-desktop-broker.ts'
 import { DesktopCoordinationError, type DesktopCoordinator } from './desktop-coordinator.ts'
@@ -55,6 +57,7 @@ import {
 } from './postgres/conversation-repository.ts'
 import type { PostgresInstanceRepository } from './postgres/instance-repository.ts'
 import type { PostgresCollaborationService } from './postgres/collaboration-service.ts'
+import { resolveVerification, type VerificationAccess } from './verification.ts'
 import { SshTargetError, type PostgresSshTargetService } from './postgres/ssh-target-service.ts'
 import { PluginStateError } from './plugin-state.ts'
 import { PeerBackupError } from './peer-backup-repository.ts'
@@ -117,6 +120,8 @@ const EVENT_ENVELOPE_KEYS = new Set([
 ])
 
 interface RuntimeApiDependencies {
+  /** Current account settings, conversation directory and local durable prompt admission. */
+  threadMessages?: ThreadMessageServices
   /** Node-owned VNC endpoint and grant state. */
   remoteDesktop?: RemoteDesktopService
   /** Authenticate managed VNC endpoints with the node's private credentials. */
@@ -153,6 +158,8 @@ interface RuntimeApiDependencies {
     PostgresCollaborationService,
     'access' | 'claimInteraction' | 'projectForUser' | 'readableSessionIds'
   > & Partial<Pick<PostgresCollaborationService, 'forAuthenticatedRuntime' | 'readableSessionMetadata'>>
+  /** Optional revision-fenced read cache shared with visibility and access invalidation hooks. */
+  collaborationReadCache?: CollaborationReadCache
   archives?: Pick<ConversationArchiveService, 'syncRuntimeSnapshot' | 'acknowledgeCommand' | 'hasPendingCommands'>
     & Partial<Pick<import('./node-archive-router.ts').NodeArchiveRouter,'forCredential'>>
   /** Runtime-owned metadata publication; absent in standalone fixtures. */
@@ -187,6 +194,8 @@ interface RuntimeApiDependencies {
   desktops?: DesktopCoordinator
   /** Optional registered SSH targets; absent in standalone compositions without managed SSH. */
   sshTargets?: Pick<PostgresSshTargetService, 'resolveForRuntime'>
+  /** Additional project-specific qualifications for cross-host tool calls. */
+  verification?: VerificationAccess
   /** Optional durable plugin desired-state store; absent in compositions without PostgreSQL. */
   pluginState?: Pick<import('./plugin-state.ts').PostgresPluginState, 'readForSubject' | 'publishForSubject'> & Partial<Pick<import('./plugin-state.ts').PostgresPluginState,'verifyProfileForSubject'>>
   /** Optional durable plugin inventory store; absent in compositions without PostgreSQL. */
@@ -561,6 +570,9 @@ export function createRuntimeApiHandler(
   deps: RuntimeApiDependencies,
 ): GatewayRuntimeHandler {
   const execution = deps.executionIdentity ?? new GatewayExecutionIdentity(deps.context.pool, deps.context.nodeId, deps.nodeContent)
+  const readCache = deps.collaborationReadCache ?? new CollaborationReadCache()
+  const liveAccessRevision = (): bigint | undefined =>
+    deps.accessMonitor?.available === true ? deps.accessMonitor.currentRevision?.() : undefined
   const statusWaitMs = (): number => {
     const wait = deps.resourceStatusWaitMs ?? 0
     const deadline = deps.resourceCheckout?.getStore()
@@ -579,9 +591,17 @@ export function createRuntimeApiHandler(
     options: Parameters<typeof assertionFor>[4] = {}): Promise<GatewayPrincipalClaims | undefined> => {
     const claims = assertionFor(req, deps.principals, subject, required, options)
     if (claims === undefined || claims.purpose === 'document-admin' || claims.purpose === 'terminal-admin' || claims.purpose === 'plugin-admin') return claims
-    const current = await deps.context.pool.query(`SELECT 1 FROM harness.users u WHERE u.organization_id=$1 AND u.public_id=$2
-      AND harness.computer_use_allowed(u.organization_id,u.id,$3)`, [subject.organizationId, claims.user.id, deps.context.nodeId])
-    if (current.rowCount !== 1) throw new CollaborationDeniedError('forbidden')
+    const allowed = await readCache.checkComputerUse(
+      liveAccessRevision(),
+      subject.organizationId,
+      claims.user.id,
+      async () => {
+        const current = await deps.context.pool.query(`SELECT 1 FROM harness.users u WHERE u.organization_id=$1 AND u.public_id=$2
+          AND harness.computer_use_allowed(u.organization_id,u.id,$3)`, [subject.organizationId, claims.user.id, deps.context.nodeId])
+        return current.rowCount === 1
+      },
+    )
+    if (!allowed) throw new CollaborationDeniedError('forbidden')
     return claims
   }
 
@@ -1023,6 +1043,16 @@ export function createRuntimeApiHandler(
           && current.target.kind === subject.target.kind && current.target.id === subject.target.id
           && current.target.runtimeId === subject.target.runtimeId && current.generation === subject.generation
       }
+      if (pathname === '/internal/runtime/thread-messages' && req.method === 'POST') {
+        res.setHeader('cache-control', 'no-store')
+        if (!deps.threadMessages) { send(res, 503, { error: 'thread-messages-unavailable' }); return true }
+        const result = await runtimeThreadMessages(deps.threadMessages, {
+          subject, execution, runtimeCurrent, principals: deps.principals, signal: requestSignal(req, res),
+          principal: req.headers[PRINCIPAL_HEADER] === undefined ? undefined : async () => (await currentAssertion(req, subject, true))!,
+        }, body)
+        send(res, result.status, result.value)
+        return true
+      }
       if (pathname.startsWith('/internal/runtime/remote-desktop/') && deps.remoteDesktop !== undefined) {
         const value = await runtimeRemoteDesktop(deps.remoteDesktop, {
           req, url, body, subject, context: deps.context, signal: () => requestSignal(req, res),
@@ -1060,7 +1090,9 @@ export function createRuntimeApiHandler(
           deps.context.nodeId, runtimeCurrent, deps.executionWatchAuthorizationTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
           url.searchParams.getAll('projectQuestions').length === 1 && url.searchParams.get('projectQuestions') === '1'
             && subject.target.kind === 'project' && subject.projectInternalId !== undefined && subject.target.runtimeId !== undefined
-            ? { organizationId: subject.organizationId, projectId: subject.target.id, runtimeId: subject.target.runtimeId, generation: subject.generation } : undefined)
+            ? { organizationId: subject.organizationId, projectId: subject.target.id, runtimeId: subject.target.runtimeId, generation: subject.generation } : undefined,
+          !!deps.verification?.hosts && subject.target.kind === 'project' && subject.projectInternalId !== undefined
+            && url.searchParams.getAll('verification').length === 1 && url.searchParams.get('verification') === '1')
         return true
       }
       if (pathname.startsWith('/internal/runtime/execution/') && req.method === 'POST') {
@@ -1132,6 +1164,8 @@ export function createRuntimeApiHandler(
           send(res, 200, await execution.authorizeTerminal(subject, (await currentAssertion(req, subject, true))!, deps.context.nodeId, value))
         } else if (action === 'terminal-check') {
           send(res, 200, await execution.checkTerminal(subject, deps.context.nodeId, value))
+        } else if (action === 'verification-host') {
+          send(res, 200, await resolveVerification(deps.verification, execution, subject, value))
         } else if (action === 'desktop-confirmation') {
           send(res, 200, await execution.desktopConfirmation(subject, (await currentAssertion(req, subject, true))!, deps.context.nodeId, value))
         } else if (action === 'desktop-confirm') {
@@ -1742,6 +1776,7 @@ export function createRuntimeApiHandler(
           events,
           materialization,
         )
+        if (materialization !== undefined) readCache.invalidate({ runtimeId: sessionScope(subject).runtimeId })
         notifyCommitted(subject, payload.sessionId, events, result)
         send(res, 200, { result })
         return true
@@ -1960,6 +1995,7 @@ export function createRuntimeApiHandler(
           throw new CollaborationDeniedError('forbidden')
         }
         await repository.removeTree(subject.organizationId, sessionId)
+        readCache.invalidate({ runtimeId: sessionScope(subject).runtimeId })
         send(res, 200, { removed: true })
         return true
       }
@@ -2002,25 +2038,45 @@ export function createRuntimeApiHandler(
           && (typeof creationAuthorization !== 'string' || creationAuthorization === '')) {
           throw new Error('invalid authorization request')
         }
+        const share = claims.share
+        if (share !== undefined) {
+          if (payload.action === 'manage') throw new CollaborationDeniedError('forbidden')
+          if (share.mode === 'ro' && payload.action !== 'read') throw new CollaborationDeniedError('forbidden')
+        }
         if (subject.target.kind === 'user') {
           const value = await storedHeader(payload.sessionId, subject, requestSignal(req, res))
           if (value === undefined) throw new CollaborationDeniedError('conversation-not-found')
+          const rootSessionId = value.rootSessionId ?? value.id
+          if (share !== undefined && value.id !== share.sessionId && rootSessionId !== share.sessionId) {
+            throw new CollaborationDeniedError('forbidden')
+          }
           send(res, 200, {
             access: {
               sessionId: value.id,
-              rootSessionId: value.rootSessionId ?? value.id,
-              mode: 'rw',
+              rootSessionId,
+              mode: share === undefined ? 'rw' : share.mode,
               canRead: true,
-              canWrite: true,
-              canManage: true,
+              canWrite: share === undefined || share.mode === 'rw',
+              canManage: share === undefined,
             },
           })
           return true
         }
         try {
-          send(res, 200, { access: await collaboration(subject).access(claims.user.id, sessionScope(subject).runtimeId, payload.sessionId, payload.action) })
+          const access = await collaboration(subject).access(claims.user.id, sessionScope(subject).runtimeId, payload.sessionId, payload.action)
+          if (share !== undefined && access.sessionId !== share.sessionId && access.rootSessionId !== share.sessionId) {
+            throw new CollaborationDeniedError('forbidden')
+          }
+          send(res, 200, {
+            access: share === undefined ? access : {
+              ...access,
+              mode: share.mode,
+              canWrite: share.mode === 'rw' && access.canWrite,
+              canManage: false,
+            },
+          })
         } catch (error: unknown) {
-          if (!(error instanceof CollaborationDeniedError && error.code === 'conversation-not-found')
+          if (share !== undefined || !(error instanceof CollaborationDeniedError && error.code === 'conversation-not-found')
             || creationAuthorization === undefined) throw error
           send(res, 200, {
             access: await creationAccess(
@@ -2042,6 +2098,13 @@ export function createRuntimeApiHandler(
           || (payload.kind !== 'approval' && payload.kind !== 'question')
           || typeof payload.interactionId !== 'string' || payload.interactionId === '') {
           throw new Error('invalid interaction claim')
+        }
+        if (claims.share !== undefined) {
+          if (claims.share.mode !== 'rw') throw new CollaborationDeniedError('forbidden')
+          const access = await collaboration(subject).access(claims.user.id, sessionScope(subject).runtimeId, payload.sessionId, 'approve')
+          if (access.sessionId !== claims.share.sessionId && access.rootSessionId !== claims.share.sessionId) {
+            throw new CollaborationDeniedError('forbidden')
+          }
         }
         send(res, 200, {
           claimed: await collaboration(subject).claimInteraction(
@@ -2074,10 +2137,44 @@ export function createRuntimeApiHandler(
       if (pathname === '/internal/runtime/collaboration/readable' && req.method === 'POST') {
         const claims = (await currentAssertion(req, subject, true))!
         const payload = record(JSON.parse(body))
-        if (subject.target.kind !== 'project' || !Array.isArray(payload?.sessionIds)
+        const share = claims.share
+        if ((subject.target.kind !== 'project' && share === undefined) || !Array.isArray(payload?.sessionIds)
           || payload.sessionIds.length > MAX_READABLE_SESSION_IDS
           || !payload.sessionIds.every(id => typeof id === 'string' && id !== '' && id.length <= 512)) {
           throw new Error('invalid readable session request')
+        }
+        if (share !== undefined) {
+          // Single-session share containment: only the shared root Session and its subagent descendants are readable.
+          const signal = requestSignal(req, res)
+          const allowedIds: string[] = []
+          const metadata: Record<string, { visibility: 'project' | 'private'; projectId: number }> = {}
+          for (const candidate of payload.sessionIds) {
+            if (subject.target.kind === 'user') {
+              if (candidate === share.sessionId) {
+                allowedIds.push(candidate)
+                continue
+              }
+              const header = await storedHeader(candidate, subject, signal)
+              if (header !== undefined && (header.id === share.sessionId || header.rootSessionId === share.sessionId)) {
+                allowedIds.push(candidate)
+              }
+              continue
+            }
+            try {
+              const access = await collaboration(subject).access(claims.user.id, sessionScope(subject).runtimeId, candidate, 'read')
+              if (access.sessionId === share.sessionId || access.rootSessionId === share.sessionId) {
+                allowedIds.push(candidate)
+                metadata[candidate] = { visibility: access.visibility, projectId: access.projectId }
+              }
+            } catch (error: unknown) {
+              if (!(error instanceof CollaborationDeniedError)) throw error
+            }
+          }
+          send(res, 200, {
+            sessionIds: allowedIds,
+            ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
+          })
+          return true
         }
         const requested = new Set(payload.sessionIds)
         const authorizations = payload.creationAuthorizations === undefined
@@ -2097,15 +2194,35 @@ export function createRuntimeApiHandler(
         const readable = new Set<string>()
         const metadata = new Map<string, { visibility: 'project' | 'private'; projectId: number }>()
         const collab = collaboration(subject)
-        for (let offset = 0; offset < payload.sessionIds.length; offset += READABLE_SESSION_BATCH_SIZE) {
-          const batch = payload.sessionIds.slice(offset, offset + READABLE_SESSION_BATCH_SIZE)
-          if (collab.readableSessionMetadata !== undefined) {
-            for (const row of await collab.readableSessionMetadata(claims.user.id, sessionScope(subject).runtimeId, subject.target.id, batch)) {
-              readable.add(row.sessionId)
-              metadata.set(row.sessionId, { visibility: row.visibility, projectId: row.projectId })
-            }
-          } else {
-            for (const id of await collab.readableSessionIds(claims.user.id, sessionScope(subject).runtimeId, subject.target.id, batch)) {
+        const runtimeId = sessionScope(subject).runtimeId
+        const readMetadata = collab.readableSessionMetadata
+        if (readMetadata !== undefined) {
+          // Bypass the cache while creation authorizations are in flight so an
+          // unmaterialized Session never stores a transient negative entry.
+          const revision = authorizations.length === 0 ? liveAccessRevision() : undefined
+          const cached = await readCache.resolveReadableSessions(
+            revision,
+            { organizationId: subject.organizationId, runtimeId, projectId: subject.target.id, userId: claims.user.id },
+            payload.sessionIds,
+            async (uncachedIds) => {
+              const loaded = new Map<string, CachedReadableSession>()
+              for (let offset = 0; offset < uncachedIds.length; offset += READABLE_SESSION_BATCH_SIZE) {
+                const batch = uncachedIds.slice(offset, offset + READABLE_SESSION_BATCH_SIZE)
+                for (const row of await readMetadata.call(collab, claims.user.id, runtimeId, subject.target.id, batch)) {
+                  loaded.set(row.sessionId, { visibility: row.visibility, projectId: row.projectId })
+                }
+              }
+              return loaded
+            },
+          )
+          for (const [sessionId, entry] of cached) {
+            readable.add(sessionId)
+            metadata.set(sessionId, { visibility: entry.visibility, projectId: entry.projectId })
+          }
+        } else {
+          for (let offset = 0; offset < payload.sessionIds.length; offset += READABLE_SESSION_BATCH_SIZE) {
+            const batch = payload.sessionIds.slice(offset, offset + READABLE_SESSION_BATCH_SIZE)
+            for (const id of await collab.readableSessionIds(claims.user.id, runtimeId, subject.target.id, batch)) {
               readable.add(id)
             }
           }
@@ -2146,19 +2263,24 @@ export function createRuntimeApiHandler(
         const payload = record(JSON.parse(body))
         const action = pathname.slice('/internal/runtime/desktop/'.length)
         const queued = action === 'acquire' || action === 'status' || action === 'cancel'
-        const granted = action === 'heartbeat' || action === 'release' || action === 'confirm-stopped' || action === 'stop'
+        const viewed = action === 'view-start' || action === 'view-end'
+        const granted = action === 'heartbeat' || action === 'release' || action === 'confirm-stopped' || action === 'stop' || viewed
         if (!queued && !granted) return false
         const address = queued ? 'requestId' : 'grantId'
-        const allowed = ['sessionId', 'desktop', 'ownerSessionIds', 'scopeId', address]
+        const allowed = ['sessionId', 'desktop', 'ownerSessionIds', 'scopeId', address,
+          ...action === 'heartbeat' ? ['active'] : [], ...action === 'view-end' ? ['userId', 'frames'] : []]
         if (payload === undefined || Object.keys(payload).some(key => !allowed.includes(key))
-          || typeof payload[address] !== 'string' || payload[address].length === 0 || payload[address].length > 256) {
+          || typeof payload[address] !== 'string' || payload[address].length === 0 || payload[address].length > 256
+          || (payload.active !== undefined && typeof payload.active !== 'boolean')
+          || (action === 'view-end' && [payload.userId, payload.frames].some(value => !Number.isSafeInteger(value) || (value as number) < 1))) {
           throw new ExecutionIdentityError(400, 'invalid desktop coordination request')
         }
         const identity = { sessionId: payload.sessionId, desktop: payload.desktop, ownerSessionIds: payload.ownerSessionIds, ...(payload.scopeId === undefined ? {} : { scopeId: payload.scopeId }) }
         const holder = await execution.desktopHolder(subject, identity)
         const resource = { node: deps.context.nodeId, desktop: payload.desktop as string }
         const needsAccess = action === 'acquire' || action === 'status' || action === 'heartbeat'
-        if (needsAccess) await execution.authorizeDesktop(subject, deps.context.nodeId, identity)
+        // Requesting or waiting for the desktop counts as use; holding it without an operation does not.
+        if (needsAccess) await execution.authorizeDesktop(subject, deps.context.nodeId, identity, queued || payload.active === true)
         res.setHeader('cache-control', 'no-store')
         if (queued) {
           const input = { ...resource, requestId: payload.requestId as string, runId: holder.runId }
@@ -2168,6 +2290,18 @@ export function createRuntimeApiHandler(
         } else {
           const grantId = payload.grantId as string
           if (action === 'heartbeat') send(res, 200, { status: await deps.desktops.heartbeat(holder, grantId, holder.runId, resource) })
+          else if (action === 'view-start') {
+            const viewer = (await currentAssertion(req, subject, true))!
+            if (viewer.share !== undefined) throw new ExecutionIdentityError(403, 'shared sessions cannot view desktop frames')
+            const access = await execution.desktopConfirmation(subject, viewer, deps.context.nodeId, { sessionId: holder.runId, desktop: payload.desktop })
+            if (!access.eligible || !access.confirmed) throw new ExecutionIdentityError(403, 'desktop frames require a current application')
+            await deps.desktops.recordView(holder, grantId, { userId: viewer.user.id, phase: 'start' }, holder.runId)
+            send(res, 200, { recorded: true })
+          } else if (action === 'view-end') {
+            await deps.desktops.recordView(holder, grantId,
+              { userId: payload.userId as number, phase: 'end', frames: payload.frames as number }, holder.runId)
+            send(res, 200, { recorded: true })
+          }
           else if (action === 'stop') {
             await deps.desktops.stop(holder, grantId, holder.runId, resource)
             send(res, 200, { stopping: true })
@@ -2203,7 +2337,7 @@ export function createRuntimeApiHandler(
       if (error instanceof ExecutionIdentityError) {
         const code = error.status === 403 ? 'execution-forbidden' : error.status === 404 ? 'execution-not-found'
           : error.status === 409 ? 'execution-conflict' : error.status === 503 ? 'execution-writes-unavailable' : 'invalid-execution-request'
-        send(res, error.status, { error: code, message: error.message })
+        send(res, error.status, { error: error.reason ?? code, message: error.message })
         return true
       }
       if (error instanceof NodeResourceBudgetError) {

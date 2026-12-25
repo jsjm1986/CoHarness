@@ -65,7 +65,9 @@ it('rolls back reservations when surface or internal dispatch validation refuses
     const remove = ctx.on('internal/dispatch', (_mode, event) => {
       if (event === 'session/event') throw new Error('dispatch refused')
     })
-    expect(() => session.append('session/end-seed', {})).toThrow('dispatch refused')
+    expect(() => session.append('session/end-seed', {})).toThrow(expect.objectContaining({
+      name: 'AggregateError', errors: [expect.objectContaining({ message: 'dispatch refused' })],
+    }))
     remove()
     expect(rollback).toHaveBeenCalledTimes(2)
     expect(session.seq).toBe(0)

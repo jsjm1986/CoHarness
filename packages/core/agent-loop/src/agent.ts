@@ -31,11 +31,11 @@ import { createScope } from '@deepseek-ai/dsh-scope'
 import type { EpochHeader, RequestContext, Session, SessionEvent, SessionEventInput, SessionId, SessionSeq, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
 import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import { canonicalHeader, headerEquals, ToolCallRecovery } from '@deepseek-ai/dsh-session'
-import { joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { joinContextSections, renderContextSections, renderPromptSections } from '@deepseek-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type { Context } from '@deepseek-ai/cordis'
-import { ReactLoopInbox, restoreUnenteredClaim, type InboxLimits } from './inbox.ts'
+import { ReactLoopInbox, type InboxLimits } from './inbox.ts'
 import { RuntimeContextProjection } from './runtime-context.ts'
 import { AssistantStreamAttempt } from './assistant-stream.ts'
 import { SystemPromptProjection } from './runtime-context.ts'
@@ -406,8 +406,11 @@ export class ReactLoopAgent implements Agent {
     try {
       const assembly = await this.loopCtx.systemPrompt.assemble({ ...assembleContextFor(this, signal), toolSet })
       signal.throwIfAborted()
+      const modelSelection = assembly.variables.provider !== this.options.provider || assembly.variables.model !== this.options.model
+        ? { ...selection, provider: assembly.variables.provider ?? selection.provider, model: assembly.variables.model ?? selection.model }
+        : selection
       const decision = await this.dispatch.waterfall(
-        'agent/pre-step', { messages: claimed, ...admission === 'history' ? { fromHistory: true } : {}, ...position, signal },
+        'agent/pre-step', { messages: claimed, modelSelection, ...admission === 'history' ? { fromHistory: true } : {}, ...position, signal },
         (): Promise<PreStepDecision> => {
           const sections = renderContextSections(assembly)
           const context = this.runtimeContext.project(joinContextSections(sections), sections)
@@ -459,7 +462,12 @@ export class ReactLoopAgent implements Agent {
         signal.throwIfAborted()
         const step = phase.step + 1
         const queuedTurns = target === 'next-turn' ? this.inbox.nextTurn : undefined
-        const decision = await this.preStep(target, { turn, step })
+        let decision: PreparedStep
+        try {
+          decision = await this.preStep(target, { turn, step })
+        } catch (error: unknown) {
+          this.failStepInput(error)
+        }
         if (decision.kind === 'empty') {
           turnEnds = { kind: 'completed' }
           return false
@@ -563,14 +571,17 @@ export class ReactLoopAgent implements Agent {
     try {
       return this.session.append(inputs)
     } catch (error: unknown) {
-      try {
-        // oxlint-disable-next-line typescript/no-deprecated -- Recovery needs the original claim and later splices.
-        restoreUnenteredClaim(this.session, this.session.snapshotEvents())
-      } catch (recoveryError: unknown) {
-        throw new AggregateError([error, recoveryError], 'Step opening and input restoration failed', { cause: error })
-      }
-      throw error
+      this.failStepInput(error)
     }
+  }
+
+  private failStepInput(error: unknown): never {
+    try {
+      this.inbox.returnClaim()
+    } catch (recoveryError: unknown) {
+      throw new AggregateError([error, recoveryError], 'Step opening and input restoration failed', { cause: error })
+    }
+    throw error
   }
 
   private async step(decision: Extract<PreparedStep, { kind: 'enter' }>): Promise<StepEndReason | null> {
@@ -580,9 +591,10 @@ export class ReactLoopAgent implements Agent {
     signal.throwIfAborted()
 
     const { assembly } = decision
-    const renderedPrompt = renderPrompt(assembly)
+    const promptSections = renderPromptSections(assembly)
+    const renderedPrompt = promptSections.map(section => section.text).filter(text => text.length > 0).join('\n\n')
     const inputs: SessionEventInput[] = []
-    for (const commit of this.systemPrompt.reserve(renderedPrompt)) {
+    for (const commit of this.systemPrompt.reserve(renderedPrompt, promptSections)) {
       inputs.push(['system/message', { turn, step, message: commit.message }, commit.intent])
     }
     // All accepted input is durable before the first message-entered listener.
@@ -608,7 +620,7 @@ export class ReactLoopAgent implements Agent {
         startsSeries: startsRequestSeries
           || this.requestSurfaceGeneration !== this.session.surface.contentGeneration
           || (preparedCall?.toolUpdate === undefined && this.toolsChanged(assembly.tools)),
-      })
+      }, promptSections)
       for (const { message, intent } of commits) {
         this.session.append('system/message', { turn, step, message }, intent)
       }

@@ -69,11 +69,14 @@ profile 的 `cordis.patch.yml` 会替换条目的完整 `servers` 映射。需�
 | `transport` | 必填 | `stdio` 或 `streamable-http` |
 | `command` / `args` / `env` / `cwd` | — | stdio：可执行文件、参数、附加子进程环境、工作目录 |
 | `url` / `headers` | — | streamable-http：端点 URL 与附加请求头 |
+| `toolLoading` | `eager` | 设为 `on-demand` 后，各 Agent 按名称加载工具 |
 | `enabled` | `true` | 持久意图：`false` 卸载实例但保留条目 |
 | `startupTimeoutMs` | `30,000` | 模板解析、协商、连接与初次工具发现的预算，单位为毫秒，须为正整数 |
 | `toolCallTimeoutMs` / `closeTimeoutMs` / `reconnect` | mcp-client 默认值 | 逐服务器覆盖 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-mcp-manager)是每个可接受字段的详尽出处。
+
+需要单独启停一台服务器时，在管理器旁插入名为 `@deepseek-ai/dsh-mcp-manager/server` 的配置行。为它指定唯一 `id`，将 `config.serverName` 与传输字段放在同一级。使用配置行的 `disabled` 停用服务器。服务器重名或配置中带有 `enabled` 时该行会被拒绝。原有字典条目仍使用各自的 `enabled` 开关。
 
 ### 管理配置的服务器
 
@@ -104,6 +107,8 @@ export function apply(ctx: Context): void {
 `register(name, entry)` 接受除 `enabled` 外的全部配置条目字段，并执行相同校验。注册在调用方插件的生命周期内有效：通过插件管理器停用或卸载该插件会将其卸载，注册的释放会卸载服务器并撤回其工具，然后插件的释放才完成。服务器解析过的值仍保存在凭据提供方中。注册名必须与所有配置条目和其他注册都不同；注册与之后的设置写入都会拒绝冲突。Settings 不编辑注册的条目。
 
 ### 观察与恢复
+
+`ctx.mcpManager.whenSettled(signal)` 等待当前服务器首次连接结束。失败、已禁用和进入重连的服务器都算作已结束。取消等待会返回仍在首次连接的名称，已有连接继续运行。
 
 `ctx.mcpManager.list()` 返回各服务器的 `name`、`configured` 标记与实时 `status`，配置条目排在注册条目之前。已移除、但仍在清理或清理失败的条目继续列出，`configured: false`；清理失败时该行保留到宿主重启。清理状态保留首个诊断；任一实例或探测未确认关闭时，`closeConfirmed` 保持 `false`。管理器存活期间，已发布状态的变化会发出 `mcp-manager/status`，包括条目移除后的清理失败。生命周期操作不等待监听器完成；监听器同步抛错或返回的 Promise 拒绝都会被记录，其他监听器仍会收到通知。
 
@@ -137,6 +142,7 @@ export function apply(ctx: Context): void {
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 服务本体：schema、校验、注册、对账、restart、probe、watch、状态注册表 |
+| [`src/entry.ts`](src/entry.ts) 与 [`src/server-row.ts`](src/server-row.ts) | 共用配置与单服务器 Loader 插件 |
 | [`src/types.ts`](src/types.ts) | 状态联合、列表视图与 `mcp-manager/status` 事件声明（`./types`） |
 
 ### 生命周期要点

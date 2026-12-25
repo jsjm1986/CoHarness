@@ -16,17 +16,23 @@ it('encodes bounded PCM samples and base64 across chunk boundaries', () => {
   expect(Buffer.from(audioBase64(large), 'base64')).toEqual(Buffer.from(large))
 })
 
-it('reports unavailable recording and denied permission', async () => {
+it('reports unavailable recording, insecure HTTP context, and denied permission', async () => {
   vi.stubGlobal('navigator', {})
+  vi.stubGlobal('isSecureContext', true)
   const recording = new Recording(() => {})
   await expect(recording.start()).rejects.toMatchObject({ kind: 'unavailable' })
   await expect(recording.preview()).rejects.toMatchObject({ kind: 'unavailable' })
+  vi.stubGlobal('isSecureContext', false)
+  await expect(recording.start()).rejects.toMatchObject({ kind: 'insecureContext' })
+  await expect(recording.preview()).rejects.toMatchObject({ kind: 'insecureContext' })
+  vi.stubGlobal('isSecureContext', true)
   vi.stubGlobal('MediaRecorder', function RecorderStub() {})
   vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => { throw new DOMException('denied', 'NotAllowedError') } } })
   await expect(recording.start()).rejects.toMatchObject({ kind: 'permission' })
   vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => { throw new Error('device lost') } } })
   await expect(recording.start()).rejects.toThrow('device lost')
   expect(new RecordingError('empty').message).toBe('empty')
+  expect(new RecordingError('insecureContext').message).toBe('insecureContext')
 })
 
 it('releases a microphone granted after cancellation', async () => {

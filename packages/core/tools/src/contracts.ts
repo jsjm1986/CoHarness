@@ -1,4 +1,5 @@
 /** Tool definitions and invocation data shared by registries and executors. @module */
+import type { Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { TOOL_CONTEXT_UNAVAILABLE } from './error-codes.ts'
 import type { ToolCallId, ContentBlock, ToolSchema } from '@deepseek-ai/dsh-llm'
@@ -131,9 +132,10 @@ export interface ResolvedToolSet {
   /**
    * Read admitted registrations that remain visible in their original scope.
    * @param scope - exact requesting agent; another scope is never admitted.
+   * @param name - resolve only this entry so an unrelated conflict cannot affect the call.
    * @returns original definitions excluding removed or restricted registrations.
    */
-  view(scope: ScopeKey | undefined): ReadonlyMap<string, ToolDefinition>
+  view(scope: ScopeKey | undefined, name?: string): ReadonlyMap<string, ToolDefinition>
 }
 
 /** Failure to determine a tool's step-time availability. */
@@ -164,6 +166,47 @@ export interface ToolResult {
   meta?: JsonValue
 }
 
+/**
+ * A tool name resolves to more than one candidate in the scope that decides it,
+ * or a registry inclusion reaches the registry that is being queried.
+ */
+export class ToolCompositionError extends HarnessError {
+  /**
+   * @param message - names the ambiguous tool or the inclusion cycle.
+   */
+  constructor(message: string) {
+    super(message, 'INVALID_TOOL_COMPOSITION')
+    this.name = 'ToolCompositionError'
+  }
+}
+
+/**
+ * Non-local execution host of a tool call, as named by the registry
+ * that offers tools on it. The local host has no id.
+ */
+export type ToolHostId = Branded<'ToolHostId'>
+
+/** Where one tool call runs: a non-local host and the directory there that relative paths resolve against. */
+export interface ToolHostTarget {
+  readonly id: ToolHostId
+  /** Absolute directory on the host; undefined uses the host's default directory. */
+  readonly cwd?: string
+}
+
+/**
+ * The program execution a nested call runs under, carried by its
+ * {@link ToolExecutionInput.parent}: the token that identifies the enclosing
+ * execution, and the target that execution was prepared with, which the nested
+ * call inherits. Undefined `host` means the enclosing call runs on this
+ * machine, so the nested call stays here.
+ */
+export interface ToolCallParent {
+  /** Opaque identity of the enclosing execution, for correlation only. */
+  readonly token: ToolExecutionToken
+  /** Target the enclosing execution was prepared with; undefined for the local host. */
+  readonly host: ToolHostTarget | undefined
+}
+
 /** Opaque call identity that permits correlation without exposing mutable execution state. */
 export type ToolExecutionToken = symbol & { readonly [toolExecutionTokenBrand]: true }
 
@@ -189,7 +232,7 @@ export interface ToolExecutionInput {
   /** Step admission shared by Native and PTC dispatch. Conditional tools require it. */
   readonly toolSet?: ResolvedToolSet
   /**
-   * Opaque token of the enclosing transport execution, when one exists. PTC
+   * Correlation token and host of the enclosing transport execution, when one exists. PTC
    * mode sets this on SDK sub-dispatches so commit-style observers can wait for
    * the outer `run_code` outcome without receiving its live mutable execution.
    * The token also marks the call as a transport sub-dispatch rather than a
@@ -197,7 +240,7 @@ export interface ToolExecutionInput {
    * execute a native tool name — a model-direct call (no parent) is denied as
    * `UNKNOWN_TOOL` before the policy pipeline.
    */
-  readonly parent?: ToolExecutionToken
+  readonly parent?: ToolCallParent
   /** Required caller-owned cancellation for this invocation. */
   readonly signal: AbortSignal
 }
@@ -220,8 +263,12 @@ export type ToolExecutionMode =
 export interface ToolExecution extends ToolExecutionInput {
   /** Root model-requested call, resolved for every root and nested execution. */
   readonly rootCallId: ToolCallId
-  /** Executor-assigned identity shared with nested calls only as their opaque `parent` token. */
+  /** Executor-assigned identity shared with nested calls as `parent.token`. */
   readonly token: ToolExecutionToken
+  /** Target inherited from the parent or supplied by the session's SSH binding. */
+  readonly host?: ToolHostTarget
+  /** Admitted definition captured before pre-execution policy. Absent for unknown or refused calls. */
+  readonly definition?: ToolDefinition
 }
 
 /**

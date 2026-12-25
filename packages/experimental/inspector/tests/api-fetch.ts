@@ -10,12 +10,13 @@ import type { HostConnectionService } from '@deepseek-ai/dsh-client-connection'
  * @param request - Fetch-shaped request; aborting its signal abandons the Node request.
  * @returns Fetch-shaped response once the streaming handler completes.
  */
-export function httpFetch(connection: HostConnectionService, request: Request): Promise<Response> {
+export function httpFetch(connection: HostConnectionService, request: Request, remoteAddress?: string): Promise<Response> {
   if (request.signal.aborted) {
     const reason: unknown = request.signal.reason
     return Promise.reject(reason instanceof Error ? reason : new DOMException('The operation was aborted', 'AbortError'))
   }
   const req = new PassThrough() as PassThrough & IncomingMessage
+  if (remoteAddress !== undefined) Object.assign(req, { socket: { remoteAddress } })
   req.method = request.method
   req.url = new URL(request.url).pathname + new URL(request.url).search
   req.headers = Object.fromEntries(request.headers.entries())

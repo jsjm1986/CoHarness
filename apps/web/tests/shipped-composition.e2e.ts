@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { canonicalPath, writableRoots } from '@deepseek-ai/dsh-sandbox'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -37,8 +37,12 @@ const EXPECTED_TOOLS = [
   'ask_user_question',
   'bash',
   'create_goal',
+  'document_convert',
+  'document_recalculate',
+  'document_render',
   'edit',
   'exit_plan_mode',
+  'generate_image',
   'get_goal',
   'interrupt_agent',
   'job_kill',
@@ -67,6 +71,7 @@ const EXPECTED_TOOLS = [
   'update_goal',
   'userdoc_list',
   'userdoc_read',
+  'wait_threads',
   'web_fetch',
   'web_search',
   'workflow',
@@ -90,7 +95,20 @@ afterEach(async () => {
 })
 
 it('assembles the shipped Web transport, catalog, guidance, and defaults', async () => {
-  scaffold = await launchWebScaffold({ deepSeekMissingCredential: true })
+  const destination: string[] = []
+  const original = globalThis.fetch
+  const probe = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
+      destination.push(url.hostname)
+      throw new Error('Unexpected non-local request during default Web startup')
+    }
+    return original(input, init)
+  })
+  try {
+    scaffold = await launchWebScaffold({ deepSeekMissingCredential: true })
+    expect(destination).toEqual([])
+  } finally { probe.mockRestore() }
   const ctx = scaffold.ctx
   const index = await fetch(`http://127.0.0.1:${String(ctx.webServer.port)}`, {
     headers: { 'accept-encoding': 'gzip' },
@@ -107,6 +125,7 @@ it('assembles the shipped Web transport, catalog, guidance, and defaults', async
       "mode": "normal",
       "retryableCodes": [
         "EMPTY_RESPONSE",
+        "INVALID_TOOL_ARGUMENTS",
         "RATE_LIMIT",
         "SERVER",
         "TIMEOUT",
@@ -140,6 +159,7 @@ it('assembles the shipped Web transport, catalog, guidance, and defaults', async
       "mode": "normal",
       "retryableCodes": [
         "EMPTY_RESPONSE",
+        "INVALID_TOOL_ARGUMENTS",
         "RATE_LIMIT",
         "SERVER",
         "TIMEOUT",
@@ -166,6 +186,8 @@ it('assembles the shipped Web transport, catalog, guidance, and defaults', async
   })
   try {
     const names = ctx.tools.schemas(handle.agent).map(schema => schema.name).sort()
+    const optional = /^(?:verify_on_host|cua_window|read_aloud|telegram|lark|wecom|dingtalk|connector)(?:_|$)/u
+    expect(names.filter(name => optional.test(name))).toEqual([])
     expect(names.filter(name => !RIPGREP_TOOLS.includes(name))).toEqual(EXPECTED_TOOLS)
     // The packaged ripgrep binary ships with the dependency, so the pair is a
     // fixed roster member on every host.

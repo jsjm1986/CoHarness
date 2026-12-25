@@ -1,0 +1,5 @@
+- insert:
+    - id: timeline-experimental
+      name: '@deepseek-ai/dsh-experimental-timeline'
+      config:
+        reportsEnabled: false

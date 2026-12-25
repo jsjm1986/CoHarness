@@ -77,13 +77,14 @@ async function fixture(options: { kind?: 'user' | 'project'; config?: Config; wa
   const requests: { path: string; body: Record<string, unknown> }[] = []
   const responses = new Map<string, (body: Record<string, unknown>, init?: GatewayRuntimeRequestInit) => Promise<Response>>()
   const watchCancel = options.watchCancel
+  const ready = options.config?.verificationHosts ? { type: 'ready', verification: true } : { type: 'ready' }
   const request = vi.fn(async (path: string, options?: GatewayRuntimeRequestInit) => {
     if (new URL(path, 'http://gateway.test').pathname.endsWith('/watch')) {
       const respond = responses.get('/watch')
       if (respond !== undefined) return respond({}, options)
       const body = new ReadableStream<Uint8Array>({ start(controller) {
         stream = controller
-        controller.enqueue(new TextEncoder().encode('{"type":"ready"}\n'))
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(ready) + '\n'))
         options?.signal?.addEventListener('abort', () => { controller.error(options.signal?.reason) }, { once: true })
       }, ...watchCancel === undefined ? {} : { cancel: watchCancel } })
       return new Response(body)
@@ -167,9 +168,14 @@ function webhookSource() {
   }
 }
 
-function observation(header: SessionHeader, events: readonly SessionEvent[] = []): SessionObservation {
+function observation(
+  header: SessionHeader, events: readonly SessionEvent[] = [], inheritedEventCount = SessionLogOffset(0),
+): SessionObservation {
   const result: SessionObservation = {
-    source: 'prepared', header, events, inheritedEventCount: SessionLogOffset(0),
+    source: 'prepared', header, events, inheritedEventCount,
+    get data() {
+      return Session.create(header.id, events, header, inheritedEventCount).snapshotData(SessionLogOffset(events.length))
+    },
     cursor: events.length === 0 ? -1 : SessionSeq(events.length - 1),
     [Symbol.dispose]: vi.fn(), retain: () => result,
   }
@@ -226,6 +232,61 @@ describe('managed execution identity', () => {
     f.owners.delete(child.id)
     await f.ctx.serial('agent/disposed', { agent: child } as never)
   })
+
+  it('waits for a participant to apply, announces the root and records its viewer', async () => {
+    const f = await fixture({ config: { desktop: 'display-0', desktopPollMs: 60_000 } })
+    const announced: SessionId[] = [], policy = f.ctx.computerUseAuthorization
+    f.ctx.on('computer-use/activity', (id) => { announced.push(id) })
+    const status = { rootSessionId: f.agent.id, nodeId: 'node', desktop: 'display-0', userId: 1, eligible: true, confirmed: true,
+      occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 }, idleTtlMs: 1_800_000 }
+    let applied = false
+    f.responses.set('/desktop-authorize', async () => applied ? Response.json(state())
+      : Response.json({ error: 'desktop-application-required', message: 'apply first' }, { status: 403 }))
+    f.responses.set('/desktop-confirmation', async () => Response.json(status))
+    f.responses.set('/desktop-confirm', async () => { applied = true; return Response.json({ saved: true }) })
+    f.responses.set('/acquire', async () => Response.json({ status: 'granted', grantId: 'grant', fencing: 1, grantTtlMs: 300_000 }))
+    f.responses.set('/heartbeat', async () => Response.json({ status: 'held' }))
+    f.responses.set('/view-start', async () => Response.json({ recorded: true }))
+    const run = policy.run({ agent: f.agent, signal: new AbortController().signal } as ToolExecution, async () => 'result')
+    await vi.waitFor(() => { expect(policy.activity?.(f.agent, 1)).toEqual({ phase: 'applying' }) })
+    expect(policy.activity?.(f.agent, 2)).toBeUndefined()
+    f.setPrincipal(principal())
+    await policy.confirmation?.set(f.agent, status, true, new AbortController().signal)
+    await expect(run).resolves.toBe('result')
+    expect(policy.activity?.(f.agent, 2)).toEqual({ phase: 'held' })
+    expect(announced).toEqual([f.agent.id, f.agent.id])
+    expect(await policy.preview?.(f.agent, 1, new AbortController().signal, async () => 'frame')).toBe('frame')
+    const started = f.request.mock.calls.find(([path]) => path.endsWith('/view-start'))?.[1]?.principal
+    expect(typeof started === 'object' ? started.assertion : undefined).toBe('verified-interactive')
+  })
+
+  it.each(['held', 'released'] as const)('applies a withdrawn application to a running turn only while the desktop is %s', async (phase) => {
+    const f = await fixture({ config: { desktop: 'display-0', desktopPollMs: 60_000, ...(phase === 'released' ? { desktopIdleMs: 1 } : {}) } })
+    const witness = await revocationWitness(f)
+    let refused = false
+    f.responses.set('/desktop-authorize', async () => refused ? Response.json({ error: 'desktop-application-required' }, { status: 403 }) : Response.json(state()))
+    f.responses.set('/acquire', async () => Response.json({ status: 'granted', grantId: 'grant', fencing: 1, grantTtlMs: 300_000 }))
+    f.responses.set('/heartbeat', async () => Response.json({ status: 'held' }))
+    f.responses.set('/release', async () => Response.json({ released: true }))
+    await f.ctx.computerUseAuthorization.run({ agent: f.agent, signal: new AbortController().signal } as ToolExecution, async () => 'result')
+    if (phase === 'released') await vi.waitFor(() => { expect(f.ctx.computerUseAuthorization.activity?.(f.agent, 1)).toBeUndefined() })
+    refused = true
+    f.setAuthorize(async () => { throw new Error('witness revoked') })
+    f.responses.set('/authorize', async body => body.capability === 'memory' ? new Response(null, { status: 403 }) : Response.json(state()))
+    f.stream.enqueue(new TextEncoder().encode('{"type":"invalidate","userId":1}\n'))
+    await vi.waitFor(() => { expect(witness.cancel).toHaveBeenCalled() })
+    if (phase === 'held') await vi.waitFor(() => { expect(f.cancel).toHaveBeenCalledOnce() })
+    else expect(f.cancel).not.toHaveBeenCalled()
+  })
+
+  it.each([['not json', 403], ['{"error":"execution-forbidden"}', 403], ['{"error":"desktop-application-required"}', 500]] as const)(
+    'keeps the ordinary refusal for %s with status %s', async (body, status) => {
+      const f = await fixture({ config: { desktop: 'display-0' } }), effect = vi.fn()
+      f.responses.set('/desktop-authorize', async () => new Response(body, { status }))
+      await expect(f.ctx.computerUseAuthorization.run({ agent: f.agent, signal: new AbortController().signal } as ToolExecution, effect))
+        .rejects.toThrow('refused execution authorization')
+      expect(effect).not.toHaveBeenCalled()
+    })
 
   it.each([null, 'denied'])('refuses a rejected desktop coordinator response and cancels its admission (%s)', async (body) => {
     const f = await fixture({ config: { desktop: 'display-0' } })
@@ -1305,8 +1366,8 @@ describe('managed execution identity', () => {
     const f = await fixture()
     const fork = f.ctx.sessions.prepare(SessionId('cold-fork'))
     const inherited = fork.append('gateway/execution', { kind: 'accepted', state: state() })
-    const observed = observation({ ...fork.header, isSeeded: true }, [inherited])
-    f.observeSession.mockResolvedValueOnce({ ...observed, inheritedEventCount: SessionLogOffset(1) })
+    const observed = observation({ ...fork.header, isSeeded: true }, [inherited], SessionLogOffset(1))
+    f.observeSession.mockResolvedValueOnce(observed)
     await f.ctx.executionAuthority.captureSession(fork.id)
     expect(f.requests.at(-1)).toMatchObject({ path: '/internal/runtime/execution/capture', body: { sessionId: fork.id } })
     expect(f.requests.at(-1)?.body).not.toHaveProperty('scopeId')
@@ -1498,11 +1559,11 @@ describe('immutable current execution', () => {
     })
     const round = createUserMessage({ content: [{ type: 'text', text: 'continue' }],
       source: { kind: 'goal', goalId: goal.id, revision: 1, round: 1 } })
-    const prepared = await f.ctx.waterfall('agent/pre-step', { agent: f.agent, messages: [round] } as never,
+    const prepared: unknown = await f.ctx.waterfall('agent/pre-step', { agent: f.agent, messages: [round] } as never,
       async () => ({ kind: 'enter' as const, messages: [round] }))
     expect(prepared).toMatchObject({ kind: 'enter', messages: [{ source: { gatewayExecutionScope: { scopeId: secondId } } }] })
     const stale = createUserMessage({ content: round.content, source: { kind: 'goal', goalId: goal.id, revision: 2, round: 1 } })
-    const unknown = await f.ctx.waterfall('agent/pre-step', { agent: f.agent, messages: [stale] } as never,
+    const unknown: unknown = await f.ctx.waterfall('agent/pre-step', { agent: f.agent, messages: [stale] } as never,
       async () => ({ kind: 'enter' as const, messages: [stale] }))
     expect(unknown).toMatchObject({ messages: [{ source: { gatewayExecutionScope: { inputs: [], unverifiedHistory: true } } }] })
     f.ctx.emit('goal/changed', { agent: f.agent, change: { operation: 'resume', ref: { id: goal.id, revision: 2 },
@@ -1845,7 +1906,7 @@ describe('immutable current execution', () => {
     f.responses.set('/authorize', async body => body.scopeId === firstId && body.capability === 'auto-review'
       ? new Response(null, { status: 403 }) : Response.json(body.scopeId === firstId ? first() : second()))
     f.setMode('auto')
-    const nested = { ...exec, token: Symbol('nested') as ToolExecutionToken, parent: token }
+    const nested = { ...exec, token: Symbol('nested') as ToolExecutionToken, parent: { token: token, host: undefined } }
     await expect(f.ctx.waterfall('tools/pre-execute', nested, async () => ({ kind: 'allow' as const })))
       .rejects.toThrow(/Gateway refused/)
     await expect(authority.authorize('auto-review', f.agent)).resolves.toMatchObject({ scopeId: secondId })
@@ -2124,6 +2185,50 @@ describe('immutable current execution', () => {
       info.mockRestore()
     }
   })
+})
+
+it('invalidates dedicated verification independently of SSH mounts and ordinary execution', async () => {
+  const ordinary = await fixture({ kind: 'project' })
+  expect(ordinary.ctx.get('verificationAuthorization')).toBeUndefined()
+  const personal = await fixture({ config: { verificationHosts: true } })
+  expect(personal.ctx.get('verificationAuthorization')).toBeUndefined()
+  const project = await fixture({ kind: 'project', config: { verificationHosts: true } })
+  const updates = project.ctx.get('verificationAuthorization')
+  if (!updates) throw new Error('missing verification authority')
+  const changed = vi.fn(), ssh = vi.fn()
+  const onChange = updates.onInvalidated(changed)
+  const onSsh = project.ctx.get('sshAuthorization')!.onInvalidated(ssh)
+  try {
+    expect(project.request.mock.calls.some(([path]) => path.endsWith('/execution/watch?projectQuestions=1&verification=1'))).toBe(true)
+    const call = { agent: project.agent, callId: ToolCallId('verify'), action: 'verify' as const }
+    const signal = new AbortController().signal
+    await expect(updates.resolveForTool(7, call, signal)).rejects.toThrow('one verified project operator')
+    const scopeId = '30000000-0000-4000-8000-000000000003' as ExecutionScopeId
+    project.setAuthorize(async () => ({ ...state('2'), scopeId }))
+    const config = { host: 'ci-b', node: '/bin/node', helper: '/opt/helper.js', helperHash: 'a'.repeat(64), workspace: '/git/base' }
+    project.responses.set('/verification-host', async (body) => {
+      expect(body).toEqual({ sessionId: project.agent.id, scopeId, callId: 'verify', targetId: 7, action: 'verify' })
+      return Response.json({
+        userId: 1, revision: '2', verificationId: '4c51c6e8-657b-4ffd-bdfa-18482586b12a', config,
+        verificationTasks: [{ name: 'unit', argv: ['npm', 'test'] }],
+      })
+    })
+    const grant = await updates.resolveForTool(7, call, signal)
+    expect(grant.signal.aborted).toBe(false)
+    project.stream.enqueue(new TextEncoder().encode('{"type":"verification/changed"}\n'))
+    await nextTurn()
+    expect(changed).toHaveBeenCalledOnce()
+    expect(grant.signal.aborted).toBe(true)
+    expect(ssh).not.toHaveBeenCalled()
+    await expect(project.ctx.executionAuthority.authorize('execute', project.agent)).resolves.toBeDefined()
+    project.stream.enqueue(new TextEncoder().encode('{"type":"invalidate","userId":1}\n'))
+    await nextTurn()
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(ssh).toHaveBeenCalledOnce()
+  } finally {
+    onChange[Symbol.dispose]()
+    onSsh[Symbol.dispose]()
+  }
 })
 
 it('negotiates hints only for project watches and keeps the original watch active after a decision change', async () => {

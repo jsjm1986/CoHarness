@@ -110,6 +110,7 @@ export class InputHub implements SessionInputResolver {
     this.pendingInits.delete(id)
     const shell = new SessionInputShell({
       actx,
+      events: binding.eventSource,
       inputTriggers: () => this.controller(actx),
       popup: () => this.popup(actx),
       queue: queueReadFaceOf(session),

@@ -239,6 +239,19 @@ describePg('PostgreSQL plugin_states', () => {
       .toEqual([{ bundles: ['retired-only'] }])
   })
 
+  it('lists saved central compositions with numeric owner ids and generations', async () => {
+    const owner = { kind: 'user' as const, id: userPublicId }
+    const current = await state.get(owner)
+    await state.set(owner, desired, current.revision)
+    const rows = await state.list()
+    const match = rows.find(row => row.target.kind === 'user' && row.target.id === userPublicId)
+    expect(match).toBeDefined()
+    expect(typeof match?.target.id).toBe('number')
+    expect(match?.target.id).toBe(userPublicId)
+    expect(typeof match?.generation).toBe('number')
+    expect(match?.generation).toBe(1)
+  })
+
   it('materializes the projected state into the profile files under dshHome', async () => {
     const home = await mkdtemp(join(tmpdir(), 'hgw-plugin-state-home-'))
     try {

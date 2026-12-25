@@ -50,16 +50,17 @@ it('cancels queued plugin initialization and returns a late unused probe grant',
     return grant.promise
   } }(ctx)
   const fiber = ctx.plugin(PythonPtcRuntime)
-  const rejected = expect(Promise.resolve(fiber)).rejects.toThrow('Python runtime disposed')
   try {
     const request = await requested.promise
     const stopped = fiber.dispose()
     expect(request.signal?.aborted).toBe(true)
     grant.resolve(owner.lease)
-    await Promise.all([stopped, rejected])
+    await Promise.all([stopped, fiber])
+    expect(fiber.uid).toBeNull()
+    expect(ctx.get('ptcRuntime')).toBeUndefined()
     expect(owner.release).toHaveBeenCalledOnce()
     expect(owner.uncertain).not.toHaveBeenCalled()
-  } finally { grant.resolve(owner.lease); await fiber.dispose(); await rejected }
+  } finally { grant.resolve(owner.lease); await fiber.dispose() }
 })
 
 it('attributes a queued program to its Session and stops it on permit withdrawal', async () => {

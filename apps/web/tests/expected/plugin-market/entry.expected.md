@@ -31,7 +31,7 @@
 - definition: Private acceptance market
 - heading "Versions" [level=4]
 - list "Versions of Workspace notes with a deliberately long localized plugin title":
-  - listitem: 2.0.0-beta.1 Prerelease Incompatible This version is not compatible with the running DSH 0.2.1-rc.1.coharness.1; it requires DSH >=999.0.0.
+  - listitem: 2.0.0-beta.1 Prerelease Incompatible This version is not compatible with the running DSH 0.3.0-rc.4; it requires DSH >=999.0.0.
   - listitem:
     - text: 1.0.0 Recommended Nov 14, 2023
     - button "Install Workspace notes with a deliberately long localized plugin title 1.0.0": Install

@@ -11,6 +11,8 @@ import { HostInspectorSource } from './transport.ts'
 import { InspectorWorkerLifecycle } from './lifecycle.ts'
 import type ResourceBudget from '@deepseek-ai/dsh-resource-budget'
 import { disposeInspectorResources } from '../../shared/dispose.ts'
+import { MAX_STALL_PROFILES } from '../../shared/stalls.ts'
+import { captureChannel, type Captures } from './captures.ts'
 
 /** Node accountant and caller cancellation for one infrastructure Worker startup. */
 export interface InspectorAdmission {
@@ -55,6 +57,13 @@ const DEFAULT_MAX_CLIENT_RUNTIME_PROPERTIES = 2_000
 const DEFAULT_MAX_CLIENT_SOURCE_BYTES = 8 * 1024 * 1024
 const DEFAULT_MAX_CORDIS_NODES = 2_048
 const DEFAULT_MAX_DISCONNECTED_CORDIS_TREES = 8
+
+const DEFAULT_STALL_THRESHOLD_MS = 200
+const DEFAULT_STALL_HEARTBEAT_INTERVAL_MS = 50
+const DEFAULT_STALL_SAMPLING_INTERVAL_US = 5_000
+const DEFAULT_STALL_WINDOW_MS = 10_000
+const DEFAULT_STALL_MAX_CAPTURE_MS = 10_000
+const DEFAULT_MAX_STALL_PROFILES = MAX_STALL_PROFILES
 
 /** User-facing Host options; every memory and lifecycle bound is configurable. */
 export interface InspectorOptions {
@@ -106,6 +115,20 @@ export interface InspectorOptions {
   readonly maxCordisNodes?: number
   /** Disconnected Cordis snapshots retained after their live realm closes. */
   readonly maxDisconnectedCordisTrees?: number
+  /** Whether to keep a rolling CPU profile of the Host main thread and retain the profile covering each stall. */
+  readonly profileStalls?: boolean
+  /** Host main-thread heartbeat gap, in milliseconds, that counts as a stall. */
+  readonly stallThresholdMs?: number
+  /** Host heartbeat and Worker polling interval in milliseconds; smaller than `stallThresholdMs`. */
+  readonly stallHeartbeatIntervalMs?: number
+  /** V8 sampling interval, in microseconds, of the stall profile. */
+  readonly stallSamplingIntervalUs?: number
+  /** Stall-free profile length, in milliseconds, after which the profile is discarded and restarted. */
+  readonly stallWindowMs?: number
+  /** Stall length, in milliseconds, at which the profile is captured while the stall continues. */
+  readonly stallMaxCaptureMs?: number
+  /** Captured stall profiles retained for DevTools connections. */
+  readonly maxStallProfiles?: number
 }
 
 /** Fully resolved options used by one running Inspector. */
@@ -134,6 +157,13 @@ export interface InspectorSpec {
   readonly maxClientSourceBytes: number
   readonly maxCordisNodes: number
   readonly maxDisconnectedCordisTrees: number
+  readonly profileStalls: boolean
+  readonly stallThresholdMs: number
+  readonly stallHeartbeatIntervalMs: number
+  readonly stallSamplingIntervalUs: number
+  readonly stallWindowMs: number
+  readonly stallMaxCaptureMs: number
+  readonly maxStallProfiles: number
 }
 
 /** Addresses and browser bootstrap of one bound Worker. */
@@ -148,6 +178,8 @@ export interface InspectorEndpoint {
 export interface InspectorHandle {
   readonly endpoint: InspectorEndpoint
   readonly source: InspectorConnection
+  /** Process-local access to bounded CPU profiles, when explicitly enabled. */
+  readonly captures?: Captures
   /**
    * Stop capture, await physical Worker exit and confirm resource completion.
    * @returns Completion after shutdown and accounting acknowledgement; retry a rejection through this handle.
@@ -190,6 +222,16 @@ export function resolveInspectorOptions(options: InspectorOptions = {}): Inspect
       'maxDisconnectedCordisTrees',
       true,
     ),
+    profileStalls: options.profileStalls ?? false,
+    stallThresholdMs: natural(options.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS, 'stallThresholdMs'),
+    stallHeartbeatIntervalMs: natural(
+      options.stallHeartbeatIntervalMs ?? DEFAULT_STALL_HEARTBEAT_INTERVAL_MS,
+      'stallHeartbeatIntervalMs',
+    ),
+    stallSamplingIntervalUs: natural(options.stallSamplingIntervalUs ?? DEFAULT_STALL_SAMPLING_INTERVAL_US, 'stallSamplingIntervalUs'),
+    stallWindowMs: natural(options.stallWindowMs ?? DEFAULT_STALL_WINDOW_MS, 'stallWindowMs'),
+    stallMaxCaptureMs: natural(options.stallMaxCaptureMs ?? DEFAULT_STALL_MAX_CAPTURE_MS, 'stallMaxCaptureMs'),
+    maxStallProfiles: natural(options.maxStallProfiles ?? DEFAULT_MAX_STALL_PROFILES, 'maxStallProfiles'),
   }
   if (spec.port > 65_535) throw new Error('inspector: port must not exceed 65535')
   for (const name of ['startupTimeoutMs', 'stopTimeoutMs'] as const) {
@@ -198,6 +240,14 @@ export function resolveInspectorOptions(options: InspectorOptions = {}): Inspect
   const largestEncodedChunk = Math.ceil(spec.maxBodyChunkBytes / 3) * 4 + 4_096
   if (largestEncodedChunk > spec.maxSourceFrameBytes) {
     throw new Error('inspector: maxSourceFrameBytes cannot carry one base64 body chunk')
+  }
+  if (typeof spec.profileStalls !== 'boolean') throw new TypeError('inspector: profileStalls must be boolean')
+  if (spec.maxStallProfiles > MAX_STALL_PROFILES) throw new RangeError('inspector: maxStallProfiles exceeds the retention limit')
+  if (spec.stallHeartbeatIntervalMs >= spec.stallThresholdMs || spec.stallThresholdMs > spec.stallMaxCaptureMs) {
+    throw new RangeError('inspector: require stallHeartbeatIntervalMs < stallThresholdMs <= stallMaxCaptureMs')
+  }
+  for (const key of ['stallMaxCaptureMs', 'stallWindowMs', 'stallSamplingIntervalUs'] as const) {
+    if (spec[key] > MAX_WORKER_TIMEOUT_MS) throw new RangeError(`inspector: ${key} exceeds timer range`)
   }
   if (spec.clientReconnectMaxMs < spec.clientReconnectBaseMs) {
     throw new Error('inspector: clientReconnectMaxMs must be at least clientReconnectBaseMs')
@@ -253,16 +303,22 @@ export async function startInspector(options: InspectorOptions = {}, admission?:
     maxCordisNodes: spec.maxCordisNodes,
     maxDisconnectedCordisTrees: spec.maxDisconnectedCordisTrees,
   }
-  const boot: InspectorWorkerBoot<MessagePort> = { config, hostSourcePort: channel.port2 }
+  const capture = spec.profileStalls ? captureChannel(spec) : undefined
+  const boot: InspectorWorkerBoot<MessagePort> = {
+    config, hostSourcePort: channel.port2, ...(capture && { stall: capture.worker }),
+  }
   let worker: Worker
   try { worker = spawnWorker(boot) } catch (error) {
+    capture?.stop()
     channel.port1.close()
     channel.port2.close()
     await lease?.uncertain()
     throw error
   }
+  if (capture) worker.once('exit', capture.stop)
   const lifecycle = new InspectorWorkerLifecycle(worker, lease)
   const rollback = async (error: unknown, disposeSource: () => void): Promise<never> => {
+    capture?.stop()
     const cleanup = () => disposeInspectorResources([disposeSource], () => lifecycle.terminate(), 'inspector: startup rollback failed')
     try { await cleanup() } catch (cleanupError) {
       throw new InspectorStartupCleanupError(cleanup, new AggregateError([error, cleanupError], 'inspector: startup failed'))
@@ -350,14 +406,15 @@ export async function startInspector(options: InspectorOptions = {}, admission?:
   return {
     endpoint,
     source,
-    close,
+    ...(capture && { captures: capture.reader }),
+    close: () => { capture?.stop(); return close() },
   }
 }
 
 function spawnWorker(boot: InspectorWorkerBoot<MessagePort>): Worker {
   const options: WorkerOptions = {
     workerData: boot,
-    transferList: [boot.hostSourcePort],
+    transferList: [boot.hostSourcePort, ...(boot.stall ? [boot.stall.port] : [])],
     execArgv: [],
   }
   /* v8 ignore next 3 -- plain-Node startup snapshots execute the bundled entry; source tests select entry.ts. */

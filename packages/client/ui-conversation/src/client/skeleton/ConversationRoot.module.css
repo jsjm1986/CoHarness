@@ -156,7 +156,7 @@
 @media (hover: hover) and (pointer: fine) {
   /* A lone sidebar opener shares the identity row. Other contributed tools
      retain the wrapping Session toolbar and their own display conditions. */
-  .workbenchRoot:not([data-tabbed]) .workbenchPane:has([data-sidebar-right-expand]):not(:has(.tabs, .crumb:not([data-workbench-duplicate-title]), :is(.headerActions, .headerUtilities, .titleMeta, .crumbs) [data-slot]:not(:empty))) {
+  .workbenchRoot:not([data-tabbed]) .workbenchPane:has([data-sidebar-right-expand]):not(:has(.tabs, [data-session-panel-toggle], .crumb:not([data-workbench-duplicate-title]), :is(.headerActions, .headerUtilities, .titleMeta, .crumbs) [data-slot]:not(:empty))) {
     --dsh-workbench-pane-action-width: 144px;
 
     & .header {
@@ -469,6 +469,10 @@
      leaving an input-sized target inside a smaller fixed-header remainder. */
   min-height: min(100%, calc(2 * var(--dsw-touch-target)));
   container-type: size;
+}
+
+.scrollRegion[data-session-panel-docked] {
+  margin-inline-end: 324px;
 }
 
 .scrollBody {
@@ -893,7 +897,7 @@
   display: none;
 }
 
-:global([data-viewport='compact']) .headerTools:not(:has([data-slot]:not(:empty))) {
+:global([data-viewport='compact']) .headerTools:not(:has([data-slot]:not(:empty), [data-session-panel-toggle])) {
   display: none;
 }
 

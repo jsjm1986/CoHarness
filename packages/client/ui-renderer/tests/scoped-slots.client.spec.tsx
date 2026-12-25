@@ -370,6 +370,8 @@ describe('child outlets and the renderSlot binding', () => {
       <nav>{renderSlot('k.keyed', {}, { entryKey: 'goal' })}</nav>
       <footer>{renderSlot('k.keyed', {}, { entryKey: 'nope', fallback: <i>fb</i> })}</footer>
     </>)
+    expect(view.container.querySelectorAll('main [data-slot-item]')).toHaveLength(2)
+    expect(view.container.querySelectorAll('aside [data-slot-item]')).toHaveLength(1)
     expect(view.container.querySelector('main')!.textContent).toBe('ab')
     expect(view.container.querySelector('aside')!.textContent).toBe('b')
     expect(view.container.querySelector('nav')!.textContent).toBe('goal')

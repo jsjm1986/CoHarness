@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SubagentIdentityProjection } from '@deepseek-ai/dsh-subagent/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type {
   ISessions, SessionId, SessionListState, SessionReference, SubagentAddress,
@@ -9,7 +10,7 @@ import type {
 import type { ConversationViewsProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SidebarRightTabDefinition } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import {
-  ConversationSlotPanel, FixedChatConversationView, parseSubagentChatAddress,
+  ConversationSlotPanel, FixedChatConversationView, sessionChatAddress, parseSubagentChatAddress,
   registerSidebarChat, SidebarChatTab, subagentChatAddress, SUBAGENT_CHAT_ID,
   type SidebarChatTabInjected, type SidebarChatTabProps,
 } from '../src/client/sidebar-chat/index.tsx'
@@ -70,15 +71,18 @@ describe('Sidebar chat registration', () => {
       getSnapshot: () => ({
         ids: [],
         byId: {
+          [HOST]: { id: HOST, displayTitle: 'Host', blank: false, updatedAt: 1, running: false },
           [CHILD]: {
+            id: CHILD, blank: false, updatedAt: 1, running: false,
             displayTitle: 'Projected title',
-            projectionValues: { subagent: { mode: 'continuable', label: 'Worker', seq: 1 } },
+            projectionValues: { subagent: { mode: 'continuable', label: 'Worker', seq: 1 as SubagentIdentityProjection['seq'] } },
           },
         },
         phase: 'ready',
         subagentsByParent: {},
-        jobsBySession: {},
-      } as unknown as SessionListState),
+        jobsBySession: {}, archivedById: {}, current: HOST, state: 'idle', error: null,
+        observedJobs: {}, currentAddress: undefined,
+      } satisfies SessionListState),
       subscribe: () => () => {},
     }
     let definition: SidebarRightTabDefinition | undefined
@@ -117,6 +121,25 @@ describe('Sidebar chat registration', () => {
     ])
     expect((registrations[0]?.options.children as Record<string, unknown>)['sidebar.chat.conversation'])
       .toEqual({ kind: 'single', scope: 'session' })
+  })
+
+  it('opens an ordinary Session only while its owner and row remain authorized', async () => {
+    const { ctx, definition, registrations, retain, refreshSubagents, release } = makeContext()
+    registerSidebarChat(ctx, key => key)
+    const address = sessionChatAddress(CHILD, HOST)
+    const type = definition()
+    expect(type?.canOpen?.(address)).toBe(true)
+    expect(type?.resourceSession?.(address)).toBe(HOST)
+    expect(type?.title?.(address)).toBe('Projected title')
+    const face = (registrations[0]?.options.inject as () => SidebarChatTabInjected)()
+    const owner = new AbortController()
+    await expect(face.pinSubagentChat(sessionChatAddress('hidden' as SessionId, HOST), owner.signal)).rejects.toThrow('unavailable')
+    expect(retain).not.toHaveBeenCalled()
+    await face.pinSubagentChat(address, owner.signal)
+    expect(retain).toHaveBeenCalledWith(CHILD, { source: 'sidebarChat', signal: owner.signal })
+    expect(refreshSubagents).not.toHaveBeenCalled()
+    owner.abort()
+    expect(release).toHaveBeenCalledOnce()
   })
 
   it('pins the child Session for the tab signal lifetime', async () => {

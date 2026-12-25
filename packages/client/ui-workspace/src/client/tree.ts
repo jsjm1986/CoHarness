@@ -4,6 +4,7 @@
  * Sessions remain visible. Pinned Sessions lead every section in the section's own
  * order, reorderable only among themselves.
  */
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import {
   indexSubagentDescendants, type PendingInteractionStatus, type SessionId, type SessionListState,
   type SessionSearchResultItem, type SessionSummary, type SubagentDescendantSummary,
@@ -42,6 +43,8 @@ export interface SessionNode {
   runningSubagentCount: number
   /** Finished running while not selected and not yet opened (the green "done" reminder dot). */
   completed: boolean
+  /** Whether the unread completion ended in an error. */
+  completionFailed?: boolean
   /** In the registry-global pin set: leads its section, reorderable only among pinned rows. */
   pinned: boolean
   /** In the registry-global archive set: grayed, non-draggable, not openable until restored. */
@@ -89,6 +92,8 @@ export interface SearchResultNode {
   runningSubagentCount: number
   /** Finished running while not selected and not yet opened (the green "done" reminder dot). */
   completed: boolean
+  /** Whether the unread completion ended in an error. */
+  completionFailed?: boolean
   /** In the registry-global archive set: grayed row with a restore action. */
   archived: boolean
   snippet?: string
@@ -487,6 +492,7 @@ function sessionNode(
     running: s.running,
     runningSubagentCount: descendants.get(s.id)?.runningCount ?? 0,
     completed: s.completed === true,
+    ...s.completionFailed ? { completionFailed: true } : {},
     pinned: !archived.has(s.id) && pinned.has(s.id),
     archived: archived.has(s.id),
     updatedAt: s.updatedAt,
@@ -644,14 +650,12 @@ export function deriveSearchResults(
     // Blank placeholders never match a query (their canonical title displays
     // localized, so matching it would tie search to one language).
     if (summary === undefined || summary.blank || !sessionVisible(summary, list.current, archived, archivedFilter)) continue
-    if (
-      sessionTitle(summary).toLowerCase().includes(q)
-      || labelOf(summary).toLowerCase().includes(q)
-    ) {
-      local.push(summary)
-    }
+    local.push(summary)
   }
-  local.sort(byRecency)
+  const matches = new TextSearchIndex(local.sort(byRecency), summary => ({
+    fuzzy: [sessionTitle(summary), labelOf(summary)],
+    substring: [summary.id],
+  })).search(q)
 
   const ordered: SessionSummary[] = []
   const included = new Set<SessionId>()
@@ -660,7 +664,7 @@ export function deriveSearchResults(
     included.add(summary.id)
     ordered.push(summary)
   }
-  for (const summary of local) include(summary)
+  for (const summary of matches) include(summary)
   for (const item of content.items) {
     const summary = summaries[item.sessionId]
     if (summary !== undefined && !summary.blank && sessionVisible(summary, list.current, archived, archivedFilter)) include(summary)
@@ -679,6 +683,7 @@ export function deriveSearchResults(
           ? {}
           : { pendingInteraction: summary.pendingInteraction }),
         completed: summary.completed === true,
+        ...summary.completionFailed ? { completionFailed: true } : {},
         archived: archived.has(summary.id),
         ...match === undefined ? {} : { snippet: match.snippet },
       }

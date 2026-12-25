@@ -1,5 +1,5 @@
 /** Stable process group container; display policy changes visibility, never member parents. */
-import { memo, useEffect, useId, type ComponentProps, type ReactNode } from 'react'
+import { memo, useEffect, useId, useState, type ComponentProps, type ReactNode } from 'react'
 import {
   IconAgentPresetOutline16, IconApiOutline14, IconBrowseOutline16, IconChevronDownOutline14,
   IconChevronUpOutline14, IconCodeOutline16, IconEditOutline16, IconGlobeOutline14,
@@ -11,7 +11,6 @@ import type { ChatPresentationPolicy } from '../presentation-policy.ts'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import { ChatNodeSeat } from './ChatNodeSeat.tsx'
 import { processTitle } from './step-process.ts'
-import { useDisclosure } from './use-disclosure.ts'
 import css from './ChatGroupSeat.module.css'
 
 type SeatProps = Omit<ComponentProps<typeof ChatNodeSeat>, 'nodeKey' | 'groupPart' | 'folded'>
@@ -54,21 +53,28 @@ function memberSeatKey(member: ChatGroupMember): string {
   return member.groupPart === undefined ? member.key : `${member.key}:${member.groupPart}`
 }
 
-const ProcessGroupHeader = memo(function ProcessGroupHeader({ data, liveDetail, t, open, bodyId, toggle }: {
+const ProcessGroupHeader = memo(function ProcessGroupHeader({ data, partial, liveDetail, t, open, bodyId, toggle }: {
   readonly data: ProcessGroupData
+  readonly partial: boolean
   readonly liveDetail: boolean
   readonly t: ChatViewSlotProps['t']
   readonly open: boolean
   readonly bodyId: string
   readonly toggle: () => void
 }) {
-  const activity: ProcessTitleActivity = data.closed
+  // A clipped group may contain only finished tools. Name the visible work
+  // until the stream supplies a current activity.
+  const summarize = data.closed || (partial && data.summary.running === undefined
+    && data.summary.runningDetail === '' && data.summary.counts.length > 0)
+  const activity: ProcessTitleActivity = summarize
     ? data.summary.counts[0]?.kind ?? 'thinking'
     : data.summary.running ?? 'thinking'
-  const label = data.closed ? processTitle(data.summary, t)
+  const label = summarize ? processTitle(data.summary, t)
     : data.summary.preparing === true
       ? t(`message.stepProcess.prepare.${activity === 'thinking' ? 'tools' : activity}`)
-      : t(`message.stepProcess.${activity}`)
+      : activity === 'thinking' && data.summary.counts.length > 0
+        ? t('message.stepProcess.thinkingNext', { title: processTitle(data.summary, t) })
+        : t(`message.stepProcess.${activity}`)
   // Live task detail rides only groups still producing it, and only while the
   // work-details policy shows it.
   const detail = liveDetail && !data.closed ? data.summary.runningDetail : ''
@@ -99,21 +105,23 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({
   useSession, ...props
 }: ChatGroupSeatProps) {
   const group = useSession(s => s.chat.groups.get(groupKey))
-  const { expanded: open, setExpanded: setOpen, toggle } = useDisclosure()
+  // Opening a whole turn in Detailed reveals its steps in one action.
+  // Compact and Standard first show just the individual group summaries.
+  const [override, setOverride] = useState<boolean>()
+  const open = override ?? presentation.stepGrouping === 'history'
   const bodyId = useId()
   const turn = group === undefined ? undefined : (group.data as ProcessGroupData).turn
   const turnStatus = useSession(s => turn === undefined
     ? undefined
     : s.chat.timeline.turns.get(turn)?.status)
-  // A folded Turn reopens to a collapsed group, not to the stale local state.
   useEffect(() => {
-    if (turnFolded) setOpen(false)
-  }, [turnFolded, setOpen])
+    if (turnFolded) setOverride(undefined)
+  }, [turnFolded])
   if (group === undefined) return null
   const data = group.data as ProcessGroupData
   // Detailed keeps the latest completed turn flat, like a running one, until the next input.
   const grouped = presentation.stepGrouping === 'collapsed'
-    || (presentation.stepGrouping === 'history' && turnStatus !== 'open' && !(deferCollapse && turn === latestTurn))
+    || (presentation.stepGrouping === 'history' && turnStatus === 'closed' && !(deferCollapse && turn === latestTurn))
   const liveDetail = presentation.liveProcessDetail
   return (
     <div
@@ -129,11 +137,12 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({
       {grouped && (
         <ProcessGroupHeader
           data={data}
+          partial={turnStatus === 'unknown'}
           liveDetail={liveDetail}
           t={props.t}
           open={open}
           bodyId={bodyId}
-          toggle={toggle}
+          toggle={() => { setOverride(!open) }}
         />
       )}
       <div

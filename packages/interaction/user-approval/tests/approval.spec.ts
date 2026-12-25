@@ -8,7 +8,7 @@ import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ApprovalService, { ApprovalOutcome, ApprovalRequest, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+import ApprovalService, { TargetApprovals, ApprovalOutcome, ApprovalRequest, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 
 // Keep the Agent structural while exercising committed events on a real managed Session.
 function fakeAgent(ctx: Context, seed: Array<{ type: 'turn/start' | 'turn/end' | 'user/message' }> = [{ type: 'turn/start' }, { type: 'user/message' }]): { agent: Agent; appended: Array<{ type: string; data: Record<string, unknown> }> } {
@@ -544,5 +544,80 @@ describe('approval policy (the approval/policy fold)', () => {
     expect(await contextFor()).toBeDefined()
     await fiber.dispose()
     expect(await contextFor()).toBeUndefined()
+  })
+})
+
+describe('execution target consent', () => {
+  it('cannot use ordinary automatic approvals, missing interactive answerers or prior decisions', async () => {
+    const ctx = await mounted()
+    const { agent, appended } = fakeAgent(ctx)
+    const auto = vi.fn(async () => 'allowed-once' as const)
+    ctx.on('approval/request', auto)
+    const consent = new TargetApprovals(ctx)
+    const input = {
+      agent, callId: ToolCallId('read'), toolName: 'read', target: 'build', directory: '/work',
+      signal: new AbortController().signal, lifetime: new AbortController().signal,
+    }
+    await expect(consent.confirm(input)).rejects.toMatchObject({ code: 'HOST_APPROVAL_REQUIRED' })
+    expect(auto).not.toHaveBeenCalled()
+    expect(appended[1]?.data).toMatchObject({ outcome: 'unavailable' })
+    ctx.on('approval/interactive-request', async () => 'allowed-once')
+    await consent.confirm(input)
+    expect(consent.allows(agent.session, input)).toBe(true)
+    expect(new TargetApprovals(ctx).allows(agent.session, input)).toBe(false)
+    setApprovalPolicy(agent.session, 'never')
+    await expect(consent.confirm(input)).rejects.toMatchObject({ code: 'HOST_APPROVAL_REQUIRED' })
+  })
+
+  it('binds parallel decisions to principal, target, directory, live Session and registration', async () => {
+    const ctx = await mounted()
+    const consent = new TargetApprovals(ctx)
+    const { agent, appended } = fakeAgent(ctx)
+    const other = fakeAgent(ctx).agent
+    const lifetime = new AbortController()
+    const answer = vi.fn(async () => 'allowed-once' as const)
+    ctx.on('approval/interactive-request', answer)
+    const input = {
+      agent, callId: ToolCallId('read'), toolName: 'read', target: 'build', directory: '/work', userId: 7,
+      generation: 'private configuration', lifetime: lifetime.signal, signal: new AbortController().signal,
+    }
+    await Promise.all([consent.confirm(input), consent.confirm(input)])
+    await consent.confirm(input)
+    expect(answer).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(appended)).not.toContain('private configuration')
+    expect(appended[0]?.data).not.toHaveProperty('userId')
+    await consent.confirm({ ...input, agent: other })
+    await consent.confirm({ ...input, target: 'test' })
+    await consent.confirm({ ...input, directory: '/another' })
+    await consent.confirm({ ...input, userId: 8 })
+    await consent.confirm({ ...input, generation: 'replacement' })
+    lifetime.abort()
+    expect(consent.allows(agent.session, input)).toBe(false)
+    await consent.confirm({ ...input, lifetime: new AbortController().signal })
+    expect(answer).toHaveBeenCalledTimes(7)
+  })
+
+  it('withdraws cancelled or revoked prompts and never accepts a late reply', async () => {
+    const ctx = await mounted()
+    const { agent } = fakeAgent(ctx)
+    const consent = new TargetApprovals(ctx)
+    const reply = Promise.withResolvers<ApprovalOutcome>()
+    const started = Promise.withResolvers<undefined>()
+    ctx.on('approval/interactive-request', () => { started.resolve(undefined); return reply.promise })
+    const lifetime = new AbortController()
+    const input = {
+      agent, callId: ToolCallId('read'), toolName: 'read', target: 'build', directory: '/work',
+      signal: new AbortController().signal, lifetime: lifetime.signal,
+    }
+    const first = consent.confirm(input)
+    await started.promise
+    const cancelled = new AbortController()
+    const second = consent.confirm({ ...input, signal: cancelled.signal })
+    cancelled.abort()
+    await expect(second).rejects.toMatchObject({ name: 'AbortError' })
+    lifetime.abort()
+    reply.resolve('allowed-once')
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' })
+    expect(consent.allows(agent.session, input)).toBe(false)
   })
 })

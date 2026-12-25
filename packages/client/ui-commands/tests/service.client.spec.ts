@@ -58,12 +58,17 @@ async function carried<T>(produce: () => Promise<T>) {
     return {
       ok: false as const,
       error: {
-        code: 'internal',
+        code: error instanceof Refusal ? error.code : 'internal',
         message: error instanceof Error ? error.message : String(error),
         details: {},
       },
     }
   }
+}
+
+/** Host refusal carrying its own wire code. */
+class Refusal extends Error {
+  readonly code = 'collaboration-forbidden'
 }
 
 async function bench(opts: BenchOptions = {}) {
@@ -757,6 +762,15 @@ describe('detached admission notices', () => {
       level: 'error',
       text: 'command.execute failed: internal: network down',
     }])
+  })
+
+  it('explains a permission refusal in the interface language', async () => {
+    const { source, warm, mint, notices } = await bench({ execute: () => Promise.reject(new Refusal('You do not have permission')) })
+    mint('s1')
+    await warm(proj('s1'))
+    menuPick(source, 'plan', proj('s1'))
+    await flush()
+    expect(notices).toEqual([{ scope: sid('s1'), level: 'error', text: 'command:notice.forbidden{"command":"plan"}' }])
   })
 
   it('a torn-down scope drops the failure notice', async () => {

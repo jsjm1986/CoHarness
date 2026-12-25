@@ -25,6 +25,10 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+当前宿主使用共享文档。Loader 条目通过 `__unstable_enable_client_isolation` 或启动行通过 `isolation` 请求独立环境时，会在求值前返回错误。使用共享文档时可省略字段或传入 null。
+
+包可以用源路径作为键，通过 `meta().stylesheets` 声明样式。模块求值时按插件和路径跨分块去重并安装。模块失效时加载器移除所属样式，求值失败则回滚。仍支持自行插入带标记样式的旧包。归属标记不提供插件代码沙箱。
+
 声明类型使用 [`DshClientManifest`](../../util/package-manifest/README.zh.md)。Client-modules 校验 JSON，并持有归一化后的启动图。
 
 组合或构建浏览器客户端插件时使用它：本包把包的 `dsh.client` 声明变成可加载的浏览器 bundle，无需任何逐插件接线。它随 web 组合激活；外壳在任何插件运行前启动它。
@@ -35,7 +39,9 @@ kind: "package-reference"
 
 ### 浏览器加载什么
 
-应用组合脚本包含各插件的 `client.js` 入口，并注册一次对应的工厂。首次导入时运行工厂。经 tsdown 拆分的源码 `import()` 会编译为 `require.async("./client.<name>.js")`，执行表达式时请求对应版本的同级脚本。共享组合 URL 的条目共用进行中的脚本请求。热更新时，变更条目改用对应版本的单资源组合 URL。`<id>/client` 与裸包名解析到同一组导出。
+应用组合脚本包含各插件的 `client.js` 入口，并注册一次对应的工厂。首次导入时运行工厂。经 tsdown 拆分的源码 `import()` 会编译为 `require.async("./client.<name>.js", { deps })`，并行预取提示的同级分块，并在物化前等待各分块声明的 `deps`。共享组合 URL 的条目共用进行中的脚本请求。热更新时，变更条目改用对应版本的单资源组合 URL。`<id>/client` 与裸包名解析到同一组导出，包括平台 seed 模块。
+
+`/plugins/<package>/assets/<path>` 路由和 `fetchBundle()` 流式提供已激活客户端包通过 `"./assets/*": "./lib/assets/*"` 导出的图片与字体，附带不可变缓存响应头、`ETag`/`If-None-Match` 304 响应、`x-content-type-options: nosniff`，以及 SVG 响应上的 `content-security-policy: script-src 'none'`。bundle 通过 `require.asset` 和样式表 `context.asset` 同步解析资源引用，若提供了 `ClientModuleCreateOptions.resolveAsset` 则交由其解析。
 
 `applicationBatchGroups` 配置可为指定的必需应用包分配独立启动响应。未分组的必需条目共用一组响应。每组的已启用成员保留图内顺序，按 3 KiB URL 限制拆分。引导包、空组、错误的包名和重复成员会导致配置校验失败。独立响应使不同 profile 能沿用共享批次的版本。[Inspector 组合包](../../experimental/inspector-profile/README.zh.md)声明了自身分组。[启动传输决策](../../../.agents/notes/implemented/architecture/2026-10-26-client-startup-transport-groups.zh.md)说明缓存归属。
 
@@ -52,7 +58,7 @@ kind: "package-reference"
 
 ### 共享模块
 
-外壳初始化一张冻结的模块表（`PLATFORM_MODULES`：React、Cordis 与静态 UI 库）；每个动态 bundle 都精确针对该基座解析其 external。`dsh.client.external` 只添加基座之外的精确请求；系统会将每个请求解析到其指定的动态包 row 或完全匹配的静态表键。纯类型 import 会被擦除，不产生请求。组合阶段会拒绝畸形请求、缺失提供方、自请求与同步请求环。
+外壳初始化一张冻结的模块表（`PLATFORM_MODULES`：React、Cordis 与静态 UI 库）；每个动态 bundle 都精确针对该基座解析其 external。`immediately: true` 的入口注册还可声明 `provides`，在浏览器模块表中提供额外模块 id，无需增加独立启动行。`dsh.client.external` 只添加基座之外的精确请求；系统会将每个请求解析到其指定的动态包 row、`provides` 条目或完全匹配的静态表键。纯类型 import 会被擦除，不产生请求。组合阶段会拒绝畸形请求、缺失提供方、自请求与同步请求环。
 
 ### 构建要求
 

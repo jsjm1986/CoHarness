@@ -76,6 +76,8 @@ JSONL 持久会话存储后端：`SessionPersistence` 的一个具体实现（`d
 <a id="durability-and-crash-semantics"></a>
 ## 持久性与崩溃语义
 
+Python 单文件运行时通过文件路径启动迁移校验器，内嵌加载器据此定位 `worker.cjs`。重新打开迁移后的会话时读取已发布的新一代日志，保留原始日志不变。
+
 - **绑定存储身份。** 查找要求可读项目目录中只有一个匹配会话目录，然后验证 header id 等于请求 id，且 header id/cwd 派生所选 transcript 路径。列表应用同一路径检查，并拒绝重复 id。身份失败发生在修复或 append 前。
 - **延迟实体化。**`create(meta)` 不写入；浏览器草稿会把边界和策略事件保留在内存中，直到出现实体化事件，后端才把完整缓冲前缀和第一批写入临时文件并执行 `fsync`。出现可见消息后 header 会退出草稿状态；仅命令工件仍对普通列表隐藏。POSIX 通过硬链接无覆盖发布，并对父目录 `fsync`。Windows 通过 `MoveFileExW(..., MOVEFILE_WRITE_THROUGH)` 无覆盖发布，并通过同一 write-through pattern 创建缺失目录。已创建但从未 append 的会话不留下磁盘内容，不在 `list` 中。
 - **仅追加。** 已 flush 事件绝不重写。后续原始批次 append 行；压缩批次 append 一个 frame。两条路径都执行 `fsync`，并在捕获到写入或同步失败时回滚到之前字节长度。

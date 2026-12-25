@@ -6,6 +6,7 @@
  */
 
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { TextDecoder } from 'node:util'
 import { constants, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import type { SessionEvent, SessionSeq, SurfaceEventType, SurfaceOp } from '@deepseek-ai/dsh-session'
@@ -41,7 +42,7 @@ const DELTA_TAG = 0
 const RUN_TAG = 1
 
 /** Stable dictionary bytes used by every compressed schema data cell. */
-const ZSTD_DICTIONARY = readFileSync(new URL('../resources/zstd-dictionary.bin', import.meta.url))
+const ZSTD_DICTIONARY = readFileSync(fileURLToPath(new URL('../resources/zstd-dictionary.bin', import.meta.url)))
 
 const DATA_ZSTD_OPTIONS = {
   dictionary: ZSTD_DICTIONARY,

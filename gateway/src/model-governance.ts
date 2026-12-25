@@ -1,3 +1,4 @@
+import type { LlmDiscoveredModel, LlmImageApi } from '@deepseek-ai/dsh-llm'
 import { GatewayInputError } from './input-error.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -83,6 +84,10 @@ export interface RuntimeModelProvider {
   models: Array<{
     id: string
     name: string
+    /** What the model is called for; absent means `chat`. */
+    kind?: 'chat' | 'image-generation'
+    /** Request format of an image model; absent recognizes it from the endpoint and the model name. */
+    imageApi?: LlmImageApi
     contextWindow?: number
     maxTokens?: number
     input?: Array<'text' | 'image'>
@@ -212,6 +217,8 @@ export interface ModelRow {
   outputMicrosPerMillion: number
   cacheReadMicrosPerMillion: number
   cacheWriteMicrosPerMillion: number
+  /** Present for a model that generates images. Declared by its provider profile; a catalog write never changes it. */
+  kind?: 'image-generation'
 }
 
 /** A catalog upsert. Supplying the row read at edit time requires it to match inside the write transaction. */
@@ -552,7 +559,7 @@ export class ModelGovernanceService {
     throw new Error('SQLite model governance has no organization credential support')
   }
 
-  discoverOrganizationModels(_request: { actorUserId?: number; provider?: string; baseURL?: string; api?: string; apiKey?: string }): Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }> {
+  discoverOrganizationModels(_request: { actorUserId?: number; provider?: string; baseURL?: string; api?: string; apiKey?: string }): LlmDiscoveredModel[] {
     throw new Error('SQLite model governance has no organization model discovery support')
   }
 

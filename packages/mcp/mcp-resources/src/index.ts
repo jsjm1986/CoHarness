@@ -7,7 +7,7 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { createScope, NamedEntries, ScopedLayers, scopeOf, type ScopeKey, type ScopeLayer } from '@deepseek-ai/dsh-scope'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { registerResourceTools } from './tools.ts'
 
@@ -57,20 +57,6 @@ export class McpResourceRuntime extends Service {
   constructor(ctx: Context) {
     super(ctx, 'mcpResources')
     this.selfCtx = ctx
-
-    ctx.inject(['systemPrompt'], (inner) => {
-      inner.systemPrompt.section({
-        name: 'mcp-resource-servers',
-        order: inner.systemPrompt.getSectionOrder('MCP_SERVERS'),
-        interpolate: false,
-        text: ({ scope }) => {
-          const names = [...this.layers.merge(scope, layer => layer.servers).keys()].sort()
-          return names.length === 0 ? '' : '## MCP resource servers\n\n'
-            + 'Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with one of these names '
-            + `as the server argument: ${JSON.stringify(names)}.`
-        },
-      })
-    })
   }
 
   /**
@@ -117,13 +103,28 @@ export class McpResourceRuntime extends Service {
         toolCtx = owned.ctx
       }
       yield registerResourceTools(toolCtx, (server, request, exec) => this.request(server, request, exec))
+      const prompt = toolCtx.get('systemPrompt')
+      if (prompt !== undefined) {
+        yield prompt.section({
+          name: 'mcp-resource-servers',
+          order: prompt.getSectionOrder('MCP_SERVERS'),
+          interpolate: false,
+          text: ({ scope: viewer }) => {
+            const names = [...this.layers.merge(viewer, layer => layer.servers).keys()].sort()
+            return names.length === 0 ? '' : '## MCP resource servers\n\n'
+              + 'Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with one of these names '
+              + `as the server argument: ${JSON.stringify(names)}.`
+          },
+          retirement: 'The instructions for mcp-resource-servers no longer apply.',
+        })
+      }
     }.bind(this), 'mcpResources.tools')
   }
 
   /** Resolve the caller-visible server before starting any network operation. */
   private request(server: string, request: McpResourceRequest, exec: ToolExecution): Promise<JsonValue> {
     const provider = this.layers.merge(exec.agent, layer => layer.servers).get(server)
-    if (!provider) throw new Error(`MCP resource server "${server}" is unavailable in this agent's scope`)
+    if (!provider) throw new ToolArgsError([`server: MCP resource server "${server}" is unavailable in this agent's scope`])
     return provider.request(request, exec)
   }
 }

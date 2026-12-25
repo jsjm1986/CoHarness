@@ -1,0 +1,2 @@
+- 'button "View full size: generated.png"':
+  - img "generated.png"

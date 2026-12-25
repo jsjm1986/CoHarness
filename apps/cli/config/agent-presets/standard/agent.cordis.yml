@@ -114,6 +114,9 @@
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
 
+- id: tool-document
+  name: '@deepseek-ai/dsh-tool-document'
+
 # ── goals ───────────────────────────────────────────────────────────────────
 
 # Only the model-facing tool. The goal SERVICE, its session driver, and the
@@ -279,6 +282,10 @@
   config:
     fetch: true
     searchTimeoutMs: 60000
+
+# The `imageGeneration` service and its model choice stay in the host composition.
+- id: tool-image-generation
+  name: '@deepseek-ai/dsh-tool-image-generation'
 
 # Session-history search, trace, and read tools; the `sessionQuery` service and
 # its SQLite index stay in the host composition.

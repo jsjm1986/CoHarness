@@ -1,2 +1,8 @@
 - button "关闭预览"
 - button "重新加载"
+- button "下载":
+  - img
+  - text: 下载
+- button "保存到我的文档":
+  - img
+  - text: 保存到我的文档

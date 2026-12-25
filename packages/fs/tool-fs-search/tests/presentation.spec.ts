@@ -200,6 +200,17 @@ describe('searchViewFromMeta (defensive narrowing)', () => {
     expect(searchViewFromMeta(m({ truncated: false, total: 0 }))).toBeUndefined()
   })
 
+  it.each(['', 'a\0b'])('does not present a file link for an invalid path %j', (path) => {
+    const base = { truncated: false, total: 1 }
+    expect(searchViewFromMeta(m({ ...base, shape: 'matches', files: [{ path, matches: [] }] }))).toBeUndefined()
+    expect(searchViewFromMeta(m({ ...base, shape: 'paths', paths: [path] }))).toBeUndefined()
+  })
+
+  it.each([0, -1, 1.5, 2 ** 53])('rejects an invalid replayed line number %d', (lineNumber) => {
+    const files = [{ path: 'a', matches: [{ lineNumber, line: 'x' }] }]
+    expect(searchViewFromMeta(m({ shape: 'matches', files, truncated: false, total: 1 }))).toBeUndefined()
+  })
+
   it('rejects a matches payload with a malformed files array', () => {
     const base = { shape: 'matches', truncated: false, total: 1 }
     expect(searchViewFromMeta(m({ ...base, files: 'x' }))).toBeUndefined()

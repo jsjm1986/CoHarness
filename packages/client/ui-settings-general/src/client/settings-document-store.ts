@@ -1,6 +1,6 @@
 /** State owner for the optional local settings-document action. */
 
-import type { IApiClient } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ConnectionHandle, IApiClient } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SettingsDescribeFace } from '@deepseek-ai/dsh-client-ui-settings/client'
 
@@ -26,14 +26,17 @@ export class SettingsDocumentStore {
   })
 
   private following: (() => void) | undefined
+  private followingHost: (() => void) | undefined
 
   /**
    * @param api - loopback settings wire face that opens the provider document.
    * @param describeFace - the shared mirror's describe face (`hasDocument` source).
+   * @param hostDescription - optional host description source that withholds native opening on managed deployments.
    */
   constructor(
     private readonly api: Pick<IApiClient, 'settings'>,
     private readonly describeFace: SettingsDescribeFace,
+    private readonly hostDescription?: ConnectionHandle['hostDescription'],
   ) {}
 
   /**
@@ -43,6 +46,7 @@ export class SettingsDocumentStore {
    */
   async load(): Promise<void> {
     this.following ??= this.describeFace.subscribe(() => { this.derive() })
+    this.followingHost ??= this.hostDescription?.subscribe(() => { this.derive() })
     this.store.update((state) => {
       state.status = 'loading'
       state.error = null
@@ -76,6 +80,8 @@ export class SettingsDocumentStore {
   dispose(): void {
     this.following?.()
     this.following = undefined
+    this.followingHost?.()
+    this.followingHost = undefined
   }
 
   private derive(): void {
@@ -90,6 +96,17 @@ export class SettingsDocumentStore {
         })
       }
       return
+    }
+    if (this.hostDescription !== undefined) {
+      const host = this.hostDescription.getSnapshot()
+      if (host === undefined) return
+      if (host.executionAuthorityRequired !== false || !host.canOpenPath) {
+        this.store.update((state) => {
+          state.status = 'unavailable'
+          state.error = null
+        })
+        return
+      }
     }
     const { hasDocument } = mirrored.view
     this.store.update((state) => {

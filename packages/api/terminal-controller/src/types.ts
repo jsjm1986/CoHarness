@@ -16,6 +16,17 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
+/** Identity of a persistent Agent PTY, separate from a browser terminal's identity. */
+export type AgentTerminalId = Branded<'TerminalSessionId'>
+
+/** Owner-visible state of a running Agent terminal with optional human input. */
+export interface AgentTerminalInfo {
+  readonly id: AgentTerminalId
+  readonly title: string
+  readonly control: 'agent' | 'user'
+  readonly running: boolean
+}
+
 /** A terminal identity scoped to one Session and one Host lifetime. */
 export type WebTerminalId = Branded<'WebTerminalId'>
 /** An attachment allowed to write and resize one terminal. */

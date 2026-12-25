@@ -358,7 +358,8 @@ function decodeTail(record: unknown, now: number): WarmTailSnapshot | undefined 
 }
 
 /**
- * Persist one bounded, readable session tail and evict older keys from the same namespace.
+ * Persist the original readable session tail and evict older keys from the same namespace.
+ * Running-session previews and the extra warm prefix stay in memory.
  * @param scope - Authenticated document owner.
  * @param sessionId - Session whose committed tail was read.
  * @param snapshot - Bounded history window.
@@ -368,13 +369,16 @@ function decodeTail(record: unknown, now: number): WarmTailSnapshot | undefined 
 export function writeLocalSessionTail(
   scope: LocalHydrationScope, sessionId: SessionId, snapshot: WarmTailSnapshot, now = Date.now(),
 ): Promise<void> {
-  if (!snapshot.entries.length || snapshot.entries.length > MAX_WARM_TAIL_EVENTS || snapshot.executionRestriction === 'recovery-read-only') {
+  const initial = snapshot.liveHistory?.initialBase
+  const entries = initial === undefined ? snapshot.entries : snapshot.entries.filter(({ event }) => event.seq >= initial)
+  if (!entries.length || entries.length > MAX_WARM_TAIL_EVENTS || snapshot.executionRestriction === 'recovery-read-only') {
     return deleteLocalSessionTail(scope, sessionId)
   }
   const namespace = hydrationNamespace(scope)
   const key = `${namespace}:${sessionId}`
-  const record: PersistedTailRecord = { key, namespace, sessionId, updatedAt: now, entries: snapshot.entries,
-    omittedSpans: snapshot.omittedSpans, hasMore: snapshot.hasMore, historyDetail: snapshot.historyDetail }
+  const omittedSpans = initial === undefined ? snapshot.omittedSpans : snapshot.omittedSpans.filter(span => span.endSeq >= initial)
+  const record: PersistedTailRecord = { key, namespace, sessionId, updatedAt: now, entries,
+    omittedSpans, hasMore: snapshot.hasMore || initial !== undefined, historyDetail: snapshot.historyDetail }
   try { if (JSON.stringify(record).length > MAX_PERSISTED_TAIL_CHARS) return deleteLocalSessionTail(scope, sessionId) }
   catch { return deleteLocalSessionTail(scope, sessionId) }
   return withTails('readwrite', undefined, (store) => {

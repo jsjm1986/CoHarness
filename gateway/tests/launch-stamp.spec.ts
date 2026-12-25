@@ -229,6 +229,54 @@ describe('computeLaunchStamps', () => {
 })
 
 describe('policyPatchText', () => {
+  it('only adds dedicated verification to opted-in non-steward project runtimes', () => {
+    const { cfg, root } = fixture()
+    const variant = { kind: 'project' as const, admin: false, steward: false }
+    expect(policyPatchText(cfg, variant)).not.toContain('tool-verify-host')
+    expect(policyPatchText(cfg, variant)).not.toContain('cua-window')
+    const project = testConfig(root, { HGW_DSH_REPO_ROOT: root, HGW_VERIFICATION_HOSTS: 'on' })
+    expect(policyPatchText(project, variant)).toContain('verificationHosts: true')
+    expect(policyPatchText(cfg, variant)).not.toContain('verificationHosts: true')
+    expect(policyPatchText({ ...project, desktopId: 'desk' }, variant)).toContain('desktop: "desk"\n    verificationHosts: true')
+    expect(policyPatchText(project, variant)).toContain("name: '@deepseek-ai/dsh-experimental-tool-verify-host'")
+    expect(policyPatchText(project, { ...variant, kind: 'user' })).not.toContain('tool-verify-host')
+    expect(policyPatchText(project, { ...variant, steward: true })).not.toContain('tool-verify-host')
+    expect(() => testConfig(root, { HGW_VERIFICATION_HOSTS: 'maybe' })).toThrow(/HGW_VERIFICATION_HOSTS/)
+  })
+
+  it('pins the optional native driver separately, requires a managed desktop and does not default to preview', () => {
+    const { root } = fixture()
+    const env = {
+      HGW_DSH_REPO_ROOT: root,
+      HGW_CUA_WINDOW: JSON.stringify({ helperPath: join(root, 'desktop-helper'), helperSha256: 'a'.repeat(64),
+        applications: [{ alias: 'demo', selector: 'Demo', identity: 'b'.repeat(64) }] }),
+    }
+    expect(() => testConfig(root, env)).toThrow(/HGW_DESKTOP_ID/)
+    const configured = { ...env, HGW_DESKTOP_ID: 'display' }
+    expect(() => testConfig(root, { ...configured, HGW_DESKTOP_DRIVER_COMMAND: 'old' })).toThrow(/exclusive/)
+    expect(() => testConfig(root, { ...configured, HGW_CUA_WINDOW: '{}' })).toThrow(/HGW_CUA_WINDOW/)
+    const cfg = testConfig(root, configured)
+    const patch = policyPatchText(cfg, { kind: 'project', admin: false, steward: false })
+    expect(cfg.desktopDriverPackage).toBe(join(root, 'packages/experimental/cua-window'))
+    expect(patch).toContain('@deepseek-ai/dsh-experimental-cua-window')
+    expect(patch).not.toContain('cua-driver-mcp')
+    expect(patch).toContain('"preview":false')
+  })
+
+  it('passes the idle release and an explicitly enabled preview to the MCP desktop driver', () => {
+    const { root } = fixture()
+    const variant = { kind: 'project' as const, admin: false, steward: false }
+    const env = { HGW_DSH_REPO_ROOT: root, HGW_DESKTOP_ID: 'display' }
+    const patch = policyPatchText(testConfig(root, env), variant)
+    expect(patch).toContain('    desktop: "display"\n    desktopIdleMs: 1800000')
+    expect(patch).not.toContain('preview:')
+    const enabled = policyPatchText(testConfig(root, { ...env, HGW_DESKTOP_PREVIEW: 'on', HGW_DESKTOP_IDLE_TTL_MS: '60000' }), variant)
+    expect(enabled).toContain('desktopIdleMs: 60000')
+    expect(enabled).toContain('      config:\n        preview: true')
+    expect(() => testConfig(root, { ...env, HGW_DESKTOP_PREVIEW: 'yes' })).toThrow(/HGW_DESKTOP_PREVIEW/)
+    expect(() => testConfig(root, { ...env, HGW_DESKTOP_IDLE_TTL_MS: '0' })).toThrow(/HGW_DESKTOP_IDLE_TTL_MS/)
+  })
+
   it('projects the first-page limit through the managed Connection plugin', () => {
     const { cfg } = fixture()
     const variant = { admin: false, kind: 'user', steward: false } as const

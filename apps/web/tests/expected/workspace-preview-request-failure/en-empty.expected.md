@@ -1,4 +1,10 @@
 - region "unopened.md":
   - button "Close preview"
   - button "Reload"
+  - button "Download":
+    - img
+    - text: Download
+  - button "Save to My Documents":
+    - img
+    - text: Save to My Documents
   - alert: Could not load the preview. Check the connection and reload.

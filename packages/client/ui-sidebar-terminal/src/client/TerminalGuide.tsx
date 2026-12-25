@@ -1,7 +1,8 @@
 /** Shell launch menu owned by the terminal provider's guide entry. */
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button, IconChevronDownOutline14, Menu, MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { TerminalLaunchShells, TerminalViewIssue } from '@deepseek-ai/dsh-api-terminal-controller/client'
+import { AgentTerminals } from './AgentTerminals.tsx'
+import type { AgentTerminalControls, TerminalLaunchShells, TerminalViewIssue } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from './locales.ts'
@@ -10,6 +11,8 @@ import css from './TerminalGuide.module.css'
 
 /** Provider-owned discovery, failure classification and browser preference writes. */
 export interface TerminalGuideInjected {
+  /** Bind persistent Agent terminal controls to the verified account on demand. */
+  readonly agentControls?: () => AgentTerminalControls | undefined
   /** @param signal - open menu lifetime. @returns current Host choices and browser preference. */
   readonly loadShells: (signal: AbortSignal) => Promise<TerminalLaunchShells>
   /** @param error - discovery rejection. @returns the translatable issue, or undefined for unclassified failures. */
@@ -33,6 +36,7 @@ export function TerminalGuide(props: TerminalGuideProps): ReactNode {
   const { title, description, kind, useTabInfo, loadShells, issueOf, selectShell, t } = props
   const { tab } = useTabInfo()
   const [open, setOpen] = useState(false)
+  const [controls, setControls] = useState<AgentTerminalControls>()
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<MenuState>({ phase: 'loading' })
   useEffect(() => {
@@ -50,6 +54,8 @@ export function TerminalGuide(props: TerminalGuideProps): ReactNode {
   const items = state.phase === 'ready'
     ? state.choices.shells.map(shell => ({ id: shell.path, label: shell.name }))
     : []
+  const agentItem = '@agent-terminals'
+  if (items.length > 0 && props.agentControls !== undefined) items.push({ id: agentItem, label: t('agentTitle') })
   const feedback = state.phase === 'loading' ? t('shellLoading')
     : state.phase === 'failed' ? state.forbidden ? t('forbidden') : t('failed', { message: state.message })
       : items.length === 0 ? t('shellEmpty') : undefined
@@ -67,6 +73,11 @@ export function TerminalGuide(props: TerminalGuideProps): ReactNode {
       selectedId={state.phase === 'ready' ? state.choices.selectedShell : undefined}
       onClose={() => { setOpen(false) }}
       onSelect={(path) => {
+        if (path === agentItem) {
+          setOpen(false)
+          setControls(props.agentControls?.())
+          return
+        }
         selectShell(path)
         setOpen(false)
         tab.actions.openTab('terminal', { replaceTab: true, params: { shellPath: path } })
@@ -81,5 +92,6 @@ export function TerminalGuide(props: TerminalGuideProps): ReactNode {
         setState({ phase: 'loading' }); setAttempt(value => value + 1)
       }}>{t('retry')}</MenuItemButton>}
     </Menu>
+    {controls !== undefined && <AgentTerminals controls={controls} close={() => { setControls(undefined) }} t={t} />}
   </div>
 }

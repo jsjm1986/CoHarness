@@ -27,7 +27,7 @@ async function setup() {
   ctx.subagents.registerProvider({
     name: 'local-test', capabilities: NO_START_CAPABILITIES, inheritsParentContext: false,
     start: async () => { throw new Error('descendant shutdown tests never start a one-shot child') },
-    prepareContinuable: () => Promise.resolve({}),
+    continuable: true,
   })
   const server = new HarnessSdkJsonRpcServer(ctx, {
     request: () => Promise.reject(new Error('the server must not request the client')),

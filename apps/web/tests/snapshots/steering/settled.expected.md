@@ -5,6 +5,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - button "System prompt":
@@ -17,7 +19,7 @@
   - img
 - status: Completed
 - "button \"Completed in {{duration}}\" [disabled]"
-- button "Asked questions"
+- button "Asked questions" [expanded]
 - button "Context injection runtime-context":
   - img
   - img
@@ -34,13 +36,17 @@
 - group "Message time and speed": "{{clock}}"
 - button "Copy":
   - img
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Thinking The user selected \"Yes\" and wants me to include the word \"BANANA\" in my final reply. Let me acknowledge their answer.":
   - img
   - img
   - text: Thinking The user selected "Yes" and wants me to include the word "BANANA" in my final reply. Let me acknowledge their answer.
 - paragraph: Great, let's move forward. BANANA!
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

@@ -18,4 +18,11 @@
 - button "Copy":
   - img
 - code: "{ \"file_path\": \"a.txt\" }"
-- text: "Output <path>{{cwd}}/a.txt</path> <type>file</type> <content> 1: alpha (End of file - total 1 lines) </content>"
+- text: Output
+- button "Download output":
+  - img
+  - text: Download output
+- button "Save to My Documents":
+  - img
+  - text: Save to My Documents
+- text: "<path>{{cwd}}/a.txt</path> <type>file</type> <content> 1: alpha (End of file - total 1 lines) </content>"

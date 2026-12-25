@@ -77,6 +77,14 @@ declare module '@deepseek-ai/dsh-session/types' {
       sourceCommandId?: CommandId
       turn: number | null
       error?: string
+      /**
+       * How an unsuccessful open-turn attempt continues: `retry` at a later
+       * step, `paused` until a compaction succeeds or its route or position
+       * changes, or not at all because its caller `cancelled` it. Absent on
+       * success, for standalone attempts, and when the caller reports the
+       * failure itself.
+       */
+      outcome?: 'retry' | 'paused' | 'cancelled'
       /** Completed model work when the replacement could not be published. */
       unappliedSummary?: CompactionSummaryRecord
     }

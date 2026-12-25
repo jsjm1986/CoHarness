@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-22-server-selectable-desktop-and-android-shells.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-22-server-selectable-desktop-and-android-shells.md
+document:
+  en: 517f35c1ab66bcc065f2eb7d69170a50e4a84a52
+  zh: 98a0e1b909f0485f82ec24f5c1c2fe575a29e44c
+/agent-note-server-selectable-desktop-and-android-shells:
+  en: 36e9e79d50cea2ef
+  zh: 4f78e82c6b206182
+/agent-note-server-selectable-desktop-and-android-shells/problem:
+  en: a9bbe9c584755115
+  zh: 165d3a066dab686e
+/agent-note-server-selectable-desktop-and-android-shells/decision:
+  en: 74cec4d00b8ba5ca
+  zh: e97b4679d18318f4
+/agent-note-server-selectable-desktop-and-android-shells/alternatives-considered:
+  en: b90bc1ba9bdf8f96
+  zh: 1301969110596a08
+/agent-note-server-selectable-desktop-and-android-shells/consequences:
+  en: 14d7094737998279
+  zh: c7703f03e3c9ea17

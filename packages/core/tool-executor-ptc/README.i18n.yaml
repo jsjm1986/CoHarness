@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/tool-executor-ptc/README.md
 document:
-  en: e30c2e35d7403f59ac3d8c6ffd73dba19be9004c
-  zh: d7f1d107ff879472d3e5caa063f47dc4ff924209
+  en: d90da7c7c8407d79d2d44b8d424e0275eac437c2
+  zh: ef9d6c0767e9a057fcec768532d7639dbaf6c2bc
 /:
   en: 93b346254eff025a
   zh: 69aa6364ca2ffa7d
@@ -12,8 +12,8 @@ document:
   en: e253ed9cec03a396
   zh: 922fde282e2b0fd2
 /deepseek-ai-dsh-tool-executor-ptc/summary:
-  en: 351b679ea266c40e
-  zh: 72337ba82be757df
+  en: a876488310f112ab
+  zh: 5afd34992bdcda0d
 /deepseek-ai-dsh-tool-executor-ptc/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -24,8 +24,8 @@ document:
   en: 10bf1147abebe6d5
   zh: d701bb661b51f9ed
 /deepseek-ai-dsh-tool-executor-ptc/understand-the-implementation/ptc-mode:
-  en: 4d87e2509aac488f
-  zh: 140163587963236f
+  en: c6780412f66fc0d8
+  zh: 6b4a510716fd9996
 /deepseek-ai-dsh-tool-executor-ptc/further-exploration:
   en: 35594df4a164a989
   zh: 3372dcd620d3be1f

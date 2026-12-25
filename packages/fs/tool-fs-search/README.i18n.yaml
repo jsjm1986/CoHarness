@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/tool-fs-search/README.md
 document:
-  en: 6c8c1f6fc3a8d528046becc71e0c5ecb9af9a382
-  zh: e8b4e49aaddcd29e07e2ef6c4b4323a29c3864ee
+  en: cf69c57d6886fd9fc1c67ac588d332f40c8cf34b
+  zh: 6c3fa2f21858041ee28388a14cd12cde08df0ce8
 /:
   en: e7dc8e2a51b03faa
   zh: 61495d48365178df
@@ -27,11 +27,11 @@ document:
   en: 458f10923ac858c6
   zh: 35f895590775d95d
 /deepseek-ai-dsh-tool-fs-search/two-budgets-two-artifacts:
-  en: c539602650a2212f
-  zh: cf7eb74865cba271
+  en: 95b448c7d44775da
+  zh: bfeab8e8e758ea79
 /deepseek-ai-dsh-tool-fs-search/errors:
-  en: e8f118b158739a15
-  zh: 18c370162ae47e3c
+  en: 999130bce24feebd
+  zh: 307335bbf0758ab7
 /deepseek-ai-dsh-tool-fs-search/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

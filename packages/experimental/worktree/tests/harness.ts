@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { rmSync, writeFileSync } from 'node:fs'
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,6 +29,16 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
     env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '', GIT_CONFIG_PARAMETERS: '', GIT_CONFIG_COUNT: '0', GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined },
   })
   return result.stdout.trim()
+}
+
+/**
+ * Replace a checkout's `.git` pointer file. Git for Windows marks it hidden, and
+ * Windows refuses to open an existing hidden file for truncation, so the file is
+ * removed before it is written.
+ */
+export function replacePointer(path: string, content: string): void {
+  rmSync(path)
+  writeFileSync(path, content)
 }
 
 /** Unconfined fixtures must never accidentally exercise the confined branch. */

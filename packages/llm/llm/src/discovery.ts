@@ -1,6 +1,6 @@
 /**
- * Provider-neutral HTTP model discovery for OpenAI-compatible and Anthropic
- * Messages endpoints. Configuration surfaces delegate the wire request,
+ * Provider-neutral HTTP model discovery for OpenAI-compatible, Anthropic
+ * Messages, and Gemini endpoints. Configuration surfaces delegate the wire request,
  * response limit, and listing parser here so they do not drift by entrypoint.
  *
  * @module @deepseek-ai/dsh-llm/discovery
@@ -9,11 +9,12 @@
 import { attributionHeaders } from './attribution.ts'
 import { normalizeApiKey } from './api-key.ts'
 import { INVALID_CREDENTIAL_CODE, isQuotaExceededError, LlmError } from './error.ts'
-import type { LlmDiscoveredModel } from './types.ts'
+import type { LlmDiscoveredModel, LlmModelKind, ModelModality } from './types.ts'
 
 /** Protocols whose documented `GET /models` response this helper can read. */
 export const MODEL_LISTING_PROTOCOLS = [
   'anthropic-messages',
+  'google-generative-ai',
   'openai-completions',
   'openai-responses',
 ] as const
@@ -27,6 +28,8 @@ const MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 const MAX_ERROR_DETAIL_CHARS = 240
 /** Largest model-list page accepted by Anthropic's public endpoint; discovery reads one page and does not follow `has_more`. */
 const ANTHROPIC_MODEL_LIMIT = 1000
+/** Largest page Gemini's `models.list` accepts; discovery reads one page and does not follow `nextPageToken`. */
+const GEMINI_PAGE_SIZE = 1000
 /** Match Fetch's redirect bound while retaining credentials only on the configured origin. */
 const MODEL_LISTING_REDIRECT_LIMIT = 20
 const MAX_CACHED_ENDPOINTS = 256
@@ -225,50 +228,235 @@ export function supportsModelListing(api: string): api is ModelListingProtocol {
   return (MODEL_LISTING_PROTOCOLS as readonly string[]).includes(api)
 }
 
-/** Capacity fields nested by enriched model-directory replies. */
-interface ListingLimit {
-  context?: unknown
-  output?: unknown
+/**
+ * One JSON object of a listing entry as `[name, value]` pairs. Names are
+ * lowercased without `_` and `-`, so `context_window` and `contextWindow` are
+ * one alias.
+ */
+type ListingFields = readonly (readonly [name: string, value: unknown])[]
+
+/** Whether a listing value is a JSON object rather than an array, scalar, or `null`. */
+function isListingObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-/** Per-route capacities OpenRouter nests under each entry. */
-interface ListingTopProvider {
-  max_completion_tokens?: unknown
+/** Normalize the names of one listing object; any other value has no fields. */
+function listingFields(value: unknown): ListingFields {
+  if (!isListingObject(value)) return []
+  return Object.entries(value).map(([name, field]) => [name.toLowerCase().replace(/[_-]/gu, ''), field])
 }
 
-/** One entry of a supported `GET /models` reply. */
-interface ListingEntry {
-  id?: unknown
-  /** Common gateway extensions; absent from the official listings. */
-  name?: unknown
-  display_name?: unknown
-  displayName?: unknown
-  contextWindow?: unknown
-  context_window?: unknown
-  context_length?: unknown
-  max_input_tokens?: unknown
-  maxOutputTokens?: unknown
-  max_tokens?: unknown
-  max_output_tokens?: unknown
-  maxTokens?: unknown
-  limit?: ListingLimit | null
-  top_provider?: ListingTopProvider | null
+/** Values of the named fields, in alias order. */
+function valuesOf(fields: ListingFields, names: readonly string[]): unknown[] {
+  return names.flatMap(name => fields.filter(([field]) => field === name).map(([, value]) => value))
 }
 
-/** A positive safe integer field of a listing entry, or `undefined`. */
-function capacity(...candidates: readonly unknown[]): number | undefined {
-  for (const candidate of candidates) {
-    if (typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate > 0) return candidate
-  }
-  return undefined
+/** The nested objects found under the given field paths, in path order. */
+function nestedFields(entry: ListingFields, paths: readonly string[]): ListingFields[] {
+  return paths.map(path => path.split('.').reduce<ListingFields>(
+    (fields, name) => listingFields(valuesOf(fields, [name]).find(isListingObject)),
+    entry,
+  ))
 }
 
-/** A non-empty string field of a listing entry, or `undefined`. */
+/** Objects that gateways nest token capacities under. */
+const CAPACITY_OBJECTS = ['limit', 'limits', 'topprovider', 'metadata', 'contextwindow', 'modelspec'] as const
+
+/** Field names of one token capacity. */
+interface CapacityNames {
+  /** Names that identify the capacity wherever they appear. */
+  readonly names: readonly string[]
+  /** Names that identify it only inside a `limit` object; elsewhere they may be a price. */
+  readonly limitNames: readonly string[]
+}
+
+/** Total context capacity; names for the input share alone are in {@link INPUT_LIMIT}. */
+const CONTEXT: CapacityNames = {
+  names: [
+    'contextwindow', 'contextlength', 'contextsize', 'contexttokens',
+    'maxcontextlength', 'maxcontexttokens', 'maxcontextwindow', 'maxmodellen', 'availablecontexttokens',
+  ],
+  limitNames: ['context'],
+}
+
+/** Input-only limit, used as the context capacity when a listing states no total. */
+const INPUT_LIMIT: CapacityNames = { names: ['maxinputtokens', 'inputtokenlimit'], limitNames: ['input'] }
+
+/** Output capacity. `maxtokens` is last because it is the least specific name. */
+const OUTPUT: CapacityNames = {
+  names: ['maxoutputtokens', 'maxcompletiontokens', 'maxoutputlength', 'maxoutput', 'outputtokenlimit', 'maxtokens'],
+  limitNames: ['output'],
+}
+
+/** Objects that gateways nest model capabilities under. */
+const CAPABILITY_OBJECTS = ['capabilities', 'modelspec.capabilities', 'architecture'] as const
+
+/** Yes/no declarations of image input. */
+const IMAGE_FLAG_NAMES = ['supportsimages', 'supportsimageinput', 'imageinput', 'supportsvision', 'vision'] as const
+
+/** Declarations of reasoning support. */
+const REASONING_FLAG_NAMES = ['supportsreasoning', 'supportsthinking', 'reasoning', 'thinking'] as const
+
+/** Lists of feature or parameter names whose membership states a capability. */
+const FEATURE_LIST_NAMES = ['supportedfeatures', 'features', 'capabilities', 'tags', 'supportedparameters'] as const
+
+/** Objects that gateways nest reasoning levels under. */
+const EFFORT_OBJECTS = [
+  'reasoning', 'capabilities', 'capabilities.reasoning', 'modelspec.capabilities', 'reasoningparameters', 'opencode',
+] as const
+
+/** Lists of reasoning levels. */
+const EFFORT_NAMES = ['supportedefforts', 'reasoningefforts', 'reasoningeffortoptions', 'efforts', 'effort'] as const
+
+/**
+ * Harness reasoning levels by the names listings use for them. `none` is
+ * absent on purpose: declaring an off level changes what a request naming no
+ * effort sends, so only the user may add it.
+ */
+const REASONING_LEVELS: Readonly<Record<string, string>> = {
+  min: 'minimal', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
+}
+
+/** The first positive safe integer, or `undefined`. */
+function capacity(candidates: readonly unknown[]): number | undefined {
+  return candidates.find((candidate): candidate is number =>
+    typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate > 0)
+}
+
+/** The first non-empty string, or `undefined`. */
 function label(...candidates: readonly unknown[]): string | undefined {
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.length > 0) return candidate
-  }
-  return undefined
+  return candidates.find((candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0)
+}
+
+/** The strings of an array value; any other value has none. */
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+/** Read `true`, `false`, or `{ supported }`; `undefined` when the value states neither. */
+function support(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value
+  const supported = isListingObject(value) ? value['supported'] : undefined
+  return typeof supported === 'boolean' ? supported : undefined
+}
+
+/** One entry's own fields and the upstream routes a relay lists beneath it. */
+interface ListingEntry {
+  readonly fields: ListingFields
+  readonly routes: readonly ListingFields[]
+}
+
+/**
+ * Read one token capacity. An entry that states none itself takes the smallest
+ * value among its `providers`, because the relay may choose any of them.
+ */
+function entryCapacity({ fields, routes }: ListingEntry, { names, limitNames }: CapacityNames): number | undefined {
+  const own = capacity([
+    ...[fields, ...nestedFields(fields, CAPACITY_OBJECTS)].flatMap(object => valuesOf(object, names)),
+    ...nestedFields(fields, ['limit', 'limits']).flatMap(object => valuesOf(object, limitNames)),
+  ])
+  if (own !== undefined) return own
+  const routed = routes.flatMap(route => capacity(valuesOf(route, names)) ?? [])
+  return routed.length === 0 ? undefined : Math.min(...routed)
+}
+
+/**
+ * Read the accepted input types in Harness terms. Text is always present: every
+ * chat request carries it, and types the Harness cannot send are left out.
+ */
+function entryModalities(
+  fields: ListingFields,
+  objects: readonly ListingFields[],
+  features: readonly string[],
+): ModelModality[] | undefined {
+  const listed = [
+    ...objects.flatMap(object => valuesOf(object, ['inputmodalities'])),
+    ...nestedFields(fields, ['modalities']).flatMap(object => valuesOf(object, ['input'])),
+  ].map(strings).find(modalities => modalities.length > 0)
+  const images = listed?.some(modality => modality.toLowerCase() === 'image')
+    ?? objects.flatMap(object => valuesOf(object, IMAGE_FLAG_NAMES)).map(support).find(flag => flag !== undefined)
+    ?? (features.includes('vision') ? true : undefined)
+  if (images === undefined) return undefined
+  return images ? ['text', 'image'] : ['text']
+}
+
+/**
+ * Names of image model families. Most OpenAI-compatible listings state only an
+ * id, and an image model taken for a chat model fails on its first request.
+ */
+const IMAGE_MODEL_NAMES = [
+  /(?:^|\/)(?:gpt-image|chatgpt-image|dall-e|cogview|glm-image|qwen-image|grok-imagine-image|imagen-|image-01|flux[.-])/iu,
+  /seedream|nano-?banana|(?:gemini|wan)[\w.]*-(?:[\w.]+-)*image(?:$|-)/iu,
+]
+const namesImageModel = (id: string): boolean => IMAGE_MODEL_NAMES.some(pattern => pattern.test(id))
+
+/** Recognized image models that create images only from text. */
+const TEXT_ONLY_IMAGE_MODELS = /dall-e-3|cogview|glm-image|imagen-|qwen-image(?!-(?:edit|2))/iu
+
+/**
+ * Read whether the entry only produces images: from the modalities it states,
+ * otherwise from its name. A model that states text output answers
+ * conversations, so it stays a chat model.
+ */
+function entryKind(id: string, fields: ListingFields, objects: readonly ListingFields[]): LlmModelKind | undefined {
+  const produced = [
+    ...objects.flatMap(object => valuesOf(object, ['outputmodalities'])),
+    ...nestedFields(fields, ['modalities']).flatMap(object => valuesOf(object, ['output'])),
+  ].map(strings).find(modalities => modalities.length > 0)
+  const images = produced?.every(modality => modality.toLowerCase() === 'image')
+    ?? (valuesOf(fields, ['type']).includes('image') || namesImageModel(id))
+  return images ? 'image-generation' : undefined
+}
+
+/** Reasoning level names one object states, in whichever listing format it uses. */
+function effortNames(entry: ListingFields): string[] {
+  const objects = [entry, ...nestedFields(entry, EFFORT_OBJECTS)]
+  const lists = objects.flatMap(object => valuesOf(object, EFFORT_NAMES)).map(value =>
+    // Anthropic states each level as its own `{ supported }` object.
+    isListingObject(value)
+      ? Object.keys(value).filter(level => level !== 'supported' && support(value[level]) === true)
+      : strings(value))
+  const options = objects.flatMap(object => valuesOf(object, ['reasoningoptions'])).filter(Array.isArray).flat()
+    .filter(isListingObject).map(option => strings(option['values']))
+  const parameters = valuesOf(entry, ['parameters']).filter(Array.isArray).flat()
+    .filter(isListingObject).filter(parameter => parameter['name'] === 'reasoning_effort')
+    .map(parameter => strings(isListingObject(parameter['schema']) ? parameter['schema']['enum'] : undefined))
+  return [...lists, ...options, ...parameters].find(names => names.length > 0) ?? []
+}
+
+/**
+ * Read the selectable reasoning levels, keyed by Harness level with the
+ * listing's spelling as the value to send. When only the entry's `providers`
+ * state levels, those that every one of them accepts are kept.
+ */
+function entryEfforts({ fields, routes }: ListingEntry): Record<string, string> | undefined {
+  const own = effortNames(fields)
+  const routed = own.length > 0 ? [] : routes.map(effortNames)
+  const names = own.length > 0 ? own : (routed[0] ?? []).filter(name => routed.every(route => route.includes(name)))
+  const efforts = Object.fromEntries(names.flatMap((name) => {
+    const level = REASONING_LEVELS[name.toLowerCase()]
+    return level === undefined ? [] : [[level, name]]
+  }))
+  return Object.keys(efforts).length === 0 ? undefined : efforts
+}
+
+/** Read whether the entry says the model reasons, independent of selectable levels. */
+function entryReasoning(objects: readonly ListingFields[], features: readonly string[]): boolean | undefined {
+  const declared = objects.flatMap(object => valuesOf(object, REASONING_FLAG_NAMES))
+    // An object without `supported` describes how the model reasons, so it does.
+    .map(value => support(value) ?? (isListingObject(value) && Object.keys(value).length > 0 ? true : undefined))
+    .find(flag => flag !== undefined)
+  return declared ?? (features.some(feature => feature === 'reasoning' || feature === 'reasoning_effort') ? true : undefined)
+}
+
+/**
+ * Whether an Anthropic entry refuses `thinking: { type: 'enabled' }`, the form
+ * a hand-declared route sends for a chosen level. Its levels are not offered,
+ * because choosing one would fail the request.
+ */
+function refusesThinkingBudget(fields: ListingFields): boolean {
+  return nestedFields(fields, ['capabilities.thinking.types'])
+    .flatMap(types => valuesOf(types, ['enabled'])).some(value => support(value) === false)
 }
 
 /** Build a model-listing URL from one already validated candidate base URL. */
@@ -283,6 +471,7 @@ function listingUrl(
   if (api === 'anthropic-messages' && variant === 'versioned') {
     endpoint.search = `limit=${String(ANTHROPIC_MODEL_LIMIT)}`
   }
+  if (api === 'google-generative-ai') endpoint.searchParams.set('pageSize', String(GEMINI_PAGE_SIZE))
   return endpoint.toString()
 }
 
@@ -294,7 +483,8 @@ function listingHeaders(api: ModelListingProtocol, apiKey: string | undefined): 
       ...(apiKey === undefined ? {} : { 'x-api-key': apiKey }),
     }
   }
-  return apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` }
+  if (apiKey === undefined) return {}
+  return api === 'google-generative-ai' ? { 'x-goog-api-key': apiKey } : { authorization: `Bearer ${apiKey}` }
 }
 
 /** Validate one supplied key before it reaches the Fetch ByteString boundary. */
@@ -354,9 +544,35 @@ async function readBounded(response: Response, url: string): Promise<string> {
   return new TextDecoder().decode(body)
 }
 
+/** The model rows of a listing reply, each with the request id its container supplies, if any. */
+function listingRows(body: unknown): { readonly key?: string; readonly raw: unknown }[] {
+  if (Array.isArray(body)) return body.map((raw: unknown) => ({ raw }))
+  const listing = isListingObject(body) ? body : {}
+  if (Array.isArray(listing['data'])) return listing['data'].map((raw: unknown) => ({ raw }))
+  const models = listing['models']
+  if (Array.isArray(models)) {
+    return models.filter(isListingObject)
+      // Gemini lists embedding and media models beside the ones that chat.
+      .filter(raw => !Array.isArray(raw['supportedGenerationMethods'])
+        || raw['supportedGenerationMethods'].includes('generateContent'))
+      .map((raw) => {
+        const name = label(raw['name'])?.replace(/^models\//u, '')
+        return { ...raw['id'] === undefined && name !== undefined ? { key: name } : {}, raw }
+      })
+  }
+  if (isListingObject(models)) {
+    return Object.entries(models).filter(([, raw]) => isListingObject(raw)).map(([key, raw]) => ({ key, raw }))
+  }
+  throw new LlmError(
+    'the endpoint\'s model listing has neither a "data" array nor a "models" list; '
+    + 'enter this provider\'s models by hand',
+    'DISCOVERY_FAILED',
+  )
+}
+
 /**
- * Read one supported model-listing reply. The standard `data` array takes
- * precedence when both supported formats are present. An enriched `models`
+ * Read one supported model-listing reply: a bare array, a `data` array, or a
+ * `models` array or map. The standard `data` array takes precedence. A `models`
  * map uses each property key as the endpoint-facing id; its nested `id` is
  * only a fallback for an empty key because gateways may put a canonical model
  * identity there instead of the alias they accept on requests. Only
@@ -367,59 +583,55 @@ async function readBounded(response: Response, url: string): Promise<string> {
  * interrogation: a single malformed row should not deny the user the rest of
  * a working endpoint's catalog. Missing names fall back to the adopted id so
  * the Web form receives a complete human-readable row.
+ *
+ * Capabilities are read from the field names listings are known to use and
+ * stay absent otherwise. A model id is read only to recognize image models,
+ * which a listing without modalities does not tell apart. An output
+ * capacity that is not below the context capacity restates the shared window
+ * instead of limiting output, so it is left out: adopting it would reserve the
+ * whole window for the reply.
  */
 function readListing(body: unknown): LlmDiscoveredModel[] {
-  const listing = body as { data?: unknown; models?: unknown } | null
-  const data = listing?.data
-  let listed: { readonly key?: string; readonly raw: unknown }[]
-  if (Array.isArray(data)) {
-    listed = data.map((raw: unknown) => ({ raw }))
-  } else {
-    const models = listing?.models
-    if (models === null || typeof models !== 'object' || Array.isArray(models)) {
-      throw new LlmError(
-        'the endpoint\'s model listing has neither a "data" array nor a "models" object; '
-        + 'enter this provider\'s models by hand',
-        'DISCOVERY_FAILED',
-      )
+  return listingRows(body).flatMap(({ key, raw }) => {
+    const fields = listingFields(raw)
+    const id = label(key, ...valuesOf(fields, ['id']))
+    if (id === undefined) return []
+    // Gemini's `name` is a resource path; every other listing's is for people.
+    const name = label(...valuesOf(fields, ['name']).filter(value => value !== `models/${id}`), ...valuesOf(fields, ['displayname'])) ?? id
+    const entry: ListingEntry = {
+      fields,
+      routes: valuesOf(fields, ['providers']).filter(Array.isArray).flat().map(listingFields),
     }
-    listed = Object.entries(models as Record<string, unknown>)
-      .filter(([, raw]) => raw !== null && typeof raw === 'object' && !Array.isArray(raw))
-      .map(([key, raw]) => ({ key, raw }))
-  }
-  const models: LlmDiscoveredModel[] = []
-  for (const { key, raw } of listed) {
-    const entry = raw as ListingEntry | null
-    const id = label(key, entry?.id)
-    if (id === undefined) continue
-    const name = label(entry?.name, entry?.display_name, entry?.displayName) ?? id
-    const contextWindow = capacity(
-      entry?.contextWindow,
-      entry?.context_window,
-      entry?.context_length,
-      entry?.max_input_tokens,
-      entry?.limit?.context,
-    )
-    const maxTokens = capacity(
-      entry?.maxOutputTokens,
-      entry?.max_output_tokens,
-      entry?.maxTokens,
-      entry?.max_tokens,
-      entry?.limit?.output,
-      entry?.top_provider?.max_completion_tokens,
-    )
-    models.push({
+    const contextWindow = entryCapacity(entry, CONTEXT) ?? entryCapacity(entry, INPUT_LIMIT)
+    const output = entryCapacity(entry, OUTPUT)
+    const maxTokens = output !== undefined && contextWindow !== undefined && output >= contextWindow ? undefined : output
+    const objects = [fields, ...nestedFields(fields, CAPABILITY_OBJECTS)]
+    const features = valuesOf(fields, FEATURE_LIST_NAMES).flatMap(strings)
+    const kind = entryKind(id, fields, objects)
+    const inputModalities = entryModalities(fields, objects, features)
+      ?? (kind === 'image-generation' && namesImageModel(id) && !TEXT_ONLY_IMAGE_MODELS.test(id) ? ['text', 'image'] as const : undefined)
+    const efforts = entryEfforts(entry)
+    const reasoning = entryReasoning(objects, features) ?? (efforts === undefined ? undefined : true)
+    return [{
       id,
       name,
+      ...kind === undefined ? {} : { kind },
       ...contextWindow === undefined ? {} : { contextWindow },
       ...maxTokens === undefined ? {} : { maxTokens },
-    })
-  }
-  return models
+      ...inputModalities === undefined ? {} : { inputModalities },
+      ...reasoning === undefined ? {} : { reasoning },
+      ...efforts === undefined || reasoning === false || refusesThinkingBudget(fields) ? {} : { reasoningEfforts: efforts },
+    }]
+  })
 }
 
-/** Extract a short, non-secret diagnostic from a provider error response. */
-function errorDetail(body: string, secret: string | undefined): string | undefined {
+/**
+ * Extract a short, non-secret diagnostic from a provider error response.
+ * @param body - complete error response body.
+ * @param secret - credential sent with the request, removed from the diagnostic.
+ * @returns the provider's own code and message, or undefined when the body states none.
+ */
+export function providerErrorDetail(body: string, secret: string | undefined): string | undefined {
   const trim = body.trim()
   if (trim === '' || trim.startsWith('<')) return undefined
   let value: unknown
@@ -437,6 +649,10 @@ function errorDetail(body: string, secret: string | undefined): string | undefin
     add(root.code)
     add(root.type)
     add(root.message)
+    // Validation errors of FastAPI-style servers.
+    for (const entry of Array.isArray(root.detail) ? root.detail : [root.detail]) {
+      add(entry !== null && typeof entry === 'object' ? (entry as Record<string, unknown>).msg : entry)
+    }
     const nested = root.error
     if (nested !== null && typeof nested === 'object' && !Array.isArray(nested)) {
       const row = nested as Record<string, unknown>
@@ -554,7 +770,7 @@ async function fetchListingCandidate(
     // the body is malformed or exceeds the response bound.
     if (response.status === 400 || response.status === 401 || response.status === 402
       || response.status === 403 || response.status === 429) {
-      try { detail = errorDetail(await readBounded(response, url), apiKey) } catch { detail = undefined }
+      try { detail = providerErrorDetail(await readBounded(response, url), apiKey) } catch { detail = undefined }
     } else {
       await cancelCandidate(response)
     }

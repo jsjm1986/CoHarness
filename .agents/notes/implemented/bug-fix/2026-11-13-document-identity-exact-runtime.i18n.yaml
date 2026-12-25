@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-13-document-identity-exact-runtime.md
 document:
-  en: 096c4f2fb02c89832802438a0c31b89b78583a28
-  zh: a2ea443d5baf16ad0bc434ca40eda82aca575061
+  en: 8e5db20f27cddcad202b54a3e7e1ff63316f5037
+  zh: f97c2324803b15fad48f81ab53821a3757a82ded
 /agent-note-document-identity-carries-the-exact-runtime-allocation:
   en: d20dbf3ecf0b57b1
   zh: adc2aa6292f7c87c
@@ -21,5 +21,5 @@ document:
   en: 671ae986aebc18aa
   zh: b9e7e5067df8f4bd
 /agent-note-document-identity-carries-the-exact-runtime-allocation/verification:
-  en: 45443622722377c6
-  zh: 85fe96e2de7ec20e
+  en: c3053b58fcd94d16
+  zh: 280e4e5945502fd4

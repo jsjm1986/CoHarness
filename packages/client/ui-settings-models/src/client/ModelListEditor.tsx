@@ -14,15 +14,19 @@
  * rows the user can still fill in by hand.
  */
 
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Button, IconChevronRightOutline14, IconTrashOutline16, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { LlmImageApi } from '@deepseek-ai/dsh-llm/types'
+import { Button, IconChevronRightOutline14, IconTrashOutline16, Modal, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatCapacity, parseCapacity } from './DeepSeekModelsEditor.tsx'
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
 import {
   acceptsImages, reasoningEffortsOf, reasoningModeOf, THINKING_LEVELS,
 } from './model-capabilities.ts'
 import type { ReasoningEfforts, ReasoningMode } from './model-capabilities.ts'
+import { useModelRows } from './useModelRows.tsx'
+import { protocolReasoningLevels } from './protocol-rules.ts'
 import { messageOf } from './store.ts'
 import type { en } from './locales.ts'
 import styles from './ModelsSection.module.css'
@@ -87,8 +91,14 @@ export interface ModelDiscoveryView {
   contextWindow?: number
   /** Maximum output tokens, when disclosed. */
   maxTokens?: number
+  /** What the model is called for, when disclosed. */
+  kind?: string
   /** Accepted request modalities when the source discloses them; absent means unknown. */
   inputModalities?: readonly string[]
+  /** Whether the model reasons, when disclosed; `true` without {@link reasoningEfforts} means no selectable level is known. */
+  reasoning?: boolean
+  /** Selectable reasoning levels when disclosed, each mapped to the value the endpoint accepts. */
+  reasoningEfforts?: Readonly<Record<string, string>>
 }
 
 /** Probe outcome; the ambient face is the generated `llm` Remote result. */
@@ -105,8 +115,10 @@ export interface ModelListEditorProps {
   models: readonly ModelDraft[]
   /**
    * Reasoning levels a hand-declared route's rows may declare in
-   * `reasoningEfforts`, in escalation order; absent falls back to the
-   * adapter's canonical levels, while an empty list hides the level fieldset.
+   * `reasoningEfforts`, in escalation order; an empty list hides the level
+   * fieldset. Absent means the route has an installed catalog: its rows
+   * inherit what they leave blank, so a fetch adds rows without filling
+   * existing ones, and the levels offered are the adapter's canonical ones.
    */
   reasoningLevels?: readonly string[] | undefined
   /** Whether the user layer currently owns the whole array; absent on a create. */
@@ -154,16 +166,13 @@ type CapacityField = 'contextWindow' | 'maxTokens'
  * What an empty capacity field is worth, shown as its placeholder so a row left
  * blank does not read as a model with no capacity at all.
  *
- * The magnitudes are the adapter's own route-level fallbacks (`llm-pi-ai`'s
- * `defaultContextWindow` and `defaultMaxTokens`), spelled the way a person
- * would say them. They are a hint, not a mirror: this page counts `K` as 1000,
- * so typing `256K` stores 256000 while leaving the field blank keeps the
- * adapter's 262144. A deployment that overrides those defaults is not
- * reflected here — nothing on this page can read them.
+ * The values are the adapter's own route-level fallbacks (`llm-pi-ai`'s
+ * `defaultContextWindow` and `defaultMaxTokens`). A deployment that overrides
+ * those defaults is not reflected here — nothing on this page can read them.
  */
 const CAPACITY_HINT: Readonly<Record<CapacityField, string>> = {
-  contextWindow: '256K',
-  maxTokens: '32K',
+  contextWindow: '1M',
+  maxTokens: '128K',
 }
 
 /**
@@ -177,17 +186,68 @@ function capacitySpelling(value: number | undefined): string {
   return value === undefined ? '' : formatCapacity(value)
 }
 
-/** Adopt a candidate, keeping whatever capacities the provider disclosed. */
-function adopt(candidate: ModelDiscoveryView): ModelDraft {
+/**
+ * The row fields a candidate supplies. A field the source did not disclose is
+ * absent, which leaves it inherited from the route.
+ * @param candidate - one discovered model.
+ * @param acceptsLevel - whether the edited route may declare a level with this value.
+ */
+function disclosedFields(
+  candidate: ModelDiscoveryView,
+  acceptsLevel: (level: string, wire: string) => boolean,
+): Record<string, unknown> {
+  const name = candidate.name === undefined ? {} : { name: candidate.name }
+  const input = candidate.inputModalities === undefined ? {} : { input: [...candidate.inputModalities] }
+  // An image model takes no conversation limits, so a listing's token counts are left out.
+  if (candidate.kind === 'image-generation') return { ...name, kind: candidate.kind, ...input }
+  const efforts = Object.entries(candidate.reasoningEfforts ?? {}).filter(([level, wire]) => acceptsLevel(level, wire))
   return {
-    id: candidate.id,
-    ...candidate.name === undefined ? {} : { name: candidate.name },
+    ...name,
     ...candidate.contextWindow === undefined ? {} : { contextWindow: candidate.contextWindow },
     ...candidate.maxTokens === undefined ? {} : { maxTokens: candidate.maxTokens },
-    // Preserve a modality declaration when the endpoint or installed catalog
-    // disclosed one; silence leaves the field inherited from the route.
-    ...candidate.inputModalities === undefined ? {} : { input: [...candidate.inputModalities] },
+    ...input,
+    ...efforts.length === 0 ? {} : { reasoningEfforts: Object.fromEntries(efforts) },
   }
+}
+
+/**
+ * The disclosed fields a configured row leaves blank. A value the user set,
+ * including reasoning turned off, is never replaced.
+ * @param model - the configured row.
+ * @param fields - {@link disclosedFields} of the candidate with the same id.
+ */
+function blankFields(model: ModelDraft, fields: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  // The user already decided what a configured model is for; only its name can still be missing.
+  if (generatesImages(model) !== (fields['kind'] === 'image-generation')) return {}
+  const window = numberOf(model, 'contextWindow') ?? fields['contextWindow']
+  return Object.fromEntries(Object.entries(fields).filter(([key, value]) => {
+    const current = model[key]
+    if (current !== undefined && current !== '' && !(Array.isArray(current) && current.length === 0)) return false
+    // A name that only repeats the id tells the user nothing new.
+    if (key === 'name') return value !== textOf(model, 'id')
+    // An output cap the row's own context window cannot hold would reserve all of it.
+    return key !== 'maxTokens' || typeof window !== 'number' || Number(value) < window
+  }))
+}
+
+/** Label of each image request format; the record keeps the choices complete. */
+const IMAGE_API_LABELS: Readonly<Record<LlmImageApi, keyof typeof en>> = {
+  'openai-images': 'imageApiOpenAIImages',
+  'openai-chat': 'imageApiOpenAIChat',
+  'openai-responses': 'imageApiOpenAIResponses',
+  'google': 'imageApiGoogle',
+  'openrouter': 'imageApiOpenRouter',
+  'seedream': 'imageApiSeedream',
+  'dashscope': 'imageApiDashScope',
+  'minimax': 'imageApiMiniMax',
+  'siliconflow': 'imageApiSiliconFlow',
+  'xai': 'imageApiXAI',
+  'flux': 'imageApiFlux',
+}
+
+/** Whether a row is configured to generate images instead of answering conversations. */
+function generatesImages(model: ModelDraft): boolean {
+  return model['kind'] === 'image-generation'
 }
 
 /** Read a model's generic-provider reasoning mode. */
@@ -219,51 +279,20 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const capacityHelpPrefix = useId()
   const [candidateQuery, setCandidateQuery] = useState('')
-  // Rows carry an id and a name; capacities are the exception, so they stay
-  // folded until asked for rather than crowding every row with four inputs.
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
-  // Capacities are edited as text, so a field's keystrokes are held here rather
-  // than re-derived from the parsed count on every change — that would rewrite
-  // `1000` to `1K` mid-word. Unreadable text is kept past blur so the refusal
-  // names a row the user can still see, which is why this is one entry PER
-  // FIELD: a single buffer would be displaced by editing any other field, and
-  // the abandoned one would render its stored NaN as the literal `NaN`.
-  const [editing, setEditing] = useState<ReadonlyMap<string, string>>(new Map())
-
-  /** Buffer key for one capacity field; the row half moves when rows do. */
-  const bufferKey = (index: number, field: CapacityField): string => `${String(index)}:${field}`
+  const declared = props.reasoningLevels !== undefined
+  const offered = protocolReasoningLevels(probe.api, props.reasoningLevels ?? THINKING_LEVELS)
+  // A route without a stated protocol inherits its provider's, which the Host checks when the profile is saved.
+  const offersImages = probe.api === undefined || /^(?:openai|google)-/u.test(probe.api) || models.some(generatesImages)
+  const rowState = useModelRows(models, onChange, disabled, t)
 
   const editCapacity = (index: number, field: CapacityField, text: string): void => {
-    setEditing(current => new Map(current).set(bufferKey(index, field), text))
+    rowState.edit(index, field, text)
     patch(index, { [field]: parseCapacity(text) })
   }
 
   /** What a capacity field shows: the buffer while typing, else the stored count. */
   const capacityText = (model: ModelDraft, index: number, field: CapacityField): string =>
-    editing.get(bufferKey(index, field)) ?? capacitySpelling(numberOf(model, field))
-
-  /** Drop one row's entries and shift the rows after it down, in one pass. */
-  const reindexOnRemove = (
-    current: ReadonlyMap<string, string>,
-    index: number,
-  ): Map<string, string> => {
-    const next = new Map<string, string>()
-    for (const [key, value] of current) {
-      const at = Number(key.slice(0, key.indexOf(':')))
-      if (at === index) continue
-      // Only the row number moves; the field half of the key is untouched.
-      next.set(at > index ? key.replace(/^\d+/, String(at - 1)) : key, value)
-    }
-    return next
-  }
-
-  const toggleExpanded = (index: number): void => {
-    setExpanded((current) => {
-      const next = new Set(current)
-      if (!next.delete(index)) next.add(index)
-      return next
-    })
-  }
+    rowState.rows[index]?.editing.get(field) ?? capacitySpelling(numberOf(model, field))
 
   const patch = (index: number, next: Record<string, unknown>): void => {
     onChange(models.map((model, at) => {
@@ -280,6 +309,14 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         Object.entries({ ...model, ...next }).filter(([key]) => !cleared.has(key)),
       )
     }))
+  }
+
+  /** Change what a model is for. Conversation limits do not apply to an image model, so they leave the row. */
+  const setPurpose = (index: number, image: boolean): void => {
+    patch(index, image
+      ? { kind: 'image-generation', contextWindow: undefined, maxTokens: undefined, reasoningEfforts: undefined, compat: undefined }
+      : { kind: undefined, imageApi: undefined })
+    for (const field of ['contextWindow', 'maxTokens']) rowState.edit(index, field, undefined)
   }
 
   /** Change the whole reasoning declaration while keeping row fields intact. */
@@ -313,40 +350,100 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     patch(index, { reasoningEfforts: next })
   }
 
+  /** Localized name of one reasoning level; a level this page does not know keeps its id. */
+  const levelLabel = (level: string): string => {
+    switch (level) {
+      case 'off': return t('reasoningOff')
+      case 'minimal': return t('reasoningMinimal')
+      case 'low': return t('reasoningLow')
+      case 'medium': return t('reasoningMedium')
+      case 'high': return t('reasoningHigh')
+      case 'xhigh': return t('reasoningXHigh')
+      case 'max': return t('reasoningMax')
+      default: return level
+    }
+  }
+
+  /** The row fields one candidate would write on this route. */
+  const fieldsOf = (candidate: ModelDiscoveryView): Record<string, unknown> =>
+    disclosedFields(candidate, (level, wire) =>
+      declared && offered.levels.includes(level) && (!offered.levelsOnly || wire === level))
+
+  /** What adopting a candidate adds to its configured row; empty when nothing is blank. */
+  const fillOf = (model: ModelDraft, candidate: ModelDiscoveryView): Record<string, unknown> =>
+    declared ? blankFields(model, fieldsOf(candidate)) : {}
+
+  /** Describe what the source disclosed about one candidate, then what it left out. */
+  const candidateFacts = (candidate: ModelDiscoveryView): string => {
+    if (candidate.kind === 'image-generation') return t('purposeImage')
+    const known: string[] = []
+    const missing: string[] = []
+    if (candidate.contextWindow === undefined) missing.push(t('fetchFieldContext'))
+    else known.push(`${t('fetchFieldContext')} ${formatCapacity(candidate.contextWindow)}`)
+    if (candidate.maxTokens === undefined) missing.push(t('fetchFieldOutput'))
+    else known.push(`${t('fetchFieldOutput')} ${formatCapacity(candidate.maxTokens)}`)
+    if (candidate.inputModalities === undefined) missing.push(t('fetchFieldImages'))
+    else known.push(t(acceptsImages(candidate.inputModalities) ? 'fetchImages' : 'fetchNoImages'))
+    const levels = Object.keys(candidate.reasoningEfforts ?? {})
+    if (levels.length > 0) {
+      const ordered = [...THINKING_LEVELS.filter(level => levels.includes(level))]
+      known.push(`${t('fetchFieldReasoning')} ${ordered.map(levelLabel).join('/')}`)
+    } else if (candidate.reasoning === undefined) missing.push(t('fetchFieldReasoning'))
+    else known.push(t(candidate.reasoning ? 'fetchReasoningNoLevels' : 'fetchNoReasoning'))
+    if (missing.length > 0) known.push(`${t('fetchNotListed')}${missing.join(t('fetchListSeparator'))}`)
+    return known.join(' · ')
+  }
+
+  /** Say that a candidate is already configured and which blanks adopting it fills. */
+  const configuredNote = (model: ModelDraft, candidate: ModelDiscoveryView): string => {
+    const names: Readonly<Record<string, keyof typeof en>> = {
+      name: 'modelName', contextWindow: 'fetchFieldContext', maxTokens: 'fetchFieldOutput',
+      input: 'fetchFieldImages', reasoningEfforts: 'fetchFieldReasoning',
+    }
+    const filled = Object.keys(fillOf(model, candidate)).flatMap(key => names[key] === undefined ? [] : [t(names[key])])
+    return filled.length === 0 ? t('fetchAdded') : `${t('fetchWillFill')}${filled.join(t('fetchListSeparator'))}`
+  }
+
   /** Render the per-model reasoning declaration and gateway wire spellings. */
   const reasoningField = (model: ModelDraft, index: number): ReactNode => {
     const mode = modelReasoningMode(model)
     const efforts = reasoningEffortsOf(model['reasoningEfforts'])
-    const levels = props.reasoningLevels ?? THINKING_LEVELS
+    const { levels, levelsOnly } = offered
     const hasLevel = (level: string): boolean => Object.prototype.hasOwnProperty.call(efforts, level)
-    const levelLabel = (level: string): string => {
-      switch (level) {
-        case 'off': return t('reasoningOff')
-        case 'minimal': return t('reasoningMinimal')
-        case 'low': return t('reasoningLow')
-        case 'medium': return t('reasoningMedium')
-        case 'high': return t('reasoningHigh')
-        case 'xhigh': return t('reasoningXHigh')
-        case 'max': return t('reasoningMax')
-        default: return level
-      }
-    }
     return (
       <div className={styles['modelReasoning']}>
-        <label className={styles['modelField']}>
-          <span className={styles['modelFieldLabel']}>{t('modelReasoning')}</span>
-          <select
-            className={`${styles['input']} ${styles['selectInput']}`}
-            value={mode}
-            aria-label={`${t('modelReasoning')} ${index + 1}`}
-            disabled={disabled}
-            onChange={(event) => { setReasoningMode(index, event.target.value as ReasoningMode) }}
-          >
-            <option value="inherit">{t('reasoningInherit')}</option>
-            <option value="disabled">{t('reasoningDisabled')}</option>
-            <option value="custom">{t('reasoningCustom')}</option>
-          </select>
-        </label>
+        {declared
+          // Nothing sits below a declared row to inherit from, so its levels are either offered or not.
+          ? (
+            <>
+              <div className={styles['modelField']}>
+                <span className={styles['modelFieldLabel']}>{t('modelReasoning')}</span>
+                <Switch
+                  checked={mode === 'custom'}
+                  label={`${t('modelReasoning')} ${index + 1}`}
+                  disabled={disabled}
+                  onChange={(next) => { setReasoningMode(index, next ? 'custom' : 'disabled') }}
+                />
+              </div>
+              {mode === 'custom' ? null : <p className={styles['capacityHelp']}>{t('reasoningSwitchHelp')}</p>}
+            </>
+          )
+          : (
+            <label className={styles['modelField']}>
+              <span className={styles['modelFieldLabel']}>{t('modelReasoning')}</span>
+              <select
+                className={`${styles['input']} ${styles['selectInput']}`}
+                value={mode}
+                aria-label={`${t('modelReasoning')} ${index + 1}`}
+                disabled={disabled}
+                onChange={(event) => { setReasoningMode(index, event.target.value as ReasoningMode) }}
+              >
+                <option value="inherit">{t('reasoningInherit')}</option>
+                <option value="disabled">{t('reasoningDisabled')}</option>
+                <option value="custom">{t('reasoningCustom')}</option>
+              </select>
+            </label>
+          )}
         {mode !== 'custom' || levels.length === 0
           ? null
           : (
@@ -364,7 +461,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
                     />
                     <span className={styles['modelFieldLabel']}>{levelLabel(level)}</span>
                   </label>
-                  {hasLevel(level)
+                  {hasLevel(level) && !levelsOnly
                     ? (
                       <input
                         className={styles['input']}
@@ -414,12 +511,15 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         setFailure(t('fetchEmpty'))
         return
       }
-      // Everything already configured starts unchecked, so adopting a
-      // selection never silently rewrites a capacity the user corrected.
-      const known = new Set(models.map(model => textOf(model, 'id')))
+      // A configured model starts checked only when the source fills one of its
+      // blanks; adoption never rewrites a value the user set.
+      const known = new Map(models.map(model => [textOf(model, 'id'), model]))
       setCandidateQuery('')
       setCandidates(found)
-      setPicked(new Set(found.filter(model => !known.has(model.id)).map(model => model.id)))
+      setPicked(new Set(found.filter((candidate) => {
+        const model = known.get(candidate.id)
+        return model === undefined || Object.keys(fillOf(model, candidate)).length > 0
+      }).map(candidate => candidate.id)))
     } catch (error) {
       if (request === discovery.current) setFailure(messageOf(error))
     } finally {
@@ -436,14 +536,25 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const adoptPicked = (): void => {
     /* v8 ignore next -- the dialog only renders with candidates loaded */
     if (candidates === undefined) return
-    const known = new Set(models.map(model => textOf(model, 'id')))
     const next = [...models]
+    let changed = false
     for (const candidate of candidates) {
-      if (!picked.has(candidate.id) || known.has(candidate.id) || !candidate.id.trim()) continue
-      known.add(candidate.id)
-      next.push(adopt(candidate))
+      if (!picked.has(candidate.id) || !candidate.id.trim()) continue
+      const index = next.findIndex(model => textOf(model, 'id') === candidate.id)
+      const model = next[index]
+      if (model === undefined) {
+        next.push({ id: candidate.id, ...fieldsOf(candidate) })
+        changed = true
+        continue
+      }
+      const fill = fillOf(model, candidate)
+      if (Object.keys(fill).length === 0) continue
+      next[index] = { ...model, ...fill }
+      changed = true
+      // An emptied capacity field keeps its text buffer, which would hide the filled value.
+      for (const field of Object.keys(fill)) rowState.edit(index, field, undefined)
     }
-    if (next.length !== models.length) onChange(next)
+    if (changed) onChange(next)
     closePicker()
   }
 
@@ -455,12 +566,10 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     })
   }
 
-  const activeCandidates = candidates ?? []
-  const normalizedCandidateQuery = candidateQuery.trim().toLowerCase()
-  const visibleCandidates = normalizedCandidateQuery.length === 0
-    ? activeCandidates
-    : activeCandidates.filter(candidate => candidate.id.toLowerCase().includes(normalizedCandidateQuery)
-      || candidate.name?.toLowerCase().includes(normalizedCandidateQuery) === true)
+  const index = useMemo(() => new TextSearchIndex(candidates ?? [], candidate => ({
+    fuzzy: [candidate.id, candidate.name],
+  })), [candidates])
+  const visibleCandidates = index.search(candidateQuery)
   const allVisibleCandidatesPicked = visibleCandidates.length > 0
     && visibleCandidates.every(candidate => picked.has(candidate.id))
 
@@ -499,8 +608,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               className={styles['linkButton']}
               disabled={disabled}
               onClick={() => {
-                setEditing(new Map())
-                setExpanded(new Set())
+                rowState.reset()
                 props.onReset?.()
               }}
             >
@@ -522,8 +630,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
       </div>
       {models.length === 0 ? <p className={styles['modelEmpty']}>{t('modelsEmpty')}</p> : null}
       {models.map((model, index) => (
-        <div key={index} className={styles['modelEntry']}>
+        <div key={rowState.rows[index]?.key} className={styles['modelEntry']} {...rowState.dropTarget(index)}>
           <div className={styles['modelRow']}>
+            {rowState.controls(index)}
             <input
               className={styles['input']}
               type="text"
@@ -546,11 +655,11 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               type="button"
               className={styles['iconButton']}
               aria-label={`${t('modelAdvanced')} ${index + 1}`}
-              aria-expanded={expanded.has(index)}
+              aria-expanded={rowState.rows[index]?.expanded === true}
               title={t('modelAdvanced')}
-              onClick={() => { toggleExpanded(index) }}
+              onClick={() => { rowState.toggle(index) }}
             >
-              <IconChevron open={expanded.has(index)} />
+              <IconChevron open={rowState.rows[index]?.expanded === true} />
             </button>
             <button
               type="button"
@@ -559,75 +668,100 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               title={t('removeModel')}
               disabled={disabled}
               onClick={() => {
-                onChange(models.filter((_model, at) => at !== index))
-                // Both stores are keyed by position, so every row after this
-                // one shifts down and would otherwise inherit its neighbour's
-                // state — a different row's capacities popping open, or its
-                // half-typed text appearing in another row's field.
-                setExpanded((current) => {
-                  const next = new Set<number>()
-                  for (const at of current) {
-                    if (at < index) next.add(at)
-                    else if (at > index) next.add(at - 1)
-                  }
-                  return next
-                })
-                setEditing(current => reindexOnRemove(current, index))
+                rowState.remove(index)
               }}
             >
               <IconTrash />
             </button>
           </div>
-          {expanded.has(index)
+          {rowState.rows[index]?.expanded === true
             ? (
               <div className={styles['modelAdvanced']}>
-                <p
-                  id={`${capacityHelpPrefix}-capacity-${String(index)}`}
-                  className={styles['capacityHelp']}
-                >
-                  {t('modelCapacityHelp')}
-                </p>
-                <label className={styles['modelField']}>
-                  <span className={styles['modelFieldLabel']}>{t('modelContextWindow')}</span>
-                  <input
-                    className={styles['input']}
-                    type="text"
-                    inputMode="numeric"
-                    value={capacityText(model, index, 'contextWindow')}
-                    placeholder={CAPACITY_HINT.contextWindow}
-                    aria-label={`${t('modelContextWindow')} ${index + 1}`}
-                    aria-describedby={`${capacityHelpPrefix}-capacity-${String(index)}`}
-                    disabled={disabled}
-                    onChange={(event) => { editCapacity(index, 'contextWindow', event.target.value) }}
-                  />
-                </label>
-                <label className={styles['modelField']}>
-                  <span className={styles['modelFieldLabel']}>{t('modelMaxTokens')}</span>
-                  <input
-                    className={styles['input']}
-                    type="text"
-                    inputMode="numeric"
-                    value={capacityText(model, index, 'maxTokens')}
-                    placeholder={CAPACITY_HINT.maxTokens}
-                    aria-label={`${t('modelMaxTokens')} ${index + 1}`}
-                    aria-describedby={`${capacityHelpPrefix}-capacity-${String(index)}`}
-                    disabled={disabled}
-                    onChange={(event) => { editCapacity(index, 'maxTokens', event.target.value) }}
-                  />
-                </label>
+                {offersImages
+                  ? (
+                    <label className={styles['modelField']}>
+                      <span className={styles['modelFieldLabel']}>{t('modelPurpose')}</span>
+                      <select
+                        className={`${styles['input']} ${styles['selectInput']}`}
+                        value={generatesImages(model) ? 'image-generation' : 'chat'}
+                        aria-label={`${t('modelPurpose')} ${index + 1}`}
+                        disabled={disabled}
+                        onChange={(event) => { setPurpose(index, event.target.value === 'image-generation') }}
+                      >
+                        <option value="chat">{t('purposeChat')}</option>
+                        <option value="image-generation">{t('purposeImage')}</option>
+                      </select>
+                    </label>
+                  )
+                  : null}
+                {generatesImages(model) ? (
+                  <>
+                    <label className={styles['modelField']}>
+                      <span className={styles['modelFieldLabel']}>{t('modelImageApi')}</span>
+                      <select
+                        className={`${styles['input']} ${styles['selectInput']}`}
+                        value={textOf(model, 'imageApi')}
+                        aria-label={`${t('modelImageApi')} ${index + 1}`}
+                        disabled={disabled}
+                        onChange={(event) => { patch(index, { imageApi: event.target.value === '' ? undefined : event.target.value }) }}
+                      >
+                        <option value="">{t('imageApiAuto')}</option>
+                        {Object.entries(IMAGE_API_LABELS).map(([api, label]) => <option key={api} value={api}>{t(label)}</option>)}
+                      </select>
+                    </label>
+                    <p className={styles['capacityHelp']}>{t('purposeImageHelp')}</p>
+                  </>
+                ) : (
+                  <>
+                    <p
+                      id={`${capacityHelpPrefix}-capacity-${String(index)}`}
+                      className={styles['capacityHelp']}
+                    >
+                      {t('modelCapacityHelp')}
+                    </p>
+                    <label className={styles['modelField']}>
+                      <span className={styles['modelFieldLabel']}>{t('modelContextWindow')}</span>
+                      <input
+                        className={styles['input']}
+                        type="text"
+                        inputMode="numeric"
+                        value={capacityText(model, index, 'contextWindow')}
+                        placeholder={CAPACITY_HINT.contextWindow}
+                        aria-label={`${t('modelContextWindow')} ${index + 1}`}
+                        aria-describedby={`${capacityHelpPrefix}-capacity-${String(index)}`}
+                        disabled={disabled}
+                        onChange={(event) => { editCapacity(index, 'contextWindow', event.target.value) }}
+                      />
+                    </label>
+                    <label className={styles['modelField']}>
+                      <span className={styles['modelFieldLabel']}>{t('modelMaxTokens')}</span>
+                      <input
+                        className={styles['input']}
+                        type="text"
+                        inputMode="numeric"
+                        value={capacityText(model, index, 'maxTokens')}
+                        placeholder={CAPACITY_HINT.maxTokens}
+                        aria-label={`${t('modelMaxTokens')} ${index + 1}`}
+                        aria-describedby={`${capacityHelpPrefix}-capacity-${String(index)}`}
+                        disabled={disabled}
+                        onChange={(event) => { editCapacity(index, 'maxTokens', event.target.value) }}
+                      />
+                    </label>
+                  </>
+                )}
                 <label className={styles['modelCheckboxField']}>
                   <input
                     type="checkbox"
                     checked={acceptsImages(model['input'])}
-                    aria-label={`${t('modelAcceptsImages')} ${index + 1}`}
+                    aria-label={`${t(generatesImages(model) ? 'modelEditsImages' : 'modelAcceptsImages')} ${index + 1}`}
                     disabled={disabled}
                     onChange={(event) => {
                       patch(index, { input: event.target.checked ? ['text', 'image'] : ['text'] })
                     }}
                   />
-                  <span className={styles['modelFieldLabel']}>{t('modelAcceptsImages')}</span>
+                  <span className={styles['modelFieldLabel']}>{t(generatesImages(model) ? 'modelEditsImages' : 'modelAcceptsImages')}</span>
                 </label>
-                {reasoningField(model, index)}
+                {generatesImages(model) ? null : reasoningField(model, index)}
               </div>
             )
             : null}
@@ -678,21 +812,30 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
           ? <p className={styles['candidateEmpty']} role="status">{t('fetchNoMatches')}</p>
           : (
             <ul className={styles['candidateList']}>
-              {visibleCandidates.map(candidate => (
-                <li key={candidate.id} className={styles['candidate']}>
-                  <label className={styles['candidateLabel']}>
-                    <input
-                      type="checkbox"
-                      checked={picked.has(candidate.id)}
-                      onChange={() => { toggle(candidate.id) }}
-                    />
-                    {/* The id alone: it is the string adoption writes, and the
-                        capacities the endpoint reported are adopted with it and
-                        editable in the row that appears. */}
-                    <span className={styles['candidateId']}>{candidate.id}</span>
-                  </label>
-                </li>
-              ))}
+              {visibleCandidates.map((candidate, position) => {
+                const configured = models.find(model => textOf(model, 'id') === candidate.id)
+                const factsId = `${capacityHelpPrefix}-candidate-${String(position)}`
+                return (
+                  <li key={candidate.id} className={styles['candidate']}>
+                    <label className={styles['candidateLabel']}>
+                      <input
+                        type="checkbox"
+                        checked={picked.has(candidate.id)}
+                        aria-label={candidate.id}
+                        aria-describedby={factsId}
+                        onChange={() => { toggle(candidate.id) }}
+                      />
+                      <span className={styles['candidateBody']}>
+                        <span className={styles['candidateId']}>{candidate.id}</span>
+                        <span id={factsId} className={styles['candidateFacts']}>
+                          {candidateFacts(candidate)}
+                          {configured === undefined ? null : <span>{configuredNote(configured, candidate)}</span>}
+                        </span>
+                      </span>
+                    </label>
+                  </li>
+                )
+              })}
             </ul>
           )}
       </Modal>

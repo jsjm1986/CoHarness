@@ -26,10 +26,11 @@
 import { PARSER_PRELOAD_IDS, moduleBootstrapScript } from './module-bootstrap.ts'
 import { createHash } from 'node:crypto'
 import { clientChunkRevision, clientChunkRevisions, clientContentRevision, clientExecutableSource } from './artifact-revision.ts'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join } from 'node:path'
+import { Readable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -37,7 +38,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
 import { precompressBody, selectVariant } from '@deepseek-ai/dsh-host-webserver'
 import type { IndexInjection, PrecompressedBody } from '@deepseek-ai/dsh-host-webserver'
-import { exactPackageSpecifier, parseDshClient, requiredBootIds, stripClientSuffix } from './client/manifest.ts'
+import { PACKAGE_ASSET_SEGMENT, packageAssetMediaType } from './assets.ts'
+import { CLIENT_CHUNK_FILE } from './chunks.ts'
+import { exactPackageSpecifier, parseDshClient, requiredBootIds, requireMainDocument, stripClientSuffix } from './client/manifest.ts'
 import type { WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph, WebBootRelease } from './client/manifest.ts'
 import { comboRevision, framedHash, renderComboScript } from './combo-script.ts'
 import { RELEASE_COMBO_DIGEST_HEADER } from './release-combos.ts'
@@ -91,6 +94,7 @@ export interface ClientArtifactBaseline {
 /** Resolved metadata cached for one Loader specifier and owning-tree base URL until restart. */
 interface PkgMeta extends WebBootRowFields {
   clientPath: string
+  manifestPath: string
 }
 
 interface ResolvedPkgMeta {
@@ -202,9 +206,27 @@ const COMBO_REVISION_PLACEHOLDER = '0'.repeat(HASH_REVISION_LENGTH)
 
 /** Debugger source name appended to page bundles in the WebWorker image. */
 const SOURCE_URL_TRAILER = /(?:^|\r?\n)\/\/# sourceURL=([^\s"'`\\*]+)(?:\r?\n)?$/
-/** Published package-local client chunk names accepted by the on-demand route. */
-const CLIENT_CHUNK = /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/
-/** Every `client.js` sibling the revision commits to: chunks and all source maps. */
+/**
+ * `/plugins/<package>/assets/<path>`. A scoped package name spans two segments
+ * (`@scope/name`); an unscoped name never starts with `@`, so `@scope/assets/…`
+ * stays a chunk request of the package `@scope/assets`.
+ */
+const PACKAGE_ASSET_PATH = /^\/plugins\/(@[^/]+\/[^/]+|[^@/][^/]*)\/assets\/(.*)$/
+
+/** Expose a Node read stream as a shell-carrier Response body; cancelling the body closes the stream. */
+function readableStreamBody(stream: Readable): ReadableStream<Uint8Array> {
+  const chunks: AsyncIterator<Uint8Array> = stream[Symbol.asyncIterator]()
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = await chunks.next()
+      if (next.done === true) controller.close()
+      else controller.enqueue(next.value)
+    },
+    async cancel() {
+      await chunks.return?.()
+    },
+  })
+}
 
 /** Resolve `exports["./client"]` to a relative path, accepting the string and one-level conditional forms. */
 function clientExportOf(pkgName: string, exportsField: unknown): string | undefined {
@@ -713,8 +735,16 @@ export class ClientModuleRegistry extends Service {
    * @returns the exact response also exposed by the optional Web route.
    */
   async fetchBundle(request: Request): Promise<Response> {
-    const resource = await this.bundleResource(request.method, request.url, request.headers.get('accept-encoding') ?? undefined)
-    const body = resource.body === undefined ? null : Uint8Array.from(resource.body)
+    const resource = await this.bundleResource(
+      request.method,
+      request.url,
+      request.headers.get('accept-encoding') ?? undefined,
+      undefined,
+      request.headers.get('if-none-match') ?? undefined,
+    )
+    const body = resource.body === undefined
+      ? null
+      : resource.body instanceof Readable ? readableStreamBody(resource.body) : Uint8Array.from(resource.body)
     return new Response(body, {
       status: resource.status,
       ...(resource.headers === undefined ? {} : { headers: resource.headers }),
@@ -901,6 +931,7 @@ export class ClientModuleRegistry extends Service {
     }
     const meta: PkgMeta = {
       clientPath: join(dirname(pkgPath), clientRel),
+      manifestPath: pkgPath,
       ...(decl.inject !== undefined ? { inject: decl.inject } : {}),
       external: decl.external ?? [],
       immediately: decl.immediately === true,
@@ -1069,6 +1100,9 @@ export class ClientModuleRegistry extends Service {
 
   private resolveSource(entry: Entry): ClientPackageSource | undefined {
     const loaderName = entry.options.name
+    if ('__unstable_enable_client_isolation' in entry.options) {
+      requireMainDocument(loaderName, entry.options.__unstable_enable_client_isolation)
+    }
     const baseUrl = entry.parent.tree.ctx.baseUrl
     if (baseUrl === undefined) {
       throw new Error(`client-modules: loader entry ${loaderName} has no resolution base URL`)
@@ -1151,7 +1185,7 @@ export class ClientModuleRegistry extends Service {
       const requested = requestUrl.pathname.slice(prefix.length)
       const sourceMap = requested.endsWith('.map')
       const fileName = sourceMap ? requested.slice(0, -'.map'.length) : requested
-      if (!CLIENT_CHUNK.test(fileName)) return undefined
+      if (!CLIENT_CHUNK_FILE.test(fileName)) return undefined
       const chunkRevision = record.entry.chunks?.[fileName]
       if (record.entry.chunks !== undefined && chunkRevision === undefined) return undefined
       if (resourceUrl !== chunkPath(record.entry.id, fileName, record.entry.rev, sourceMap)
@@ -1203,16 +1237,68 @@ export class ClientModuleRegistry extends Service {
     return response
   }
 
+  /**
+   * Answer one package-asset request. Node's `require.resolve` applies the
+   * package's `./assets/*` export as a self-reference, so unexported,
+   * `.`/`..`, missing, and directory paths answer 404.
+   * @param method - request method.
+   * @param record - active row of the addressed package, or undefined when inactive.
+   * @param assetPath - percent-encoded path below the package's `assets/` route segment.
+   * @param ifNoneMatch - request `If-None-Match` field.
+   * @returns the route answer.
+   */
+  private assetResponse(
+    method: 'GET' | 'HEAD',
+    record: WebPluginRecord | undefined,
+    assetPath: string,
+    ifNoneMatch: string | undefined,
+  ): {
+    status: number
+    headers?: Record<string, string>
+    body?: Readable
+  } {
+    if (record === undefined || assetPath === '') return { status: 404 }
+    let file: string
+    try {
+      file = createRequire(record.meta.manifestPath)
+        .resolve(`${record.entry.id}/${PACKAGE_ASSET_SEGMENT}/${decodeURIComponent(assetPath)}`)
+    } catch {
+      // Unresolvable or malformed paths name no asset.
+      return { status: 404 }
+    }
+    const mediaType = packageAssetMediaType(file)
+    if (mediaType === undefined) return { status: 404 }
+    const headers: Record<string, string> = {
+      'content-type': mediaType,
+      'cache-control': IMMUTABLE_CACHE,
+      etag: `"${assetPath}"`,
+      'x-content-type-options': 'nosniff',
+      ...(mediaType === 'image/svg+xml' ? { 'content-security-policy': "script-src 'none'" } : {}),
+    }
+    if (ifNoneMatch === headers.etag) return { status: 304, headers }
+    return { status: 200, headers, ...(method === 'HEAD' ? {} : { body: createReadStream(file) }) }
+  }
+
   private async bundleResource(
     method: string | undefined, url: string, acceptEncoding: string | string[] | undefined,
-    releaseDigest?: string | string[],
+    releaseDigest?: string | string[], ifNoneMatch?: string | string[],
   ): Promise<{
     status: number
     headers?: Record<string, string>
-    body?: Buffer
+    body?: Buffer | Readable
   }> {
     if (method !== 'GET' && method !== 'HEAD') return { status: 405 }
     const requestUrl = new URL(url, 'http://x')
+    const asset = PACKAGE_ASSET_PATH.exec(requestUrl.pathname)
+    if (asset !== null) {
+      const [, packageName = '', assetPath = ''] = asset
+      return this.assetResponse(
+        method,
+        this.table.get(packageName),
+        assetPath,
+        typeof ifNoneMatch === 'string' ? ifNoneMatch : undefined,
+      )
+    }
     const resourceUrl = `${requestUrl.pathname}${requestUrl.search}`
     const response = this.responses.get(resourceUrl)
       ?? this.previousBatchResponses.get(resourceUrl)
@@ -1243,8 +1329,24 @@ export class ClientModuleRegistry extends Service {
   private readonly serveBundle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     /* v8 ignore next -- `?? '/'` arm: node:http always sets url on server requests. */
     const challenge = typeof req.headers['x-dsh-gateway-principal'] === 'string' ? req.headers[RELEASE_COMBO_DIGEST_HEADER] : undefined
-    const response = await this.bundleResource(req.method, req.url ?? '/', req.headers['accept-encoding'], challenge)
+    const response = await this.bundleResource(
+      req.method,
+      req.url ?? '/',
+      req.headers['accept-encoding'],
+      challenge,
+      req.headers['if-none-match'],
+    )
     res.writeHead(response.status, response.headers)
+    if (response.body instanceof Readable) {
+      const stream = response.body
+      res.on('close', () => { stream.destroy() })
+      stream.on('error', (error) => {
+        this.ctx.logger.warn(error)
+        res.destroy()
+      })
+      stream.pipe(res)
+      return
+    }
     res.end(response.body)
   }
 }

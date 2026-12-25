@@ -84,6 +84,12 @@ describe('Host file upload authorization', () => {
     expect(f.service.resolve(f.agent, uploaded.receiptId)).toEqual(stored)
   })
 
+  it('keeps accepting uploads after an unrelated plugin is removed', async () => {
+    const f = await fixture()
+    await (await f.ctx.plugin(() => {})).dispose()
+    await expect(f.service.uploadStream({ sessionId: f.agent.id, data: bytes() })).resolves.toMatchObject({ file: stored })
+  })
+
   it.each(['encoded', 'stream'] as const)('refuses retained %s entrypoints after service withdrawal', async (transport) => {
     const f = await fixture()
     await f.fiber.dispose()

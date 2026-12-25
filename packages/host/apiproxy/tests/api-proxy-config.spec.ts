@@ -14,6 +14,7 @@ import { GoalId } from '@deepseek-ai/dsh-goal'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import WebRuntime from '@deepseek-ai/dsh-web'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
@@ -913,6 +914,22 @@ describe('settings domain', () => {
     expect(wholesale).toMatchObject({ code: 'settings-rejected', details: { ns: 'shell', reason: 'project' } })
   })
 
+  it.each([false, true])('limits automatic web search routing to project managers: manager=%s', async (projectManager) => {
+    const ctx = await harness({ projectScope: 'rw', projectManager })
+    try {
+      await ctx.plugin(WebRuntime, { searchProvider: 'deepseek-search-api', fetchProvider: 'http' })
+      const api = createApiProxy(ctx, DEFAULTS)
+      const result = await api.settings.mutate(request({
+        ns: 'web', ops: [{ op: 'set', path: ['routeSearchByModel'], value: true }],
+      }))
+      if (projectManager) {
+        expect(expectOk(result)).toMatchObject({ value: { routeSearchByModel: true } })
+      } else {
+        expect(expectErr(result)).toMatchObject({ code: 'collaboration-forbidden' })
+      }
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it.each([false, true])('checks real subagent settings ownership and protected capacity: manager=%s', async (projectManager) => {
     const ctx = await harness({ projectScope: 'rw', projectManager })
     try {
@@ -1082,6 +1099,11 @@ describe('llm domain', () => {
       ],
     }])
     expect(value.failures).toEqual([{ id: 'broken', name: 'Broken', message: 'catalog backend down' }])
+    expect(value.routableProviders).toEqual(['deepseek-official'])
+    expect(value).not.toHaveProperty('default')
+    const visible = { provider: 'deepseek-official', model: 'deepseek-v4-pro' }
+    const selected = createApiProxy(ctx, { ...DEFAULTS, defaultModelSelection: () => visible })
+    expect(expectOk(await selected.llm.models(request({}))).default).toEqual(visible)
   })
 
   it('forwards llm/adapters-updated at every topology commit point', async () => {
@@ -1124,7 +1146,7 @@ describe('llm.discoverModels', () => {
       seen.push({ baseURL: probe.baseURL, api: probe.api, apiKey: probe.apiKey })
       return Promise.resolve([
         { id: 'acme-large', name: 'Acme Large', contextWindow: 65_536, maxTokens: 4096 },
-        { id: 'acme-small', inputModalities: ['text', 'image'] },
+        { id: 'acme-small', inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: { high: 'high' } },
       ])
     })
     const api = createApiProxy(ctx, DEFAULTS)
@@ -1138,7 +1160,7 @@ describe('llm.discoverModels', () => {
 
     expect(value.models).toEqual([
       { id: 'acme-large', name: 'Acme Large', contextWindow: 65_536, maxTokens: 4096 },
-      { id: 'acme-small', inputModalities: ['text', 'image'] },
+      { id: 'acme-small', inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: { high: 'high' } },
     ])
     expect(seen).toEqual([{
       baseURL: 'https://gateway.acme.example/v1',

@@ -56,6 +56,8 @@ The package also exports `readWebResponseBytes()` and `readWebResponseJson()`. S
 <a id="selection"></a>
 ## Selection
 
+The standard CoHarness profile selects `deepseek-search-api`. With `routeSearchByModel` off, manual selections keep their usual precedence. When a project manager enables it, `deepseek-official` and `deepseek-account` requests use the Messages search provider. Other routes and calls without model context use Search API. A missing provider fails the operation. Neither the saved manual selection nor the fetch provider changes.
+
 Selection never depends on registration, config, or HMR order. A capability has an explicit provider id (config `searchProvider`/`fetchProvider`, or env `$DSH_WEB_SEARCH_PROVIDER`/`$DSH_WEB_FETCH_PROVIDER` feeding the same fields), or auto-selects when exactly one usable provider is registered. `search()`/`fetch()` resolve the provider at execution time:
 
 | Situation | Execution |

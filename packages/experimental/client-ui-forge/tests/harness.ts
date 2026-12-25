@@ -12,18 +12,21 @@ import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createInboxStub } from '@deepseek-ai/dsh-agent-loop-testkit'
 import ForgeService, { changeRequestKey } from '@deepseek-ai/dsh-experimental-forge'
 import type {
-  ChangeRequestKey, ChangeRequestRef, ChangeRequestSnapshot, ForgeActionFailure, ForgeCommitList, ForgeFailure, ForgeProvider,
+  ChangeRequestKey, ChangeRequestRef, ChangeRequestSnapshot, ChangeRequestStateChange, ForgeActionFailure, ForgeCommitList, ForgeFailure,
+  ForgeProvider,
   ForgeReadiness, ForgeRepository, MergeRequest,
 } from '@deepseek-ai/dsh-experimental-forge'
+import { GH_COMMANDS } from '@deepseek-ai/dsh-experimental-forge-github/src/commands.ts'
 import ForgeSessionService from '@deepseek-ai/dsh-experimental-forge-session'
 import WorktreeService from '@deepseek-ai/dsh-experimental-worktree'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
-import { createAssistantMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createToolResultMessage, createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import SandboxProvider from '@deepseek-ai/dsh-sandbox'
 import LocalSandbox from '@deepseek-ai/dsh-sandbox-local'
 import type { ConfinedArgv, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
-import SessionStore, { pluginRecordOf, Session as SessionRecord, SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
+import { Session as SessionRecord, SESSION_FORMAT_VERSION, type SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { pluginRecordOf } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
@@ -33,6 +36,13 @@ import ForgePanelController from '../src/index.ts'
 import type { Config, ForgePanelState, ForgeWorktreeState } from '../src/index.ts'
 import { CREATED_RECORD } from '@deepseek-ai/dsh-experimental-worktree'
 import { WORKTREE_RECORD } from '../src/worktree.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
+
+/**
+ * Budget of a case that starts dozens of Git processes in sequence. A coverage lane whose host is shared by every
+ * partition runs them more than ten times slower than an idle host does, past the lane's own 30 s case budget.
+ */
+export const MANY_GIT_PROCESSES_TIMEOUT_MS = 120_000
 
 const execute = promisify(execFile)
 
@@ -140,8 +150,8 @@ export async function repository(parent: string, name = 'repo'): Promise<string>
  * @param cwd - the Session's directory.
  * @returns the Session.
  */
-export function plainSession(cwd: string): Session {
-  const id = SessionId('forge-git')
+export async function plainSession(cwd: string): Promise<Session> {
+  const id = brandString<SessionId>('forge-git')
   return SessionRecord.create(id, [], { version: SESSION_FORMAT_VERSION, id, createdAt: 0, isSeeded: false, cwd })
 }
 
@@ -277,13 +287,16 @@ export function snapshot(ref: ChangeRequestRef): ChangeRequestSnapshot {
 /** Provider for `https://fake.test/<owner>/<name>.git` remotes and `https://fake.test/<owner>/<name>/pull/<n>` URLs. */
 class FakeProvider implements ForgeProvider {
   readonly forge = 'fake'
+  readonly hosts = ['fake.test', 'other.test']
+  readonly label = 'Fake'
+  readonly changeRequestNoun = 'pull-request'
   readonly fetches: (readonly number[])[] = []
   readonly probes: string[] = []
   /** Polling failures returned instead of snapshots, by change request number. */
   readonly failures = new Map<number, ForgeFailure>()
   /** Snapshot fields that replace the defaults, by change request number. */
   readonly overrides = new Map<number, Partial<ChangeRequestSnapshot>>()
-  readinessImpl: (host: string, signal: AbortSignal) => Promise<ForgeReadiness> = () => Promise.resolve({ state: 'ready', message: null })
+  readinessImpl: (host: string, signal: AbortSignal) => Promise<ForgeReadiness> = () => Promise.resolve({ state: 'ready', message: null, signIn: null })
   /** Every action in call order, such as `ready 7` or `merge 7 squash <sha>`. */
   readonly actions: string[] = []
   /** Outcome of the next actions; undefined reports success. */
@@ -345,6 +358,11 @@ class FakeProvider implements ForgeProvider {
 
   markReady(ref: ChangeRequestRef): Promise<ForgeActionFailure | undefined> {
     this.actions.push(`ready ${ref.number}`)
+    return Promise.resolve(this.actionResult)
+  }
+
+  changeState(ref: ChangeRequestRef, change: ChangeRequestStateChange): Promise<ForgeActionFailure | undefined> {
+    this.actions.push(`state ${ref.number} ${change}`)
     return Promise.resolve(this.actionResult)
   }
 
@@ -566,9 +584,12 @@ export async function runtime(cwd: string, options: BenchOptions = {}): Promise<
     await ctx.plugin(ForgeService, { activeIntervalMs: 60_000, idleIntervalMs: 60_000, maxBackoffMs: 60_000, fetchTimeoutMs: 1_000 })
     await ctx.plugin({ inject: ['forge'], apply(child: Context) { child.forge.register(provider) } })
     await ctx.plugin(ForgeSessionService, {})
+    // forge-github registers these commands in a real composition; the projection re-registers with them.
+    await ctx.plugin({ inject: ['forgeSession'], apply(child: Context) { child.forgeSession.registerCommands(GH_COMMANDS) } })
+    await new Promise((resolve) => { setImmediate(resolve) })
     const worktrees = options.worktrees === true ? ctx.plugin(WorktreeService, {}) : undefined
     if (worktrees !== undefined) await worktrees
-    const session = ctx.sessions.create(SessionId(`forge-panel-${Math.random().toString(36).slice(2)}`), { meta: { cwd } })
+    const session = ctx.sessions.create(brandString<SessionId>(`forge-panel-${Math.random().toString(36).slice(2)}`), { meta: { cwd } })
     const records: unknown[] = []
     const created: unknown[] = []
     ctx.on('session/event', (target: Session, event: SessionEvent) => {
@@ -676,16 +697,16 @@ export function shellTurn(session: Session, turn: number, calls: readonly { call
     step,
     stream: [],
     message: createAssistantMessage({
-      content: calls.map(call => ({ type: 'tool-call' as const, id: ToolCallId(call.callId), name: 'bash', arguments: callArguments(call.command) })),
+      content: calls.map(call => ({ type: 'tool-call' as const, id: brandString<ToolCallId>(call.callId), name: 'bash', arguments: callArguments(call.command) })),
       source: { provider: 'fixture', model: 'fixture' },
     }),
   }, { surfaceOp: 'append' })
-  for (const call of calls) session.append('tool/call', { turn, step, callId: ToolCallId(call.callId), name: 'bash', arguments: callArguments(call.command) })
+  for (const call of calls) session.append('tool/call', { turn, step, callId: brandString<ToolCallId>(call.callId), name: 'bash', arguments: callArguments(call.command) })
   for (const call of calls) {
     session.append('tool/result', {
       turn,
       step,
-      message: createToolResultMessage({ callId: ToolCallId(call.callId), content: [{ type: 'text', text: call.output }], isError: false }),
+      message: createToolResultMessage({ callId: brandString<ToolCallId>(call.callId), content: [{ type: 'text', text: call.output }], isError: false }),
     }, { surfaceOp: 'append' })
   }
   session.append('step/end', { turn, step })

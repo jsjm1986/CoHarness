@@ -280,7 +280,7 @@ interface Inbox {
 type InboxTarget = 'next-turn' | 'next-step'
 ```
 
-可选的 agent-loop projection 会把相同的边界作为 host-only 状态提供给授权读取方。
+agent-loop 投影在 Host 保留步骤边界和最近的消息序号。客户端接收最近一轮的开始序号、轮次编号、起止时间戳和所有已结束轮次的累计用时。
 
 ```ts type-equiv
 /**
@@ -293,6 +293,19 @@ type InboxTarget = 'next-turn' | 'next-step'
  * absence (the step-open decision, for example) may fail loud instead.
  */
 interface TurnBoundaryProjection {
+  /** Client-visible timing, stable across step changes and null before the first turn. */
+  readonly timing: TurnTiming | null
+  /** First human input and last assistant message of this turn, absent until each reaches the transcript. */
+  readonly promptSeq: OptionalSessionSeq
+  readonly responseSeq: OptionalSessionSeq
+  /** Positions of the latest closed turn. Text stays in the Session log. */
+  readonly closedTurn: {
+    readonly turn: number
+    readonly startSeq: SessionSeq
+    readonly endSeq: SessionSeq
+    readonly promptSeq: OptionalSessionSeq
+    readonly responseSeq: OptionalSessionSeq
+  } | null
   /** Seq of the open turn's `turn/start`, or null between turns. */
   readonly openTurnStartSeq: OptionalSessionSeq
   /** Seq of the latest `step/start` event, or null before the first step. */
@@ -527,22 +540,6 @@ stopForShutdown(): Promise<void>
  * @returns the published running agent.
  */
 async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, 'cwd'> = {}): Promise<Agent>
-
-/**
- * Create an owned agent on a caller-supplied session id.
- * @param ownerCtx - caller context that structurally owns the lifecycle.
- * @param options - identities, session seed/metadata, loop options, setup, and cancellation.
- * @returns the published handle.
- */
-async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle>
-
-/**
- * Resume an owned agent from the configured persistence service.
- * @param ownerCtx - caller context that owns load, setup, and the live lifecycle.
- * @param options - persisted identity, loop options, setup, and cancellation.
- * @returns the published handle.
- */
-async resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<AgentHandle>
 ```
 
 Types: [SessionHeader](persistence.zh.md)
@@ -969,6 +966,15 @@ async create(options: CreateAgentOptions): Promise<AgentHandle>
 async resume(options: ResumeAgentOptions): Promise<AgentHandle>
 
 /**
+ * Acquire an Agent for a previously prepared Session under the caller's ownership.
+ * @param data - immutable inputs from the Session service of the registered factory.
+ * @param options - expected mode, optional live parent, setup and loop controls.
+ * @returns an owned handle after publication.
+ * @throws if the factory cannot use the data, the mode differs or the stored revision has changed.
+ */
+async createFromData(data: SessionData, options: CreateAgentFromDataOptions): Promise<AgentHandle>
+
+/**
  * Register a live agent with source `startup`. Rejects if the id is already registered or a
  * serial `agent/created` listener fails. Emits `agent/disposed`
  * when the calling fiber is disposed — both with the agent's scope carrier
@@ -1049,6 +1055,8 @@ list(): Agent[]
  */
 roots(): Agent[]
 ```
+
+Types: [SessionData](session.zh.md)
 
 Source: [`packages/core/agent/src/index.ts`](../../packages/core/agent/src/index.ts)
 
@@ -1324,6 +1332,7 @@ Reject a proposed step or replace the messages that enter it. Calling `next()` p
  * `next()` preserves the current messages.
  * @param payload.agent - the agent proposing the step.
  * @param payload.messages - messages removed from the inbox for this step.
+ * @param payload.modelSelection - route captured before step admission, absent on standalone hook calls.
  * @param payload.fromHistory - true when admission uses committed history and leaves the inbox untouched.
  * @param payload.turn - the turn that will own the step.
  * @param payload.step - the step proposed by the loop.
@@ -1331,7 +1340,7 @@ Reject a proposed step or replace the messages that enter it. Calling `next()` p
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
  */
-'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; fromHistory?: true; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; modelSelection?: Readonly<ModelSelection>; fromHistory?: true; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
 ```
 
 Types: [Scoped](scope.zh.md) · [UserMessage](session.zh.md)

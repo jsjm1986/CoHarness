@@ -29,6 +29,8 @@ Shared filesystem path helpers for DeepSeek Harness user data.
 
 `dshHomePath(...segments)` joins child segments onto that resolved home with Node's platform path rules. With no segments it returns the home itself.
 
+`dshPath(category, ...segments)` resolves a categorized path under the Harness home (`data`, `config`, `cache`, or `state`), with `DshPathLocation` returning both the absolute path and its symbolic display form.
+
 `dshHomeDisplay()` names an active root symbolically for user-facing paths: `~/.dsh` for the default home, `$DSH_HOME` for any configured home. It never leaks an absolute machine path.
 
 `DSH_HOME_DIR_NAME` owns the default user-data directory name: `.dsh`.

@@ -341,6 +341,8 @@ interface ToolOutputMap {
   glob: {
     root: string;
     paths: string[];
+    /** Ripgrep's diagnostics for what it could not search, present only when part of the search failed; the paths are everything ripgrep found in the paths it could search. Empty when ripgrep printed no diagnostics. */
+    incomplete?: string;
   };
   grep: {
     matches: {
@@ -348,6 +350,8 @@ interface ToolOutputMap {
       lineNumber: number;
       line: string;
     }[];
+    /** Ripgrep's diagnostics for what it could not search, present only when part of the search failed; the matches are everything ripgrep found in the paths it could search. Empty when ripgrep printed no diagnostics. */
+    incomplete?: string;
   };
   interrupt_agent: {
     accepted: boolean;
@@ -385,20 +389,15 @@ interface ToolOutputMap {
       finishedAt?: number;
     };
   };
-  list_agents: ({
-    kind: "child";
-    id: string;
-    label: string;
-    status: "running" | "idle" | "ready";
-    parent?: string;
-    depth?: number;
-  } | {
-    kind: "diagnostic";
-    id: string;
-    reason: "corrupt" | "unsupported" | "unavailable";
-    parent?: string;
-    depth?: number;
-  })[];
+  list_agents: {
+    running: number;
+    limit: number;
+    agents: ({
+      name: string;
+      status: "running" | "inactive" | "corrupt" | "unsupported" | "unavailable";
+      description?: string;
+    })[];
+  };
   present: {
     turn: number;
     files: {

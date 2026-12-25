@@ -75,6 +75,7 @@ export function PreparationCard({ provider, connected, prepare, cancelPreparatio
           : t(`preparation.${state.phase}`, { name: provider.name })
   return <section className={css.preparation} data-speech-provider={provider.id}>
     <strong>{provider.name}</strong>
+    {provider.location === 'cloud' && <p>{t('cloudDestination', { destination: provider.destination ?? provider.name })}</p>}
     {state.phase === 'unprepared' && provider.location === 'host-local' && provider.setupEstimate && <div className={css.setupEstimate}>
       <p>{t('setup.local')}</p>
       <dl>
@@ -149,15 +150,20 @@ export function VoicePreparation({ useSpeechReadiness, ...props }: Pick<InjectFa
     {catalog && <div className={css.preferences}>
       <MicrophonePicker {...props} />
       <label>{props.t('provider')}<select value={catalog.selection.providerId} disabled={!readiness.connected || saving}
-        onChange={(event) => { void configure({ providerId: event.target.value as SpeechProviderId }) }}>
+        onChange={(event) => {
+          const providerId = event.target.value as SpeechProviderId
+          const next = catalog.providers.find(provider => provider.id === providerId)
+          void configure({ providerId, ...next?.languages.includes(catalog.selection.language) ? {} : { language: 'auto' } })
+        }}>
+        {!selected && <option value={catalog.selection.providerId} disabled>{props.t('providerUnavailable')}</option>}
         {catalog.providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
       </select></label>
-      <label>{props.t('language')}<select value={catalog.selection.language} disabled={!readiness.connected || saving}
+      <label>{props.t('language')}<select value={catalog.selection.language} disabled={!readiness.connected || saving || !selected}
         onChange={(event) => { void configure({ language: event.target.value }) }}>
         {selected?.languages.map(language =>
           <option key={language} value={language}>{languageNames[language] ?? language}</option>)}
       </select></label>
-      <p>{props.t(selected?.location === 'cloud' ? 'cloud' : 'local')}</p>
+      {selected && <p>{props.t(selected.location === 'cloud' ? 'cloud' : 'local')}</p>}
       {error && <p role="alert">{props.t('settingsFailed', { message: error })}</p>}
     </div>}
     {catalog?.providers.map(provider =>

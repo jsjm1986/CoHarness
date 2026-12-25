@@ -31,6 +31,7 @@
 // composer, and the scenario only types into it. A stray stream would fail loud
 // with NO_ADAPTER.
 import { responsiveBrowser } from './responsive-browser.ts'
+import { writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright'
@@ -41,8 +42,11 @@ import {
   webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
+import { pixelContrast, sampleScreenshotPixels } from './screenshot-pixels.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/composer-draft-scroll', import.meta.url))
+const EXPECTED_DIR = fileURLToPath(new URL('./expected/composer-draft-scroll', import.meta.url))
+const WORKSPACE = 'composer-draft-scroll'
 /**
  * Committed golden of the composer's two-layer scroll geometry. The change
  * alters no accessible name, so the aria goldens the other scenarios commit are
@@ -259,7 +263,7 @@ describe('web e2e: composer draft scrolling', () => {
     tripwire = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-    await connectFreshWorkspace(page, scaffold.workspaceCwd, 'composer-draft-scroll')
+    await connectFreshWorkspace(page, scaffold.workspaceCwd, WORKSPACE)
     await page.locator('textarea:enabled').first().fill(DRAFT)
   }, 180_000)
 
@@ -469,10 +473,51 @@ describe('web e2e: composer draft scrolling', () => {
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
 
+  it('keeps selected draft text readable in both themes', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-composer-draft-selection'))
+    const input = page.locator('textarea:enabled').first()
+    await writeFile(join(scaffold.workspaceCwd, WORKSPACE, 'selection-example.txt'), 'draft selection')
+    await input.fill('@selection-example')
+    await page.getByRole('option', { name: /selection-example\.txt/ }).click()
+    const reference = page.locator('[data-input-backdrop] [data-reference-appearance="file"]')
+    await reference.waitFor()
+    await input.press('End')
+    // Leave space between the reference and the prose to sample the highlight alone.
+    await page.keyboard.insertText('    输入的文字 Selected text')
+    const lines = ['# Composer draft selection', '']
+    try {
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await expect.poll(() => page.locator('body').evaluate(body => body.hasAttribute('data-ds-dark-theme'))).toBe(colorScheme === 'dark')
+        await input.selectText()
+        const clip = await input.boundingBox()
+        const label = await reference.boundingBox()
+        if (clip === null || label === null) throw new Error('Composer or file reference is not visible')
+        const png = await page.screenshot({ clip, animations: 'disabled' })
+        const y = label.y + label.height / 2
+        const end = label.x + label.width
+        const samples = [{ x: end + 7, y }, { x: clip.x + clip.width - 8, y }]
+        // Skip the icon and sample several rows through the file name and the prose.
+        for (let x = label.x + label.width / 4; x < clip.x + clip.width - 8; x++) {
+          for (const offset of [-3, 0, 3]) samples.push({ x, y: y + offset })
+        }
+        const pixels = await sampleScreenshotPixels(page, png, clip, samples)
+        const selection = pixels[0]!
+        const highlightContrast = pixelContrast(selection, pixels[1]!)
+        const ink = samples.filter((_, i) => pixelContrast(pixels[i]!, selection) >= 4.5)
+        lines.push(`- ${colorScheme} theme has a visible selection: ${highlightContrast > 1.1}`,
+          `- ${colorScheme} theme has readable selected text: ${ink.filter(p => p.x > end).length >= 5}`,
+          `- ${colorScheme} theme has a readable selected reference: ${ink.filter(p => p.x < end).length >= 5}`)
+      }
+    } finally {
+      await page.emulateMedia({ colorScheme: null })
+    }
+    await compareOrRefreshGolden(join(EXPECTED_DIR, 'selection.expected.md'), lines.join('\n'), MODE)
+  }, 60_000)
+
   it('commits exactly the fixtures it reads', async () => {
-    // Zero model calls, so the scenario records no session fixture: the geometry
-    // golden is the whole inventory.
     await assertFixtureInventory(SNAPSHOT_DIR, ['geometry.expected.md'])
+    await assertFixtureInventory(EXPECTED_DIR, ['selection.expected.md'])
   })
 
   it.skipIf(MODE === 'record')('issued zero model calls and stayed clean', () => {

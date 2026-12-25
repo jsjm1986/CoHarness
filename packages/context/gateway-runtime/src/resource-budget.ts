@@ -1,7 +1,7 @@
 /** Runtime-owned permits retained through execution cancellation and confirmed cleanup. @module */
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Service, type Context } from '@deepseek-ai/cordis'
+import { Service, Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import ResourceBudget, { ResourceAdmissionError, type ResourceLease, type ResourceOperationId, type ResourceRequest } from '@deepseek-ai/dsh-resource-budget'
 import {
@@ -288,7 +288,7 @@ export class GatewayResourceBudget extends ResourceBudget {
 
   async [Service.init](): Promise<void> {
     let registered: ReturnType<typeof resourceRegistrationSchema.parse> | undefined
-    const preloaded = this.ctx.root.get('gatewayLaunchPreload')?.takeRegistration()
+    const preloaded = this.ctx[Context.root].get('gatewayLaunchPreload')?.takeRegistration()
     if (preloaded !== undefined) {
       try {
         const candidate = await this.owner.runtime.adoptResourceRegistration(preloaded, AbortSignal.any([

@@ -1,14 +1,8 @@
 /**
- * Service Definition and drive registry for the session-projection capability seam: the merge-extensible state and client-view type
- * tables, the `ProjectionDefinition` state-driven computation unit contract,
- * and the `ctx.sessionProjections` registry that DRIVES every registered unit
- * forward eagerly over committed session events. Domain host plugins
- * contribute pure folds and optional client views; the framework owns the
- * subscription, the per-session watermark cache, and change notification;
- * carriers consume the snapshot read face and the change feed. Neither side
- * knows the other
- * (capability-seam three-way split). Design authority: the session-projection
- * RFC (.agents/notes/proposed/architecture/2026-07-27-session-projection-and-command-log.md).
+ * Session projections pair a registered host state with an optional client view.
+ * The Session data owner folds committed events. This registry publishes validated
+ * views and restores versioned checkpoints for both private and visible states.
+ * A host that loads projections alone uses an isolated state registry.
  *
  * Whole-value event rule (load-bearing): a state-carrying log event MUST
  * carry the complete post-change state, never a bare delta — it keeps every
@@ -19,9 +13,12 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { ZodType } from 'zod'
-import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, SessionSeq, SessionStateRegistry } from '@deepseek-ai/dsh-session'
 import type {
+  ReadonlySessionData,
   Session,
+  SessionStateEntry,
+  SessionStateMeta,
   SessionEvent,
   SessionHeader,
   SessionSeqCursor,
@@ -62,9 +59,8 @@ export interface ProjectionDefinition<
    */
   init(header: SessionHeader, inheritedEventCount: SessionLogOffset): NoInfer<S>
   /**
-   * Pure transition: previous state + one committed event → next state. A
-   * unit uninterested in an event MUST return the same state reference — an
-   * unchanged reference (`Object.is`) produces zero downstream work.
+   * Return the same reference for unrelated events. After first publication an
+   * unchanged state reference lets the registry skip computing the view.
    * @param state - the state covering all prior events.
    * @param event - the next committed session event.
    * @returns the next state (same reference when the event is not the unit's).
@@ -93,9 +89,9 @@ export interface ProjectionDefinition<
 }
 
 /**
- * Change-feed listener: one unit's raw `view` result changed by `Object.is`
- * for one session. `value` is the schema-validated output; `seq` is the
- * unit's watermark at emission (the seq of the event that caused the change).
+ * A unit publishes its first observed value and subsequent changes to the raw
+ * view reference. The listener receives the validated value and the inclusive
+ * last sequence number of the committed event or atomic batch.
  */
 export type ProjectionChangeListener = (
   session: Session,
@@ -105,11 +101,10 @@ export type ProjectionChangeListener = (
 ) => void
 
 /**
- * Event-level change-feed listener: one committed event changed the raw `view`
- * result of at least one client-visible unit by `Object.is` for one session.
+ * Change feed for a committed event or atomic batch. Each visible unit
+ * publishes its first observed value and subsequent raw view changes.
  * `changes` holds one entry per such unit in registration order, each with the
- * unit's `key` and its schema-validated view as `val`; `seq` is the seq of the
- * causing event.
+ * unit's `key` and its schema-validated view as `val`. The final included event supplies `seq`.
  */
 export type ProjectionEventChangeListener = (
   session: Session,
@@ -118,15 +113,29 @@ export type ProjectionEventChangeListener = (
 ) => void
 
 /**
- * One consistent read cut over every registered client-visible unit for one session.
- * `asOfSeq` is the shared watermark — the seq of the last event every value
- * reflects (`-1` for an empty log, mirroring `session/subscribed.lastSeq`).
+ * Registration-set change listener invoked when a client-visible projection
+ * enters (`0 -> 1` references) or leaves (`1 -> 0` references) the active set.
+ * @param key - the projection key that entered or left the active set.
+ * @param caller - the Cordis context whose registration or withdrawal caused the transition.
+ */
+export type ProjectionRegistrationChangeListener = (
+  key: Extract<keyof SessionProjectionMap, string>,
+  caller: Context,
+) => void
+
+/**
+ * One read cut over every registered client-visible unit. A failed unit
+ * retains its accepted prefix at the sequence recorded in its metadata.
  */
 export interface ProjectionSnapshot {
-  /** Seq of the last event the values reflect; -1 for an empty log. */
+  /** Last event in the selected log cut, or -1 for an empty log. */
   asOfSeq: SessionSeqCursor
-  /** Whole current client value per registered key. */
+  /** Whole client value at each unit's accepted prefix. */
   values: Partial<SessionProjectionMap>
+  /** Host-only progress, including units without a wire view. */
+  meta: Record<string, SessionStateMeta>
+  /** First failed visible fold. Inspect property presence because the thrown value may be undefined. */
+  error?: unknown
 }
 
 /**
@@ -159,13 +168,10 @@ interface ErasedDefinition {
   stateVersion: number
 }
 
-/** Per-session per-unit watermark and the two latest live view results. */
-interface UnitCell {
-  state: unknown
-  /** Seq of the last event passed through `apply` (regardless of change). */
-  observedSeq: SessionSeqCursor
-  /** `[previousView, currentView]`; empty slots mean no comparison baseline. */
-  readonly views: [unknown, unknown]
+/** Client comparisons never advance on a host read or checkpoint. */
+interface PublishedView {
+  readonly state: unknown
+  readonly raw: unknown
 }
 
 /**
@@ -181,12 +187,12 @@ interface UnitCell {
  */
 interface Registration {
   readonly def: ErasedDefinition
-  readonly cells: WeakMap<Session, UnitCell>
+  readonly cells: WeakMap<Session, PublishedView>
   /**
    * Live registrants sharing this unit. `0` marks a released predecessor: the
    * entry leaves live drives, restores, and client snapshots while
    * `checkpoint()` keeps serving each Session's last cell until the key
-   * registers again; a retained handle read can still advance those cells.
+   * registers again; a released cell stays at its last accepted prefix.
    */
   refs: number
 }
@@ -197,26 +203,18 @@ function cursorBefore(offset: SessionLogOffset): SessionSeqCursor {
 }
 
 /**
- * `ctx.sessionProjections`: the projection unit table and its drive. The
- * service subscribes to `session/event` once; every committed event passes
- * every registered unit's `apply` (eager drive). A changed state reference
- * computes a client view, and the change feed is notified only when the raw
- * view reference also changes.
- * Cells build lazily — a unit registered after events flowed, or a session
- * older than the registry, folds `init` over the in-memory log on first
- * touch (event or read). Registration is an effect (disposer rides the
- * calling fiber): an unloaded domain plugin's key disappears from snapshots
- * and clients read it as capability absence. Domain
- * plugins register under `ctx.inject(['sessionProjections'], …)` so headless
- * assemblies without the registry stay unaffected. Registrants sharing a key
- * share one unit and are counted: the same tool package mounted in N agent
- * presets registers N times, and the key survives until the last one
- * unloads.
+ * The projection registry shares host state with the Session data owner.
+ * Reads catch up each requested unit independently, leaving the last published
+ * view intact for comparison. An event or atomic batch publishes at most one
+ * change per visible key. Each registering fiber owns one reference to a unit.
+ * Its last withdrawal removes the key from future client snapshots.
  */
 export class SessionProjectionRegistry extends Service {
+  private readonly states: SessionStateRegistry
   private readonly registrations = new Map<string, Registration>()
   private readonly listeners = new Set<ProjectionChangeListener>()
   private readonly eventListeners = new Set<ProjectionEventChangeListener>()
+  private readonly registrationListeners = new Set<ProjectionRegistrationChangeListener>()
   /** Bumps when the set of registered projection keys changes. */
   private registrationRevision = 0
 
@@ -226,23 +224,15 @@ export class SessionProjectionRegistry extends Service {
    */
   constructor(ctx: Context) {
     super(ctx, 'sessionProjections')
-    // Seed a cell at the empty cursor when a live Session is announced. This
-    // preserves the Session header for header-dependent units and gives later
-    // reads a precise pre-event watermark even when no event has been emitted.
-    ctx.on('session/created', (session: Session) => {
-      if (session.seq !== 0) return
-      for (const registration of this.registrations.values()) {
-        if (registration.refs === 0) continue
-        if (registration.cells.has(session)) continue
-        registration.cells.set(session, {
-          state: registration.def.init(session.header, session.inheritedEventCount),
-          observedSeq: -1,
-          views: [undefined, undefined],
-        })
-      }
+    // The SSH helper hosts projections without a Session Store. Keep those folds local.
+    const data = ctx.get('sessionData')
+    this.states = data?.states ?? new SessionStateRegistry()
+    ctx.on('session/created', (session) => {
+      if (session.seq === 0) this.states.advance(session.readonlyView(), ctx)
     })
-    ctx.on('session/event', (session: Session, event: SessionEvent) => {
-      this.drive(session, event)
+    ctx.on('session/event', (session, event) => {
+      if (data === undefined) this.states.advance(session.readonlyView(), ctx)
+      if (event.seq === session.seq - 1) this.publishView(session, event)
     })
   }
 
@@ -304,16 +294,18 @@ export class SessionProjectionRegistry extends Service {
     if (!Number.isSafeInteger(definition.stateVersion) || definition.stateVersion < 0) {
       throw new Error(`session projection ${JSON.stringify(definition.key)} stateVersion must be a non-negative integer, got ${String(definition.stateVersion)}`)
     }
-    const dispose = this.ctx.effect(function* (this: SessionProjectionRegistry) {
+    const caller = this.ctx
+    const dispose = caller.effect(function* (this: SessionProjectionRegistry) {
       const key = erased.key
+      yield this.states.register(caller, erased)
       const existing = this.registrations.get(key)
       if (existing === undefined || existing.refs === 0) {
         this.registrations.set(key, { def: erased, cells: new WeakMap(), refs: 1 })
         this.registrationRevision += 1
-      } else {
-        if (existing.def.stateVersion !== erased.stateVersion) {
-          throw new Error(`session projection key ${JSON.stringify(key)} is already registered at stateVersion ${String(existing.def.stateVersion)}; refusing to share it with stateVersion ${String(erased.stateVersion)}`)
+        if (erased.wire !== undefined) {
+          this.notifyRegistrationChanged(key as Extract<keyof SessionProjectionMap, string>, caller)
         }
+      } else {
         existing.refs += 1
       }
       yield () => {
@@ -321,7 +313,12 @@ export class SessionProjectionRegistry extends Service {
         /* v8 ignore next -- the disposer runs once per successful registration, so the entry it counted is still here */
         if (live === undefined) return
         live.refs -= 1
-        if (live.refs === 0) this.registrationRevision += 1
+        if (live.refs === 0) {
+          this.registrationRevision += 1
+          if (live.def.wire !== undefined) {
+            this.notifyRegistrationChanged(key as Extract<keyof SessionProjectionMap, string>, caller)
+          }
+        }
       }
     }.bind(this), 'sessionProjections.register()')
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; keep the Cordis disposer so effects can adopt it.
@@ -329,9 +326,9 @@ export class SessionProjectionRegistry extends Service {
   }
 
   /**
-   * Subscribe to the change feed. The registration is an effect on the
-   * calling context's fiber.
-   * @param listener - called once per committed event for each client-visible unit whose state and raw view both change by `Object.is`.
+   * Subscribe to each visible unit's first observed value and subsequent raw
+   * view changes. The calling fiber owns this subscription.
+   * @param listener - receives each changed key once at the final sequence of a committed event or atomic batch.
    * @returns the exact disposer that unsubscribes.
    */
   onChanged(listener: ProjectionChangeListener): () => void {
@@ -346,13 +343,10 @@ export class SessionProjectionRegistry extends Service {
   }
 
   /**
-   * Subscribe to the event-level change feed. The registration is an effect on
-   * the calling context's fiber. The listener runs synchronously inside the
-   * committed event's `session/event` handling, once after every unit has been
-   * driven and after every {@link onChanged} call for that event. If a unit or
-   * an {@link onChanged} listener throws during that drive, the listener still
-   * receives the changes made before the throw.
-   * @param listener - called once per committed event that changed at least one client-visible unit's raw view by `Object.is`.
+   * Subscribe to grouped changes after per-key listeners. An atomic append batch
+   * produces a single notification at its final sequence number. If a view or
+   * per-key listener throws, the group still includes changes recorded so far.
+   * @param listener - receives each nonempty group of first values and later raw view changes in registration order.
    * @returns the exact disposer that unsubscribes.
    */
   onEventChanged(listener: ProjectionEventChangeListener): () => void {
@@ -367,11 +361,32 @@ export class SessionProjectionRegistry extends Service {
   }
 
   /**
+   * Subscribe to client-visible projection registration changes (first registration or last withdrawal).
+   * @param listener - invoked with the changed key and registering context after the active wire-visible key set changes.
+   * @returns the exact disposer that unsubscribes.
+   */
+  onRegistrationChanged(listener: ProjectionRegistrationChangeListener): () => void {
+    const dispose = this.ctx.effect(() => {
+      this.registrationListeners.add(listener)
+      return () => {
+        this.registrationListeners.delete(listener)
+      }
+    }, 'sessionProjections.onRegistrationChanged()')
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; keep the Cordis disposer so effects can adopt it.
+    return dispose
+  }
+
+  private notifyRegistrationChanged(key: Extract<keyof SessionProjectionMap, string>, caller: Context): void {
+    for (const listener of this.registrationListeners) listener(key, caller)
+  }
+
+  /**
    * Read one unit's current host state without computing unrelated views.
    * The returned value is live; callers must not mutate it.
    * @param session - the session whose state is read.
    * @param key - the registered unit key.
    * @returns current state, or `undefined` when the key is not registered.
+   * @throws the failed transition's original error when the unit has stopped.
    */
   stateOf<K extends keyof SessionProjectionStateMap>(
     session: Session,
@@ -379,60 +394,60 @@ export class SessionProjectionRegistry extends Service {
   ): SessionProjectionStateMap[K] | undefined {
     const registration = this.registrations.get(key)
     if (registration === undefined || registration.refs === 0) return undefined
-    this.materializeCells(session)
-    return this.cellFor(registration, session).state as SessionProjectionStateMap[K]
+    const entry = this.states.getState(session.readonlyView(), key)
+    if (entry?.meta.error) throw entry.error
+    return entry?.value as SessionProjectionStateMap[K] | undefined
   }
 
   /**
-   * One consistent cut over every registered client-visible unit for one session, read from
-   * the watermark cache (missing cells fold lazily over the in-memory log).
-   * Fully synchronous — every value and `asOfSeq` reflect the same log
-   * position. Each value passes its unit's `viewSchema` before leaving.
-   * @param session - the session whose projection values are read.
-   * @returns the snapshot; `values` is empty when no client-visible unit is registered.
+   * Read visible values and host-only progress at one log cut. A stopped
+   * fold contributes its last accepted value and never suppresses another unit.
+   * @param subject - live Session or its read-only log.
+   * @param keys - selected registered keys, omitted to read all active keys.
+   * @returns host diagnostics and the schema-checked client values.
+   */
+  getProjections(subject: Session | ReadonlySessionData, keys?: readonly string[] | ReadonlySet<string>): ProjectionSnapshot {
+    const data = 'readonlyView' in subject ? subject.readonlyView() : subject
+    const selected = keys === undefined ? undefined : new Set(keys)
+    const snapshot: ProjectionSnapshot = { asOfSeq: cursorBefore(data.seq), values: {}, meta: {} }
+    for (const [key, registration] of this.registrations) {
+      if (registration.refs === 0 || (selected !== undefined && !selected.has(key))) continue
+      const entry = this.states.getState(data, key)
+      if (entry !== undefined) this.addView(snapshot, registration.def, entry)
+    }
+    return snapshot
+  }
+
+  /**
+   * Read all registered projections and their progress at the current log end.
+   * @param session - Session whose current projections are requested.
+   * @returns the same host snapshot as getProjections(session).
    */
   snapshot(session: Session): ProjectionSnapshot {
-    const values: Record<string, unknown> = {}
-    this.materializeCells(session)
-    for (const registration of this.registrations.values()) {
-      if (registration.refs === 0) continue
-      if (registration.def.wire === undefined) continue
-      const cell = this.cellFor(registration, session)
-      values[registration.def.key] = this.viewCell(registration, cell)
-    }
-    return { asOfSeq: cursorBefore(session.seq), values }
+    return this.getProjections(session)
+  }
+
+  private addView(snapshot: ProjectionSnapshot, def: ErasedDefinition, entry: SessionStateEntry): void {
+    snapshot.meta[def.key] = entry.meta
+    if (def.wire === undefined) return
+    const values: Record<string, unknown> = snapshot.values
+    values[def.key] = def.wire.viewSchema.parse(def.wire.view(entry.value))
+    if (entry.meta.error && !Object.hasOwn(snapshot, 'error')) snapshot.error = entry.error
   }
 
   /**
-   * State-level checkpoint of every persisted unit for one session, read
-   * from the watermark cache (missing cells fold lazily over the in-memory
-   * log). This is the write side of the persisted projection cache: the
-   * returned rows are the `(key → {ver, seq, val})` part of the durable
-   * `(sessionId, key, ver, seq, val)`
-   * rows. Every `val` is a DETACHED structured clone — never the live
-   * cell reference: the watermark cache is this registry's authoritative
-   * mutable state, and a caller reaching the live reference could corrupt
-   * every subsequent snapshot and frame through it (plain JSON by the unit
-   * contract, so the clone is total).
-   * A released unit contributes the Session's last cell: the registry no
-   * longer advances that cell, while a retained handle read still advances
-   * it forward, so a writer running after a plugin unloads keeps that unit's
-   * latest state; a Session that has no cell of it gets no row.
+   * Clone the last accepted state of every versioned unit, including private
+   * units registered directly with Session data. Released units keep their
+   * last known sequence number until a new registration replaces the unit.
    * @param session - the session whose unit states are checkpointed.
    * @returns one row per live key, plus one per released key with a cell for this Session.
    */
   checkpoint(session: Session): ProjectionCheckpoint {
     const rows: ProjectionCheckpoint = {}
-    for (const registration of this.registrations.values()) {
-      const cell = registration.refs === 0
-        ? registration.cells.get(session)
-        : this.cellFor(registration, session)
-      if (cell === undefined) continue
-      rows[registration.def.key] = {
-        ver: registration.def.stateVersion,
-        seq: cell.observedSeq,
-        val: structuredClone(cell.state),
-      }
+    const { states, meta } = this.states.getStates(session.readonlyView())
+    for (const [key, progress] of Object.entries(meta)) {
+      if (progress.stateVersion === undefined) continue
+      rows[key] = { ver: progress.stateVersion, seq: progress.seq, val: structuredClone(states[key]) }
     }
     return rows
   }
@@ -455,10 +470,9 @@ export class SessionProjectionRegistry extends Service {
    */
   restoreFloor(checkpoint: ProjectionCheckpoint): SessionLogOffset | undefined {
     let floor: number | undefined
-    for (const registration of this.registrations.values()) {
-      if (registration.refs === 0) continue
-      const row = checkpoint[registration.def.key]
-      const need = row !== undefined && row.ver === registration.def.stateVersion
+    for (const [key, version] of this.states.persistedVersions()) {
+      const row = checkpoint[key]
+      const need = row !== undefined && row.ver === version
         ? Math.max(row.seq + 1, 0)
         : 0
       floor = floor === undefined ? need : Math.min(floor, need)
@@ -539,44 +553,26 @@ export class SessionProjectionRegistry extends Service {
     inheritedEventCount: SessionLogOffset,
   ):
   { snapshot: ProjectionSnapshot; checkpoint: ProjectionCheckpoint } {
-    const endSeq: SessionSeqCursor = events.at(-1)?.seq ?? cursorBefore(baseSeq)
-    const beforeBase = cursorBefore(baseSeq)
-    const values: Record<string, unknown> = {}
+    return this.restoreAt(checkpoint, events, baseSeq, header, inheritedEventCount)
+  }
+
+  private restoreAt(
+    checkpoint: ProjectionCheckpoint,
+    events: readonly SessionEvent[],
+    baseSeq: SessionLogOffset,
+    header: SessionHeader,
+    inheritedEventCount: SessionLogOffset,
+    data?: ReadonlySessionData,
+  ): { snapshot: ProjectionSnapshot; checkpoint: ProjectionCheckpoint } {
+    const endSeq = events.at(-1)?.seq ?? cursorBefore(baseSeq)
+    const snapshot: ProjectionSnapshot = { asOfSeq: endSeq, values: {}, meta: {} }
     const refreshed: ProjectionCheckpoint = {}
-    for (const registration of this.registrations.values()) {
-      if (registration.refs === 0) continue
-      const def = registration.def
-      const row = checkpoint[def.key]
-      const usable = row !== undefined
-        && row.ver === def.stateVersion
-        && row.seq >= beforeBase
-        && row.seq <= endSeq
-      if (!usable && baseSeq > 0) {
-        throw new Error(
-          `session projection ${JSON.stringify(def.key)} cannot restore from seq ${baseSeq}: `
-          + 'its checkpoint row is missing, version-mismatched, or beyond the supplied log end; re-read from seq 0',
-        )
-      }
-      let state = usable
-        ? def.stateSchema.parse(row.val)
-        : def.init(header, inheritedEventCount)
-      const from = usable ? row.seq : beforeBase
-      const startIndex = from - baseSeq + 1
-      for (let index = startIndex; index < events.length; index += 1) {
-        const event = events[index]
-        const expectedSeq = SessionSeq(baseSeq + index)
-        if (event === undefined || event.seq !== expectedSeq) {
-          throw new Error(`session projection ${JSON.stringify(def.key)} cannot restore across missing seq ${String(expectedSeq)}`)
-        }
-        state = def.apply(state, event)
-      }
-      if (def.wire !== undefined) values[def.key] = def.wire.viewSchema.parse(def.wire.view(state))
-      refreshed[def.key] = { ver: def.stateVersion, seq: endSeq, val: state }
-    }
-    return {
-      snapshot: { asOfSeq: endSeq, values: values },
-      checkpoint: refreshed,
-    }
+    this.states.restoreBatch(checkpoint, header, inheritedEventCount, events, baseSeq, data, (key, version, entry) => {
+      const registration = this.registrations.get(key)
+      if (registration !== undefined && registration.refs > 0) this.addView(snapshot, registration.def, entry)
+      refreshed[key] = { ver: version, seq: entry.meta.seq, val: entry.value }
+    })
+    return { snapshot, checkpoint: refreshed }
   }
 
   /**
@@ -595,188 +591,47 @@ export class SessionProjectionRegistry extends Service {
     events: readonly SessionEvent[],
     baseSeq: SessionLogOffset,
   ): ProjectionSnapshot {
-    const endSeq: SessionSeqCursor = events.at(-1)?.seq ?? cursorBefore(baseSeq)
-    let complete = true
-    for (const registration of this.registrations.values()) {
-      if (registration.refs === 0) continue
-      const current = registration.cells.get(session)
-      if (current?.observedSeq !== endSeq) {
-        complete = false
-        break
-      }
-    }
-    if (complete) {
-      const values: Record<string, unknown> = {}
-      for (const registration of this.registrations.values()) {
-        if (registration.refs === 0) continue
-        if (registration.def.wire === undefined) continue
-        const current = registration.cells.get(session) as UnitCell
-        values[registration.def.key] = this.viewCell(registration, current)
-      }
-      return { asOfSeq: endSeq, values }
-    }
-    const restored = this.restore(
-      checkpoint,
-      events,
-      baseSeq,
-      session.header,
-      session.inheritedEventCount,
-    )
-    for (const registration of this.registrations.values()) {
-      if (registration.refs === 0) continue
-      const row = restored.checkpoint[registration.def.key]
-      if (row === undefined) continue
-      const current = registration.cells.get(session)
-      if (current !== undefined && current.observedSeq > row.seq) continue
-      registration.cells.set(session, {
-        state: row.val,
-        observedSeq: row.seq,
-        views: [undefined, undefined],
-      })
-    }
-    return restored.snapshot
-  }
-
-  /** Fold one unit from init over `events`, producing a cell watermarked at the last folded event. */
-  private buildCell(
-    def: ErasedDefinition,
-    header: SessionHeader,
-    inheritedEventCount: SessionLogOffset,
-    events: readonly SessionEvent[],
-  ): UnitCell {
-    let state = def.init(header, inheritedEventCount)
-    for (const event of events) state = def.apply(state, event)
-    return { state, observedSeq: (events.at(-1)?.seq ?? -1), views: [undefined, undefined] }
-  }
-
-  /** Read (or lazily build, folding the full in-memory log) one unit's cell. */
-  private cellFor(registration: Registration, session: Session): UnitCell {
-    let cell = registration.cells.get(session)
-    if (cell === undefined) {
-      cell = this.buildCell(
-        registration.def,
-        session.header,
-        session.inheritedEventCount,
-        // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-        session.snapshotEvents(),
-      )
-      registration.cells.set(session, cell)
-    } else {
-      this.advanceCell(registration.def, cell, session, cursorBefore(session.seq))
-    }
-    return cell
-  }
-
-  /** Advance one cached cell across events appended without a live drive. */
-  private advanceCell(
-    def: ErasedDefinition,
-    cell: UnitCell,
-    session: Session,
-    throughSeq: SessionSeqCursor,
-  ): void {
-    if (cell.observedSeq >= throughSeq) return
-    for (let seq = cell.observedSeq + 1; seq <= throughSeq; seq += 1) {
-      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-      const event = session.eventAt(SessionSeq(seq))
-      if (event === undefined || event.seq !== seq) {
-        throw new Error(`session projection ${JSON.stringify(def.key)} cannot advance across missing seq ${String(seq)}`)
-      }
-      const next = def.apply(cell.state, event)
-      if (!Object.is(next, cell.state)) {
-        cell.views[0] = cell.views[1]
-        cell.views[1] = undefined
-      }
-      cell.state = next
-      cell.observedSeq = SessionSeq(seq)
-    }
-  }
-
-  /** Materialize every registered unit at the Session's current cursor. */
-  private materializeCells(session: Session): void {
-    for (const registration of this.registrations.values()) {
-      if (registration.refs === 0) continue
-      this.cellFor(registration, session)
-    }
+    return this.restoreAt(
+      checkpoint, events, baseSeq, session.header, session.inheritedEventCount, session.readonlyView(),
+    ).snapshot
   }
 
   /**
-   * Eager drive: pass one committed event through every registered unit; notify
-   * per-key listeners on each changed raw view reference, then event listeners
-   * once. When a unit or a per-key listener throws, event listeners still
-   * receive the changes collected before the throw, and the error then
-   * propagates.
+   * Publish at the committed log watermark. An early read may already have
+   * advanced every fold, so only this pass updates the comparison baseline.
    */
-  private drive(session: Session, event: SessionEvent): void {
+  private publishView(session: Session, event: SessionEvent): void {
     const observed = this.listeners.size > 0 || this.eventListeners.size > 0
     const changes: { key: Extract<keyof SessionProjectionMap, string>; val: unknown }[] = []
+    const data = session.readonlyView()
     try {
       for (const registration of this.registrations.values()) {
-        if (registration.refs === 0) continue
-        let cell = registration.cells.get(session)
-        if (cell !== undefined && cell.observedSeq >= event.seq) continue
-        if (cell === undefined) {
-          // Late build mid-stream: fold history before this event (seq = log
-          // index, so the prefix slice is exact), then take the normal gate.
-          cell = this.buildCell(
-            registration.def,
-            session.header,
-            session.inheritedEventCount,
-            // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-            session.snapshotEvents(SessionLogOffset(0), SessionLogOffset(event.seq)),
-          )
-          registration.cells.set(session, cell)
-        } else {
-          this.advanceCell(
-            registration.def,
-            cell,
-            session,
-            event.seq === 0 ? -1 : SessionSeq(event.seq - 1),
-          )
+        const { def, cells } = registration
+        if (registration.refs === 0 || def.wire === undefined) continue
+        if (!observed) {
+          cells.delete(session)
+          continue
         }
-        const previousState = cell.state
-        const next = registration.def.apply(previousState, event)
-        const changed = !Object.is(next, previousState)
-        cell.state = next
-        cell.observedSeq = event.seq
-        const wire = registration.def.wire
-        if (changed && wire !== undefined) {
-          const views = cell.views
-          views[0] = views[1]
-          if (observed) {
-            views[1] = wire.view(next)
-            if (!Object.is(views[0], views[1])) {
-              const key = registration.def.key as Extract<keyof SessionProjectionMap, string>
-              const value = wire.viewSchema.parse(views[1])
-              changes.push({ key, val: value })
-              for (const listener of this.listeners) {
-                listener(session, key, value, event.seq)
-              }
-            }
-          } else {
-            // Do not retain a view while nobody consumes the feed; the next
-            // subscriber receives a fresh comparison baseline.
-            views[1] = undefined
-          }
+        const entry = this.states.getState(data, def.key)
+        if (entry === undefined || entry.meta.error) continue
+        const previous = cells.get(session)
+        if (previous !== undefined && Object.is(previous.state, entry.value)) continue
+        const raw = def.wire.view(entry.value)
+        if (previous !== undefined && Object.is(previous.raw, raw)) {
+          cells.set(session, { state: entry.value, raw })
+          continue
         }
-        // An unchanged state keeps its current view as the valid comparison
-        // value for the next state change.
+        const value = def.wire.viewSchema.parse(raw)
+        cells.set(session, { state: entry.value, raw })
+        const key = def.key as Extract<keyof SessionProjectionMap, string>
+        changes.push({ key, val: value })
+        for (const listener of this.listeners) listener(session, key, value, event.seq)
       }
     } finally {
       if (changes.length > 0) {
-        for (const listener of this.eventListeners) {
-          listener(session, changes, event.seq)
-        }
+        for (const listener of this.eventListeners) listener(session, changes, event.seq)
       }
     }
-  }
-
-  /** Return one schema-validated wire value from a cached cell. */
-  private viewCell(registration: Registration, cell: UnitCell): unknown {
-    const wire = registration.def.wire
-    if (wire === undefined) {
-      throw new Error(`session projection ${JSON.stringify(registration.def.key)} has no wire view`)
-    }
-    return wire.viewSchema.parse(wire.view(cell.state))
   }
 }
 

@@ -110,6 +110,27 @@ export function replyAnswerValues(data: QuestionReplyData, id: string): string[]
 }
 
 /**
+ * Format one answer for clipboard copies and unfinished composer drafts.
+ * @param question - Question whose heading introduces the answer.
+ * @param values - Submitted labels and free text, empty for a skipped question.
+ * @param t - Translator for the answer and skipped labels.
+ * @returns Heading and answer on separate lines.
+ */
+export function answerBlockText(
+  question: QuestionReplyQuestion,
+  values: readonly string[],
+  t: PropsLocale<'question'>['t'],
+): string {
+  const heading = question.header && question.header !== question.question
+    ? `${question.header} — ${question.question}`
+    : question.question
+  const answer = values.length === 0
+    ? t('reply.skipped')
+    : `${t('reply.answerLabel')}${values.join(', ')}`
+  return `${heading}\n${answer}`
+}
+
+/**
  * Clipboard text of one late reply: every question with the answer the user
  * gave, in the layout the open bubble shows, without the options nobody chose.
  * The text does not depend on whether the bubble is open.
@@ -120,16 +141,8 @@ export function replyAnswerValues(data: QuestionReplyData, id: string): string[]
 export function replyClipboardText(data: QuestionReplyData, t: PropsLocale<'question'>['t']): string {
   if (data.questions.length === 0) return data.text
   const dismissed = data.outcome === 'dismissed'
-  return data.questions.map((question) => {
-    const values = replyAnswerValues(data, question.id)
-    const heading = question.header && question.header !== question.question
-      ? `${question.header} — ${question.question}`
-      : question.question
-    const answer = dismissed || values.length === 0
-      ? t('reply.skipped')
-      : `${t('reply.answerLabel')}${values.join(', ')}`
-    return `${heading}\n${answer}`
-  }).join('\n\n')
+  return data.questions.map(question =>
+    answerBlockText(question, dismissed ? [] : replyAnswerValues(data, question.id), t)).join('\n\n')
 }
 
 /** The durable source of a late reply, read without depending on the merged source union. */

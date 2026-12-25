@@ -48,7 +48,7 @@ pnpm exec tsx scripts/build-exe-for-ssh-helper.ts
 
 ### 验证与发布
 
-[产物验证器](../../../scripts/verify-ssh-helper-artifact.ts) 接受 `--archive` 和可选的 `--report` 路径。它校验并移动解压后的发行包，将安装文件设为只读，再运行两个共享全新原生缓存的并发 Loader 组合。这些组合通过 SSH 提供方验证文件、进程、PTY、原生 flock 和 PTC。macOS 还在拒绝访问源码目录和宿主 Node 的策略下运行 worker。`--sandbox=required` 要求真实隔离；Linux 额外的 `--backend=landlock-run` 检查使 bwrap 探测不可用，并要求使用包内 Landlock 启动器。
+[产物验证器](../../../scripts/verify-ssh-helper-artifact.ts) 接受 `--archive` 和可选的 `--report` 路径。它校验并移动解压后的发行包，将安装文件设为只读，再运行两个共享全新原生缓存的并发 Loader 组合。这些组合通过 SSH 提供方验证带保护条件的文本和字节写入、进程、PTY、原生 flock 和 PTC 协议 6。macOS 还在拒绝访问源码目录和宿主 Node 的策略下运行 worker。`--sandbox=required` 要求真实隔离；Linux 额外的 `--backend=landlock-run` 检查使 bwrap 探测不可用，并要求使用包内 Landlock 启动器。
 
 [OpenSSH 验证器](../../../scripts/verify-ssh-helper-ssh.ts) 接受 Linux `--archive`。它创建未安装 Node 的临时 glibc 2.28 SSH 服务器，仅挂载发行包和一次性公钥，并验证生产连接。这个可移植性测试不声明内核隔离能力，该检查由原生主机测试负责。测试身份、主机密钥、端口和工作区均由本次运行独占。
 

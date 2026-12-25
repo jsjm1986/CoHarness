@@ -1,0 +1,6 @@
+- region "Compact at":
+  - text: Compact at
+  - status: ~196K (75%)
+  - text: "{{min}}%"
+  - slider "Compact at": "75"
+  - text: 85% Automatic

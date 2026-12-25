@@ -2,7 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { Session, SessionEvent, SessionHeader, SessionId , SessionLogOffset as SessionLogOffsetType , SessionSeqCursor } from '@deepseek-ai/dsh-session'
+import type { ReadonlySessionData, Session, SessionEvent, SessionHeader, SessionId , SessionLogOffset as SessionLogOffsetType , SessionSeqCursor } from '@deepseek-ai/dsh-session'
 import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import type {
   SessionPersistenceRevision,
@@ -16,6 +16,8 @@ import { assertSessionHeadersCompatible } from './sources.ts'
 
 /** One exact immutable Session cut retained for the caller's read lifetime. */
 export interface SessionObservation extends Disposable {
+  /** Immutable log at this observation's cut, including the persisted length of a cold source. */
+  readonly data: ReadonlySessionData
   /** Whether the cut came from an attached Session or a retained preparation. */
   readonly source: 'live' | 'prepared'
   /** Immutable Session identity metadata. */
@@ -63,6 +65,8 @@ interface PreparedEntry {
   readonly session: Session
   /** Immutable balanced log (stored events plus in-memory interrupted-turn closers). */
   readonly events: readonly SessionEvent[]
+  /** Fixed read-only prefix without the constructor-owned resume marker. */
+  readonly data: ReadonlySessionData
   /** Active observation leases; a pinned entry (`refs > 0`) is never evicted. */
   refs: number
 }
@@ -166,12 +170,13 @@ export class SessionObservationReader {
         const seed = loaded.events
         let session: Session
         try {
-          session = this.ctx.sessions.prepare(sessionId, {
+          const data = this.ctx.sessionData.restore(sessionId, {
             seed,
             meta: structuredClone(loaded.header),
             inheritedEventCount: loaded.inheritedEventCount,
             eventState: loaded.eventState,
           })
+          session = this.ctx.sessions.prepare(data)
         } catch (error: unknown) {
           // The store rejects an id with a live owner: that owner is the
           // fresher source, so retry the live path. Any other rejection means
@@ -188,6 +193,7 @@ export class SessionObservationReader {
           revision: loaded.revision ?? snapshot.revision,
           session,
           events: Object.freeze(seed),
+          data: session.snapshotData(SessionLogOffset(seed.length), loaded.persistedEventCount),
           refs: 0,
         }
         this.store(sessionId, entry)
@@ -295,6 +301,7 @@ export class SessionObservationReader {
       let disposed = false
       return {
         source: 'prepared',
+        data: entry.data,
         header: entry.session.header,
         inheritedEventCount: entry.session.inheritedEventCount,
         events: entry.events,
@@ -324,6 +331,7 @@ export class SessionObservationReader {
     // The cut is the log length now. The log only appends, so the prefix
     // below `seq` is the same array whenever a consumer first reads `events`.
     const seq = session.seq
+    const data = session.snapshotData(seq)
     let materialized: readonly SessionEvent[] | undefined
     let projections: ProjectionSnapshot | undefined
     try {
@@ -341,11 +349,11 @@ export class SessionObservationReader {
       let disposed = false
       return {
         source: 'live',
+        data,
         header: session.header,
         inheritedEventCount: session.inheritedEventCount,
         get events() {
-          // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-          materialized ??= session.snapshotEvents(SessionLogOffset(0), seq)
+          materialized ??= data.snapshotEvents()
           return materialized
         },
         cursor: seq === 0 ? -1 : SessionSeq(seq - 1),

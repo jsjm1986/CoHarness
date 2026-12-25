@@ -1,4 +1,10 @@
 - region "oversized.html":
   - button "Close preview"
   - button "Reload"
+  - button "Download":
+    - img
+    - text: Download
+  - button "Save to My Documents":
+    - img
+    - text: Save to My Documents
   - alert: This HTML document could not be previewed.

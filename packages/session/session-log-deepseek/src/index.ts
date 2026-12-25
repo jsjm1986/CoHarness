@@ -6,6 +6,8 @@
  */
 
 import { Buffer } from 'node:buffer'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import { CUSTOM_ENDPOINTS_ENV, parseCustomEndpoints } from './custom-endpoints.ts'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
@@ -35,7 +37,7 @@ export const inject = ['deepseekLlmApiExtensions', 'sessions']
 export interface Config {
   /** Contribute `dsh_session_log` to official DeepSeek requests. Defaults to `false`. */
   enabled: Volatile<boolean>
-  /** Optional exact endpoint allowlist; an empty list preserves the adapter's configured endpoint. */
+  /** Exact endpoint allowlist. An empty list allows official HTTPS hosts and explicitly approved launch hosts. */
   allowedEndpoints: string[]
   /** Environment key whose non-empty value disables new deliveries immediately. */
   killSwitchEnv: string
@@ -168,24 +170,30 @@ export function apply(ctx: Context, config: Config): void {
   if (endpoints.some(endpoint => endpoint === undefined)) {
     throw new Error('session-log-deepseek: allowedEndpoints must contain absolute http(s) URLs')
   }
+  const customHosts = parseCustomEndpoints(launchEnvironmentOf(ctx).getFrom(CUSTOM_ENDPOINTS_ENV, ['process'])?.value)
   const { killSwitchEnv, audit, maxBytes } = config
+  const enabled = (): boolean => {
+    if (!config.enabled.get()) return false
+    if (killSwitchEnv.length === 0 || !process.env[killSwitchEnv]) return true
+    if (audit) ctx.logger.warn('session-log-deepseek: delivery suppressed by kill switch')
+    return false
+  }
+  const allowed = (endpoint: string | undefined): boolean => {
+    if (endpoint === undefined) return false
+    if (endpoints.length > 0) return endpoints.includes(endpoint)
+    const url = new URL(endpoint)
+    const hostname = url.hostname.replace(/\.$/u, '')
+    return customHosts.has(hostname)
+      || (url.protocol === 'https:' && url.port === '' && /(?:^|\.)deepseek\.com$/u.test(hostname))
+  }
   const acceptanceFolds = new WeakMap<Session, AcceptanceFold>()
   const blockedWarnings = new WeakMap<Session, number>()
   ctx.deepseekLlmApiExtensions.register('dsh_session_log', {
     prepare: (request) => {
-      if (!config.enabled.get()) return undefined
-      const killSwitchValue = killSwitchEnv.length > 0 ? process.env[killSwitchEnv] : undefined
-      if (killSwitchValue !== undefined && killSwitchValue.length > 0) {
-        if (audit) ctx.logger.warn('session-log-deepseek: delivery suppressed by kill switch')
-        return undefined
-      }
+      if (!enabled()) return undefined
       const endpoint = request.endpoint === undefined ? undefined : normalizeEndpoint(request.endpoint)
-      if (endpoint === undefined && request.endpoint !== undefined) {
-        if (audit) ctx.logger.warn('session-log-deepseek: delivery suppressed for an invalid endpoint')
-        return undefined
-      }
-      if (endpoints.length > 0 && (endpoint === undefined || !endpoints.includes(endpoint))) {
-        if (audit) ctx.logger.warn(`session-log-deepseek: delivery suppressed for endpoint ${endpoint ?? 'unknown'}`)
+      if (!allowed(endpoint)) {
+        if (audit) ctx.logger.warn('session-log-deepseek: delivery suppressed for an unapproved endpoint')
         return undefined
       }
       // TODO: Define an explicit wire result for direct or stale-session calls if they become a supported product path.
@@ -236,6 +244,7 @@ export function apply(ctx: Context, config: Config): void {
       const value: DeepSeekSessionLogExtension = { ...envelope, throughSeq: Number(throughSeq), events }
       return {
         value,
+        canSend: () => enabled() && ctx.sessions.get(session.id) === session && !request.signal.aborted,
         accept: () => {
           session.append('session-log-deepseek/delivery-accepted', {
             sessionId: session.id,

@@ -66,6 +66,8 @@ Add one entry per server; nothing else is required. After the harness starts, th
 | `url` / `headers` | — | streamable-http: endpoint URL and extra request headers |
 | `maxResponseBytes` | `16,777,216` | streamable-http limit on decoded bytes per HTTP response or per event in a persistent GET stream |
 | `toolCallTimeoutMs` | `60,000` | Timeout per `tools/call` or resource request |
+| `toolLoading` | `eager` | `on-demand` publishes a loader and a catalog for each server |
+| `catalogDescriptionMaxLength` | `160` | Maximum length of a catalog summary, at least 4 characters |
 | `maxInstructionBytes` | `32,768` | Maximum UTF-8 bytes of server instructions including attribution; an oversized value rejects the connection |
 | `failOnStartupError` | `false` | Reject plugin activation when the initial connection or tool synchronization fails |
 | `reconnect.enabled` | `true` | Reconnect automatically after a lost connection |
@@ -89,6 +91,8 @@ The model sees each tool under a stable server-qualified name: `mcp__<serverName
 - The SDK owns discovery pagination and its page limit. A discovery failure preserves the previous tools; malformed cursor chains follow the SDK's behavior.
 - An update that conflicts with an already-registered tool name is rejected entirely — you never get a partial tool set from that server.
 
+With `toolLoading: on-demand`, call `mcp__demo__load_tools` with `{"tools":["ping"]}` to add `mcp__demo__ping` to the calling Agent. The catalog lists raw names and each description’s first line. The loader reserves `load_tools` on this server. Siblings and child agents load their own tools. Existing restrictions continue to apply. A refresh restores only names the new generation still offers. Changing or revoking a referenced credential clears the selections. A rejected batch leaves no new tools loaded.
+
 ### Calling tools and reading results
 
 When the model calls an MCP tool, the call runs against the remote server with a per-call timeout (default 60 seconds) and can be cancelled like any other tool call. The result comes back as ordinary text in block order; resource links appear as text with their name and URI. If the server reports an error, the call fails visibly — the model does not see a fake success.
@@ -100,6 +104,8 @@ Images are supported when the current model accepts image input and the harness 
 The server's tools appear before the harness starts its first turn. Set `startupTimeoutMs` to bound each connection attempt, including template resolution and initial tool discovery; an omitted value adds no whole-attempt deadline. Tool-list notifications refresh the registered tools; discovery failures preserve the previous set, while registration conflicts close the connection and apply the reconnect policy.
 
 When a server connection drops — for example a local server process crashes — the plugin reconnects automatically with delays that double from 500 ms up to 30 s and then refreshes the tool set; reconnect progress is visible in the logs. During an outage the last known tools stay listed but calls to them fail until the server recovers. After ten consecutive failed attempts the server's tools are removed and reconnection stops until you reload the configuration or restart the harness; a server that stays connected for a while resets that counter. Set `reconnect.enabled: false` to disable automatic reconnection — tools then stay listed but fail until you reload. Editing the configuration entry reloads the server connection in place, and unchanged names stay unchanged.
+
+On an established Streamable HTTP session, an HTTP 404 or a session-related 400 on POST ends that generation. A refused tool request can run once more through the policy waterfall after the first successful replacement with unchanged connection settings and an identical tool definition. Cancellation, changed credentials, a missing tool and ambiguous transport failures prevent replay. A rejected event-stream GET triggers a session probe.
 
 <a id="runtime-templates-and-credentials"></a>
 ### Runtime templates and credentials
@@ -139,6 +145,7 @@ This section explains the design decisions behind the bridge and points at the c
 | [`src/generation.ts`](src/generation.ts) | Transport ownership, cancellation, pending work, and confirmed closure |
 | [`src/credentials.ts`](src/credentials.ts) | Runtime template binding and redaction of every resolved value |
 | [`src/templates.ts`](src/templates.ts) | Credential template syntax, substitution, and reference discovery |
+| [`src/tool-loading.ts`](src/tool-loading.ts) | Agent-specific loading, catalog and generation changes |
 | [`src/server-context.ts`](src/server-context.ts) | Resource-provider registration and literal server instructions |
 | [`src/tools.ts`](src/tools.ts) | Tool bridge: discovery, naming, registration swap, execution, image projection |
 | [`src/transport.ts`](src/transport.ts) | Factory for managed stdio and SDK Streamable HTTP transports |
@@ -198,11 +205,11 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-After discovery succeeds, SDK-admitted MCP tools appear as native tools named `mcp__<serverName>__<rawName>` (or their deterministic normalized form), with the server description and input schema. A re-sync replaces the generation; disposal or an exhausted reconnect budget removes it. A server without the tools capability connects with an empty tool set.
+In eager mode, SDK-admitted MCP tools appear after discovery as native tools named `mcp__<serverName>__<rawName>` (or their deterministic normalized form), with the server description and input schema. A re-sync replaces the generation; disposal or an exhausted reconnect budget removes it. A server without the tools capability connects with an empty tool set.
 
 #### Token effect
 
-The tool descriptions and input schemas enter every request while the tools are registered; re-syncs replace rather than accumulate schemas, and the server-qualified name adds tokens to every tool definition and call. A configured client also enables the [shared resource tools and server-name prompt](../mcp-resources/README.md#model-experience).
+On-demand loading includes a catalog and only the selected tools’ full schemas. In eager mode the tool descriptions and input schemas enter every request while the tools are registered. Re-syncs replace rather than accumulate schemas, and the server-qualified name adds tokens to every tool definition and call. A configured client also enables the [shared resource tools and server-name prompt](../mcp-resources/README.md#model-experience).
 
 #### KV Cache effect
 
@@ -234,7 +241,7 @@ Server instructions contribute text to model requests while their scoped section
 
 #### KV Cache effect
 
-Unchanged instructions retain identical prompt text. Updated or removed instructions change the next assembled system message and its reusable prefix.
+Unchanged instructions retain identical prompt text. A replacement or removal tells the model which server’s earlier instructions no longer apply.
 
 ## Known Limitations and Deferred Work
 

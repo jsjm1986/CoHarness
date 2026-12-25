@@ -25,10 +25,7 @@
      message actions reach the edge of a narrow pane. */
   padding-block: 16px;
   padding-inline: var(--chat-side-inset) max(var(--chat-side-inset), calc(var(--chat-jump-size) + 2 * var(--chat-jump-gap)));
-  /* Inline-size query container: wide markdown tables size their breakout
-     against this box's content width (100cqw in AssistantMarkdown's
-     md-table-wide rule) — the CSS stand-in for deepsuite chat's JS-measured
-     --dsl-virtual-list-width. */
+  /* The turn rail measures the available gutter inside this column. */
   container-type: inline-size;
   /* Top edge fade: scrolled content recedes under the header zone instead
      of ending on a hard clip. The band ends exactly at the 16px top pad so
@@ -37,6 +34,8 @@
      permanent dim. */
   mask-image: linear-gradient(to bottom, transparent, black 16px);
 }
+
+.scroll:focus { outline: none; }
 
 :global([data-conversation-scroll]) .root {
   flex: 0 0 auto;
@@ -106,6 +105,8 @@
 
 /* The visually hidden activity label supplies the live region's announcement. */
 .turnStatus {
+  user-select: none;
+  -webkit-user-select: none;
   --turn-status-accent: #2563eb;
   align-self: flex-start;
   flex: none;
@@ -194,6 +195,11 @@
 .older {
   display: flex;
   justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--dsw-space-2);
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
 }
 
 .older button {
@@ -214,6 +220,31 @@
 .older button:disabled {
   cursor: default;
   opacity: 0.6;
+}
+
+.historyContext {
+  margin: 0;
+  padding-inline-start: var(--dsw-space-3);
+  border-inline-start: 0.5px solid var(--dsw-alias-border-l3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsw-space-3);
+}
+
+.historyContext dt {
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.historyContext dd {
+  margin: var(--dsw-space-1) 0 0;
+  color: var(--dsw-alias-label-primary);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
 /* Back-to-bottom: zero-height sticky slot so the control does not extend
@@ -292,7 +323,11 @@
 
 @media (pointer: coarse) {
   .scroll { --chat-jump-size: var(--dsw-touch-target); }
+  .toBottom { animation: none; }
+  .older button { min-height: var(--dsw-touch-target); }
 }
+
+:global([data-viewport='compact']) .older button { min-height: var(--dsw-touch-target); }
 
 /* Compact column rhythm: 12px between rows and 16px content insets keep the
    transcript aligned with the input card's edge family while reclaiming a
@@ -309,4 +344,17 @@
 /* Host open-path refusal: same dialog family as the workspace folder error. */
 .modalAction {
   min-width: 72px;
+}
+
+.quote {
+  position: fixed;
+  z-index: 20;
+  padding: var(--dsw-space-2) var(--dsw-space-3);
+  border-radius: var(--dsw-radius-md);
+  border: 0;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: var(--dsw-elevation-panel);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  cursor: pointer;
 }

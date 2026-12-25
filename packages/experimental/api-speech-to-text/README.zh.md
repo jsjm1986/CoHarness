@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`speech` Remote 将浏览器录音连接至 `ctx.speechToText`，提供 Provider 发现和完整录音转写调用。控制器将编码、格式、大小和时长校验错误归为 `speech/invalid-audio`，将提供方选择和转写错误归为 `speech/transcription-failed`。
+`speech` Remote 将浏览器录音连接至 `ctx.speechToText`，提供 Provider 发现以及本地、云端两种完整录音转写调用。控制器将编码、格式、大小和时长校验错误归为 `speech/invalid-audio`，将提供方选择和转写错误归为 `speech/transcription-failed`。
 
 ## 目录
 
@@ -24,6 +24,8 @@ kind: "package-reference"
 
 <a id="use-this-package"></a>
 ## 使用此包
+
+本地识别使用 `transcribe()`。云听写先用确认过的 Session、提供方和目的地址打开 `authorize()` 流。保持该流连接，将一次性授权传给 `transcribeCloud()`。更换提供方、更新凭据或失去 Session 读取权限都会使授权失效。
 
 与语音服务定义和 Typert 组合。`maxAudioBytes` 与 `maxDurationSeconds` 限制接收的录音。浏览器 UI 启用时挂载本包生成的 `/remote` 贡献。
 

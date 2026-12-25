@@ -34,6 +34,8 @@ dsh --profile sdk-minimal
 
 `DSH_CONTEXT_WINDOW` sets the fallback capacity for a model absent from the adapter's advisory catalog. `DSH_SYSTEM_PROMPT` replaces the default persona. The SDK initialization request is the sole model selection and overrides environment defaults.
 
+This standalone profile omits the Cordis inspection tools and the permission preset service. Omit the optional permission override on resume. The [`sdk-preset` profile](../sdk-preset/README.md) supports a distinct `minimal` agent preset with the full SDK host services.
+
 Use `dsh plugin --profile sdk-minimal` to manage persistent external dependencies. Profile, home, and ordered `--patch` files can replace rows or insert bundles above the complete default tree. The shipped template applies patches only at startup.
 
 The `plugin-package-inventory-deepseek` entry defaults to `enabled: false`. Change that setting in an explicit patch to include the package inventory in model requests.

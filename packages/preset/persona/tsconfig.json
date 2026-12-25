@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../core/scope"
+    },
+    {
       "path": "../../core/system-prompt"
     },
     {

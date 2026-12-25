@@ -70,6 +70,8 @@ export interface SessionSummary {
   pendingInteraction?: PendingInteractionStatus
   /** Finished while not selected and not yet opened — the sidebar's green "done" reminder. Absent = false. */
   completed?: boolean
+  /** A failed completion still awaiting acknowledgement. */
+  completionFailed?: boolean
   /**
    * No-visible-content bit (host summary derivation mirror). Workspace
    * reconnection reuses a blank member; a bare New Session always mints a
@@ -482,6 +484,15 @@ export class SessionRuntime implements ISessions {
         }
         return new PreparedSessionApi(connection, target, account)
       },
+      () => {
+        const identity = (rootCtx.get('connection') as ConnectionHandle | undefined)?.documentIdentity
+        const account = rootCtx.get('projectUiPolicy')?.getSnapshot().verifiedAccountId
+        if (identity === undefined || (account !== undefined && identity.principalId !== account)) return undefined
+        const target = this.runtimeTarget ?? options.runtimeTarget ?? identity.runtimeTarget
+        return target.runtimeId === undefined ? undefined : JSON.stringify([
+          identity.principalId, target.runtimeId, target.kind === 'personal' ? null : target.projectId,
+        ])
+      },
     )
     this.list = createSnapshotStore<SessionListState>({
       ids: [], byId: {}, archivedById: {}, current: undefined, phase: 'pending', state: 'idle', error: null,
@@ -755,6 +766,12 @@ export class SessionRuntime implements ISessions {
     // bundles through the host hooks so every provider lands by first render.
     return this.provideChannel.provide(descriptor)
   }
+
+  /** Set a reading reminder on a visible row.
+   * @param id - runtime-local session id.
+   * @param unread - whether to show the reminder.
+   */
+  markUnread(id: SessionId, unread: boolean): void { this.manager.markUnread(id, unread) }
 
   /**
    * Select a listed or retained catalog-addressed session as current.
@@ -1166,6 +1183,7 @@ export class SessionRuntime implements ISessions {
       // turn/start), so the host's first-turn/end-at-or-after cut still ends
       // on that turn — never clipped back to the previous one.
       ...(opts.atSeq === undefined ? {} : { atSeq: Math.floor(opts.atSeq) }),
+      ...(opts.forkPurpose === undefined ? {} : { forkPurpose: opts.forkPurpose }),
     })
     if (!result.ok) throw new SessionForkError(result.error, opts.sessionId)
     this.projectList()
@@ -1396,6 +1414,7 @@ export class SessionRuntime implements ISessions {
           running: entry.running,
           ...(entry.executionRestriction === undefined ? {} : { executionRestriction: entry.executionRestriction }),
           ...(entry.completed ? { completed: true } : {}),
+          ...(entry.completionFailed ? { completionFailed: true } : {}),
           blank: entry.blank,
           updatedAt: entry.updatedAt,
           ...(entry.pendingInteraction === undefined

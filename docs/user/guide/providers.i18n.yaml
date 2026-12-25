@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/providers.md
 document:
-  en: 81b01cf90fb4458b44869ffa4116a9ad8d2214e8
-  zh: c8db73bf5e8e898815a4b9d08b85501949022c9c
+  en: 999f79f1a3a090c081d8120e29d087292777dae7
+  zh: c4733b8ea9c9ed4947295ef84ca18986719a8059
 /configure-models:
   en: b1631dcf25e805a1
   zh: 8ded02e2ae87f00b
@@ -15,8 +15,8 @@ document:
   en: 356f5b782aafac64
   zh: 4d183e05ea46d730
 /configure-models/add-a-custom-provider:
-  en: e6d74a6dd8b38248
-  zh: d6d37e6569ac5861
+  en: e4b0fc1bfa25572a
+  zh: ea1fc4b18b36d6e2
 /configure-models/add-a-custom-provider/image-input:
   en: c09b9e948ff9c2ab
   zh: d7907d12c97b9260

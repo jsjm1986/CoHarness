@@ -76,6 +76,8 @@ const REVIEW: Record<ChangeRequestSnapshot['reviewDecision'], ForgePanelKey> = {
 
 const FAILURE: Record<ForgeFailure['code'], ForgePanelKey> = {
   'not-found': 'change.failure.notFound',
+  'rate-limited': 'change.failure.rateLimited',
+  'tool-missing': 'change.failure.toolMissing',
   'unauthenticated': 'change.failure.unauthenticated',
   'too-large': 'change.failure.unavailable',
   'stale': 'change.failure.unavailable',

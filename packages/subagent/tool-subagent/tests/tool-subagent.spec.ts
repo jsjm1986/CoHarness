@@ -429,7 +429,7 @@ describe('dsh-tool-subagent', () => {
       capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false },
       inheritsParentContext: false,
       start: async () => { throw new Error('lifecycle test does not start a child') },
-      prepareContinuable: async () => ({}),
+      continuable: true,
     })
     const mounted = await ctx.plugin(tool, {
       provider: 'continuable',
@@ -873,7 +873,8 @@ describe('dsh-tool-subagent background mode', () => {
         }),
         dispose: () => Promise.resolve(),
       }),
-      prepareContinuable: async () => {
+      continuable: true,
+      prepareMember: async () => {
         prepareCalls += 1
         throw new Error('one-shot policy must not prepare a continuable child')
       },
@@ -1265,7 +1266,8 @@ describe('dsh-tool-subagent continuable background mode', () => {
       capabilities: { agentOptions: false, agentPreset: false, outputSchema: true, depthLimit: true },
       inheritsParentContext: false,
       start: async () => { throw new Error('continuable policy must not start a one-shot child') },
-      prepareContinuable: async (request) => {
+      continuable: true,
+      prepareMember: async (request) => {
         preparationCount += 1
         preparedChildIds.add(request.sessionId)
         const onAbort = () => { cancelledChildId = request.sessionId }
@@ -1273,7 +1275,6 @@ describe('dsh-tool-subagent continuable background mode', () => {
         try {
           if (preparationCount === 2) bothPreparing.resolve(undefined)
           await releasePreparations.promise
-          return {}
         } finally { request.signal.removeEventListener('abort', onAbort) }
       },
     })

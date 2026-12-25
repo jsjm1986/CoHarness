@@ -1,13 +1,31 @@
 /** Session-fork boundaries, lineage, and inherited model routing. */
 
 import { describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { sessionForkRequestSchema, sessionForkValueSchema } from '../src/api/sessions.schema.ts'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentHandle, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import SessionStore, { appendPluginRecord, pluginRecordOf, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjectionRegistry, { type ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface PluginRecordMap {
+    'plugin:test-sidechat/forked': { childId: SessionId }
+  }
+}
+
+declare module '@deepseek-ai/dsh-session-projection/types' {
+  interface SessionProjectionStateMap {
+    'test/fork-side': boolean
+  }
+  interface SessionProjectionMap {
+    'test/fork-side': boolean
+  }
+}
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
@@ -28,7 +46,7 @@ async function composed(workspaces: readonly Workspace[] = []): Promise<Context>
   await ctx.plugin(SystemPrompt, { personaPrefix: '' })
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(UserQuestionService)
-  ctx.provide('workspaceRegistry', { list: () => workspaces } as never)
+  ctx.provide('workspaceRegistry', { list: () => workspaces, archivedSessionIds: [] } as never)
   ctx.agents.setFactory({
     createAgent: async (ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> => {
       const session = ctx.sessions.create(options.sessionId, {
@@ -106,6 +124,30 @@ describe('sessions.fork', () => {
       using _removal = ctx.agents.reserveRemoval([sessionId])
       expect((await api(ctx).sessions.fork(request({ sessionId }))).result)
         .toMatchObject({ ok: false, error: { code: 'fork-unavailable' } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('rejects unknown side conversation modes before opening a child', () => {
+    const sessionId = 'fork-source'
+    expect(sessionForkRequestSchema.safeParse({ sessionId, forkPurpose: 'sidechat' }).success).toBe(true)
+    expect(sessionForkRequestSchema.safeParse({ sessionId, forkPurpose: 'other' }).success).toBe(false)
+    expect(sessionForkRequestSchema.safeParse({ sessionId, forkPurpose: null }).success).toBe(false)
+  })
+
+  it('requires an active initializer for side branches and leaves ordinary forks unchanged', async () => {
+    const ctx = await composed()
+    try {
+      const sessionId = (await liveAgent(ctx, 'extension-source', 1)).id
+      const side = () => api(ctx).sessions.fork(request({ sessionId, forkPurpose: 'sidechat' as const }))
+      expect((await side()).result).toMatchObject({ ok: false, error: { code: 'fork-unavailable' } })
+      const initialize = vi.fn<(agent: Agent) => void>()
+      const stop = ctx.on('session/fork-setup', purpose => purpose === 'sidechat' ? initialize : undefined)
+      expect((await api(ctx).sessions.fork(request({ sessionId }))).result.ok).toBe(true)
+      expect(initialize).not.toHaveBeenCalled()
+      expect((await side()).result.ok).toBe(true)
+      expect(initialize).toHaveBeenCalledOnce()
+      stop()
+      expect((await side()).result.ok).toBe(false)
     } finally { await ctx.fiber.dispose() }
   })
 
@@ -337,7 +379,7 @@ describe('sessions.fork', () => {
     if (!response.result.ok) return
     const child = ctx.agents.get(response.result.value.sessionId)
     if (child === undefined) throw new Error('fork did not publish the child agent')
-    const assembly = await child.ctx.systemPrompt.assemble()
+    const assembly = await child.ctx.get('systemPrompt')!.assemble()
     expect(assembly.variables).toMatchObject({
       provider: 'inherited-provider',
       model: 'inherited-model',
@@ -351,5 +393,52 @@ describe('sessions.fork', () => {
       reasoningEffort: 'high',
     })
     await ctx.fiber.dispose()
+  })
+
+  it('returns list-level child projections and flushes persistence under collaboration authority', async () => {
+    const ctx = await composed()
+    try {
+      await ctx.plugin(SessionProjectionRegistry)
+      const markerKey = 'plugin:test-sidechat/forked' as const
+      ctx.sessionProjections.register({
+        key: 'test/fork-side',
+        stateVersion: 1,
+        stateSchema: z.boolean(),
+        init: () => false,
+        apply: (state, event) => pluginRecordOf(event)?.type === markerKey ? true : state,
+        wire: { viewSchema: z.boolean(), view: state => state },
+      } satisfies ProjectionDefinition<'test/fork-side', boolean>)
+      const source = await liveAgent(ctx, 'session-side-source', 1)
+      const flushed: SessionId[] = []
+      const stopFlush = ctx.on('session/flush', (session) => { flushed.push(session.id) })
+      const stopSetup = ctx.on('session/fork-setup', purpose => purpose === 'sidechat'
+        ? (agent) => { appendPluginRecord(agent.session, markerKey, { childId: agent.session.id }) }
+        : undefined)
+      const authority = {
+        participant: { userId: 7, scope: { kind: 'project', projectId: 3 } },
+        authorize: vi.fn(async () => ({ canWrite: true, visibility: 'project', projectId: 3 })),
+        readableSessionIds: vi.fn(async (ids: readonly SessionId[]) => new Set(ids)),
+      }
+      ctx.provide('collaboration', { capture: () => authority } as never)
+
+      const response = await api(ctx).sessions.fork(request({ sessionId: source.id, forkPurpose: 'sidechat' }))
+      expect(response.result.ok).toBe(true)
+      if (!response.result.ok) return
+      const parsed = sessionForkValueSchema.safeParse(response.result.value)
+      expect(parsed.success).toBe(true)
+      expect(response.result.value.projections?.values).toMatchObject({ 'test/fork-side': true })
+      expect(flushed).toEqual([response.result.value.sessionId])
+
+      // A failing flush logs a warning without losing the already-published child.
+      stopFlush()
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+      ctx.on('session/flush', () => Promise.reject(new Error('flush transient failure')))
+      const second = await api(ctx).sessions.fork(request({ sessionId: source.id, forkPurpose: 'sidechat' }))
+      expect(second.result.ok).toBe(true)
+      expect(warn).toHaveBeenCalledWith('Could not confirm forked Session persistence.', expect.any(Error))
+      stopSetup()
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })

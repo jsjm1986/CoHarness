@@ -1,5 +1,5 @@
 /** Session addresses shared by this application's Remote routing and Host authorization. */
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
 /** A Remote operation's Session address, access check, and explicit execution attribution owner. */
@@ -17,6 +17,8 @@ export const REMOTE_SESSION_POLICIES: Readonly<Record<string, RemoteSessionPolic
   'commands/execute': { action: 'write', path: ['agentId'], execution: 'operation' },
   'fileReferences/list': { action: 'read', path: ['agentId'] },
   'sessionReferenceResolver/candidates': { action: 'read', path: ['agentId'] },
+  'compactionThreshold/budget': { action: 'read', path: ['agentId'] },
+  'compactionThreshold/select': { action: 'write', path: ['agentId'], execution: 'none' },
   'goals/create': { action: 'write', path: ['agentId'], execution: 'request' },
   'goals/edit': { action: 'write', path: ['agentId'], execution: 'request' },
   'goals/pause': { action: 'write', path: ['agentId'], execution: 'none' },
@@ -31,6 +33,11 @@ export const REMOTE_SESSION_POLICIES: Readonly<Record<string, RemoteSessionPolic
   'dynamicCordisRunner/reportRenderFailure': { action: 'write', path: ['agentId'], execution: 'none' },
   'dynamicCordisRunner/reportClientGuardFailure': { action: 'write', path: ['agentId'], execution: 'none' },
   'dynamicCordisRunner/resolveInspectQuery': { action: 'write', path: ['agentId'], execution: 'none' },
+  'speech/transcribeCloud': { action: 'read', path: ['request', 'sessionId'] },
+  'speech/authorize': { action: 'read', path: ['request', 'sessionId'] },
+  'readAloud/authorize': { action: 'read', path: ['request', 'sessionId'] },
+  'readAloud/plan': { action: 'read', path: ['target', 'sessionId'] },
+  'readAloud/synthesize': { action: 'read', path: ['request', 'sessionId'] },
   'goals/get': { action: 'read', path: ['agentId'] },
   'subagents/list': { action: 'read', path: ['parentSessionId'] },
   'subagents/prompt': { action: 'write', path: ['request', 'parentSessionId'], execution: 'request' },
@@ -60,7 +67,10 @@ export const REMOTE_SESSION_POLICIES: Readonly<Record<string, RemoteSessionPolic
   // Forge panel reads resolve the Session's own checkout, bindings, and change-request views.
   'forgePanel/follow': { action: 'read', path: ['sessionId'] },
   'forgePanel/worktreeCleanup': { action: 'read', path: ['sessionId'] },
-  'forgePanel/branches': { action: 'read', path: ['sessionId'] },
+  'forgePanel/worktreeBases': { action: 'read', path: ['sessionId'] },
+  'forgePanel/revisit': { action: 'read', path: ['sessionId'] },
+  'forgePanel/changesLens': { action: 'read', path: ['sessionId'] },
+  'forgePanel/setAutoMerge': { action: 'write', path: ['sessionId'], execution: 'none' },
   'forgePanel/diffBases': { action: 'read', path: ['sessionId'] },
   'forgePanel/localDiff': { action: 'read', path: ['sessionId'] },
   'forgePanel/localCommits': { action: 'read', path: ['sessionId'] },
@@ -109,12 +119,12 @@ declare module '@deepseek-ai/cordis' {
  * @returns the disposer withdrawing this declaration.
  */
 export function registerRemoteSessionPolicy(ctx: Context, endpoint: string, policy: RemoteSessionPolicy): () => Promise<void> {
-  const existing = ctx.root.get('remoteSessionPolicies')
+  const existing = ctx[Context.root].get('remoteSessionPolicies')
   if (Object.hasOwn(REMOTE_SESSION_POLICIES, endpoint) || existing?.has(endpoint) === true) {
     throw new Error(`remote-session-routing: ${endpoint} already has a Session policy`)
   }
   const policies = existing ?? new Map<string, RemoteSessionPolicy>()
-  if (existing === undefined) ctx.root.effect(() => ctx.root.provide('remoteSessionPolicies', policies), 'Remote Session policies')
+  if (existing === undefined) ctx[Context.root].effect(() => ctx[Context.root].provide('remoteSessionPolicies', policies), 'Remote Session policies')
   return ctx.effect(() => {
     const owned = { ...policy, path: [...policy.path] }
     policies.set(endpoint, owned)
@@ -132,7 +142,7 @@ export function registerRemoteSessionPolicy(ctx: Context, endpoint: string, poli
  */
 export function lookupRemoteSessionPolicy(endpoint: string, ctx?: Context): RemoteSessionPolicy | undefined {
   return Object.hasOwn(REMOTE_SESSION_POLICIES, endpoint)
-    ? REMOTE_SESSION_POLICIES[endpoint] : ctx?.root.get('remoteSessionPolicies')?.get(endpoint)
+    ? REMOTE_SESSION_POLICIES[endpoint] : ctx?.[Context.root].get('remoteSessionPolicies')?.get(endpoint)
 }
 
 /**

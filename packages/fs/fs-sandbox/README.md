@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-`SandboxedFileSystem` extends [`LocalFileSystem`](../fs-local/README.md) and registers as `ctx.fs`. It inherits every text-storage mechanic verbatim (resolve, stat, read/stream, list, the atomic write, the read-match-write edit critical section) and adds only a per-call MODE fence on `writeText`, `editText`, `patchText`, `deleteFile`, and `moveFile`. Reads always pass through — every mode permits reading.
+`SandboxedFileSystem` extends [`LocalFileSystem`](../fs-local/README.md) and registers as `ctx.fs`. It inherits every text-storage mechanic verbatim (resolve, stat, read/stream, list, the atomic write, the read-match-write edit critical section) and adds only a per-call MODE fence on `writeText`, `writeBytes`, `editText`, `patchText`, `deleteFile`, and `moveFile`. Reads always pass through — every mode permits reading.
 
 Its plugin config is the local backend config unchanged: `cwd` remains the relative-path resolution default, `editMaxBytes` governs mutation input, and `diffBasisMaxBytes` bounds the optional overwrite contextual-diff basis.
 
@@ -30,7 +30,7 @@ Loading it INSTEAD OF `dsh-fs-local`, together with a [`ctx.sandboxPolicy`](../.
 <a id="the-fence"></a>
 ## The fence
 
-The fence covers `writeText`, `editText`, `patchText`, `deleteFile`, and `moveFile`; reads, listings, metadata, and read-only watches pass through exactly as with `fs-local`. A move checks both source and destination before either effect, so a denied path leaves both files untouched.
+The fence covers `writeText`, `writeBytes`, `editText`, `patchText`, `deleteFile`, and `moveFile`; reads, listings, metadata, and read-only watches pass through exactly as with `fs-local`. A move checks both source and destination before either effect, so a denied path leaves both files untouched.
 
 The per-call policy carries the effective mode (session override or escalation grant) together with the calling session's immutable cwd root, falling back to deployment policy only for calls without one:
 

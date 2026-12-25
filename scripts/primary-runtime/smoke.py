@@ -62,6 +62,14 @@ def main():
     for name, expected in versions.items():
         actual = importlib.metadata.version(name)
         assert actual == expected, (name, actual, expected)
+    if "pypdf" in versions:
+        from pypdf import PdfReader, PdfWriter
+
+        pdf_buffer = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=100)
+        writer.write(pdf_buffer)
+        assert len(PdfReader(pdf_buffer).pages) == 1
     assert numpy.arange(4).sum() == 6
     assert pandas.DataFrame({"n": [1, 2]}).n.sum() == 3
     numpy.testing.assert_allclose(numpy.arange(4), [0, 1, 2, 3])

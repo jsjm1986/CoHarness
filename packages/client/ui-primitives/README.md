@@ -39,6 +39,8 @@ Use `dsh-client-ui-primitives` to build web-client controls and render agent out
 <a id="controls-and-dialogs"></a>
 ## Controls and dialogs
 
+When the Clipboard API is absent, text copying restores focus and the previous selection after using a temporary control. A denial from the native API ends the attempt. With a FileMentionContext provider, user text shows a file or directory chip only while its path is confirmed in the owning workspace. The original message stays intact.
+
 `DisclosureRow` keeps nested actions independent of expansion and names its icon-only disclosure. Its coarse-pointer targets retain 44 pixels at tablet and landscape widths as well as compact layouts. `InlineEditor` leaves Enter and Escape to the input method during composition; `SegmentedControl` also ignores composition and modified navigation keys.
 
 `Input` and both `SegmentedTabs` variants keep at least 44px touch targets on coarse pointers and compact viewports. Input text uses 16px to avoid automatic phone zoom, and its focus outline remains visible in forced-colors mode. Enabled inputs retain a visible border in both themes; disabled inputs use the subdued separator color. Placeholders use the secondary text color at full opacity in both themes, preserving readable instructions across browser defaults. Menu shortcut hints and code-language labels use the same readable text color. When the selected segment becomes unavailable, Tab reaches the first enabled option.
@@ -57,7 +59,7 @@ Success, warning, and danger tags use the primary text color over their status t
 
 `pinShortChrome` keeps the header and footer of reading and review dialogs outside the scrollport at visible heights of 180–320px. At lower heights the whole card scrolls.
 
-`useModalLayer` isolates sibling subtrees outside the dialog's ancestor path and shares nested keyboard ownership between `Modal` and `ImageLightbox`. Background controls leave keyboard and assistive-technology navigation; foreground menus keep their own traversal. Closing a lower dialog first preserves isolation and transfers return focus to the surviving original invoker. Forced colors provide visible system-color edges for menus, switches, segmented selection, and editor/Markdown focus; mobile inline editors are at least 44px tall with 16px text.
+`useModalLayer` isolates sibling subtrees outside the dialog's ancestor path and shares nested keyboard ownership between `Modal` and `ImageLightbox`. Background controls leave keyboard and assistive-technology navigation. Foreground menus keep their own traversal. Tab and Shift+Tab skip disabled controls and those with a negative `tabindex`. Closing a lower dialog first preserves isolation and transfers return focus to the surviving original invoker. Forced colors provide visible system-color edges for menus, switches, segmented selection, and editor/Markdown focus; mobile inline editors are at least 44px tall with 16px text.
 
 `RiskConfirmation` uses `Modal.overlayClassName` to place phone confirmations above their owning Session settings sheet and backdrop. Cancelling restores focus to the sheet's invoking option.
 
@@ -82,7 +84,11 @@ Inline actions use the banner's inverted text color and a persistent underline; 
 
 `hasMaskedCredential` lets draft actions exclude text that the user-message renderer would mask.
 
-The left and right arrow keys scroll a focused wide table. MathML supplies the accessible expression while TeX annotations preserve the formula source as hidden metadata. Wide tables support horizontal scrolling before focus on compact layouts and on devices with a coarse pointer or no hover.
+When a block quote closes, both streaming and settled Markdown parsers retain earlier events and their source positions. The [pnpm patch](../../../patches/micromark-util-edit-map@1.0.0.patch) limits copying to the edited suffix.
+
+Table cells wrap at their minimum readable width. If the columns and padding need more room, the table scrolls within the message. The left and right arrow keys scroll a focused wide table. MathML supplies the accessible expression while TeX annotations preserve the formula source as hidden metadata. Wide tables support horizontal scrolling before focus on compact layouts and on devices with a coarse pointer or no hover.
+
+Currency, incomplete formulas and invalid TeX remain readable as source text. A formula can span soft line breaks. Wide tables in chat scroll inside the message column, leaving transcript resize handles available. Floating controls follow the anchor and the changing height of the chat flow.
 
 `MarkdownDelegateProvider` supplies owner callbacks for ordinary HTTP(S) activation and settled file links. Modified web-link activation retains native navigation. Local destinations decode percent escapes and optional `#L24` or `#L24-L30` fragments; unsupported schemes, malformed line ranges, and network-share paths do not become local-file actions. The file callback owns authorization and rendering; without it, file destinations remain plain text. Cached streaming web links observe the current delegate rather than retaining a previous Session callback. `ImageLightbox` is the shared original-image modal with focus restoration and Escape dismissal. Standalone Markdown image buttons reserve at least 24px per dimension, or 44px for coarse pointers, while keeping small images at their intrinsic size; the lightbox close control also remains 44px for coarse pointers at wide viewport sizes. `HoverCard.inline` keeps a file link in the text flow and uses the shared menu material, keyboard-visible focus, and placement above or below the anchor without covering it; Escape closes an open thumbnail even when focus is elsewhere. `fileImages` supplies a decoded-path resolver and complete image labels: settled image links to supported image files gain hover previews, and standalone local images gain a lightbox activation control. Image-only anchors retain their single navigation target. The parser recovers only complete, unescaped, standalone local image references with bare spaces and an unambiguous supported image suffix; code and ambiguous destinations remain literal.
 

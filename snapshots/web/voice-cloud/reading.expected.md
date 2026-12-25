@@ -1,0 +1,18 @@
+- button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
+- button "Stop reading"
+- button "Download audio (.wav)":
+  - img
+- button "Save audio to My Documents":
+  - img
+- button "Branch into a new conversation":
+  - img
+- group "Turn time and speed":
+  - "button \"Ran for {{duration}}\"":
+    - img
+    - text: "Ran for {{duration}}"
+- group "Message time and speed": "{{clock}}"

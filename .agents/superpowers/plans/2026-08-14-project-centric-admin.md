@@ -679,7 +679,7 @@ Expected: 全绿
 - [ ] **Step 3: Manual acceptance on the Mac gateway**
 
 1. `npm run build --prefix gateway/admin-ui`，重启 `com.maycran.harness-gateway`。
-2. 管理员打开 `https://harness.maycran.com/admin`（实例可停）。
+2. 管理员打开 `https://harness.example.com/admin`（实例可停）。
 3. 建用户 A、B；建项目（已存在的共享目录）；A=`rw`，B=`ro`。
 4. A 工作区列表有 home + 项目，能写；B 能读不能写。
 5. 把 B 改为 `rw`，B 看到等待页后能写。

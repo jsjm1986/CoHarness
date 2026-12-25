@@ -47,6 +47,8 @@ declare module '@novnc/novnc/lib/rfb.js' {
     compressionLevel: number
     /** Send the Ctrl+Alt+Delete chord. */
     sendCtrlAltDel(): void
+    /** Send clipboard text to the remote desktop server. */
+    clipboardPasteFrom(text: string): void
     /** Resume the handshake after `credentialsrequired` with the operator's values. */
     sendCredentials(credentials: Record<string, string>): void
     /** End the connection and release the canvas. */

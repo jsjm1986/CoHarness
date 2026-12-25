@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/cli/README.md
 document:
-  en: 77b06fd3884bc424d4f708bf35a404b25051d097
-  zh: 6e3d8483f48b551ee1f6f70dfc9391365cf15f15
+  en: 12ca696919117947ee7739f9481cdf10458df423
+  zh: 78c95fdd4926b1d2a06ae39f68ae166e60ff5b45
 /deepseek-ai-dsh:
   en: ebdc75fa0da18801
   zh: 5c6cd2554b8f8a98
 /deepseek-ai-dsh/entry-modes:
-  en: 5404525917d861d8
-  zh: 0e3dc4e4d0970747
+  en: 83711a78d845b10d
+  zh: 270a47bc1cf56419
 /deepseek-ai-dsh/app-arguments:
   en: cc03e6b75206661b
   zh: 99e41f4143198352
 /deepseek-ai-dsh/profiles:
-  en: 3a4f8c93622a5bee
-  zh: 0f50765aa162a02f
+  en: 7056acc0a2538e7a
+  zh: f38a36081e77da3d
 /deepseek-ai-dsh/optional-overlays:
   en: fd89aae714a2d2a9
   zh: 74ff07d7ef5c78f4

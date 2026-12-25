@@ -10,12 +10,15 @@
  * open Session's tasks.
  */
 
-import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type { Context as ClientContext, FiberState } from '@deepseek-ai/cordis'
 import type { HostObservable, KeyedSnapshotSelectorHook, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type { ScheduleCatalogEntry } from '@deepseek-ai/dsh-schedule/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createCatalogSource, type CatalogInjected, type CatalogSnapshot } from './catalog-source.ts'
+
+const UNLOADING = 5 as FiberState.UNLOADING
+const NOOP_DISPOSE = (): void => {}
 
 /** Per-Session source factory handed to the Session-header catalog occupant. */
 export type SessionScheduleSourceFactory = (sessionId: SessionId) => CatalogInjected
@@ -37,11 +40,13 @@ export function createSessionScheduleSource(
   const remote = ctx.remote.$forTarget(target)
   const connection = ctx.get('connection') as ConnectionHandle | undefined
   const transport = target === undefined ? connection : connection?.forTarget?.(target)
+  const isLive = (): boolean => ctx.fiber.uid !== null && ctx.fiber.state !== UNLOADING
   return createCatalogSource({
     list: () => remote.schedule.list({ sessionId }),
     remove: id => remote.schedule.delete({ sessionId, id }),
-    subscribeChanged: listener => remote.$on('schedule/changed', listener),
+    subscribeChanged: listener => isLive() ? remote.$on('schedule/changed', listener) : NOOP_DISPOSE,
     subscribeReset: (listener) => {
+      if (!isLive()) return NOOP_DISPOSE
       if (target === undefined) return ctx.on('connection/reset', listener)
       if (transport === undefined) throw new Error('Task Runtime connection is unavailable')
       return transport.state.subscribe(listener)

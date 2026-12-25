@@ -37,6 +37,30 @@ it('opens the default shell from the main button without querying a menu', () =>
   expect(h.view.container.querySelector('button button')).toBeNull()
 })
 
+it('opens and dismisses existing Agent terminals without launching a shell or saving a preference', async () => {
+  const h = mount()
+  const release = vi.fn()
+  const agentControls = vi.fn(() => ({
+    onRevoke: () => release,
+    list: async () => [],
+    read: async () => '',
+    write: async () => {},
+    handBack: async () => true,
+  }))
+  h.view.rerender(<TerminalGuide {...h.props} agentControls={agentControls} />)
+  h.open()
+  const agent = await h.view.findByRole('menuitem', { name: en.agentTitle })
+  expect(agentControls).not.toHaveBeenCalled()
+  fireEvent.click(agent)
+  await h.view.findByText(en.agentNone)
+  expect(agentControls).toHaveBeenCalledOnce()
+  fireEvent.click(h.view.getByRole('button', { name: en.dismissNotice }))
+  expect(release).toHaveBeenCalledOnce()
+  expect(h.view.queryByRole('dialog')).toBeNull()
+  expect(h.openTab).not.toHaveBeenCalled()
+  expect(h.selectShell).not.toHaveBeenCalled()
+})
+
 it('loads on demand, remembers a selected shell before opening, and cancels on menu dismissal', async () => {
   const h = mount()
   h.open()
@@ -79,7 +103,7 @@ it('reports a permission denial in translated copy without an unchanged-retry it
 it('shows empty discovery without opening a terminal and supports title-only cards', async () => {
   const h = mount()
   const { description: _description, ...titleOnly } = h.props
-  h.view.rerender(<TerminalGuide {...titleOnly} />)
+  h.view.rerender(<TerminalGuide {...titleOnly} agentControls={() => undefined} />)
   h.loadShells.mockResolvedValue({ shells: [], selectedShell: undefined })
   h.open()
   await h.view.findByText(en.shellEmpty)

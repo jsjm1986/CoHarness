@@ -13,6 +13,8 @@ Pending authorization, allocation and retained terminals prevent idle Session pu
 
 Open the execution environment's default shell in a Session workspace from the Web sidebar. Reconnect to existing processes and close their complete provider-owned process ranges. Terminal output stays outside the Agent transcript. Keeping a terminal open retains its process and a bounded screen buffer.
 
+The optional Agent PTY operations require the same verified Session authority for every list, output, input and hand-back request. Operator identity comes from the authorization service. An Agent can never receive a browser terminal through these operations. The client clears controls when the account changes and never retries uncertain input.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
+import { createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { ToolCallId, MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import { RpcId } from '../src/api/rpc.ts'
@@ -53,6 +54,7 @@ function assistantEntry(
   time: number,
   text: string,
   usage?: { inputTokens: number; outputTokens: number },
+  turn = 1,
 ): HistoryEntry {
   return {
     event: {
@@ -61,7 +63,7 @@ function assistantEntry(
       time,
       data: {
         stream: [],
-        turn: 1,
+        turn,
         step: 1,
         message: {
           id: messageId(seq),
@@ -157,6 +159,7 @@ function conversation(): HistoryValue {
   const toolView: ToolEventView = { for: 'call', view: { card: 'terminal', title: 'ls' } }
   const projections: SessionProjectionsBlock = {
     asOfSeq: 17,
+    serverNow: 67_000,
     values: { sessionListMetadata: { blank: false, visibleContentSeq: 6, lastPromptAt: 1000 } },
   }
   const events: HistoryEntry[] = [
@@ -213,6 +216,90 @@ describe('history wire codec', () => {
     expect(decoded.executionRestriction).toBe('recovery-read-only')
     expect(historyWireValueSchema.safeParse({ ...wire as object, executionRestriction: 'allow' }).success).toBe(false)
     expect(roundTrip(conversation(), DEFAULT_HISTORY_PAGE_TARGET_BYTES).decoded).not.toHaveProperty('executionRestriction')
+  })
+
+  it('includes the context on physical cuts and rejects misplaced or oversized excerpts', () => {
+    const historyContext = { turn: 2, startSeq: 0, prompt: { seq: 1, text: 'question' } }
+    const value: HistoryValue = {
+      events: [
+        { event: { type: 'turn/start', seq: SessionSeq(0), time: 1000, data: { turn: 2 } } },
+        userEntry(1, 1001, 'question'), userEntry(2, 1002, 'newest'),
+      ],
+      projections: { asOfSeq: 2, values: {}, historyContext },
+      hasMore: false,
+    }
+    const complete = roundTrip(value, DEFAULT_HISTORY_PAGE_TARGET_BYTES)
+    expect(complete.decoded.projections).not.toHaveProperty('historyContext')
+    const clipped = roundTrip(value, 1)
+    expect(clipped.decoded.projections?.historyContext).toEqual(historyContext)
+    expect(requireEvents(clipped.decoded)).toEqual(value.events.slice(-1))
+    for (const invalid of [
+      { prompt: { seq: 0, text: 'stale' } },
+      { prompt: { seq: 1, text: '🧰'.repeat(241) } },
+      { previous: { turn: 1, startSeq: 0, endSeq: 1 } },
+      { startSeq: 5, previous: { turn: 1, startSeq: 0, endSeq: 4, response: { seq: 5, text: 'misplaced' } } },
+    ]) {
+      const projections = { asOfSeq: 9, values: {}, historyContext: { ...historyContext, ...invalid } }
+      expect(historyWireValueSchema.safeParse({ records: [], hasMore: true, projections }).success).toBe(false)
+    }
+  })
+
+  it('skips JSON measurement of a discarded tool result when its text alone exceeds the budget', () => {
+    let reads = 0
+    const oversized: HistoryEntry = {
+      event: {
+        type: 'tool/result', seq: SessionSeq(0), time: 1000, surfaceOp: 'append',
+        data: {
+          turn: 1, step: 1,
+          message: createToolResultMessage({
+            callId: ToolCallId('large'), content: [{ type: 'text', text: 'z'.repeat(1024 * 1024) }], isError: false,
+          }),
+        },
+      },
+      get view(): ToolEventView {
+        reads++
+        return { for: 'result', view: { card: 'generic' } }
+      },
+    }
+    const newest = userEntry(1, 1001, 'newest')
+    const { decoded } = roundTrip({ events: [oversized, newest], hasMore: false }, DEFAULT_HISTORY_PAGE_TARGET_BYTES)
+    expect(requireEvents(decoded)).toEqual([newest])
+    expect(reads).toBe(0)
+  })
+
+  it('finds the largest complete suffix even when it is smaller without the previews', () => {
+    const question = '问'.repeat(240)
+    const answer = '答'.repeat(240)
+    const current = '新'.repeat(240)
+    const start = (seq: number, turn: number): HistoryEntry =>
+      ({ event: { type: 'turn/start', seq: SessionSeq(seq), time: 1000 + seq, data: { turn } } })
+    const end = (seq: number, turn: number): HistoryEntry => ({
+      event: { type: 'turn/end', seq: SessionSeq(seq), time: 1000 + seq, data: { turn, reason: { kind: 'completed' } } },
+    })
+    const value: HistoryValue = {
+      events: [
+        start(0, 1), userEntry(1, 1001, 'earlier'.repeat(1_000)), assistantEntry(2, 1002, 'done'), end(3, 1),
+        start(4, 2), userEntry(5, 1005, question), assistantEntry(6, 1006, answer, undefined, 2), end(7, 2),
+        start(8, 3), userEntry(9, 1009, current), assistantEntry(10, 1010, 'tool'.repeat(30_000), undefined, 3),
+      ],
+      projections: { asOfSeq: 10, values: {}, historyContext: {
+        turn: 3, startSeq: 8, prompt: { seq: 9, text: current },
+        previous: { turn: 2, startSeq: 4, endSeq: 7, prompt: { seq: 5, text: question }, response: { seq: 6, text: answer } },
+      } },
+      hasMore: false,
+    }
+    const candidates = [0, 1, 2, 5, 6, 9, 10].map((from) => {
+      const suffix = { ...value, events: value.events.slice(from), hasMore: from > 0 }
+      return { from, bytes: utf8Bytes(encodeHistoryServerResponse(RPC, suffix, Number.MAX_SAFE_INTEGER)) }
+    })
+    for (const { bytes } of candidates) {
+      for (const limit of [bytes - 1, bytes]) {
+        const first = candidates.find(item => item.bytes <= limit)?.from ?? 10
+        const { decoded } = roundTrip(value, limit)
+        expect(decoded.events?.[0]?.event?.seq).toBe(first)
+        expect(decoded.projections?.historyContext).toEqual(first > 4 ? value.projections?.historyContext : undefined)
+      }
+    }
   })
 
   it('exposes the 128 KiB default complete-response target', () => {
@@ -384,6 +471,8 @@ describe('history wire codec', () => {
     expect(events).toStrictEqual(value.events.filter(entry => entry.event.seq >= events[0]!.event.seq))
     expect(events[0]!.event.seq).toBe(1)
     expect(decoded.hasMore).toBe(true)
+    const exact = utf8Bytes(encodeHistoryServerResponse(RPC, { events, hasMore: true }, DEFAULT_HISTORY_PAGE_TARGET_BYTES))
+    expect(roundTrip(value, exact).decoded).toEqual(decoded)
   })
 
   it('rejects records that carry keys beside event or view', () => {

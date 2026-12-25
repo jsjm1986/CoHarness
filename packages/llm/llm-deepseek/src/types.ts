@@ -1,5 +1,5 @@
 /** Model catalog and request-local dependencies for DeepSeek Messages. */
-import type { LlmModelInfo, ModelModality, SystemPromptUpdate, ToolUpdate, ResolvedRetryPolicy, ImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
+import type { LlmError, LlmModelInfo, ModelModality, SystemPromptUpdate, ToolUpdate, ResolvedRetryPolicy, ImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { AnonymousUserId } from '@deepseek-ai/dsh-anonymous-user-id'
 import type { DeepSeekLlmApiExtensionRequest, PreparedDeepSeekLlmApiExtensions } from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
@@ -26,6 +26,8 @@ export interface DeepSeekCatalogModel {
    */
   imagePixelBudget?: number | 'low'
   /** Encoded-byte target for one deterministic request preview; the smallest quality-ladder output is used when no quality fits. */
+  imageTargetBytes?: number
+  /** Legacy preferred byte target, capped at 32 MiB during resolution. Mutually exclusive with imageTargetBytes. */
   imageMaxBytes?: number
   /**
    * `'in-history'` declares that the endpoint reads the latest `system`
@@ -85,6 +87,10 @@ export interface DeepSeekConnectionOptions {
 export interface DeepSeekRequestAuth {
   /** Credential headers sent unchanged to the resolved endpoint. */
   headers: Readonly<Record<string, string>>
+  /** Credential-only subset to scope file caches when the request also supplies unrelated headers. */
+  credentialHeaders?: Readonly<Record<string, string>>
+  /** Aborts in-flight file and Messages requests when the resolved credential is withdrawn. */
+  revoked?: AbortSignal
   /** Source layer that supplied this request's credential; omitted only when the provider cannot identify it. */
   credentialSource?: string
   /** Classify a failure using the captured credential; callback failure preserves the original error. */
@@ -114,7 +120,9 @@ export interface DeepSeekAdapterOptions<Connection extends DeepSeekConnectionOpt
   /** Refuse a model before any network I/O by throwing an `LlmError`; omission admits every model. */
   admit?: (connection: Connection, model: string) => void
   /** Resolve authentication from this request's connection snapshot; never re-read the endpoint. */
-  resolveAuth: (connection: Connection) => Promise<DeepSeekRequestAuth>
+  resolveAuth: (connection: Connection, endpoint: string) => Promise<DeepSeekRequestAuth | undefined>
+  /** Map a route-specific missing credential to the failure shown for that request. */
+  missingCredential?: (connection: Connection, provider: string) => LlmError
   /** Resolve the harness-home anonymous id shared with telemetry and feedback. */
   resolveUserId: () => AnonymousUserId
   /** Resolve the current durable attachment service; absence rejects image input. */

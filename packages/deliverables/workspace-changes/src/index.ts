@@ -64,7 +64,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   storageRoot: z.string().min(1),
   maxReviewBytes: z.number().default(64 * 1024 * 1024),
-  timeoutMs: z.number().default(30_000),
+  timeoutMs: z.number().default(3_000),
   outputMaxBytes: z.number().default(8 * 1024 * 1024),
   maxFiles: z.number().default(500),
   maxFileBytes: z.number().default(2 * 1024 * 1024),
@@ -182,7 +182,22 @@ export function apply(ctx: Context, config: Config): void {
     }
     return event.data.reviewId === undefined ? undefined : store.read(sessionId, event.data.reviewId, signal)
   }
+  const verificationOwners = new Set<symbol>()
   const service: WorkspaceChanges = {
+    enableVerification: () => {
+      const owner = Symbol('verification')
+      verificationOwners.add(owner)
+      return () => { verificationOwners.delete(owner) }
+    },
+    verification: async (sessionId, reviewId, position, signal) => {
+      const review = await store.read(sessionId, reviewId, signal)
+      if (review === undefined) return undefined
+      const fingerprints = await store.verification(review, reviewId, position, signal)
+      return {
+        cwd: review.summary.cwd,
+        files: review.summary.files.map(({ path }, index) => ({ path, ...fingerprints?.[index] })),
+      }
+    },
     removeStored: async (sessionId, signal) => {
       if (ctx.get('sessions')?.get(sessionId) !== undefined) throw new Error('Release the Session before purging its historical reviews')
       await store.remove(sessionId, signal)
@@ -220,7 +235,7 @@ export function apply(ctx: Context, config: Config): void {
       const execution = fs.processPathFromHostPath(cwd) === undefined
         ? new PosixRecorderExecution(fs, ctx.subprocess, cwd, config.timeoutMs) : undefined
       recorder = new TurnRecorder(session, cwd, {
-        reviewStore: store,
+        reviewStore: store, verificationEnabled: () => verificationOwners.size > 0,
         /* v8 ignore start -- the POSIX execution world is exercised only by POSIX-gated suites. */
         ...execution === undefined ? {} : { execution },
         git: execution === undefined ? localGit : gitResolver(execution),

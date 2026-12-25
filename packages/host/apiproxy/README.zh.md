@@ -7,6 +7,8 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
+`session.fork` 的可选字段 `forkPurpose` 只接受 `sidechat`。初始化函数不可用、源会话已归档或属于子智能体时，Host 会拒绝请求。初始化前再次核对写权限。项目成员和管理员均不能查看或处理独立 Host 的恢复标记。
+
 实时助手通知使用不透明的 UUID 关联 ID。同一会话生命周期内的 ID 共享随机命名空间，便于压缩转发复用重复字节。事件顺序和重连游标由帧载荷提供。
 
 所有客户端共用的 API 网关由三部分组成：TypeScript API 约定（`src/api/`，不依赖 Node，可从浏览器导入）、fetch 载体对（`src/fetch/`：宿主侧的 `toFetchHandler`，以及客户端侧的 `AbstractApiClient` 与平台子类）和宿主侧实现（`src/api-proxy.ts`：`createApiProxy` 加上默认导出的 `ApiProxyService` 网关插件，其配置为 `{nativeOpen?, sessionExportCompressionLevel?, coldBlankProbeMaxBytes?, coldSummaryCacheMaxEntries?, coldSummaryCacheMaxBytes?, workspaceFileMaxBytes?, workspaceFileMaxLines?, workspaceFileMaxEntries?, workspaceFileMaxResources?}`，提供 `ctx.apiProxy`）。该包不注册任何路由；HTTP 等载体自行包装 `ctx.apiProxy`。随发行版交付的 Web 组合位于 [`packages/bundle/web-app/cordis.patch.yml`](../../bundle/web-app/cordis.patch.yml)，其默认 Agent（智能体）模型选择属于 base 组合包中的 [`@deepseek-ai/dsh-agent-default-model`](../../core/agent-default-model/README.zh.md)。
@@ -31,6 +33,8 @@ Host 的受管 HTTP 媒体读取沿用相同的会话和目录检查，并在返
 
 `workspaceFiles.renderOffice` 复用文件域的授权、相对路径及版本检查。内容权限探测在查询转换缓存前执行；队列准入后进行有界字节窗口读取，返回前再次核验源文件和权限。结果包含 PDF、缺失字体及转换代次，不暴露 Host 路径或引擎诊断。转换限制由 [Office 提供方](../../document/office-kit/README.zh.md)负责。
 
+`GET`/`HEAD /api/workspaceFiles.download` 与 `POST /api/workspaceFiles.upload` 通过相同的 Session 授权、规范路径包含、符号链接与 `workspace-files/authorize` 校验以流式传输工作区相对文件，不在 RPC JSON 中完整缓冲载荷。`HEAD` 在浏览器开始下载前核验权限与元数据，`POST` 要求 Session 写权限并拒绝目录穿越或符号链接逃逸。`nativeOpen` 拒绝非受信任远程请求，且 `host.describe.canOpenPath` 在非回环请求下返回 `false`。
+
 现有 Host 流以 `host/workspace-file-changed` 交付已授权的 Agent 观察，不执行 OS 文件监视。该文件 API 不传输 provider 路径或 `FsTargetKey`。`ApiTransportError.status` 保留 HTTP 401/403/429/503 状态，与 RPC 文件错误分开，且不读取错误响应正文。 Fetch 客户端请求取消被拒绝的响应，但不等待取消确认；HTTP 和流开启回调的失败仍是主要错误，传输所有者继续负责关闭连接。
 
 恢复的历史在 Session 摘要和历史页中携带 `executionRestriction: 'recovery-read-only'`，物理历史传输编码也保留该字段。读取不会挂载历史记录的 Preset。针对保留身份的创建、发送和分叉请求返回相同的类型化拒绝；客户端保留目标与草稿，并提供新建对话入口。现有账号和 Session 权限继续生效。
@@ -38,6 +42,8 @@ Host 的受管 HTTP 媒体读取沿用相同的会话和目录检查，并在返
 `session.history` 和 `subagent.history` 接受 `toolCallId`，独立读取调用所属的完整轮次。查询复用现有 Session 观察所有者，不激活 Agent 或计算投影；子会话读取保留目录及父子会话授权检查。该参数不能与分页选择或仅对话详情组合。Fetch 传输压缩轮次但不裁掉前缀；客户端响应大小限制仍会拒绝超大响应。调用不存在时返回空结果，授权、持久化与取消失败仍是错误。
 
 `workspaceChanges.summary` 与 `workspaceChanges.diff` 通过相同的 Session 和目录授权读取已记录的轮次差异。读取完成后重新核验权限，通过已加载或持久 Session 的通知定位不可变记录。内容缺失时返回 null；存储损坏仍作为错误返回。已删除的文件仍可审阅，不用当前内容替代历史证据，也不公开私有存储路径或 Git 对象标识。
+
+只有发起当前任务的账号能收到窗口预览帧：`capturePreview` 请求一帧，`afterFrame` 省略未变化的帧。常规状态查询仅返回可用性。绑定账号的人工审批提示在实时分发和重连时均按操作者过滤，应答时再核验同一项目账号。
 
 `desktop.status` 和 `desktop.confirm` 使用会话写入授权及部署的交互确认控制器，不启动模型回合。未配置控制器且没有已知的提供方或环境限制时，状态返回 null，写入被拒绝；确认绑定页面显示的根会话、节点和桌面。Host 在异步操作完成后复核访问权限，取消或卸载后不能返回迟到的成功响应。
 
@@ -57,7 +63,7 @@ Host 为 `hostSessionLifecycle` 保存创建、恢复与 fork 句柄。永久清
 
 使用 `dsh-host-apiproxy` 作为共享 API 网关：零依赖、浏览器可导入的 TypeScript API 契约、一对 fetch 载体，以及每个 HTTP 载体包装的宿主侧 `ApiProxyService`（`ctx.apiProxy`）。其 `workspaceFiles.*` 方法在授权、包含性与版本防护下按公开界限提供会话相对文件读取。
 
-桌面状态返回经 Session 授权的 `DesktopStatus`：完整确认、`{ unavailableReason: 'headless' | 'disabled' }`，或表示没有环境限制且未配置政策的 `null`。提供方或环境元数据报告限制时，确认操作在进入部署政策或驱动前以 `desktop-unavailable` 拒绝。读取可用性之前仍先检查 Session 权限。
+桌面状态返回经 Session 授权的 `DesktopStatus`：标注实时占用、申请或排队阶段与空闲过期的完整确认、`{ unavailableReason: 'headless' | 'disabled' }`，或无限制与政策时的 `null`。提供方或环境限制会在进入部署政策或驱动前以 `desktop-unavailable` 拒绝确认。读取可用性之前仍先检查 Session 权限。
 
 ## 目录
 
@@ -86,6 +92,14 @@ Settings 分节中的 `reasoningEffort` 在 agent-default-model 插件配置中�
 <a id="contract-layer-api"></a>
 ## 约定层（`/api`）
 
+云听写与回复朗读的授权、内容请求按同一个可读 Session 路由。本地转写和固定的 Host 试听句无需 Session。只有管理者可以更改共享语音设置。
+
+项目成员可查看有读取权限的 Session 的变更视图和工作树基准，设置自动合并需要写权限。项目管理权限不包含个人评审列表、直接改写检出目录或使用宿主的 GitLab 审批通道。
+
+列出或读取 Agent 终端、接管或交还控制权时，代理先通过终端控制器核验 Session 权限，再查找 Agent。每次操作均重新核验调用方授权。
+
+浏览工作区时，目录链接的实际目标须处于授权工作区根目录内并通过目录策略检查。列表跳过指向祖先目录、外部目录和文件的链接。读取时会重新检查目标，覆盖列出目录后链接被改指的情况。
+
 工作区的空白会话改用其他预设恢复时，初始化会将选中的预设追加到原会话。恢复流程在会话对外可用前完成持久化。只有已公开的会话才接受在线写入刷新请求。
 
 直接使用 Fetch 的消费方可通过 `readApiResponseJson`、`readApiResponseText` 和 `readApiResponseBytes` 读取 JSON、UTF-8 文本或完整字节。三者都检查声明长度和实际流入字节数，接受取消信号，并共用默认 16 MiB、硬上限 256 MiB 的预算。二进制读取返回自有缓冲区，不进行文本解码；超出预算时取消正文并拒绝，不发布部分内容。消费方自行检查 HTTP 状态并校验解码后的内容。
@@ -106,21 +120,33 @@ Mux 与 Host stream 仅合并尚未完成的授权请求。每批发布都会复
 
 `session.history` 会读取已附加 Session 的内存状态，或通过持久化的有界分页读取 detached 历史，而不会恢复或发布 agent，然后按追加来源的消息边界分页：`maxMessages` 统计以追加方式进入 surface 的 `user/message` 和 `assistant/message` 事件，因此仅供模型使用的替换副本不占用配额。每一页仍是一段连续的原始事件区间，从而让压缩（compaction）的仅日志 `compaction/summary` 记录与引用它的替换留在同一页。带索引的冷读取使用 512 KiB 持久化页，并把一次 Host 操作限制在 4 MiB 窗口内；长流尚未达到消息配额时，调用方可用 `beforeSeq` 继续读取。Web 的 `detail: 'conversation'` 尾页会在每个 Runtime 内按已附加／分离的来源类型、追加日志身份（分离来源还使用持久化 revision）、请求页大小和投影注册集 revision 放入有界缓存。并行的读后 revision 检查会立即被观察，并在请求结束前等待完成，包括投影失败或取消的路径。分离来源校验使用按 id 查询的 `SessionPersistence.readRevision()`，不扫描会话目录；会话事件、工具注册表或投影 key 变化会使条目失效，其他历史请求仍走未缓存路径。冷读分页游走中出现 `dependency` 失败（打开动作自带的 resume 已附加该会话并追加了生命周期事件，或其他写入者改变了 revision）时，Host 先等待已宣告的进行中创建完成，再由此时已附加的日志提供数据，或按新 revision 重走一次分页，仍失败才把错误交给客户端。冷 projection baseline 折叠也享有同样的恢复：会话若在分页游走与折叠之间附加，tail 改从驻留日志切出，缓存写入随之丢弃已过时的分离 revision 对。没有 seek 分页实现的提供方保留兼容的完整检查路径。
 
-`session.historyIndex` 是导航条使用的独立提示性读取。它最多返回 2,000 个轮次范围及 160 个 Unicode code point 的问答预览；冷会话使用带索引的 persistence 提供方，结果绝不包含事件或流式 chunk 正文。浏览器在刷新期间保留上一次成功的索引；选择尚未加载的标记时，只读取到该标记所需的更早页面。
+分离会话的末轮意外中断时，带索引的完整尾页可在内存中生成收尾事件。部分尾页可复用同一持久化版本的预备快照中的收尾事件。返回的事件与投影以相同序号结束。历史读取不会把收尾事件写入日志。
+
+`session.historyIndex` 是导航条使用的独立提示性读取。它最多返回 2,000 个轮次范围及 160 个 Unicode code point 的问答预览；冷会话使用带索引的 persistence 提供方，结果绝不包含事件或流式 chunk 正文。浏览器在刷新期间保留上一次成功的索引；选择尚未加载的标记时，只读取到该标记所需的更早页面。对驻留会话，Host 只读取入选标记的文本。预览排除注入的提示、工具调用、中断的回复和以标签开头的回复。每个代理仅复用一份有界的已挂接会话索引。再次读取时复核权限和版本，连续步骤只更新尾部，无需重新扫描先前轮次。
 
 `session.history` 与 `subagent.history` 会在该会话记录的组合中计算工具卡片 presenter：已附着会话使用现有 Agent 作用域，冷读持有 preset 的常驻作用域直到投影完成，无需恢复 Agent。带索引的冷读只从 blank 前缀恢复 `agent-preset/selected`，遇到首个可见对话事件就停止，不会为了选择 presenter 检查大型 tail。因此已附着的 subagent 会显示 child-local presenter；冷读对于只存在于 child 作用域的 presenter 保留通用卡片。
 
-`session.history` 的尾页（不带 `beforeSeq`）可携带 `projections` 块，记录 `ctx.sessionProjections`（`@deepseek-ai/dsh-session-projection`）中各个客户端可见单元的水位线快照。`asOfSeq` 是这些值共同反映到的最后一个事件 seq（空日志为 `-1`）。网关订阅注册表的变更流，发送包含 `{sessionId, key, value, seq}` 的 `session/projection` mux 帧。每个单元在注册表中校验自己的视图，客户端保留 seq 最大的值。同一 Session 的多个 `contextBreakdown` 值在 mux 队列中等待时，只发送最新的待发送值，并按它原本的发布位置与持久化事件一起按序发送。更早的历史页省略该块，两个投影入口均需挂载注册表。网关的 `sessionListMetadata` 单元为 `session.list` 记录非空内容和最新真人 prompt 的时间。注册表和 attachments 服务同时挂载时，网关的 `imageLimits` 单元通过基线公开 prompt 准入限制，供客户端在提交前显示并执行这些限制。
+正在执行的轮次在历史尾页中携带 `projections.serverNow`。每次回复时重新采样，包括命中缓存时。运行中的会话在 `session/subscribed` 中也会收到新的 `serverNow`。会话列表省略计时投影。冷会话的分页以已持久化的 `turn/end` 结尾时，可从相同修订、相同游标的完整读取结果更新过期检查点。恢复时临时生成的事件不会写入该检查点。
+
+已挂接的会话仍在运行时，如果对话尾页截断了最近两轮，响应可携带 `projections.historyContext`。本轮提问可携带长度受限的 `rpcId`，用于匹配本地回显。Host 在获准读取的事件快照中按序号最多查找三条消息。每条预览包含事件序号和最多 240 个 Unicode 码点的纯文本。注入的输入、推理块、工具调用和中断的回答不进入预览。列表、实时投影帧和更早的页面不携带预览。Fetch 客户端通过 `responseBytes` 提供解码后的响应正文字节数，供本地分页使用。Fetch 在预览消失的分界点两侧计算完整响应大小。如果文本本身已超出剩余预算，可跳过对该条被舍弃记录的编码。
+
+`session.history` 的尾页（不带 `beforeSeq`）可携带 `projections` 块，记录 `ctx.sessionProjections`（`@deepseek-ai/dsh-session-projection`）中各个客户端可见单元的水位线快照。`asOfSeq` 是这些值共同反映到的最后一个事件 seq（空日志为 `-1`）。网关订阅注册表的变更流，发送包含 `{sessionId, key, value, seq}` 的 `session/projection` mux 帧，并将客户端可见单元的注册集变化合并为 host 流上的 `host/projections-changed` 帧，使客户端在热启停插件后刷新投影基线。每个单元在注册表中校验自己的视图，客户端保留 seq 最大的值。同一 Session 的多个 `contextBreakdown` 值在 mux 队列中等待时，只发送最新的待发送值，并按它原本的发布位置与持久化事件一起按序发送。更早的历史页省略该块，两个投影入口均需挂载注册表。网关的 `sessionListMetadata` 单元为 `session.list` 记录非空内容和最新真人 prompt 的时间。注册表和 attachments 服务同时挂载时，网关的 `imageLimits` 单元通过基线公开 prompt 准入限制，供客户端在提交前显示并执行这些限制。
+
+批量追加在最后一个事件序号发布投影变化。直接调用和远程响应都只包含完整视图。已停止的单元、宿主错误和逐键进度元数据均不进入协议。派生会在发布子会话前核对所选前缀中已存储的部分。
 
 会话日志导出是宿主侧的下载面，不是 RPC：`GET /api/session.export?sessionId=…&includeDescendants=true` 流式返回一个 ZIP，其中每个文件都是会话存储工件的逐字原文（持久化后端的 `readRaw`——按物理编码解码的确切持久化字节，绝非从解析后事件重建），根会话放在其原始基础文件名下，每个子代理后代放在 `subagents/<id>/` 下，可读的文件附件放在 `files/` 下，可读的引用图片放在 `media/<attachmentId>.<ext>` 下（从附件存储读取并校验；共享图片只出现一次）。`HEAD` 会执行相同的根工件准备，并在没有响应 body 的情况下返回状态与响应头，使浏览器 Client 可以在把 GET 交给原生下载管理器前发现流式传输前的失败。每个实时根会话或后代都会在读取原始工件前立即通过权威的 `SessionStore.flush` 持久性屏障；冷会话没有需要 flush 的内存工作。压缩在宿主侧使用 fflate 流式 Zip API 和已验证的 `sessionExportCompressionLevel` 0–9（默认 6），使部署可以在 CPU／延迟与归档大小之间取舍；响应边生成边分块写出，宿主从不把整个归档放进单个缓冲区。响应队列达到 64 KiB 字节高水位后，生产会等待 Consumer pull 恢复正容量；fflate 的同步回调最多只会让该界限多出一次有界输入 push 的输出。请求中止或响应 body 取消会停止血缘与工件工作、终止活跃压缩器，并继续按取消传播，而不会变成 HTTP 500。它要求同时挂载持久化、session-query 与附件服务：任一缺失应答 500，持久化后端不提供每会话原始工件时应答 501，根会话缺失时应答 404，后代缺少存储工件或条目开始输出后读取失败都会中断导出。条目输出前已知缺失或无效的附件会列在 ZIP 内的 `attachments-missing.txt`，每行包含路径和原因。确认导出完整性时请检查这份清单。端点由传输层挂载，`ApiProxy.downloads.sessionLog` 实现它。附件收集也识别版本 6 日志中与工具调用匹配的单个结果包装。
 
 会话标题与其他所有领域一样搭乘这对通用投影机制——历史尾页的 `projections` 块外加 `title` 键下的 `session/projection` 帧。标题不会加入 `session.list`；冷会话在其中仍只有元数据，直到打开或恢复操作附加其日志。`session.rename` 接受用户显式标题（冷会话先恢复），委托给 `ctx.sessionTitle.rename`——被接受的 `session/title` 事件将标题钉住、不再被自动生成覆盖——并返回规范化后的标题及其事件 seq，让 client 在推送帧到达前就结算自己的 `title` 投影格；规范化后为空的标题返回 `title-invalid`。`session.rename` 的可选标记 `preserveForkNumber` 为自动生成的分支编号预留空间。编号本身超限时返回 `title-invalid`。重命名会等待会话的写入检查点。检查点失败时，内存保留已接受的标题，调用方会收到保存未确认的提示。
 
-`session.fork` 将可选事件锚点映射到该锚点处或其后的首个 `turn/end`，使消息操作可包含该消息所在的完整轮次。锚点省略或超过末尾时，选择最后一个已完成轮次；若锚点已在日志中，而其所在轮次仍开放，则返回 `fork-unavailable`，不会向较早位置裁剪。发布后的子会话会先继承源会话的种子历史、cwd、日志中最新的 `ModelSelection` 及谱系，再加入源 Workspace。如果附加到 Workspace 失败，`workspace-attach-failed` 会携带已发布的子会话 id，供客户端对账。[SessionStore fork 决策](../../../.agents/notes/implemented/feature/2026-06-30-session-store-fork-api.zh.md)记录了为何锚点要映射到该 `turn/end`。
+`session.fork` 将可选事件锚点映射到该锚点处或其后的首个 `turn/end`，使消息操作可包含该消息所在的完整轮次。锚点省略或超过末尾时，选择最后一个已完成轮次；若锚点已在日志中，而其所在轮次仍开放，则返回 `fork-unavailable`，不会向较早位置裁剪。发布后的子会话会先继承源会话的种子历史、cwd、日志中最新的 `ModelSelection` 及谱系，再加入源 Workspace。在协作授权下，Host 会在返回前刷盘子会话持久化以保证随后的读取可见已持久化行，并在挂载 `ctx.sessionProjections` 时随响应携带子会话的列表级 `projections` 块，使客户端无需竞态等待 mux 帧即可识别 `sideConversation` 等子会话投影。如果附加到 Workspace 失败，`workspace-attach-failed` 会携带已发布的子会话 id，供客户端对账。[SessionStore fork 决策](../../../.agents/notes/implemented/feature/2026-06-30-session-store-fork-api.zh.md)记录了为何锚点要映射到该 `turn/end`。
 
 Host 用 `promptReceiptLookupTimeoutMs`（默认 30,000 毫秒）限制 `session.promptStatus` 对归档回执的扫描时间。存储未在该时限内返回时，响应为 `prompt-durability-unavailable`。只有扫描到归档输入历史末尾时才返回 `unknown`。
 
+在 `session.promptStatus` 中传入 `watch` 可凭原参与人的回执观察已确认的活动跨对话任务。宿主在返回状态和游标前再次核验读取权限和提交者身份。只有指定的项目账号能看到待处理的私有审批。观察任务不读取归档历史、不重复刷盘、不启动智能体。只有实际消费该任务的轮次才能将它标记为完成。内存中没有对应回执时返回 `unknown`，先前已持久化的受理记录不受影响。任务自入队起跟踪，回执确认前发生的取消仍会生效。重试同一回执不会重新创建已回收的状态。
+
 会话模型选择属于会话领域约定。`session.models` 将当前 `ModelSelection` 与按提供方分组的建议性模型、精确模型的推理元数据和逐提供方查询失败记录分开返回。该选择可能不在这些分组中，也绝不会作为合成行注入；客户端可以提示用户作出另一项选择，而无需把目录变成路由白名单。`session.selectModel` 校验由适配器持有的可选推理强度，并指定下次组装提示词时使用的完整选择。目录成员关系不构成校验：适配器可以解析未列出的模型，而不可用的提供方或不受支持的推理强度会返回 `model-unavailable`。`session.models` 还会报告 `routable`，即当前是否有适配器为所选提供方提供服务。该值刻意不从分组推导，因为适配器可以服务未公布的模型。`session.prompt` 会依据同一事实，在开启轮次之前以 `model-unavailable` 拒绝；客户端禁用 composer 只是提示性设计，这个方法始终可被调用。模型选择投影的 `lastUsed` 保留实际推理档位。`next` 优先采用待生效选择，否则省略适配器补出的默认档位。
+
+宿主目录 `llm.models` 根据调用方可见的分组返回 `routableProviders`。仅当默认提供方及对应模型均可见时，结果才包含 `default`。会话当前选择仍单独返回。
 
 `session.prompt` 和 `subagent.prompt` 接受可选的请求本地 `clientTimeZone` 元数据。若提供该值，Host 会在进入 Agent 前校验 `UTC` 或 IANA Area/Location 并将其规范化；无效输入以 `invalid-time-zone` 拒绝，规范值则与 `rpcId` 一起记录在这条确切的 `user-rpc` 消息上。该值不属于 Session、连接、create、resume 或 fork 状态；非浏览器调用方可以省略它。可继续 subagent prompt 使用与普通 prompt 相同的上传形态图片部分；gateway 会通过 `ctx.attachments` 在 continuation inbox 接受前完成整批准入，continuation manager 再检查子级已解析模型的输入模态。在输入进入收件箱前，`session.prompt` 等待本会话待确认的写入与预设切换结束，并重新检查归档状态。
 

@@ -173,6 +173,58 @@ describe('registered event principal renewal', () => {
     } finally { f.registry.close() }
   })
 
+  it('renews distinct users concurrently with bounded parallelism while deduplicating shared logins', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(10_000)
+    const signer = new GatewayPrincipalSigner(generateKeyPairSync('ed25519').privateKey, 'synthetic-org', 30_000)
+    const scope = { kind: 'project' as const, projectId: 19, projectName: 'Shared', mode: 'rw' as const, canManage: false }
+    let inFlight = 0
+    let maxInFlight = 0
+    const allEightEntered = Promise.withResolvers<void>()
+    const releaseBatch = Promise.withResolvers<void>()
+    const users = Array.from({ length: 10 }, (_, idx): UserRow => ({
+      ...user,
+      id: 100 + idx,
+      username: `member-${String(idx)}`,
+      displayName: `Member ${String(idx)}`,
+      homePath: `/synthetic/member-${String(idx)}`,
+    }))
+    const qualify = vi.fn(async (_token: string, context: GatewayRequestContext): Promise<(StreamSessionQualification & { scope: typeof scope }) | null> => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      if (maxInFlight === 8) allEightEntered.resolve()
+      await releaseBatch.promise
+      inFlight -= 1
+      return { user: context.user, scope, expiresAt: 100_000 }
+    })
+    const registry = new StreamPrincipalLeases({ signer, maxBatchSize: 16, synchronize: async () => {}, qualify })
+    try {
+      const leaseIds: string[] = []
+      for (const member of users) {
+        const context: GatewayRequestContext = { user: member, scope, runtime: { kind: 'project', id: 19, name: 'Shared', path: '/synthetic/shared' } }
+        const registerSocket = () => {
+          const assertion = signer.issueStream({ user: member, scope, runtime: { kind: 'project', id: 19, generation: 2 } })
+          const signal = new AbortController()
+          registry.register({ assertion, token: `token-${String(member.id)}`, context, signal: signal.signal, cancel: () => { signal.abort() } })
+          leaseIds.push(signer.verify(assertion).nonce)
+        }
+        registerSocket()
+        if (member.id === 100) registerSocket() // duplicate socket for first user deduplicates
+      }
+      vi.setSystemTime(20_000)
+      const renewal = registry.renew({ target: { kind: 'project', id: 19 }, generation: 2 }, { version: 1, leaseIds }, async () => true)
+      await allEightEntered.promise
+      expect(maxInFlight).toBe(8)
+      releaseBatch.resolve()
+      const result = await renewal
+      expect(qualify).toHaveBeenCalledTimes(10)
+      expect(result.leases).toHaveLength(11)
+      expect(result.leases.every(lease => lease.status === 'renewed')).toBe(true)
+    } finally {
+      releaseBatch.resolve()
+      registry.close()
+    }
+  })
+
   it.each([null, {}, { version: 1, leaseIds: [] }, { version: 1, leaseIds: ['a', 'a'] },
     { version: 1, leaseIds: ['a', 'b', 'c'] }, { version: 1, leaseIds: ['a'], userId: 7 }])('rejects malformed or unbounded batches before qualification: %j', async request => {
     const f = fixture()

@@ -162,6 +162,7 @@ describe('session export compression config', () => {
       workspaceFileMaxEntries: 2000,
       workspaceFileStatConcurrency: 32,
       workspaceFileMaxResources: 512,
+      workspaceFileUploadMaxBytes: 50 * 1024 * 1024,
       desktopCopyMaxBytes: 512 * 1024 * 1024,
       desktopCopyMaxFiles: 64,
       desktopCopyMinRetentionMs: 60_000,

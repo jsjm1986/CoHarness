@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-project-questions-gateway",
   "description": "Durable business questions for managed project root conversations",
-  "version": "0.2.1-rc.1.coharness.1",
+  "version": "0.3.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

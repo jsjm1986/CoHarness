@@ -12,6 +12,7 @@ import { createUserMessage, type GenerateOptions, type StreamChunk } from '@deep
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { QueryActivity } from '../src/query-activity.ts'
 import { HarnessSdkJsonRpcServer } from '../src/server.ts'
 
 class GatedModel extends MockAdapter {
@@ -474,10 +475,16 @@ describe('SDK query activity completion', () => {
   it('ends a goal query when its provider unloads', async () => {
     const model = new GatedModel([textResponse('unfinished')])
     const h = await setup(model, true)
+    const unavailable = vi.spyOn(QueryActivity.prototype, 'goalUnavailable')
+    onTestFinished(() => { unavailable.mockRestore() })
     await h.run('/goal work')
     await model.entered.promise
     await h.goals!.dispose()
     expect(await h.completed).toMatchObject({ finishReason: 'error' })
+    const closed: unknown = unavailable.mock.contexts[0]
+    if (!(closed instanceof QueryActivity)) throw new Error('missing goal activity')
+    closed.goalUnavailable()
+    expect(h.notices.filter(item => item.method === 'session.query.completed')).toHaveLength(1)
   })
 
   it('keeps unrelated plan activity alive when the optional goal provider unloads', async () => {

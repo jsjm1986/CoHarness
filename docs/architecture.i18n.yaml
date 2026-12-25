@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/architecture.md
 document:
-  en: c1eb01bf6155a3e73c4852e119bc4c9539f043ca
-  zh: ff325d952f55aa0d19957e311d01cf2c617d7771
+  en: f953248fd00848b4f4ea01bddf7743ea0366bbc4
+  zh: e4e446d5391b743e34b8b7429808a073e63bcae8
 /deepseek-harness-architecture:
   en: 2125f3ec236bc7b2
   zh: 23d8815579592ec4
@@ -27,17 +27,17 @@ document:
   en: c902147e708950d4
   zh: 68b731ea95d17eea
 /deepseek-harness-architecture/turn-flow:
-  en: 51b3298f09a9fe4a
-  zh: 45f74a20a1c33819
+  en: 98cb22cc3bb765b5
+  zh: c73d5482612d69bb
 /deepseek-harness-architecture/session-log:
   en: 6484bb9301849165
   zh: 49bfe8d0a5664c7a
 /deepseek-harness-architecture/capability-seams:
-  en: fe7c7c2ddf06d65a
-  zh: 17462b8e8272c4d0
+  en: 743675a225a0055a
+  zh: e1196b55e4a5430d
 /deepseek-harness-architecture/browser-presentation:
-  en: 79aece31a965db61
-  zh: 3098a86f61088371
+  en: f9b3edf6bda62bf4
+  zh: 18b40592778cab0d
 /deepseek-harness-architecture/where-new-behavior-goes:
   en: 692400f9c7f888c8
   zh: a78ac91c66113d05

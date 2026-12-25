@@ -45,7 +45,16 @@ export async function apply(ctx) {
   })
   class Adapter extends LlmAdapter {
     async resolveModel(provider, model) { return { provider, id: model, name: model } }
-    async *stream() {
+    async *stream(request) {
+      const expected = [
+        'First request must stop before model execution.',
+        'Retry the historical review and then answer.',
+        'Continue with the same successful Git initialization.',
+      ]
+      const inputs = request.messages.filter(message => message.role === 'user')
+        .flatMap(message => message.content.map(block => block.text)).filter(text => expected.includes(text))
+      assert.deepEqual(inputs, expected.slice(0, modelRequests + 1))
+      assert.equal(request.messages.filter(message => message.role === 'assistant').length, modelRequests)
       modelRequests++
       await publish()
       assert.equal(probes, 2, 'Model execution requires a successful second Git probe')

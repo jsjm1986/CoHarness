@@ -6,11 +6,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  Button, IconChevronDownOutline14, IconCodeOutline16, IconPanelLeftOutline16, IconRightUpOutline16, IconWrapLinesOutline16,
+  Button, IconBrowseOutline16, IconChevronDownOutline14, IconCodeOutline16, IconDownloadOutline16,
+  IconPanelLeftOutline16, IconRightUpOutline16, IconShareOutline16, IconWrapLinesOutline16,
   Menu, PathLabel, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
+import { downloadTextFile, type ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import { workspacePathForResource, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
 import type { WorkspaceChangedFile } from '@deepseek-ai/dsh-workspace-changes/types'
 import { changedFileUrl, changesDiffUrl, changesSummaryUrl, parseChangesReviewAddress } from '../changes.ts'
@@ -41,6 +42,19 @@ export interface ReviewInjected {
   reloadPresentedHost: PresentedOpenController['loadHost']
   loadPresentedApps: PresentedOpenController['loadApplications']
   openChanged: PresentedOpenController['openChanged']
+  /** Download the reviewed file from the Session workspace. */
+  downloadChanged?: (path: string) => void
+  /** Open the global Save to My Documents dialog for the reviewed file. */
+  saveChangedToDocuments?: (path: string) => void
+}
+
+function formatUnifiedPatch(path: string, diff: Extract<import('../changes.ts').ChangesDiff, { kind: 'text' }>): string {
+  const header = [`--- a/${path}`, `+++ b/${path}`]
+  for (const hunk of diff.hunks) {
+    header.push(`@@ -${String(hunk.oldStart)},${String(hunk.oldLines)} +${String(hunk.newStart)},${String(hunk.newLines)} @@`)
+    header.push(...hunk.lines)
+  }
+  return `${header.join('\n')}\n`
 }
 
 /** The body's composed props: the tab it draws, its store, its injected face, and its copy. */
@@ -71,7 +85,8 @@ function Counts({ file, t }: { file: WorkspaceChangedFile } & PropsLocale<typeof
  */
 export function ReviewTab({
   useTabInfo, sessionId, useSessions, useStore, actions, useChangesSummary, useChangesDiff, usePresentedOpen, usePresentedHost,
-  usePresentedApps, loadChangesSummary, loadChangesDiff, reloadPresentedHost, loadPresentedApps, openChanged, t,
+  usePresentedApps, loadChangesSummary, loadChangesDiff, reloadPresentedHost, loadPresentedApps, openChanged,
+  downloadChanged, saveChangedToDocuments, t,
 }: ReviewTabProps): ReactNode {
   const { tab } = useTabInfo()
   const { navigation, signal } = tab
@@ -156,6 +171,27 @@ export function ReviewTab({
                 tab.actions.openResource(workspaceResourceAddress(sessionId, workspacePathForResource(cwd, file.path)))
               }}><IconCodeOutline16 /></button>
           </Tooltip>}
+          {file !== undefined && downloadChanged !== undefined && (
+            <Tooltip label={t('review.downloadFile')} side="bottom" delayMs={500}>
+              <button type="button" className={css.tool} aria-label={t('review.downloadFile')} data-review-tool="download-file"
+                onClick={() => { downloadChanged(file.path) }}><IconDownloadOutline16 /></button>
+            </Tooltip>
+          )}
+          {file !== undefined && saveChangedToDocuments !== undefined && (
+            <Tooltip label={t('review.saveToDocuments')} side="bottom" delayMs={500}>
+              <button type="button" className={css.tool} aria-label={t('review.saveToDocuments')} data-review-tool="save-file"
+                onClick={() => { saveChangedToDocuments(file.path) }}><IconBrowseOutline16 /></button>
+            </Tooltip>
+          )}
+          {file !== undefined && typeof diffState === 'object' && diffState.kind === 'text' && diffState.hunks.length > 0 && (
+            <Tooltip label={t('review.downloadDiff')} side="bottom" delayMs={500}>
+              <button type="button" className={css.tool} aria-label={t('review.downloadDiff')} data-review-tool="download-diff"
+                onClick={() => {
+                  const base = file.display.split('/').at(-1) ?? 'changes'
+                  downloadTextFile(formatUnifiedPatch(file.display, diffState), `${base}.diff`, 'text/x-diff; charset=utf-8')
+                }}><IconShareOutline16 /></button>
+            </Tooltip>
+          )}
           {file !== undefined && native && <>
             <Tooltip label={nativeTip} side="bottom" delayMs={500}>
               <button type="button" className={css.tool} disabled={nativePending} data-review-tool="open-native"

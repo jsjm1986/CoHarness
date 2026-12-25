@@ -137,7 +137,7 @@ describe('thrown-value propagation', () => {
     send(agent, 'survives as the next item')
     await waitForIdle(ctx, agent)
     expect(errors).toHaveLength(1)
-    expect(errors[0]).toBe('naked string error')
+    expect(errors[0]).toMatchObject({ name: 'AggregateError', errors: ['naked string error'] })
     expect(adapter.requests).toHaveLength(0)
     const starts = agent.session.snapshotEvents().filter(event => event.type === 'turn/start')
     const ends = agent.session.snapshotEvents().filter(event => event.type === 'turn/end')
@@ -423,7 +423,7 @@ describe('turn close failure containment', () => {
     await agent.whenIdle()
 
     // The close failure is reported live; the machine still reaches idle.
-    expect(errors.map(e => e instanceof Error && e.message)).toContain('reject turn end')
+    expect(errors).toMatchObject([{ name: 'AggregateError', errors: [{ message: 'reject turn end' }] }])
     expect(agent.status).toBe('idle')
     expect(adapter.requests).toHaveLength(1)
   })

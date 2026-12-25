@@ -158,6 +158,26 @@ Source: [`packages/interaction/user-approval/src/index.ts`](../../packages/inter
 
 ### `approval/*` events
 
+<a id="approvalinteractive-request--waterfall"></a>
+
+#### `approval/interactive-request` — waterfall
+
+Ask only interactive transports for a human decision, with no automatic answerer fallback.
+
+```ts cordis-catalog
+/**
+ * Ask only interactive transports for a human decision, with no automatic answerer fallback.
+ * @param req - pending decision, optionally restricted to its authenticated account.
+ * @param next - delegate to the next interactive transport.
+ * @mode waterfall
+ */
+'approval/interactive-request'( this: Scoped<Agent>, req: ApprovalRequestEvent, next: () => Promise<ApprovalOutcome>, ): Promise<ApprovalOutcome>
+```
+
+Types: [Agent](core.zh.md) · [Scoped](scope.zh.md)
+
+Source: [`packages/interaction/user-approval/src/types.ts`](../../packages/interaction/user-approval/src/types.ts)
+
 <a id="approvalrequest--waterfall"></a>
 
 #### `approval/request` — waterfall

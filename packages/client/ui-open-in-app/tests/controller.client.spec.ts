@@ -46,6 +46,10 @@ describe('OpenInAppController availability', () => {
     const malformed = new OpenInAppController(async () => jsonResponse({ apps: 'nope' }))
     await malformed.load()
     expect(malformed.apps.getSnapshot()).toBe('failed')
+
+    const forbidden = new OpenInAppController(async () => jsonResponse({}, 403))
+    await forbidden.load()
+    expect(forbidden.apps.getSnapshot()).toEqual([])
   })
 
   it('requests the document-relative availability route', async () => {

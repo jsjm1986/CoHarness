@@ -33,6 +33,7 @@ import { EditorFooter } from './EditorFooter.tsx'
 import { ModelListEditor } from './ModelListEditor.tsx'
 import type { ModelDiscoveryProbe } from './ModelListEditor.tsx'
 import { deriveKeyRef, messageOf, protocolChoices, reasoningLevelChoices } from './store.ts'
+import { protocolNeedsKey } from './protocol-rules.ts'
 import { protocolLabel } from './protocol-label.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import type { en } from './locales.ts'
@@ -180,6 +181,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const { namespace, schema, settingsPath, api, discoverModels, t } = props
   const [draft, setDraft] = useState<Record<string, unknown>>(() => draftAt(schema, namespace, settingsPath))
   const [keyDraft, setKeyDraft] = useState('')
+  const [removingKey, setRemovingKey] = useState<string>()
   const [keyStates, setKeyStates] = useState<Record<string, CredentialView>>({})
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | undefined>(undefined)
@@ -265,11 +267,12 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // catalogs declare `inputModalities`, while pi-ai rows declare `input` and
   // `reasoningEfforts`. Shared id/name/capacity checks remain in both paths,
   // but an unrelated family's fields must not block this card.
+  const probeApi = stringAt(draft, 'api') ?? stringAt(fallback, 'api')
   const ownedModels = schema.getPath(draft, ['models'])
   const modelFailure = layout === 'deepseek'
     ? validateDeepSeekModels(ownedModels)
     : layout === 'pi-ai'
-      ? validatePiAiModels(ownedModels)
+      ? validatePiAiModels(ownedModels, probeApi)
       : undefined
   // An organization provider can never be enabled without a model, so an
   // owned empty list is a delete-the-provider decision, not a valid write —
@@ -282,14 +285,18 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // as "no key supplied" rather than as a key — that is how a card whose
   // provider already has a stored key is edited without re-entering it.
   const keyValue = keyDraft.trim()
-  const credentialRequiredFailure = props.credentialRequired === true
-    && keyDraft.length > 0 && keyValue.length === 0
+  const savedPersonalKey = keyState?.configured === true && keyState.source === 'file'
+    && keyState.writable && !props.scoped && (props.credentialScope ?? 'personal') === 'personal'
+  const clearingKey = savedPersonalKey && removingKey === keyRef && keyDraft.length === 0
+  const mustProvideKey = props.declared === true && protocolNeedsKey(probeApi)
+    && (clearingKey || keyState?.configured !== true)
+  const credentialRequiredFailure = (mustProvideKey || (props.credentialRequired === true && keyDraft.length > 0))
+    && keyValue.length === 0
     ? 'keyRequired' as const
     : undefined
   const shownKeyFailure = credentialRequiredFailure ?? keyFailure
   // What the form currently shows, which is what an interrogation must ask:
   // an edited-but-unsaved endpoint, and a key typed but not yet stored.
-  const probeApi = stringAt(draft, 'api') ?? stringAt(fallback, 'api')
   const probeBaseURL = stringAt(draft, 'baseURL') ?? (props.scoped ? undefined : stringAt(fallback, 'baseURL'))
   const probe = {
     settingsNs: namespace.ns,
@@ -326,7 +333,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       const failure = layout === 'deepseek'
         ? validateDeepSeekModels(schema.getPath(next, ['models']))
         : layout === 'pi-ai'
-          ? validatePiAiModels(schema.getPath(next, ['models']))
+          ? validatePiAiModels(schema.getPath(next, ['models']), probeApi)
           : undefined
       /* v8 ignore next 3 -- unreachable from the card: the same failure disables submit */
       if (failure !== undefined) {
@@ -364,7 +371,11 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       setExpectedRevision(response.result.value.revision)
       setDraft(next)
     }
-    if (keyValue.length > 0) {
+    if (clearingKey) {
+      const removed = await api.credentials.unset({ ref: keyRef })
+      if (!removed.result.ok) return removed.result.error.message
+      setRemovingKey(undefined)
+    } else if (keyValue.length > 0) {
       const stored = await api.credentials.set({ ref: keyRef, value: keyValue })
       if (!stored.result.ok) return stored.result.error.message
     }
@@ -490,6 +501,10 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
               <ApiKeyInput
                 t={t}
                 value={keyDraft}
+                saved={savedPersonalKey && !clearingKey && props.credentialRequired !== true && !props.autoFocusCredential}
+                {...props.credentialOnly || protocolNeedsKey(probeApi) ? {} : {
+                  onClear: () => { setKeyDraft(''); setRemovingKey(keyRef) },
+                }}
                 placeholder={keyPlaceholder}
                 aria-label={t('keyInput')}
                 aria-invalid={shownKeyFailure !== undefined}
@@ -497,8 +512,12 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                 required={props.credentialRequired === true}
                 autoFocus={props.autoFocusCredential === true}
                 disabled={disabled || keyLocked}
-                onChange={(event) => { setKeyDraft(event.target.value) }}
+                onChange={(event) => {
+                  setRemovingKey(undefined)
+                  setKeyDraft(event.target.value)
+                }}
               />
+              {clearingKey ? <p className={styles['notice']}>{t('keyRemovePending')}</p> : null}
               {credentialHint === undefined
                 ? null
                 : (
@@ -603,7 +622,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                   defaultMaxTokens={typeof defaultMaxTokens === 'number' ? defaultMaxTokens : undefined}
                 />
               )
-              : <ModelListEditor {...catalogProps} probe={probe} probeBlocked={keyFailure} discoverModels={discoverModels} />}
+              : <ModelListEditor {...catalogProps} probe={probe} probeBlocked={clearingKey ? 'keyRemovePending' : shownKeyFailure} discoverModels={discoverModels} />}
           </div>
         </details>}
       </>

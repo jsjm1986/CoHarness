@@ -194,5 +194,15 @@ describe('Session Inspector Sidebar tab', () => {
     await ctx.plugin({ apply, inject }).await()
     expect(inspectorInjector(ctx)(id).pickChat(owner, picked, cancelled)).toBeTypeOf('function')
     expect(document.querySelectorAll('[data-session-inspector-picker]')).toHaveLength(1)
+
+    const saved: unknown[] = []
+    ctx.provide('userDocSave', { open: (source: unknown) => { saved.push(source) } })
+    inspectorInjector(ctx)(id).saveToDocuments?.('{"ok":true}\n')
+    expect(saved).toEqual([{
+      kind: 'text',
+      fileName: 'inspector-record.json',
+      mediaType: 'application/json; charset=utf-8',
+      text: '{"ok":true}\n',
+    }])
   })
 })

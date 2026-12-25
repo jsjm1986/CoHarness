@@ -32,6 +32,8 @@ export type TestSqlName =
   | 'set-user-version-18'
   | 'set-user-version-21'
   | 'update-invalid-session-metadata'
+  | 'upstream-schema-v3'
+  | 'upstream-segment-v3'
 
 /** Load one fixed test SQL resource. */
 export function testSql(name: TestSqlName): string {

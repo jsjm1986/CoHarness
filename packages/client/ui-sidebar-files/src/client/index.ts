@@ -13,6 +13,7 @@
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
+import { downloadWorkspaceFile, uploadWorkspaceFile } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -93,6 +94,30 @@ export function apply(ctx: ClientContext): void {
   const inject = filesFace(
     createList(sessionId => transportOf(sessionId)?.api.workspaceFiles, (_sessionId, path) => directoryRelative(path, cwdOf(_sessionId))),
     createWatch(ctx.workspaceResources, targetOf, (_sessionId, path) => directoryRelative(path, cwdOf(_sessionId))),
+    {
+      downloadFile: async (sessionId, path) => {
+        const relative = directoryRelative(path, cwdOf(sessionId))
+        if (relative === undefined || relative === '') return
+        const outcome = await downloadWorkspaceFile(connection, sessionId, relative, { target: targetOf(sessionId) })
+        if (!outcome.ok) throw new Error(outcome.message)
+      },
+      saveFileToDocuments: (sessionId, path) => {
+        const userDocSave = ctx.get('userDocSave')
+        const relative = directoryRelative(path, cwdOf(sessionId))
+        if (userDocSave === undefined || relative === undefined || relative === '') return
+        userDocSave.open({ kind: 'workspace-file', sessionId, path: relative, runtimeTarget: targetOf(sessionId) })
+      },
+      uploadFiles: async (sessionId, directoryPath, files, signal) => {
+        const relative = directoryRelative(directoryPath, cwdOf(sessionId))
+        if (relative === undefined) throw new Error('Workspace directory is unavailable')
+        for (const file of files) {
+          await uploadWorkspaceFile(connection, sessionId, relative || '.', file, {
+            target: targetOf(sessionId),
+            signal,
+          })
+        }
+      },
+    },
   )
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
     {

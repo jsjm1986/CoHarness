@@ -9,7 +9,6 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { expect, it, onTestFinished } from 'vitest'
-import * as CordisInspectProviders from '../src/host.ts'
 import * as ToolCordis from '../src/index.ts'
 
 const RETIRED = ['cordis_define', 'cordis_run', 'cordis_stop', 'cordis_undefine'] as const
@@ -21,8 +20,7 @@ async function setup() {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolExecutor)
-  await ctx.plugin(CordisHostRunner)
-  const hostFiber = await ctx.plugin(CordisInspectProviders)
+  const hostFiber = await ctx.plugin(CordisHostRunner)
   const fiber = await ctx.plugin(ToolCordis)
   const id = SessionId('cordis-inspection')
   const agent = { id, ctx, session: ctx.sessions.create(id) } as Agent
@@ -38,15 +36,15 @@ async function setup() {
 
 it('lists and queries callable tools without creating a dynamic definition', async () => {
   const { ctx, agent, execute } = await setup()
-  expect((await execute('cordis_inspect_list')).isError).toBe(false)
-  const result = await execute('cordis_inspect_query', {
+  expect((await execute('cordis_inspect')).isError).toBe(false)
+  const result = await execute('cordis_inspect', { query: {
     platform: 'host', provider: 'Tool', method: 'listTools',
-  })
+  } })
   expect(result.isError).toBe(false)
   if (result.isError) throw new Error('inspection failed')
   expect(result.value).toMatchObject({ platform: 'host', provider: 'Tool', method: 'listTools' })
   expect(ctx.tools.schemas(agent).map(tool => tool.name)).toEqual([
-    'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self',
+    'cordis_inspect', 'cordis_inspect_self',
   ])
   expect(ctx.dynamicCordisRunner.listPlugins(agent)).toEqual([])
 })
@@ -65,10 +63,10 @@ it.each(RETIRED)('rejects %s through the executor without a hidden registration'
 
 it('does not turn an inspection query into a business service invocation', async () => {
   const { ctx, agent, execute } = await setup()
-  const result = await execute('cordis_inspect_query', {
+  const result = await execute('cordis_inspect', { query: {
     platform: 'host', provider: 'Service', method: 'define',
     input: { name: 'Unreachable definition', code: { host: 'return { apply() {} }' } },
-  })
+  } })
   expect(result.isError).toBe(true)
   expect(result.error?.message).toContain('define')
   expect(ctx.dynamicCordisRunner.listPlugins(agent)).toEqual([])
@@ -96,8 +94,10 @@ it('removes inspection tools and providers when their owning plugin unloads', as
   const { ctx, fiber, hostFiber, agent, execute } = await setup()
   await fiber.dispose()
   expect(ctx.tools.schemas(agent)).toEqual([])
-  expect(await execute('cordis_inspect_query', { platform: 'host', provider: 'Tool', method: 'listTools' }))
+  expect(await execute('cordis_inspect', { query: { platform: 'host', provider: 'Tool', method: 'listTools' } }))
     .toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
+  const registry = ctx.cordisInspect
+  expect(registry.list().map(provider => provider.id)).toEqual(['Service', 'Event', 'Config', 'Builtin', 'Tool'])
   await hostFiber.dispose()
-  expect(ctx.cordisInspect.list()).toEqual([])
+  expect(registry.list()).toEqual([])
 })

@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-24-selected-compaction-position.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-24-selected-compaction-position.md
+document:
+  en: bcec7aa6bfe529e599e82b5f614775e97229d19e
+  zh: 825fec368a00c74937b8806f01b4d86f409342e0
+/agent-note-selected-position-for-automatic-compaction:
+  en: 844f39e08551082b
+  zh: ba4980e7bd5b222d
+/agent-note-selected-position-for-automatic-compaction/problem:
+  en: f846b4466fb5b3b4
+  zh: b8c7d2f74d064b43
+/agent-note-selected-position-for-automatic-compaction/decision:
+  en: ef18a2be9c5fa57f
+  zh: d9ccf723d8b83968
+/agent-note-selected-position-for-automatic-compaction/alternatives-considered:
+  en: 96730a9cf1441e2f
+  zh: dfc3a129594acebd
+/agent-note-selected-position-for-automatic-compaction/consequences:
+  en: 72dcc69536cf45e8
+  zh: 4a7403cfbe7fddd4
+/agent-note-selected-position-for-automatic-compaction/verification:
+  en: 9dadcbd1257433f5
+  zh: 8eddb02b1d886048

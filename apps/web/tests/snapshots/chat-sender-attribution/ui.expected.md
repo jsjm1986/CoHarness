@@ -10,6 +10,10 @@
 - paragraph: ZHOU_REPLY
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -25,6 +29,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: LIN_REPLY
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

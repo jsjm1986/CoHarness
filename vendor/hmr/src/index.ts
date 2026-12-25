@@ -377,7 +377,7 @@ class Hmr extends Service {
       for (const oldFiber of originals) {
         // A replaced parent owns the creation of its new children.
         if (oldFiber.parent.fiber.uid === null) continue
-        const fiber = oldFiber.parent.registry.plugin(plugin, oldFiber._config, this.getOuterStack).ctx.fiber
+        const fiber = oldFiber.parent.registry.plugin(plugin, oldFiber.rawConfig, this.getOuterStack).ctx.fiber
         mounted.push(fiber)
         if (oldFiber.entry && oldFiber.entry !== oldFiber.parent.fiber.entry) {
           fiber.entry = oldFiber.entry

@@ -10,7 +10,7 @@
 
 import type { RpcRequest, RpcResponse } from './rpc.ts'
 import type { ModelModality } from '@deepseek-ai/dsh-llm'
-import type { ModelCatalogFailure, ModelProviderGroup } from './sessions.ts'
+import type { ModelCatalogFailure, ModelProviderGroup, ModelSelection } from './sessions.ts'
 
 /** Wire view of one configurable provider. */
 export interface ConfigurableProviderView {
@@ -57,7 +57,14 @@ export interface LlmApi {
    * settings surface's models view, needing no session. Per-provider listing
    * failures ride `failures` without failing the sound groups.
    */
-  models(request: RpcRequest<{}>): Promise<RpcResponse<{ groups: ModelProviderGroup[]; failures: ModelCatalogFailure[] }>>
+  models(request: RpcRequest<{}>): Promise<RpcResponse<{
+    groups: ModelProviderGroup[]
+    failures: ModelCatalogFailure[]
+    /** The deployment default when visible to this principal. Older hosts omit it. */
+    default?: ModelSelection
+    /** Visible providers with at least one selectable model, in directory order. */
+    routableProviders?: string[]
+  }>>
 
   /**
    * Interrogate a provider endpoint the configuration surface is still
@@ -99,4 +106,8 @@ export interface DiscoveredModelView {
   maxTokens?: number
   /** Accepted request modalities when the source discloses them; absent means unknown. */
   inputModalities?: ModelModality[]
+  /** Whether the model reasons, when disclosed; `true` without {@link reasoningEfforts} means no selectable level is known. */
+  reasoning?: boolean
+  /** Selectable reasoning levels when disclosed, each mapped to the value the endpoint accepts. Never includes `off`. */
+  reasoningEfforts?: Record<string, string>
 }

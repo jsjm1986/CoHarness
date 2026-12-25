@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/deploy/README.md
 document:
-  en: 1c70c46b55726587ef5fa1f656b12d7ac852412e
-  zh: 7d7ad46ef7646b09e7dd85fec0301d343e8f0cbc
+  en: 83227199ea96ff50c906520dcbc238bf22bcf06d
+  zh: e550ac645811a7a2bed3e2a353f444c21ec49764
 /production-deployment-runbook:
   en: bab9204fe333e354
   zh: dda096b4b8c30c4b
@@ -15,8 +15,8 @@ document:
   en: becfe1a5a3ebaec0
   zh: 5eae2dceac275127
 /production-deployment-runbook/install:
-  en: 61a4f6714feb05c6
-  zh: 379d6215e5299524
+  en: 2de3dcf515cce9a7
+  zh: ae95182d03c8439b
 /production-deployment-runbook/per-user-provisioning:
   en: eac189a38d8c6d23
   zh: f8177e5741daaa1b
@@ -24,17 +24,17 @@ document:
   en: 8765a3c3b973ca05
   zh: 4096b9a05eb923c2
 /production-deployment-runbook/android-shell-and-push-providers:
-  en: 27bfd905af326534
-  zh: e27e57ea234c3657
+  en: af55e521a45e5421
+  zh: 3bf78f505441b3d1
 /production-deployment-runbook/tls-entry-and-cutover:
-  en: 5716f70c79602150
-  zh: 5785e144d8da5ee9
+  en: 97a8ae6daed269f2
+  zh: 1c02e567740cc2ed
 /production-deployment-runbook/acceptance:
   en: 6381007832bdb568
   zh: 6e4727e1fad60137
 /production-deployment-runbook/macos-variant-launchd-tunnel-entry:
-  en: e08d98f5c659be61
-  zh: 4c37aea80ea9060e
+  en: db773430b3a77b36
+  zh: c13352cd92d6dcc6
 /production-deployment-runbook/upgrades-and-backup:
   en: 4c6a963ec9d3a868
   zh: eb865d6939e8d8ba

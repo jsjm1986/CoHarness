@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/filesystem.md
 document:
-  en: ff2d6b35f3456395d831e8f00d8f4b31231af0a0
-  zh: 1e9644f6aec33170488236e82f69c62613f6f8c8
+  en: 890d805c138d453e1ce4578517ee321f7204d35a
+  zh: af97f425e76c9f5f6ee9575b7392a978debc9439
 /filesystem:
   en: 9085200a1975c5cd
   zh: 48af21e513f7dc25
@@ -12,8 +12,8 @@ document:
   en: 1232135006b1c067
   zh: f3a6a3abfcd6f852
 /filesystem/write-and-edit-guards-provider-contract:
-  en: 067137c8b8181c98
-  zh: 0a9c8282789d147f
+  en: d10c201b6cc6048e
+  zh: 171ef3a584aff2e7
 /filesystem/the-fs-policy-events-provider-contract-vocabulary:
   en: 5dd0bdff9508350d
   zh: 74d846f58fe561c9

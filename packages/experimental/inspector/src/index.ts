@@ -2,6 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { MAX_STALL_PROFILES } from './shared/stalls.ts'
 import {
   apply as applyHost,
 } from './host/plugin.ts'
@@ -76,6 +77,13 @@ export const Config: z<Config> = z.object({
   port: z.natural().max(65_535).default(9_230),
   clientOrigins: z.array(z.string()).default([]),
   captureFetch: z.boolean().default(true),
+  profileStalls: z.boolean().default(libraryDefaults.profileStalls),
+  stallThresholdMs: z.natural().min(1).default(libraryDefaults.stallThresholdMs),
+  stallHeartbeatIntervalMs: z.natural().min(1).default(libraryDefaults.stallHeartbeatIntervalMs),
+  stallSamplingIntervalUs: z.natural().min(1).default(libraryDefaults.stallSamplingIntervalUs),
+  stallWindowMs: z.natural().min(1).default(libraryDefaults.stallWindowMs),
+  stallMaxCaptureMs: z.natural().min(1).default(libraryDefaults.stallMaxCaptureMs),
+  maxStallProfiles: z.natural().min(1).max(MAX_STALL_PROFILES).default(libraryDefaults.maxStallProfiles),
   maxRequestBodyBytes: z.natural().min(1).default(libraryDefaults.maxRequestBodyBytes),
   maxResponseBodyBytes: z.natural().min(1).default(libraryDefaults.maxResponseBodyBytes),
   maxBodyChunkBytes: z.natural().min(1).default(libraryDefaults.maxBodyChunkBytes),

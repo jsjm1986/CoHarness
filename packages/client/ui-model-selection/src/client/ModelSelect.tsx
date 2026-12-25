@@ -20,6 +20,7 @@
  * through the shared transient Toast anchored to the composer card; the
  * in-menu strip with Retry remains the catalog-load surface.
  */
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import {
   useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type KeyboardEvent, type FocusEvent,
@@ -30,7 +31,7 @@ import type { ModelReasoningEffort, ModelSelection } from '@deepseek-ai/dsh-api-
 import {
   IconBrainOutline16, IconCheckOutline16, IconChevronDownOutline14, IconChevronRightOutline14,
   IconChevronLeftOutline14, IconCloseFill14, Input, MenuGroup, MenuSurface,
-  MobileSheetBackdrop, IconWarningOutline16, observeStickyMenuGroups, rankByName, StateDot, Toast, useMediaQuery,
+  MobileSheetBackdrop, IconWarningOutline16, observeStickyMenuGroups, StateDot, Toast, useMediaQuery,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelSelectInjected } from './slots.ts'
@@ -41,6 +42,9 @@ import css from './ModelSelect.module.css'
 /** Which pane the dropdown shows: the two-row root or one drilled-in list. */
 type Pane = 'root' | 'model' | 'effort'
 type Presentation = 'trigger' | 'section'
+
+// A saved off selection remains valid even when the picker hides it.
+const OFF_HIDDEN_PROVIDERS: ReadonlySet<string> = new Set(['deepseek-account', 'deepseek-official'])
 
 /** Keep the desktop menu unpainted until its first viewport-relative placement. */
 const MEASURE_STYLE = { left: 0, top: 0, visibility: 'hidden' as const }
@@ -120,9 +124,12 @@ export function ModelSelect(
     }))), [groups])
   const showSearch = choices.length > 4
   const modelListOpen = presentation === 'section' ? settingsSection === 'model' : open && pane === 'model'
-  const filteredGroups = useMemo(() => groups.map(group => ({
-    ...group, models: rankByName(group.models, showSearch ? query.trim() : ''),
-  })).filter(group => group.models.length > 0), [groups, query, showSearch])
+  const indexed = useMemo(() => groups.map(group => ({
+    group, index: new TextSearchIndex(group.models, model => ({ fuzzy: [model.name, model.id], substring: [model.description] })),
+  })), [groups])
+  const filteredGroups = useMemo(() => indexed.map(({ group, index }) => ({
+    ...group, models: index.search(showSearch ? query : ''),
+  })).filter(group => group.models.length > 0), [indexed, query, showSearch])
   const visibleModels = useMemo(() => filteredGroups.flatMap(group => group.models.map(model => ({
     provider: group.id, model: model.id,
   }))), [filteredGroups])
@@ -140,18 +147,23 @@ export function ModelSelect(
     : effectiveEffort === undefined
       ? t('effort.providerDefault')
       : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort
-  const effortChoices = useMemo<readonly EffortChoice[]>(() => reasoning === undefined
-    ? []
-    : [
+  const hidesOff = currentChoice !== undefined && OFF_HIDDEN_PROVIDERS.has(currentChoice.selection.provider)
+  const effortChoices = useMemo<readonly EffortChoice[]>(() => {
+    if (reasoning === undefined) return []
+    const offered = hidesOff
+      ? reasoning.efforts.filter(effort => effort.id !== 'off' || effort.id === reasoning.defaultEffort)
+      : reasoning.efforts
+    return [
       ...reasoning.defaultEffort === undefined
         ? [{ key: 'provider-default', effort: undefined, label: t('effort.providerDefault') }]
         : [],
-      ...reasoning.efforts.map((effort: ModelReasoningEffort) => ({
+      ...offered.map((effort: ModelReasoningEffort) => ({
         key: `effort:${effort.id}`,
         effort: effort.id,
         label: effort.name,
       })),
-    ], [reasoning, t])
+    ]
+  }, [reasoning, hidesOff, t])
   const busy = state.status === 'selecting'
 
   const reload = (): void => {

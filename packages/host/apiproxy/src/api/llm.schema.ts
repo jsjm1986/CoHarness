@@ -7,7 +7,7 @@ import { z } from 'zod'
 import type { RequestPayload, ResponseValue } from './rpc-map.ts'
 import type { Wire } from './rpc.schema.ts'
 import type { ConfigurableProviderView, DiscoveredModelView } from './llm.ts'
-import { modelCatalogFailureSchema, modelProviderGroupSchema } from './sessions.schema.ts'
+import { modelCatalogFailureSchema, modelProviderGroupSchema, modelSelectionSchema } from './sessions.schema.ts'
 
 /** ConfigurableProviderView row of llm.providers. */
 export const configurableProviderViewSchema = z.object({
@@ -37,6 +37,8 @@ export const llmModelsRequestSchema = z.object({}) satisfies z.ZodType<Wire<Requ
 
 /** llm.models response value. */
 export const llmModelsValueSchema = z.object({
+  default: modelSelectionSchema.optional(),
+  routableProviders: z.array(z.string().min(1)).optional(),
   groups: z.array(modelProviderGroupSchema),
   failures: z.array(modelCatalogFailureSchema),
 }) satisfies z.ZodType<Wire<ResponseValue<'llm.models'>>>
@@ -48,6 +50,8 @@ export const discoveredModelViewSchema = z.object({
   contextWindow: z.number().int().positive().optional(),
   maxTokens: z.number().int().positive().optional(),
   inputModalities: z.array(z.enum(['text', 'image'])).optional(),
+  reasoning: z.boolean().optional(),
+  reasoningEfforts: z.record(z.string(), z.string().min(1)).optional(),
 }) satisfies z.ZodType<Wire<DiscoveredModelView>>
 
 /** llm.discoverModels request payload. */

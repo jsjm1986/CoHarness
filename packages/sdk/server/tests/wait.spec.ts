@@ -53,7 +53,7 @@ describe('SDK session/wait with parked child input', () => {
       ctx.subagents.registerProvider({
         name: 'local-test', capabilities: NO_START_CAPABILITIES, inheritsParentContext: false,
         start: async () => { throw new Error('wait tests never start a one-shot child') },
-        prepareContinuable: () => Promise.resolve({}),
+        continuable: true,
       })
       ctx.on('agent/pre-step', async ({ agent }, next) => {
         if (agent.session.header.parentSession !== undefined) {
@@ -115,7 +115,7 @@ describe('SDK session/wait failures', () => {
       ctx.subagents.registerProvider({
         name: 'local-test', capabilities: NO_START_CAPABILITIES, inheritsParentContext: false,
         start: async () => { throw new Error('wait tests never start a one-shot child') },
-        prepareContinuable: () => Promise.resolve({}),
+        continuable: true,
       })
       const warnings = vi.spyOn(ctx.logger, 'warn')
       await ctx.subagents.startContinuable({

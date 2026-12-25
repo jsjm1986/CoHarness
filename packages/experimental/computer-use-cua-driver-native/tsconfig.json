@@ -28,6 +28,9 @@
     },
     {
       "path": "../../util/native-command"
+    },
+    {
+      "path": "../../llm/llm"
     }
   ]
 }

@@ -102,6 +102,7 @@ describe('experimental Inspector real Worker', () => {
   it('admits bundled DevTools while keeping configured Client origins on the ingest socket', async () => {
     const clientOrigin = 'https://client.example'
     inspector = await startInspector({ port: 0, captureFetch: false, clientOrigins: [clientOrigin] })
+    expect(inspector.captures).toBeUndefined()
     const url = inspector.endpoint.webSocketDebuggerUrl
     await expect(TestCdpClient.connect(url, { origin: clientOrigin })).rejects.toThrow('403')
     await expect(TestCdpClient.connect(url, { origin: 'devtools://devtools', headers: { Host: 'preview.example' } })).rejects.toThrow('403')

@@ -432,7 +432,7 @@ git diff --check
 
 - [x] **Step 3: Restart the local Web source process after confirming no active turn**
 
-Stop the existing `dsh web --trusted-host harness.maycran.com` process, start the same command from the updated workspace, and confirm port 3080 is healthy before measuring. Do not start a duplicate process.
+Stop the existing `dsh web --trusted-host harness.example.com` process, start the same command from the updated workspace, and confirm port 3080 is healthy before measuring. Do not start a duplicate process.
 
 - [x] **Step 4: Measure the exact reported session locally and through the public URL**
 
@@ -443,7 +443,7 @@ POST `session.history` for `session-004c886f-73b2-4e61-8926-110f4df4726d` with `
 - packed chunk-run count;
 - client-expanded event count;
 - equality of the expanded entries against the direct logical API result;
-- local and `https://harness.maycran.com` timings.
+- local and `https://harness.example.com` timings.
 
 Acceptance: the initial physical response contains the newest complete groups, reports `hasMore: true`, remains near the configured 131,072-byte target unless one indivisible group exceeds it, and expands to the exact original events for that page.
 

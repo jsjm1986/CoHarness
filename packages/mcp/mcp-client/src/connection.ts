@@ -18,17 +18,19 @@ import type { Context } from '@deepseek-ai/cordis'
 import { assertNever, deepEqualJson, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ServerContext } from './server-context.ts'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
-import { withDeadline } from './deadline.ts'
+import { waitForOperation, withDeadline } from './deadline.ts'
 import { McpLocalError } from './diagnostic.ts'
 import { McpProcessOwner } from './managed-stdio.ts'
 import { loadConnectionDependencies } from './sdk.ts'
+import { DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH } from './limits.ts'
+import { McpToolLoader } from './tool-loading.ts'
 import type { McpStatusCell } from './status.ts'
 import type { McpCloseResult } from './types.ts'
 import type { McpGeneration } from './generation.ts'
 import { McpTemplateBinding } from './credentials.ts'
 import { MissingTemplateValue } from './templates.ts'
 import { McpToolRegistrationError, syncTools } from './tools.ts'
-import type { ToolDisposers } from './tools.ts'
+import type { ToolAttempt, ToolDisposers } from './tools.ts'
 import type { Config } from './index.ts'
 
 /** Automatic reconnect policy for one MCP server connection. */
@@ -135,7 +137,16 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   const diagnostic = (error: unknown, operation: string): string => binding.diagnostic(error, operation)
   const lifetime = new AbortController()
   const readiness = Promise.withResolvers<ConnectionOutcome>()
-  type Generation = { wire: McpGeneration; connectedAt?: number }
+  const loader = config.toolLoading === 'on-demand'
+    ? new McpToolLoader(ctx, config.serverName, config.catalogDescriptionMaxLength ?? DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH, status)
+    : undefined
+  type Generation = {
+    wire: McpGeneration
+    probing?: boolean
+    connectedAt?: number
+    attempts?: ReadonlyMap<string, ToolAttempt>
+    refused?: { errors: Set<unknown>; next: Promise<Generation | undefined> }
+  }
   let current: Generation | undefined
   let bindingValue: { config?: Config } | undefined
   let disposed = false
@@ -195,7 +206,19 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
         disposers = await syncTools(record.wire.client, ctx, {
           serverName: config.serverName,
           toolCallTimeoutMs: config.toolCallTimeoutMs,
+          registrar: status,
+          ...loader !== undefined ? { loader } : {},
           signal,
+          recovery: {
+            publish: (attempts) => { record.attempts = attempts },
+            replacement: async (error, name, caller) => {
+              const refusal = record.refused
+              if (refusal === undefined || !refusal.errors.has(error)) return undefined
+              const next = await waitForOperation(refusal.next, caller, config.toolCallTimeoutMs)
+              if (next === undefined || !isCurrent(next)) return undefined
+              return next.attempts?.get(name)
+            },
+          },
           ...config.expandTemplates ? { redact: (text: string) => binding.redact(text) } : {},
         }, disposers, () => isCurrent(record))
       })
@@ -266,6 +289,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
         await syncChain
         stopTimers()
         clearTools()
+        loader?.forgetSelections()
         if (isStopped()) {
           readiness.resolve({ error: new Error('MCP credential refresh cleanup is incomplete') })
           return
@@ -315,13 +339,52 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     client.onclose = () => {
       if (record.connectedAt !== undefined) lost(record, 'connection closed')
     }
+    client.onerror = (error) => {
+      if (!isCurrent(record) || record.connectedAt === undefined || client.transport?.sessionId === undefined) return
+      if (dependencies.sessionRejected(error)) {
+        // Only the exact refused POST is safe to retry. Unknown outcomes and credential changes never replay.
+        if (record.refused !== undefined) {
+          record.refused.errors.add(error)
+          return
+        }
+        const previous = bindingValue?.config
+        const next = Promise.withResolvers<Generation | undefined>()
+        let attempted = false
+        const finish = (candidate?: Generation): void => {
+          stop()
+          lifetime.signal.removeEventListener('abort', cancel)
+          next.resolve(candidate)
+        }
+        const cancel = (): void => { finish() }
+        const stop = status.onChange((value) => {
+          if (value.state === 'connecting') {
+            attempted = true
+            return
+          }
+          if (value.state === 'reconnecting' && !attempted) return
+          const same = previous !== undefined && deepEqualJson(previous, bindingValue?.config)
+          finish(value.state === 'connected' && same ? current : undefined)
+        })
+        lifetime.signal.addEventListener('abort', cancel, { once: true })
+        record.refused = { errors: new Set([error]), next: next.promise }
+        // The SDK emits onerror before rejecting the refused POST. Allow it to deliver that
+        // exact error to the caller before closing unrelated requests on this transport.
+        setImmediate(() => { lost(record, 'server session expired') })
+      } else if (!record.probing && dependencies.eventStreamRefused(error)) {
+        // Servers without an event stream may refuse a GET even while the session is healthy.
+        record.probing = true
+        void record.wire.run(signal => client.ping({ signal, timeout: config.toolCallTimeoutMs }))
+          .catch(() => { /* Only a rejected session reported through onerror invalidates the connection. */ })
+          .finally(() => { record.probing = false })
+      }
+    }
     async function refreshTools(): Promise<void> {
       if (!isCurrent(record)) return
       ctx.logger.info(`${label}: tool list changed, re-syncing`)
       try {
         await enqueueSync(record)
         if (isCurrent(record) && record.connectedAt !== undefined) {
-          status.update({ state: 'connected', toolCount: disposers.size, connectedAt: record.connectedAt })
+          status.update({ state: 'connected', toolCount: loader?.size ?? disposers.size, connectedAt: record.connectedAt })
         }
       } catch (error) {
         if (error instanceof McpToolRegistrationError) lost(record, diagnostic(error, 'tool synchronization'))
@@ -345,7 +408,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       record.wire.assertOpen()
       serverInstructions = instructions
       record.connectedAt = Date.now()
-      status.update({ state: 'connected', toolCount: disposers.size, connectedAt: record.connectedAt })
+      status.update({ state: 'connected', toolCount: loader?.size ?? disposers.size, connectedAt: record.connectedAt })
       readiness.resolve({})
       if (failedAttempts > 0) ctx.logger.info(`${label}: reconnected and re-synced tools (attempt ${failedAttempts}/${policy.maxAttempts})`)
     } catch (error) {

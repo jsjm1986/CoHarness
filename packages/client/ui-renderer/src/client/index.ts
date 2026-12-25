@@ -4,12 +4,14 @@
  * kernel after the required client entries activate.
  */
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
-import { createElement, useLayoutEffect, useState, type ReactNode } from 'react'
+import { createElement, useLayoutEffect, useState, type FC, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, hydrateRoot, type Root } from 'react-dom/client'
 import type { Context } from '@deepseek-ai/cordis'
-import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import { createSlotRenderer } from './scoped-slots.tsx'
+import { createDocumentPortal, type DocumentPortalProps } from './document-portal.tsx'
+import { bindDocumentViewport, type DocumentViewport } from './document-viewport.ts'
 import { buildRenderApp } from './app.tsx'
 
 /** Selector hook over a session's conversation snapshot. */
@@ -20,6 +22,19 @@ export type {
   SlotRenderer, SlotRendererHost, StoreInstanceLike,
 } from '@deepseek-ai/dsh-client-ui-slots'
 export type { SessionProviderProps } from './session-provider.tsx'
+
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface GlobalStandardProps {
+    /** Subscribe to a media query when the browser renderer is active. */
+    useMediaQuery?: (query: string) => boolean
+    /** Detect mobile input behavior independently of viewport width. */
+    useMobile?: () => boolean
+    /** Portals render in the Web document and release their native handlers on unmount. */
+    useDocumentPortal?: () => FC<DocumentPortalProps>
+    /** Read the current layout viewport in CSS pixels and follow window resizes. */
+    useDocumentViewport?: () => DocumentViewport
+  }
+}
 
 /** Mount operation exposed to the framework-free boot kernel. */
 export interface UiRendererService {
@@ -78,6 +93,37 @@ function mountApp(container: HTMLElement, app: () => ReactNode): Root {
  */
 export function apply(ctx: Context): void {
   ctx.slots.install(createSlotRenderer())
+  const portal = createDocumentPortal(document)
+  const media = new Map<string, HostObservable<boolean>>()
+  const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  ctx.slots.provideRoot({
+    keyedHooks: {
+      mediaQuery(query) {
+        const existing = media.get(query)
+        if (existing !== undefined) return existing
+        // Non-browser runs (node e2e booting the client tree) have no matchMedia.
+        const list = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : undefined
+        const source: HostObservable<boolean> = list === undefined ? {
+          getSnapshot: () => false,
+          subscribe: () => () => {},
+        } : {
+          getSnapshot: () => list.matches,
+          subscribe(listener) {
+            list.addEventListener('change', listener)
+            return () => { list.removeEventListener('change', listener) }
+          },
+        }
+        media.set(query, source)
+        return source
+      },
+    },
+    props: {
+      useMobile: () => mobile,
+      useDocumentPortal: () => portal,
+      useDocumentViewport: bindDocumentViewport(document),
+    },
+  })
   const mounted = new Set<() => void>()
   const connection = ctx.get('connection') as ConnectionHandle
   const withdraw = (): void => {

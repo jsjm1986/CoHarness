@@ -18,13 +18,14 @@ const ACCOUNT_VIEW = {
   migrated: true,
   values: {
     locale: { preference: 'en' },
+    'ui-settings': { enabled: false },
     'ui-theme': { preference: 'dark' },
     'ui-conversation': {
       busyEnter: 'queue', chatContentWidth: 748, chatFullWidth: false, chatFontSize: 14,
       transcriptView: 'detailed', performanceUsage: 'detailed', linkOpening: 'sidebar',
     },
   },
-  overrides: { locale: { preference: 'en' }, 'ui-theme': { preference: 'dark' }, 'ui-conversation': {} },
+  overrides: { locale: { preference: 'en' }, 'ui-settings': { enabled: false }, 'ui-theme': { preference: 'dark' }, 'ui-conversation': {} },
 }
 
 it.skipIf(MODE === 'record')('shares the admitted account preference GET across the first connection reset', async () => {
@@ -118,6 +119,9 @@ it.skipIf(MODE === 'record')('shares the admitted account preference GET across 
     const dark = dialog.getByRole('button', { name: 'Dark', exact: true })
     await expect.poll(() => dark.isEnabled()).toBe(true)
     await expect.poll(() => dark.getAttribute('aria-pressed')).toBe('true')
+    const codingView = dialog.getByRole('switch', { name: 'Show coding view', exact: true })
+    await expect.poll(() => codingView.isEnabled()).toBe(true)
+    expect(await codingView.getAttribute('aria-checked')).toBe('false')
     expect(await dialog.getByRole('button', { name: 'Light', exact: true }).getAttribute('aria-pressed')).toBe('false')
     expect(await dialog.getByRole('button', { name: 'System', exact: true }).getAttribute('aria-pressed')).toBe('false')
     expect(await page.evaluate(() => document.body.hasAttribute('data-ds-dark-theme'))).toBe(true)

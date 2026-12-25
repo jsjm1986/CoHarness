@@ -29,6 +29,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+已准备的会话数据通过 `ctx.agents.createFromData(data, { mode })` 接入，模式须与 `data.mode` 一致。恢复时先持有写入权并核对持久版本。版本过期或数据归属不一致会在发布前失败，已有历史保持不变。
+
 在存在实时 agent 的任何地方挂载 `dsh-agent`：它提供 `ctx.agents` 以及插件、UI、钩子和编排器所面向编程的 `Agent` 句柄。在没有驱动器注册工厂之前，该服务保持惰性——随附驱动器是 `dsh-agent-loop`，因此最小的可用组合需要同时加载两者。
 
 <a id="create-or-resume-an-agent"></a>
@@ -111,7 +113,7 @@ await handle.agent.whenIdle()
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：`AgentRegistry`、工厂槽位、发起方作用域、`CreateAgentOptions`/`ResumeAgentOptions` |
 | [`src/runtime-types.ts`](src/runtime-types.ts) | `Agent`、结构化 `Inbox`、`AgentStatus` 与 `agent/*` 事件声明 |
-| [`src/types.ts`](src/types.ts) | `AgentOptions`、取消原因与收件箱投影词汇 |
+| [`src/types.ts`](src/types.ts) | Agent 标识、收件箱值、轮次用时、会话累计时长和 Host 消息序号 |
 | [`src/dispatch.ts`](src/dispatch.ts) | `agentEvents` 融合分发器与 `assembleContextFor(agent)` |
 | [`src/consumed-work.ts`](src/consumed-work.ts) | `foldConsumedWork(events)`：日志消费掉的工作最终怎样了 |
 | [`src/model-selection.ts`](src/model-selection.ts) | `installModelSelection`：把一个选择耦合到组装与路由 |

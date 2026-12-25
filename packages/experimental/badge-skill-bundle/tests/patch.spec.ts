@@ -7,8 +7,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import * as yaml from 'js-yaml'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
@@ -40,7 +39,7 @@ describe('experimental badge-skill bundle', () => {
   })
 
   it('inserts the skill-badge row', () => {
-    const parsed = yaml.load(readFileSync(resolve(root, './cordis.patch.yml'), 'utf8'), { schema: entryListSchema })
+    const parsed = parseEntryYaml(readFileSync(resolve(root, './cordis.patch.yml'), 'utf8'))
     // The bundle inserts its own row so the feature composes identically on
     // every profile layer list; deselecting drops the row again.
     expect(parsed).toEqual([

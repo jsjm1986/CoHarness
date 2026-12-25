@@ -1,8 +1,17 @@
-/** The native-open chooser shared by delivery cards and the change review: default app, registered handlers, file-manager reveal. */
+/**
+ * The file-actions chooser shared by delivery cards and the change review:
+ * native apps when local, plus web download, Save to My Documents, and copy path.
+ */
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  Menu, IconFolderOpenOutline16, IconRightUpOutline16,
+  Menu,
+  IconBrowseOutline16,
+  IconCopyOutline16,
+  IconDownloadOutline16,
+  IconFolderOpenOutline16,
+  IconRightUpOutline16,
+  type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PresentedAction, PresentedHost } from '../presented.ts'
@@ -19,11 +28,9 @@ function ApplicationIcon({ source }: { source: string | null }): ReactNode {
 }
 
 /**
- * Render the anchored association menu: the OS default first, the Host's
- * registered handlers with their loading and failure rows, and the file
- * manager reveal pinned to the footer. The owner keeps the open state, the
- * trigger, and gesture state; the chooser only decodes row selection into the
- * shared (action, application) vocabulary.
+ * Render the anchored file-action menu: native desktop launchers when the Host
+ * supports local opening, alongside browser Download, Save to My Documents,
+ * and Copy workspace path actions that work in both local and remote Web modes.
  * @param props.open - whether the list is showing.
  * @param props.anchor - the trigger element rendered in place.
  * @param props.apps - the file's current association read, when loaded.
@@ -32,10 +39,16 @@ function ApplicationIcon({ source }: { source: string | null }): ReactNode {
  * @param props.className - optional class on the Menu's anchor wrapper.
  * @param props.onClose - invoked on outside click or Escape.
  * @param props.onAction - emit the decoded native action for the owning surface.
+ * @param props.onDownload - optional browser download callback.
+ * @param props.onSaveToDocuments - optional Save to My Documents callback.
+ * @param props.onCopyPath - optional copy-workspace-path callback.
  * @param props.t - localized copy.
  * @returns the anchor wrapper with the conditional menu.
  */
-export function NativeOpenMenu({ open, anchor, apps, host, align = 'end', className, onClose, onAction, t }: {
+export function NativeOpenMenu({
+  open, anchor, apps, host, align = 'end', className, onClose, onAction,
+  onDownload, onSaveToDocuments, onCopyPath, t,
+}: {
   open: boolean
   anchor: ReactNode
   apps: PresentedAppState | undefined
@@ -44,11 +57,14 @@ export function NativeOpenMenu({ open, anchor, apps, host, align = 'end', classN
   className?: string | undefined
   onClose: () => void
   onAction: (action: PresentedAction, application?: string) => void
+  onDownload?: (() => void) | undefined
+  onSaveToDocuments?: (() => void) | undefined
+  onCopyPath?: (() => void) | undefined
 } & PropsLocale<typeof NS>): ReactNode {
+  const hasNative = host !== null && host.available
   const reveal = host?.fileManager ?? 'directory'
-  return <Menu className={className} open={open} autoFocus portal align={align} onClose={onClose}
-    anchor={anchor}
-    items={[
+  const nativeItems: MenuEntry[] = hasNative
+    ? [
       { id: 'open', icon: <IconRightUpOutline16 size={16} className={css.menuActionIcon} />,
         label: t('presented.defaultApp') },
       ...(apps?.loading === true ? [{ id: 'apps:loading', label: t('presented.appsLoading'), disabled: true }] : []),
@@ -58,10 +74,30 @@ export function NativeOpenMenu({ open, anchor, apps, host, align = 'end', classN
         icon: <ApplicationIcon source={app.icon} />,
         label: t(app.default ? 'presented.appDefault' : 'presented.application', { app: app.name }),
       })) ?? []),
-    ]}
-    footer={[{ id: 'reveal', icon: <IconFolderOpenOutline16 />, label: t(`presented.${reveal}`) }]}
+    ]
+    : []
+  const webItems: MenuEntry[] = [
+    ...(onDownload === undefined ? [] : [{ id: 'web:download', icon: <IconDownloadOutline16 size={16} className={css.menuActionIcon} />, label: t('presented.download') }]),
+    ...(onSaveToDocuments === undefined ? [] : [{ id: 'web:save', icon: <IconBrowseOutline16 size={16} className={css.menuActionIcon} />, label: t('presented.saveToDocuments') }]),
+    ...(onCopyPath === undefined ? [] : [{ id: 'web:copy', icon: <IconCopyOutline16 size={16} className={css.menuActionIcon} />, label: t('presented.copyPath') }]),
+  ]
+  const items: MenuEntry[] = [
+    ...nativeItems,
+    ...(nativeItems.length > 0 && webItems.length > 0 ? [{ type: 'separator' as const, id: 'web:sep' }] : []),
+    ...webItems,
+  ]
+  const footer = hasNative
+    ? [{ id: 'reveal', icon: <IconFolderOpenOutline16 />, label: t(`presented.${reveal}`) }]
+    : undefined
+  return <Menu className={className} open={open} autoFocus portal align={align} onClose={onClose}
+    anchor={anchor}
+    items={items}
+    {...(footer === undefined ? {} : { footer })}
     onSelect={(id) => {
-      if (id === 'reveal') onAction('reveal')
+      if (id === 'web:download') { onClose(); onDownload?.() }
+      else if (id === 'web:save') { onClose(); onSaveToDocuments?.() }
+      else if (id === 'web:copy') { onClose(); onCopyPath?.() }
+      else if (id === 'reveal') onAction('reveal')
       else if (id.startsWith('app:')) onAction('open', id.slice(4))
       else onAction('open')
     }} />

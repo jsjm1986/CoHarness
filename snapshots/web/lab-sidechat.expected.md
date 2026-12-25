@@ -1,0 +1,26 @@
+- button "Quote in main conversation":
+  - img
+- status: Added to the main conversation draft
+- dialog "Side conversations":
+  - heading "Side conversations" [level=2]
+  - button "Close":
+    - img
+  - button "New side conversation"
+  - button "Review notes"
+  - button "Rename"
+  - button "Copy session ID"
+  - button "Archive"
+- dialog "Side conversations":
+  - heading "Side conversations" [level=2]
+  - button "Close":
+    - img
+  - button "New side conversation"
+  - button "Review notes"
+  - button "Cancel"
+  - button "Confirm archive"
+- dialog "Side conversations":
+  - heading "Side conversations" [level=2]
+  - button "Close":
+    - img
+  - button "New side conversation"
+  - button "Undo archive"

@@ -7,7 +7,7 @@
  * @module @deepseek-ai/dsh-web-fetch-http
  */
 
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-web'
 import { HttpFetchProvider } from './provider.ts'
@@ -21,7 +21,8 @@ export {
 } from './provider.ts'
 import { DEFAULT_DNS64_DISCOVERY_TIMEOUT_MS, publicHttpNetwork } from './network.ts'
 export type { HttpFetchLimits, HttpFetchResolver } from './provider.ts'
-export { requestPublicWeb } from './network.ts'
+export { publicHttpNetwork, requestPublicWeb } from './network.ts'
+export type { PublicWebRequestOptions } from './network.ts'
 
 /** Default `User-Agent`: an explicit product agent, never a browser disguise. */
 export const DEFAULT_USER_AGENT = 'deepseek-harness/0.0.1 (+https://github.com/deepseek-ai)'
@@ -104,5 +105,5 @@ export function apply(ctx: Context, config: Config): void {
     userAgent: resolved.userAgent,
   }
   ctx.web.registerFetchProvider(new HttpFetchProvider(limits, publicHttpNetwork.resolve,
-    () => ctx.root.get('webFetchTrustedProxyOrigins')))
+    () => ctx[Context.root].get('webFetchTrustedProxyOrigins')))
 }

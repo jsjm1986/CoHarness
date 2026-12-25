@@ -39,6 +39,12 @@
       "path": "../../core/session"
     },
     {
+      "path": "../../compaction/compaction-threshold"
+    },
+    {
+      "path": "../../image/image-generation"
+    },
+    {
       "path": "../../credentials/credentials"
     },
     {
@@ -52,6 +58,9 @@
     },
     {
       "path": "../../interaction/commands"
+    },
+    {
+      "path": "../../computer-use/computer-use"
     },
     {
       "path": "../../interaction/permission-presets"
@@ -73,6 +82,9 @@
     },
     {
       "path": "../../memory/memory"
+    },
+    {
+      "path": "../../session/thread-messaging"
     },
     {
       "path": "../../settings/settings"

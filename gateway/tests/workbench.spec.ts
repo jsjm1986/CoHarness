@@ -52,7 +52,8 @@ describe('workbench account catalog', () => {
         ? { items: [], archivedSessionIds: ['archived-root'] }
         : { items: [
         { sessionId: 'personal-root', updatedAt: 10, blank: false, cwd: '/home/me', projections: { values: { title: 'Personal' } } },
-        { sessionId: 'child', parentSessionId: 'personal-root', updatedAt: 11, blank: false },
+        { sessionId: 'forked-peer', parentSessionId: 'personal-root', updatedAt: 9, blank: false, cwd: '/home/me', projections: { values: { title: 'Forked' } } },
+        { sessionId: 'child', parentSessionId: 'personal-root', origin: 'subagent', updatedAt: 11, blank: false },
         { sessionId: 'archived-root', updatedAt: 12, blank: false },
       ] } },
     }), { status: 200 }))
@@ -64,7 +65,7 @@ describe('workbench account catalog', () => {
     })
     const { items: rows, personalComplete } = await handler(user, new AbortController().signal)
     expect(personalComplete).toBe(true)
-    expect(rows.map(row => row.sessionId)).toEqual(['personal-root', 'project-root'])
+    expect(rows.map(row => row.sessionId)).toEqual(['personal-root', 'forked-peer', 'project-root'])
     expect(rows[0]).toMatchObject({ title: 'Personal', runtime: { kind: 'personal' }, creatorUserId: 1 })
     expect(operationRef.mock.calls).toEqual([
       [{ kind: 'user', id: 1 }, 1, 3],

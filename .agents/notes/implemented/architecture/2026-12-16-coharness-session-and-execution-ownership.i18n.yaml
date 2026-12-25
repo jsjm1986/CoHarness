@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-16-coharness-session-and-execution-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-16-coharness-session-and-execution-ownership.md
+document:
+  en: 4554e396ae0ddb18db7d071c096fda1a5d25caa9
+  zh: d239e57961f1ad974bedbdc934a00c0c22f1f8ac
+/agent-note-coharness-retains-ownership-of-durable-data-and-execution-authority-during-upstream-alignment:
+  en: 93976396d33c9425
+  zh: 9a86f7518fdd573d
+/agent-note-coharness-retains-ownership-of-durable-data-and-execution-authority-during-upstream-alignment/problem:
+  en: 6c607962946f92dd
+  zh: 612645bf6d78101a
+/agent-note-coharness-retains-ownership-of-durable-data-and-execution-authority-during-upstream-alignment/decision:
+  en: fb7d5b5c2e5b7b34
+  zh: a55e1979e4f9550b
+/agent-note-coharness-retains-ownership-of-durable-data-and-execution-authority-during-upstream-alignment/alternatives-considered:
+  en: b0455e981d97f831
+  zh: d149005d5366237b
+/agent-note-coharness-retains-ownership-of-durable-data-and-execution-authority-during-upstream-alignment/consequences:
+  en: 1032848390380eb0
+  zh: 4e2e0ae22b103ad8

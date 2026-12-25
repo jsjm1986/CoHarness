@@ -8,8 +8,10 @@
  * the page declares.
  */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { localizedValues, TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { downloadTextFile, safeDownloadFilename } from '@deepseek-ai/dsh-client-runtime/client'
 import type { PluginInfo, PluginInstallFailureKind, Registry } from '@deepseek-ai/dsh-api-remotes/client'
 import {
   Button, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14,
@@ -99,6 +101,7 @@ const HIGHLIGHT_MS = 2_400
 const EXTENSION_BUNDLES = [
   '@deepseek-ai/dsh-experimental-agent-team-profile',
   '@deepseek-ai/dsh-experimental-voice-input-bundle',
+  '@deepseek-ai/dsh-experimental-read-aloud-bundle',
   '@deepseek-ai/dsh-experimental-auto-review',
   '@deepseek-ai/dsh-experimental-inspector-profile',
 ]
@@ -155,6 +158,10 @@ const BUNDLE_PREVIEWS = new Map<string, Readonly<Record<'en' | 'zh', PreviewLoad
   ['@deepseek-ai/dsh-experimental-badge-skill-bundle', {
     en: () => import('./assets/badge-skill-preview.svg'),
     zh: () => import('./assets/badge-skill-preview.zh.svg'),
+  }],
+  ['@deepseek-ai/dsh-experimental-read-aloud-bundle', {
+    en: () => import('./assets/read-aloud-preview.svg'),
+    zh: () => import('./assets/read-aloud-preview.zh.svg'),
   }],
   ['@deepseek-ai/dsh-experimental-voice-input-bundle', {
     en: () => import('./assets/voice-input-preview.svg'),
@@ -370,10 +377,11 @@ function RowsSection({ rows, t, resolveText, toggle, configure }: {
   readonly configure?: RowConfigure | undefined
 }): ReactNode {
   const [filter, setFilter] = useState('')
-  const query = filter.trim().toLowerCase()
-  const localized = rows.map(row => ({ row, ...rowText(row, resolveText) }))
-  const shown = query === '' ? localized : localized.filter(({ row, title, description }) =>
-    [title, description, row.rowId, row.moduleName].some(value => value?.toLowerCase().includes(query)))
+  const index = useMemo(() => new TextSearchIndex(rows, row => ({
+    fuzzy: [row.rowId, row.moduleName, ...localizedValues(row.meta?.title)],
+    substring: localizedValues(row.meta?.description),
+  })), [rows])
+  const shown = index.search(filter).map(row => ({ row, ...rowText(row, resolveText) }))
   return (
     <section className={css.detailSection} data-plugin-rows>
       <div className={css.sectionHead}>
@@ -1563,6 +1571,25 @@ function InstallDialog({
             ? (
               <div className={css.detailsBody}>
                 <p className={css.installLocation}>{firstRun === undefined ? t('terminalNoOutput') : t('installLocation', { dir: firstRun.cwd })}</p>
+                {install.runs.length > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<IconDownloadOutline16 size={14} />}
+                    onClick={() => {
+                      const logText = install.runs
+                        .map((run, idx) => `# Run ${String(idx + 1)}: ${run.command}\n# cwd: ${run.cwd}\n# exitCode: ${String(run.exitCode ?? 'running')}\n${run.output}`)
+                        .join('\n\n')
+                      downloadTextFile(
+                        `${logText}\n`,
+                        safeDownloadFilename(`plugin-install-${install.spec || 'log'}`, 'plugin-install', 'log'),
+                        'text/plain; charset=utf-8',
+                      )
+                    }}
+                  >
+                    {t('installLogDownload')}
+                  </Button>
+                )}
                 {install.runs.map((run, index) => {
                   const registry = asked?.registries[index]
                   return (

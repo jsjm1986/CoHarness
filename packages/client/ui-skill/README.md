@@ -25,6 +25,8 @@ Choose a skill from the Web composer's `/` suggestions or type `/name` to invoke
 <a id="use-this-package"></a>
 ## Use this package
 
+Skill suggestions use the shared text index to rank name matches and search description substrings within the available catalog.
+
 The [Web application bundle](../../bundle/web-app/README.md) includes this plugin in its browser composition. It has no package-specific configuration fields.
 
 Choose a `/` suggestion or enter a skill name directly. User-only skills carry a localized marker in the menu. A Host command with the same name takes precedence in the command position.

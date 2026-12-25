@@ -4,11 +4,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import agentPresetsRemote from '@deepseek-ai/dsh-agent-preset-registry/remote'
 import userQuestionsRemote from '@deepseek-ai/dsh-user-questions/remote'
 import commandsRemote from '@deepseek-ai/dsh-commands/remote'
+import compactionThresholdRemote from '@deepseek-ai/dsh-compaction-threshold/remote'
 import goalsRemote from '@deepseek-ai/dsh-goal/remote'
+import imageGenerationRemote from '@deepseek-ai/dsh-image-generation/remote'
 import llmRemote from '@deepseek-ai/dsh-llm/remote'
 import dynamicRemote from '@deepseek-ai/dsh-cordis-host-runner/remote'
 import scheduleRemote from '@deepseek-ai/dsh-schedule/remote'
 import memoryRemote from '@deepseek-ai/dsh-memory/remote'
+import threadMessagesRemote from '@deepseek-ai/dsh-thread-messaging/remote'
 import fileReferencesRemote from '@deepseek-ai/dsh-file-reference/remote'
 import pluginInventoryRemote from '@deepseek-ai/dsh-host-plugin-inventory/remote'
 import pluginManagerRemote from '@deepseek-ai/dsh-plugin-manager/remote'
@@ -41,13 +44,16 @@ export type {} from '@deepseek-ai/dsh-agent-preset-registry/remote'
 export type {} from '@deepseek-ai/dsh-user-questions/remote'
 export type {} from '@deepseek-ai/dsh-commands/remote'
 export type {} from '@deepseek-ai/dsh-file-reference/remote'
+export type {} from '@deepseek-ai/dsh-compaction-threshold/remote'
 export type {} from '@deepseek-ai/dsh-goal/remote'
+export type {} from '@deepseek-ai/dsh-image-generation/remote'
 export type {} from '@deepseek-ai/dsh-llm/remote'
 export type {} from '@deepseek-ai/dsh-host-plugin-inventory/remote'
 export type {} from '@deepseek-ai/dsh-permission-presets/remote'
 export type {} from '@deepseek-ai/dsh-session-reference/remote'
 export type {} from '@deepseek-ai/dsh-schedule/remote'
 export type {} from '@deepseek-ai/dsh-memory/remote'
+export type {} from '@deepseek-ai/dsh-thread-messaging/remote'
 export type {} from '@deepseek-ai/dsh-subagent/remote'
 export type * from '@deepseek-ai/dsh-subagent/client'
 // The forwarded-event allowlist's selection seat: without it in the consumer's
@@ -169,9 +175,10 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const owned = ctx.effect(function* () {
     let preceding = Promise.resolve()
     for (const contribution of [
-      agentPresetsRemote, commandsRemote, goalsRemote, llmRemote, dynamicRemote,
+      agentPresetsRemote, commandsRemote, compactionThresholdRemote, goalsRemote, imageGenerationRemote, llmRemote, dynamicRemote,
       fileReferencesRemote, pluginInventoryRemote, pluginManagerRemote, mcpManagerRemote, pluginMarketRemote, pluginRegistryProbeRemote,
       memoryRemote,
+      threadMessagesRemote,
       permissionPresetsRemote,
       sessionReferencesRemote, subagentsRemote, scheduleRemote, userQuestionsRemote,
     ]) {

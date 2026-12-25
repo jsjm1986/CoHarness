@@ -691,4 +691,53 @@ describe('preset guide help', () => {
       activeElement.mockRestore()
     }
   })
+
+  it('copies, downloads, and saves viewed preset YAML to My Documents', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preset-yaml')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const saveToDocuments = vi.fn()
+    const store = createSnapshotStore<AgentPresetSectionState>({
+      ...READY,
+      view: { id: 'standard', title: 'Standard', content: 'plugins:\n  standard: {}\n' },
+    })
+    const props: AgentPresetSectionProps = {
+      load: vi.fn(async () => {}),
+      close: vi.fn(),
+      view: vi.fn(async () => {}),
+      closeView: vi.fn(),
+      beginCopy: vi.fn(),
+      cancelCopy: vi.fn(),
+      setCopyId: vi.fn(),
+      setCopyName: vi.fn(),
+      confirmCopy: vi.fn(async () => {}),
+      openLocation: vi.fn(async () => {}),
+      confirmDelete: vi.fn(),
+      remove: vi.fn(async () => {}),
+      makeDefault: vi.fn(async () => {}),
+      setPickerVisible: vi.fn(async () => {}),
+      useAgentPresetSection: bindSnapshotSelector(store),
+      useCanSaveToDocuments: <S,>(s: (v: boolean) => S) => s(true),
+      saveToDocuments,
+      t: (key: keyof typeof en) => en[key],
+    } as never
+    render(<AgentPresetSection {...props} />)
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: en.copyYaml }))
+    await waitFor(() => { expect(writeText).toHaveBeenCalledWith('plugins:\n  standard: {}\n') })
+    expect(within(dialog).getByText(en.copiedYaml)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: en.downloadYaml }))
+    expect(createObjectURL).toHaveBeenCalledOnce()
+    expect(click).toHaveBeenCalledOnce()
+    fireEvent.click(within(dialog).getByRole('button', { name: en.saveToDocuments }))
+    expect(saveToDocuments).toHaveBeenCalledWith({
+      kind: 'text',
+      fileName: 'standard-agent.cordis.yml',
+      mediaType: 'text/yaml; charset=utf-8',
+      text: 'plugins:\n  standard: {}\n',
+    })
+    vi.restoreAllMocks()
+  })
 })

@@ -4,13 +4,15 @@ import type { ChangeRequestRef, ChangeRequestUpdate } from '@deepseek-ai/dsh-exp
 import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
 
 /**
- * How a change request became bound to a Session: `created` when a
- * `gh pr create` result printed its URL, `referenced` when a `gh pr view`,
- * `gh pr edit`, or `gh pr checkout` call named it or its result printed its
- * own URL, `discovered` when a lookup found it for a branch the Session pushed
- * or works on, `tracked` when a caller bound it by URL.
+ * How a change request became bound to a Session: `created` when the result of a command a registered rule names as a
+ * creation printed its URL, `referenced` when a command a rule names as a reference named it, its result printed its
+ * own URL, or a lookup for it found the URL, `discovered` when a lookup found it for a branch the Session pushed or
+ * works on, `tracked` when a caller bound it by URL.
  */
 export type BindingOrigin = 'created' | 'referenced' | 'discovered' | 'tracked'
+
+import type { ForgeCommandGroup, ForgeCommandRule, ForgeCommandArguments, ForgeCommandSelection } from '@deepseek-ai/dsh-experimental-forge/types'
+export type { ForgeCommandGroup, ForgeCommandRule, ForgeCommandArguments, ForgeCommandSelection }
 
 /** Binding evidence that a shell command and its result can carry. */
 export interface CommandEvidence {
@@ -20,13 +22,15 @@ export interface CommandEvidence {
   readonly pushes: boolean
   /** Change request URLs explicitly selected by URL or by number, repository, and host. */
   readonly named: readonly string[]
+  /** Ids of the rules whose commands the command runs, whose output forms read the result's URLs. */
+  readonly rules: readonly string[]
 }
 
 /** Payload of the `plugin:forge-session/binding` record. */
 export interface BindingRecord {
   /**
    * `track` binds or restores, `dismiss` hides, `discover` binds a branch lookup,
-   * and `reference` binds a CLI selector lookup without restoring dismissed entries.
+   * and `reference` binds a command lookup without restoring dismissed entries.
    */
   readonly action: 'track' | 'dismiss' | 'discover' | 'reference'
   /** Web URL of the change request. */
@@ -55,11 +59,11 @@ export interface PushedBranch {
   readonly remote: string
   /** Branch name on the remote. */
   readonly branch: string
-  /** Sequence number of the latest `tool/result` event that reported this branch. */
+  /** Sequence number of the latest `tool/result` or `tool/ptc-dispatch` event that reported this branch. */
   readonly seq: SessionSeq
 }
 
-/** Host-only projection state folded from shell results and binding records. */
+/** Host-only projection state folded from shell results, program dispatches, and binding records with the registered rules. */
 export interface ForgeChangeRequestsState {
   /** Shell calls awaiting their result, in call order. */
   readonly pending: readonly PendingCommand[]

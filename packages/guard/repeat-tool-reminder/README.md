@@ -33,13 +33,16 @@ This package helps a model escape loops in which it calls the same tool with ide
   config:
     thresholds: [3, 5, 8]        # default; consecutive counts that trigger a reminder
     include: []                  # tool-name patterns to track; empty ⇒ all tools
-    exclude: [todo_write]        # tool-name patterns transparent to the chain
+    exclude: [todo_write, team_task_update, update_goal]
+    restartCountAfter: [wait_agent, job_output, ask_user_question]
     argumentsPreviewChars: 500   # default; cap on arguments quoted in the detailed reminder
 ```
 
 `thresholds` fails loud at plugin load: an empty list, a non-integer, a value below 2, or a duplicate throws, never a silent fall-back to defaults; `argumentsPreviewChars` equally rejects anything but an integer >= 1. The list is normalized to ascending order; the FIRST threshold delivers a short generic nudge, every later threshold delivers the detailed form naming the tool, the run length, and the canonical arguments — limited to a prefix of at most `argumentsPreviewChars` UTF-16 code units without splitting a surrogate pair, with a count of omitted units, so a looping `write`/`edit` payload cannot ride into the next request unbounded (the chain key always compares the FULL canonical string; the cap bounds the reminder, never the detection).
 
 `include`/`exclude` entries support `*` wildcards and are predicates over whatever tools exist at call time, not references to registry entries — a pattern matching no currently registered tool is NOT an error (`exclude: [mcp_*]` stays valid in a deployment that loads no MCP tools), unlike `toolOrder`'s referent check.
+
+The base profile excludes progress updates from counting and sets `restartCountAfter` for the three waiting actions shown above. A successful matching call clears the Agent’s chain. A failed call follows the usual counting rules. Nested tool calls do not affect the outer count. Independent compositions default to an empty restart list.
 
 <a id="chain-semantics"></a>
 ## Chain semantics

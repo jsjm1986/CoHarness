@@ -67,6 +67,8 @@ kind: "package-reference"
 | `url` / `headers` | — | streamable-http：端点 URL 与额外请求标头 |
 | `maxResponseBytes` | `16,777,216` | streamable-http 单次 HTTP 响应或持久 GET 流中单个事件的解码字节上限 |
 | `toolCallTimeoutMs` | `60,000` | 每次 `tools/call` 或资源请求的超时 |
+| `toolLoading` | `eager` | `on-demand` 为每个服务器提供加载工具和目录 |
+| `catalogDescriptionMaxLength` | `160` | 单条目录摘要的长度上限，至少为 4 个字符 |
 | `maxInstructionBytes` | `32,768` | 包括服务器归属信息在内的服务器指令 UTF-8 字节上限；超出时连接失败 |
 | `failOnStartupError` | `false` | 初始连接或工具同步失败时拒绝插件激活 |
 | `reconnect.enabled` | `true` | 连接丢失后自动重新连接 |
@@ -90,6 +92,8 @@ Streamable HTTP 接受不含内嵌凭据的 HTTP 和 HTTPS URL。重定向必须
 - SDK 负责发现分页及页数上限。发现失败会保留之前的工具；格式错误的游标链遵循 SDK 的处理行为。
 - 工具更新与已有工具名称冲突时，该更新会被整体拒绝——绝不会得到该服务器的部分工具集。
 
+服务器 `demo` 设置 `toolLoading: on-demand` 后，向 `mcp__demo__load_tools` 传入 `{"tools":["ping"]}`，即可将 `mcp__demo__ping` 加入调用 Agent 的工具列表。目录列出原始名称和描述首行。该服务器上的 `load_tools` 名称由加载工具占用。同级 Agent 和子 Agent 各自加载，现有工具限制继续生效。刷新后仅恢复新一代仍提供的名称。更新或撤销引用的凭据会清空选择。整批加载被拒绝时，不保留本次新增的工具。
+
 ### 调用工具与读取结果
 
 模型调用 MCP 工具时，调用会以每次调用超时（默认 60 秒）发往远程服务器，并像其他工具调用一样可以取消。结果按块顺序以普通文本返回；资源链接以文本形式显示名称与 URI。如果服务器报告错误，调用会明确失败——模型不会看到虚假的成功。
@@ -101,6 +105,8 @@ Streamable HTTP 接受不含内嵌凭据的 HTTP 和 HTTPS URL。重定向必须
 服务器的工具会在 harness 开始首个轮次之前出现。设置 `startupTimeoutMs` 可为每次连接尝试设定上限，包括模板解析与首次工具发现；省略时不设整体尝试截止。工具列表通知会刷新已注册工具；发现失败保留原有工具集，注册冲突则关闭连接并应用重连策略。
 
 服务器连接断开时——例如本地服务器进程崩溃——插件会以从 500 ms 起逐次翻倍、上限 30 s 的延迟自动重连，并刷新工具集；重连进度在日志中可见。中断期间最后已知的工具仍会列出，但对它们的调用会失败，直到服务器恢复。连续失败十次后，该服务器的工具会被移除，重连停止，直到你重载配置或重启 harness；服务器持续连接一段时间后，该计数会重置。设置 `reconnect.enabled: false` 可禁用自动重连——此时工具在断开后仍会列出，但调用失败，直到你重载。编辑配置项会在原地重载服务器连接，未变的名称保持不变。
+
+已建立的 Streamable HTTP 会话在 POST 返回 404 或会话相关的 400 时结束该代连接。明确被拒绝的调用只在首次替代连接成功、连接配置未变且工具定义一致时，经执行策略再次检查后重试一次。取消、凭据变化、工具缺失或结果不确定的传输失败均阻止重试。事件流 GET 被拒绝时先探测会话。
 
 <a id="runtime-templates-and-credentials"></a>
 ### 运行时模板与凭据
@@ -140,6 +146,7 @@ Streamable HTTP 接受不含内嵌凭据的 HTTP 和 HTTPS URL。重定向必须
 | [`src/generation.ts`](src/generation.ts) | 传输所有权、取消、待处理工作与已确认关闭 |
 | [`src/credentials.ts`](src/credentials.ts) | 运行时模板绑定与每个解析值的脱敏 |
 | [`src/templates.ts`](src/templates.ts) | 凭据模板语法、替换与引用发现 |
+| [`src/tool-loading.ts`](src/tool-loading.ts) | 各 Agent 的按需加载、目录和代次切换 |
 | [`src/server-context.ts`](src/server-context.ts) | 资源提供方注册与字面服务器指令 |
 | [`src/tools.ts`](src/tools.ts) | 工具桥接：发现、命名、注册交换、执行、图片投影 |
 | [`src/transport.ts`](src/transport.ts) | 托管 stdio 与 SDK Streamable HTTP 传输工厂 |
@@ -199,11 +206,11 @@ stdio 发现与服务分别使用经过准入的进程。 两个进程均使用�
 
 #### 模型看到什么
 
-发现成功后，SDK 接受的 MCP 工具以原生工具名称 `mcp__<serverName>__<rawName>`（或其确定性规范化形式）出现，携带服务器描述和输入 schema。重新同步会替换注册代；释放或重连预算耗尽会移除工具。未声明 tools 能力的服务器以空工具集连接。
+默认全量加载时，发现成功后，SDK 接受的 MCP 工具以原生工具名称 `mcp__<serverName>__<rawName>`（或其确定性规范化形式）出现，携带服务器描述和输入 schema。重新同步会替换注册代；释放或重连预算耗尽会移除工具。未声明 tools 能力的服务器以空工具集连接。
 
 #### Token 影响
 
-工具注册期间，工具描述与输入 schema 会进入每次请求；重新同步会替换而非累积 schema，服务器限定名称也会为每个工具定义和调用增加 token。已配置客户端还会启用[共享资源工具与服务器名称提示词](../mcp-resources/README.zh.md#model-experience)。
+按需加载只提供目录与已选择工具的完整 schema。默认全量加载下，已注册工具的描述与输入 schema 会进入每次请求，重新同步会替换而非累积 schema，服务器限定名称也会为每个工具定义和调用增加 token。已配置客户端还会启用[共享资源工具与服务器名称提示词](../mcp-resources/README.zh.md#model-experience)。
 
 #### KV Cache 影响
 
@@ -235,7 +242,7 @@ stdio 发现与服务分别使用经过准入的进程。 两个进程均使用�
 
 #### KV Cache 影响
 
-未变化的指令保留相同提示词文本。更新或移除指令会改变下一次组装的系统消息及其可复用前缀。
+未变化的指令保留相同提示词文本。替换或移除指令时，模型会收到提示，说明哪台服务器的旧指令已经失效。
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延期工作

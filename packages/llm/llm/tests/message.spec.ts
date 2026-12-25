@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
   ToolCallId,
+  type SystemPromptMessageSource,
   boundContextSummary,
   CONTEXT_SUMMARY_MAX_CHARS,
   createAssistantMessage,
@@ -8,9 +9,19 @@ import {
   createSystemMessage,
   createToolResultMessage,
   createUserMessage,
+  extractTextContent,
   freezeMessage,
   MessageId,
 } from '@deepseek-ai/dsh-llm'
+
+it('extracts text in order and trims empty blocks only when requested', () => {
+  const blocks = [
+    { type: 'text', text: ' one ' }, { type: 'reasoning', text: 'private' },
+    { type: 'text', text: '  ' }, { type: 'text', text: ' two' },
+  ] as const
+  expect(extractTextContent(blocks)).toBe(' one    two')
+  expect(extractTextContent(blocks, { trim: true, separator: '\n' })).toBe('one\ntwo')
+})
 
 describe('message construction', () => {
   it('detaches and freezes developer tool names without copying their definitions', () => {
@@ -32,7 +43,7 @@ describe('message construction', () => {
   it('preserves system-prompt attribution on immutable system messages', () => {
     const expectedSource: { kind: 'system-prompt' } = { kind: 'system-prompt' }
     const message = createSystemMessage('rule')
-    expectTypeOf(message.source).toEqualTypeOf(expectedSource)
+    expectTypeOf(message.source).toEqualTypeOf<SystemPromptMessageSource>()
     expect(message.role).toBe('system')
     expect(message.content).toEqual([{ type: 'text', text: 'rule' }])
     expect(message.source).toEqual(expectedSource)

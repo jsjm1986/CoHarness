@@ -14,7 +14,7 @@
 |---|---|---|
 | `compaction/start` | `{ turn }` | 获取日志记录的锁；数字标识尚未结束的自动轮次，`null` 标识独立手动尝试 |
 | `compaction/summary` | `{ summary, rawOutput?, llmStreamCall?, shadowedRange, shadowedSeqs, shadowedTokenCount, provider, model, maxTokens?, usage? }` | 安全摘要投影、可选的完整提供方输出与 usage、生成结果时恰好通过此上下文的 `ctx.llm.stream()` 发起一次调用所带的 `llmStreamCall: true` 标记（此时必须提供完整的 `rawOutput`）、被遮蔽的 surface 边界对（`start`/`end` seq——位置跨度，而非数值区间）、按 surface 顺序排列的被遮蔽 seq、估算 token 数，以及摘要调用的 envelope（`provider`、`model`，若有生成上限则还包括该上限）——写入日志后，该一次性请求可由日志 + 代码重建（见可重建性 Agent Note）；未带标记的 `rawOutput` 并不能判定调用路径 |
-| `compaction/end` | `{ turn, error? }` | 使用相同的数字或 `null` 归属值释放锁（`error` 记录失败尝试） |
+| `compaction/end` | `{ turn, error?, outcome? }` | 使用相同的数字或 `null` 归属值释放锁（`error` 记录失败尝试；`outcome` 说明当前轮次的后续步骤会 `retry`、已经 `paused`，还是已被 `cancelled`） |
 
 锁括住**整个**操作：先追加 `compaction/start`，然后执行摘要生成、写入 `compaction/summary` 记录与 `user/message` 替换，最后才追加 `compaction/end`。最后释放锁意味着操作中途崩溃会表现为可检测的遗留锁（有 `compaction/start` 而无匹配的 `compaction/end`），而非一个虚假声称压缩已完成的 `compaction/end`。
 
@@ -101,6 +101,75 @@ type ManualCompactionErrorCode =
 压力压缩在串行 `agent/pre-step` 中运行，先于请求推导。一旦压力或规范化溢出满足条件，compaction-basic 会在选择范围前调用可选的 [`ctx.toolResultPruner`](../../packages/compaction/compaction-tool-result-pruner/README.zh.md)，再通过 `ctx.tokenMeter` 重新测量，并且可以在不生成摘要的情况下推进 surface。失败请求的恢复在失败的步骤关闭后通过 `agent/request-error` 运行；仅当 surface replacement generation 前进时才返回重试动作，即便后续摘要工作在剪枝后抛异常亦如此；取消仍然优先。区域边界保持工具调用/结果配对，但不保持整个轮次，因此一个过大轮次中较早关闭的步骤可以被压缩。`dsh-compaction-basic` 拥有阈值、保留尾部策略、溢出上限与失败处理。
 
 该 Service Definition 导出 `toolPairingBalancedBefore(session, seq)` 与 `toolPairingBalancedAfter(session, seq)`，用于检查 seq 之前与之后的工具调用/结果配对。两者都会验证当前 surface 成员关系，并拒绝缺失的 seq 与遗留结果；[包约定](../../packages/compaction/compaction/README.zh.md#tool-pairing-boundaries)定义其缓存行为。
+
+<a id="selected-position"></a>
+## 选择的位置
+
+[`dsh-compaction-threshold`](../../packages/compaction/compaction-threshold/README.zh.md)（`ctx.compactionThreshold`）拥有用户为自动压力压缩选择的位置。仅写入日志的 `compaction/threshold` 事件携带 `{ percent, applies, actor? }`：占会话所用窗口的比例，`null` 表示自动位置；立即生效还是等当前轮次结束；以及做出修改的项目成员。`compactionThreshold` 投影折算当前选择与等待中的选择。
+
+后端为自己负责压缩的 agent 回答带作用域的 `compaction/facts` waterfall，并在检查压力时把同样的信息传给 `thresholdTokens()`：
+
+```ts type-equiv
+/** Route and policy facts reported by the compaction backend that owns the session. */
+interface CompactionFacts {
+  /** Route context capacity. */
+  readonly contextWindow: number
+  /** Output cap the route requests; 0 when none is declared. */
+  readonly outputTokens: number
+  /** Whether the route lowers its output cap to the room its input leaves. */
+  readonly outputFitsContext: boolean
+  /** Position from the backend's own rule; undefined when that rule has no answer for this route. */
+  readonly ruleTokens: number | undefined
+  /** Recent conversation the backend keeps verbatim. */
+  readonly retainTokens: number
+  /** Whether repeated failures have paused the backend. */
+  readonly paused: boolean
+}
+```
+
+Remote 方法 `budget` 描述一个会话，`select` 修改它，`saveDefault` 为之后的会话保存请求者的位置：
+
+```ts type-equiv
+/** One selectable or effective compaction position. */
+interface CompactionPosition {
+  /** Rounded share of the context window, from 1 to 100. */
+  readonly percent: number
+  /** Context size at which compaction runs. */
+  readonly tokens: number
+  /** Estimated largest reply once the context reaches `tokens`; null when the route declares no output cap. */
+  readonly replyTokens: number | null
+}
+```
+
+```ts type-equiv
+/** Compaction position and limits of one live session, estimated for its latest request route. */
+interface CompactionBudget {
+  /** Route context capacity. */
+  readonly contextWindow: number
+  /** Position in effect; null when this route never compacts before its window is full. */
+  readonly current: CompactionPosition | null
+  /** Position without a user selection; null when this route never compacts before its window is full. */
+  readonly automatic: CompactionPosition | null
+  /** Selectable positions in ascending percent order; empty when the window leaves no useful range. */
+  readonly positions: readonly CompactionPosition[]
+  /** Estimated context size right after a compaction. */
+  readonly afterTokens: number
+  /** Whether repeated failures have paused automatic compaction. */
+  readonly paused: boolean
+  /** Whether the requesting participant may change this session's position. */
+  readonly writable: boolean
+  /** The requesting user's position for new sessions; null in projects and without a settings provider. */
+  readonly personalDefault: { readonly percent: number | null } | null
+}
+```
+
+```ts type-equiv
+/**
+ * When a selection takes effect: `now` for the next request, or `after-turn`
+ * once the open turn has ended.
+ */
+type CompactionThresholdApplies = 'now' | 'after-turn'
+```
 
 ## 工具结果剪枝产出
 
@@ -209,6 +278,55 @@ Types: [CommandId](commands.zh.md) · [SessionSeq](session.zh.md)
 
 Source: [`packages/compaction/compaction/src/index.ts`](../../packages/compaction/compaction/src/index.ts)
 
+<a id="ctxcompactionthreshold--compactionthresholdpolicy"></a>
+
+### `ctx.compactionThreshold` — `CompactionThresholdPolicy`
+
+Owns each session's automatic-compaction position and the personal default behind new sessions.
+
+```ts cordis-catalog
+/**
+ * Resolve where automatic compaction runs for one session.
+ * @param session - session whose logged selection applies.
+ * @param facts - route and policy facts of the request being checked.
+ * @returns the position in tokens, or undefined when neither the selection nor the backend rule has one.
+ */
+thresholdTokens(session: Session, facts: CompactionFacts): number | undefined
+
+/**
+ * Describe the position and its limits for the latest request route.
+ * @param agent - live agent owning the session.
+ * @returns the current budget, or null before the first request and without a compaction backend.
+ */
+@Remote('budget') async budget(agent: Agent): Promise<CompactionBudget | null>
+
+/**
+ * Select the position for one session. A position that compacts later applies
+ * to the next request; one that compacts earlier waits until an open turn ends.
+ * Repeating the latest selection records nothing.
+ * @param agent - live agent owning the session.
+ * @param percent - window share from 1 to 100, or null for the automatic position. Values outside
+ * the route's selectable range are kept and clamped wherever they are applied.
+ * @returns when the selection takes effect.
+ * @throws {RemoteError} `gateway/bad-request` for an invalid share, or
+ * `compaction-threshold/unavailable` when the current route offers no selection.
+ */
+@Remote('select') async select(agent: Agent, percent: number | null): Promise<CompactionThresholdApplies>
+
+/**
+ * Save the requesting user's position for sessions started later. Existing
+ * sessions keep their own selection.
+ * @param percent - window share from 1 to 100, or null for the automatic position.
+ * @returns completion once the setting is stored.
+ * @throws {RemoteError} `gateway/bad-request` for an invalid share or without a settings provider.
+ */
+@Remote('saveDefault') async saveDefault(percent: number | null): Promise<void>
+```
+
+Types: [Agent](core.zh.md) · [Session](session.zh.md)
+
+Source: [`packages/compaction/compaction-threshold/src/index.ts`](../../packages/compaction/compaction-threshold/src/index.ts)
+
 <a id="ctxtoolresultpruner--toolresultpruner"></a>
 
 ### `ctx.toolResultPruner` — `ToolResultPruner`
@@ -254,6 +372,28 @@ Source: [`packages/compaction/compaction-tool-result-pruner/src/index.ts`](../..
 <a id="compaction-events"></a>
 
 ### `compaction/*` events
+
+<a id="compactionfacts--waterfall"></a>
+
+#### `compaction/facts` — waterfall
+
+Ask the compaction backend mounted for one agent about its latest request route. A backend answers for the agents it compacts; `next()` delegates when it has no route to report.
+
+```ts cordis-catalog
+/**
+ * Ask the compaction backend mounted for one agent about its latest request
+ * route. A backend answers for the agents it compacts; `next()` delegates
+ * when it has no route to report.
+ * @param payload.agent - agent whose route is described.
+ * @param next - delegate to the next backend.
+ * @mode waterfall
+ */
+'compaction/facts'( this: Scoped<Agent>, payload: { agent: Agent }, next: () => Promise<CompactionFacts | undefined>, ): Promise<CompactionFacts | undefined>
+```
+
+Types: [Agent](core.zh.md) · [Scoped](scope.zh.md)
+
+Source: [`packages/compaction/compaction-threshold/src/index.ts`](../../packages/compaction/compaction-threshold/src/index.ts)
 
 <a id="compactionsummary-error--waterfall"></a>
 

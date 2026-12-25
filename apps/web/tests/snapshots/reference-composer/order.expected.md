@@ -4,6 +4,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - button "System prompt":
@@ -22,7 +24,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
 - textbox "Message COHARNESS"
 - button "Add images or documents":
   - img
@@ -36,6 +37,7 @@
   - img
 - button "Send message" [disabled]
 - group "Session statistics":
-  - img
-  - text: 1 turn · 1 step
+  - button "1 turn · 1 step":
+    - img
+    - text: 1 turn · 1 step
 - separator "Adjust transcript content width"

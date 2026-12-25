@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Verification hosts",
+    "description": "Run a fixed administrator-defined task with selected Session changes on a dedicated verification host."
+  }
+}

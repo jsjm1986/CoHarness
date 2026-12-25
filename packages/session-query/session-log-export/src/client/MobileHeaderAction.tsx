@@ -10,7 +10,8 @@ import css from './HeaderAction.module.css'
 export type SessionLogDownloadMobileHeaderActionProps =
   PropsRuntime<'shell.mobile.header.actions'>
   & PropsLocale<typeof NS>
-  & InjectFace<SessionLogDownloadDialogInjected>
+  & Omit<InjectFace<SessionLogDownloadDialogInjected>, 'useCanSaveToDocuments'>
+  & { useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S }
 
 /**
  * Render the compact icon-only Session export action and its shared dialog.

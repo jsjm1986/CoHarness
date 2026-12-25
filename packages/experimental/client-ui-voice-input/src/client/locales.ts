@@ -5,6 +5,18 @@ export const NS = 'voice-input'
 
 /** Chinese dictionary and key source. */
 export const zh = {
+  cloudConsent: '允许将本次录音发送到 {destination} 进行云听写吗？可能产生费用。取消录音即可撤销授权。此授权不包括朗读。',
+  cloudDestination: '确认后才会把单次录音发往 {destination}。可随时取消听写。',
+  cloudRevoked: '云听写授权已失效，请重新确认。',
+  'preparation.unavailable': '请管理员配置云听写凭据',
+  'cloudFailure.sign-in-required': '请管理员配置云听写凭据。',
+  'cloudFailure.api-key-invalid': '听写凭据无效，请联系管理员。',
+  'cloudFailure.rate-limited': '听写请求过于频繁，请稍后重试。',
+  'cloudFailure.quota-exceeded': '云听写额度不足，请改用本地识别。',
+  'cloudFailure.service-unavailable': '云听写暂不可用，请稍后重试。',
+  'cloudFailure.invalid-audio': '录音无效，请重新录制。',
+  'cloudFailure.timeout': '云听写超时，请重试。',
+  'cloudFailure.service-error': '云听写失败，请重试。',
   nav: '语音',
   itemSummary: '识别提供方、语言与本地模型准备',
   dictate: '听写',
@@ -97,7 +109,8 @@ export const zh = {
   loading: '正在读取识别服务…', requesting: '请允许使用麦克风…', recording: '正在录音…',
   interrupted: '录音中断，请重试。',
   local: '音频在运行 DSH 的机器上识别。需要下载模型时，请确保该机器能访问所选下载源及其文件服务。如需代理，请在该机器上配置。',
-  cloud: '音频将发送至所选云端服务。',
+  cloud: '每次确认后，音频才会发送至所选云端服务。',
+  providerUnavailable: '原识别器已停用，请重新选择',
   empty: '未识别到语音', cancelled: '已取消语音输入。',
   conflict: '草稿已被修改。识别文字已保留，可在当前光标位置插入。',
   devicesFailed: '读取麦克风列表失败：{message}',
@@ -106,6 +119,7 @@ export const zh = {
   readinessFailed: '读取语音服务状态失败：{message}',
   failed: '语音识别失败：{message}',
   unavailable: '当前浏览器不支持录音，请使用支持麦克风的浏览器。',
+  insecureContext: '远程网页访问需要 HTTPS 安全连接才能使用麦克风，请通过 HTTPS 访问或联系管理员配置证书。',
   permission: '麦克风权限未开启，请在浏览器和系统设置中允许访问。',
   tooLarge: '录音超过服务限制，请缩短录音后重试。',
 } as const
@@ -115,6 +129,18 @@ export type VoiceKey = keyof typeof zh
 
 /** English dictionary with the same complete key set. */
 export const en: Record<VoiceKey, string> = {
+  cloudConsent: 'Send this recording to {destination} for cloud dictation? Charges may apply. Cancel recording to revoke approval. This does not enable read aloud.',
+  cloudDestination: 'Each recording goes to {destination} only after confirmation. Cancel dictation to stop.',
+  cloudRevoked: 'Cloud dictation approval ended. Confirm again to retry.',
+  'preparation.unavailable': 'Ask an administrator to configure dictation credentials',
+  'cloudFailure.sign-in-required': 'Ask an administrator to configure dictation credentials.',
+  'cloudFailure.api-key-invalid': 'The dictation credential is invalid. Contact an administrator.',
+  'cloudFailure.rate-limited': 'Too many dictation requests. Try again later.',
+  'cloudFailure.quota-exceeded': 'The dictation quota is exhausted. Choose local recognition.',
+  'cloudFailure.service-unavailable': 'Cloud dictation is unavailable. Try again later.',
+  'cloudFailure.invalid-audio': 'The audio was invalid. Record again.',
+  'cloudFailure.timeout': 'Cloud dictation timed out. Try again.',
+  'cloudFailure.service-error': 'Cloud dictation failed. Try again.',
   nav: 'Voice',
   itemSummary: 'Recognition provider, language and local model preparation',
   dictate: 'Dictate',
@@ -207,7 +233,8 @@ export const en: Record<VoiceKey, string> = {
   loading: 'Loading recognition services…', requesting: 'Allow microphone access to continue…', recording: 'Recording…',
   interrupted: 'Recording was interrupted. Please try again.',
   local: 'Audio is recognized on the machine running DSH. If models need downloading, that machine must be able to reach the selected source and its file services. Configure a proxy on that machine if needed.',
-  cloud: 'Audio will be sent to the selected cloud service.',
+  cloud: 'Audio is sent to the selected cloud service after you confirm each recording.',
+  providerUnavailable: 'Saved recognizer unavailable. Select another recognizer.',
   empty: 'No speech recognized', cancelled: 'Voice input cancelled.',
   conflict: 'Your draft changed. The transcript is preserved and can be inserted at the cursor position.',
   devicesFailed: 'Could not list microphones: {message}',
@@ -216,6 +243,7 @@ export const en: Record<VoiceKey, string> = {
   readinessFailed: 'Could not read speech service status: {message}',
   failed: 'Speech recognition failed: {message}',
   unavailable: 'This browser cannot record audio. Use a browser with microphone support.',
+  insecureContext: 'Microphone access over a remote Web connection requires HTTPS. Open this site over HTTPS or ask an administrator to enable TLS.',
   permission: 'Microphone access is disabled. Allow it in your browser and system settings.',
   tooLarge: 'The recording exceeds the service limit. Try a shorter recording.',
 }

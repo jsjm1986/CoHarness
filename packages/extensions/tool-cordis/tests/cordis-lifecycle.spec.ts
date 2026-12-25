@@ -245,7 +245,9 @@ describe('Cordis child publication ownership', () => {
       if (fiber.name === plugin.name) throw new Error('publication failed')
     })
 
-    expect(() => ctx.plugin(plugin)).toThrow('publication failed')
+    expect(() => ctx.plugin(plugin)).toThrow(expect.objectContaining({
+      name: 'AggregateError', errors: [new Error('publication failed')],
+    }))
     expect(ctx.registry.has(plugin)).toBe(false)
   })
 

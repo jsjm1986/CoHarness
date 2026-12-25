@@ -4,6 +4,7 @@
  * and forwarded events. Objective edits use the revision at edit start.
  * Other mutations use the current projection. The /goal command creates goals.
  */
+import type { FiberState } from '@deepseek-ai/cordis'
 import type { ClientContext, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only: pulls the generated Remote API and ctx.remote merge through the Client assembly boundary.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -67,6 +68,10 @@ export function apply(ctx: ClientContext): void {
     error: { code: 'no-current-goal', message: 'no current goal to mutate' },
   }
 
+  const UNLOADING = 5 as FiberState.UNLOADING
+  const NOOP_DISPOSE = (): void => {}
+  const isLive = (): boolean => ctx.fiber.uid !== null && ctx.fiber.state !== UNLOADING
+
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock',
     id: 'goal',
@@ -78,11 +83,11 @@ export function apply(ctx: ClientContext): void {
       const goalActivation = createGoalActivationSource({
         projection: binding.session.projections.faceOf('goal') as HostObservable<GoalProjection | null | undefined>,
         session: binding.session,
-        getGoal: () => ctx.remote.goals.get(sessionId),
-        subscribeActivation: listener => ctx.remote.$on('goal/activation-changed', (event) => {
+        getGoal: () => isLive() ? ctx.remote.goals.get(sessionId) : Promise.resolve({ ok: true as const, value: undefined }),
+        subscribeActivation: listener => isLive() ? ctx.remote.$on('goal/activation-changed', (event) => {
           if (event.sessionId === sessionId) listener(event.goal)
-        }),
-        subscribeReset: listener => ctx.on('connection/reset', listener),
+        }) : NOOP_DISPOSE,
+        subscribeReset: listener => isLive() ? ctx.on('connection/reset', listener) : NOOP_DISPOSE,
       })
       return {
         hooks: { goalActivation },

@@ -113,6 +113,10 @@
     var(--dsw-motion-ease-standard, var(--ds-ease-in-out));
 }
 
+@media (pointer: coarse) {
+  .compactionButton { height: auto; min-height: var(--dsw-touch-target); }
+}
+
 .compactionButton:not(:disabled) {
   cursor: pointer;
 }
@@ -378,4 +382,22 @@
   .retryRow[data-active] .retrySummary::before {
     animation: none;
   }
+}
+
+.inheritedHistory {
+  display: flex;
+  align-items: center;
+  gap: var(--dsw-space-2);
+  margin-block: var(--dsw-space-3);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  user-select: none;
+}
+
+.inheritedHistory::before,
+.inheritedHistory::after {
+  content: '';
+  height: 0.5px;
+  flex: 1;
+  background: var(--dsw-alias-border-l1);
 }

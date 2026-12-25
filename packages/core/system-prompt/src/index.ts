@@ -51,7 +51,7 @@ export interface AssembleContext {
 
 /** One contributed section of the system prompt (registry input). */
 export interface PromptSection {
-  /** Unique name — a duplicate registration throws (see {@link SystemPrompt.section}). */
+  /** Stable source name. The last visible registration in the nearest scope wins. */
   readonly name: string
   /**
    * Sections are concatenated in ascending order. Equal orders use code-unit
@@ -73,6 +73,10 @@ export interface PromptSection {
    * More than one effective complete section makes assembly fail.
    */
   readonly complete?: boolean
+  /** Optional notice for changing an active source. Blank text suppresses the notice. */
+  readonly replacement?: string
+  /** Literal notice for retiring the source after the final registration is disposed. */
+  readonly retirement?: string
 }
 
 /** Dynamic model context materialized as a durable user-role snapshot. */
@@ -91,6 +95,13 @@ export interface PromptContext {
 
 /** One section of an assembly: {@link PromptSection} with its text resolved. */
 export interface AssembledSection {
+  /** Registered order. Waterfall additions without an order use their position. */
+  order?: number
+  /** A complete prompt supersedes other sections. */
+  complete?: boolean
+  /** Literal transition notices captured for this assembly. */
+  replacement?: string
+  retirement?: string
   /** The contributing section's unique name. */
   name: string
   /** The resolved (but not yet interpolated) section text. */
@@ -287,6 +298,31 @@ export interface Config {
   toolOrder?: string[]
 }
 
+/** Interpolated instructions captured before a step is admitted. */
+export interface RenderedPromptSection extends AssembledSection {
+  order: number
+}
+
+/**
+ * Preserve source identities for incremental system instructions.
+ * @param assembly - accepted presentation and the variables captured for this step.
+ * @returns one resolved entry per distinct source in presentation order.
+ */
+export function renderPromptSections(assembly: PromptAssembly): RenderedPromptSection[] {
+  const names = new Set<string>()
+  return assembly.sections.map((section, index) => {
+    if (section.name.length === 0) throw new Error('assembled prompt section name must be nonempty')
+    if (names.has(section.name)) throw new Error(`duplicate assembled prompt section "${section.name}"`)
+    names.add(section.name)
+    const order = section.order ?? index
+    if (!Number.isFinite(order)) throw new Error(`assembled prompt section "${section.name}" order must be a finite number`)
+    return {
+      ...section, order,
+      text: section.interpolate === false ? section.text : interpolate(section, assembly.variables, 'section'),
+    }
+  })
+}
+
 /**
  * Interpolate strict `{{variable}}` references, drop empty sections, and join
  * the rest with blank lines. Sections with `interpolate: false` retain literal
@@ -297,8 +333,8 @@ export interface Config {
  * @returns the rendered prompt, or `''` when all sections are empty.
  */
 export function renderPrompt(assembly: PromptAssembly): string {
-  return assembly.sections
-    .map(section => section.interpolate === false ? section.text : interpolate(section, assembly.variables, 'section'))
+  return renderPromptSections(assembly)
+    .map(section => section.text)
     .filter(text => text.length > 0)
     .join('\n\n')
 }
@@ -402,7 +438,7 @@ type VariableProvider = (context: AssembleContext) => string | undefined
 
 /** All prompt registrations owned by one global or scoped layer. */
 class PromptLayer implements ScopeLayer {
-  readonly sections: NamedEntries<PromptSection>
+  readonly sections = new AnonymousEntries<PromptSection>()
   readonly contexts: NamedEntries<PromptContext>
   readonly runtimeContextSuppressors = new AnonymousEntries<true>()
   readonly toolProviders = new AnonymousEntries<ToolProvider>()
@@ -413,9 +449,6 @@ class PromptLayer implements ScopeLayer {
    * @param scope - the scoped owner, or `undefined` for global registrations.
    */
   constructor(scope: ScopeKey | undefined) {
-    this.sections = new NamedEntries(name => new Error(scope === undefined
-      ? `prompt section "${name}" is already registered (for a per-agent override, register through that agent's \`agent.ctx\` instead)`
-      : `prompt section "${name}" is already registered in this scope`))
     this.contexts = new NamedEntries(name => new Error(scope === undefined
       ? `prompt context "${name}" is already registered (for a per-agent override, register through that agent's \`agent.ctx\` instead)`
       : `prompt context "${name}" is already registered in this scope`))
@@ -477,10 +510,9 @@ export class SystemPrompt extends Service {
   }
 
   /**
-   * Register an ordered prompt section in the calling context's scope. A scoped
-   * section shadows a global section with the same name; duplicates within one
-   * layer and non-finite orders throw. Registration and disposal emit
-   * `system-prompt/change`.
+   * Register a section in this scope. The newest visible owner wins, and
+   * disposing it restores the prior definition. Registration and disposal
+   * emit `system-prompt/change`.
    * @param section - the section to register.
    * @returns the exact Cordis effect disposer.
    */
@@ -488,9 +520,11 @@ export class SystemPrompt extends Service {
     if (!Number.isFinite(section.order)) {
       throw new TypeError(`prompt section "${section.name}" order must be a finite number`)
     }
+    if (section.name.length === 0) throw new TypeError('prompt section name must be nonempty')
+    if (section.retirement?.trim().length === 0) throw new TypeError(`retirement for prompt section "${section.name}" requires nonempty literal text`)
     return this.layers.effect(
       this.ctx,
-      layer => layer.sections.insert(section.name, section),
+      layer => layer.sections.append(section),
       { label: 'systemPrompt.section()' },
     )
   }
@@ -637,7 +671,10 @@ export class SystemPrompt extends Service {
       }
     }
     // Scoped sections shadow globals before the deterministic order sort.
-    const sectionByName = this.layers.merge(scope, layer => layer.sections)
+    const sectionByName = new Map<string, PromptSection>()
+    for (const layer of [this.layers.global, ...scopeLayers]) {
+      for (const section of layer.sections.values()) sectionByName.set(section.name, section)
+    }
     const contextByName = this.layers.merge(scope, layer => layer.contexts)
     // Validate order against pre-restriction names while collecting visible schemas.
     const providers = [
@@ -668,6 +705,10 @@ export class SystemPrompt extends Service {
       .map((section) => {
         const assembled = {
           name: section.name,
+          order: section.order,
+          ...section.complete === undefined ? {} : { complete: section.complete },
+          ...section.replacement === undefined ? {} : { replacement: section.replacement },
+          ...section.retirement === undefined ? {} : { retirement: section.retirement },
           text: typeof section.text === 'function' ? section.text(context) : section.text,
           ...section.interpolate !== undefined ? { interpolate: section.interpolate } : {},
         }

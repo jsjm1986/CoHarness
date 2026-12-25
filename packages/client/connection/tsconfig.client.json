@@ -6,7 +6,6 @@
     "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo"
   },
   "files": [
-    "src/consumer-lifetime.ts",
     "src/browser-timing.ts",
     "src/api-path.ts",
     "src/client/api.ts",

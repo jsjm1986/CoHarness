@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
+云端识别器公布目的地址和凭据可用状态。Remote 将每次获批的录音绑定到 `providerLifetime(id)`，即使新提供方使用同一 id，替换也会取消操作。[云端识别器](../speech-to-text-deepseek/README.zh.md)需要显式启用才会注册。
+
 通过[语音输入 Bundle](../voice-input-bundle/README.zh.md)加载，或组合此服务、Provider 与消费者。`defaultProvider` 为必填项，选择确切的注册 id；Bundle 提供 `sensevoice-local`。`language` 提供省略的语言提示。缺失或重复的 Provider 会明确报错。音频处理位置取决于所选提供方。其 `location` 为 `host-local` 时在宿主机上处理，为 `cloud` 时在云端处理。
 
 提供方通过 `downloadSources` 公布准备阶段可用的源。`prepare(id, options)` 为单次任务转发可选的 `downloadSource`；提供方校验选择，并拒绝在准备期间改源。省略时沿用提供方策略。下载源选择不属于持久化的识别偏好。

@@ -20,6 +20,7 @@ import type {
   LlmModelContext,
   LlmModelDiscoveryRequest,
   LlmModelInfo,
+  LlmModelKind,
   LlmResolvedModelInfo,
   LlmProviderInfo,
   ModelModality,
@@ -39,7 +40,7 @@ import { normalizeApiKey } from './api-key.ts'
 import {
   contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
 } from './content.ts'
-import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { FileAttachmentRef, ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import { guardTextThinkingStream } from './text-thinking-guard.ts'
 import type { LlmDeferCleanup, LlmOperationDefinition, LlmOperationDispatch, LlmOperationFactories, LlmOperationInput, LlmOperationParameters, LlmOperationRequest, LlmOperationResult } from './operations.ts'
 import type { NativeModelStreamParameters, NativeModelStreamRequest } from './native-stream.ts'
@@ -301,6 +302,18 @@ export abstract class LlmAdapter {
   }
 
   /**
+   * Resolve the maximum image dimensions and byte budgets this adapter uses for the model.
+   * The default preserves normalized images; adapters that resize must override it.
+   * @param _provider - registered provider route.
+   * @param _model - exact model id.
+   * @param image - normalized image whose request projection is being resolved.
+   * @returns the target used by request serialization; encoded images can be smaller to satisfy the hard byte limit.
+   */
+  imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget {
+    return { width: image.width, height: image.height, maxImageBytes: image.bytes, imageTargetBytes: image.bytes }
+  }
+
+  /**
    * List models this adapter can currently advertise for one owned provider.
    * Core routing accepts unlisted model ids; catalog-driven entry points such
    * as the GUI may require membership. Adapters used there must advertise
@@ -308,9 +321,11 @@ export abstract class LlmAdapter {
    * @param _provider - one provider route owned by this adapter.
    * @param _signal - optional cancellation; asynchronous adapters observe it
    * and settle only after their cleanup finishes.
+   * @param _kind - kind the caller will keep; an adapter may return other
+   * kinds, which {@link LlmRuntime.listModels} leaves out.
    * @returns discoverable models in adapter-preferred order.
    */
-  listModels(_provider: string, _signal?: AbortSignal): Promise<readonly LlmModelInfo[]> {
+  listModels(_provider: string, _signal?: AbortSignal, _kind?: LlmModelKind): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve([])
   }
 
@@ -733,12 +748,15 @@ export class LlmRuntime extends TypertRemoteService {
       seen.add(model.id)
       models.push({
         id: model.id,
+        ...model.kind === undefined ? {} : { kind: model.kind },
         ...model.name === undefined ? {} : { name: model.name },
         ...model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow },
         ...model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens },
         ...model.inputModalities === undefined ? {} : {
           inputModalities: [...model.inputModalities],
         },
+        ...model.reasoning === undefined ? {} : { reasoning: model.reasoning },
+        ...model.reasoningEfforts === undefined ? {} : { reasoningEfforts: { ...model.reasoningEfforts } },
       })
     }
     return models
@@ -795,6 +813,17 @@ export class LlmRuntime extends TypertRemoteService {
   }
 
   /**
+   * Resolve the image projection for an exact registered model route.
+   * @param provider - registered provider route.
+   * @param model - exact model id.
+   * @param image - normalized image reference.
+   * @returns maximum dimensions and byte budgets used by the request serializer; readImageRequest returns the actual encoded dimensions.
+   */
+  imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget {
+    return this.registration(provider).adapter.imageRequestTarget(provider, model, image)
+  }
+
+  /**
    * Resolve the exact text one durable file occurrence contributes to every
    * provider request in the current execution environment.
    * @param ref - durable verbatim file reference from model history.
@@ -815,16 +844,17 @@ export class LlmRuntime extends TypertRemoteService {
    * selection and submission to the advertised models.
    * @param provider - registered provider route to inspect.
    * @param signal - optional cancellation for this catalog read.
+   * @param kind - what the listed models are called for; conversation models by default.
    * @returns detached model metadata in adapter-preferred order.
    */
-  async listModels(provider: string, signal?: AbortSignal): Promise<LlmModelInfo[]> {
+  async listModels(provider: string, signal?: AbortSignal, kind: LlmModelKind = 'chat'): Promise<LlmModelInfo[]> {
     signal?.throwIfAborted()
     const { adapter, catalog } = this.registration(provider)
     const readSignal = signal === undefined
       ? catalog.lifetime.signal : AbortSignal.any([signal, catalog.lifetime.signal])
     const read = Promise.resolve().then(() => {
       readSignal.throwIfAborted()
-      return adapter.listModels(provider, readSignal)
+      return adapter.listModels(provider, readSignal, kind)
     })
     catalog.reads.add(read)
     let models: readonly LlmModelInfo[]
@@ -855,9 +885,10 @@ export class LlmRuntime extends TypertRemoteService {
         id: model.id,
         name: model.name,
         ...model.description === undefined ? {} : { description: model.description },
+        ...model.kind === undefined ? {} : { kind: model.kind },
         ...inputModalities === undefined ? {} : { inputModalities },
       }
-    })
+    }).filter(model => (model.kind ?? 'chat') === kind)
   }
 
   /**
@@ -946,9 +977,11 @@ export class LlmRuntime extends TypertRemoteService {
       id: model,
       name: resolved.name,
       ...resolved.description === undefined ? {} : { description: resolved.description },
+      ...resolved.kind === undefined ? {} : { kind: resolved.kind },
       ...inputModalities === undefined ? {} : { inputModalities },
       ...context === undefined ? {} : { context: { contextWindow: context.contextWindow } },
       ...defaultMaxTokens === undefined ? {} : { defaultMaxTokens },
+      ...resolved.outputFitsContext === true ? { outputFitsContext: true } : {},
       ...resolved.systemPromptUpdate === undefined ? {} : { systemPromptUpdate: resolved.systemPromptUpdate },
       ...resolved.toolUpdate === undefined ? {} : { toolUpdate: resolved.toolUpdate },
     }
@@ -1067,6 +1100,7 @@ export class LlmRuntime extends TypertRemoteService {
    */
   async prepareCall(config: LlmCallConfig, signal?: AbortSignal): Promise<PreparedLlmCall> {
     const state = await this.prepareCallState(config, signal)
+    assertChatModel(state.modelInfo)
     return this.bindPreparedCall(state,
       (options, dispatchRequest, deferCleanup) => state.adapterCall.stream(options, dispatchRequest, deferCleanup))
   }
@@ -1276,6 +1310,7 @@ export class LlmRuntime extends TypertRemoteService {
       if (prepared === undefined) {
         const adapterCall = await adapter.prepareCall(options.provider, options.model, options.signal)
         modelInfo = this.normalizeModelInfo(registration, options.model, adapterCall.model)
+        assertChatModel(modelInfo)
         resolvedConfig = this.resolveCallWithInfo(options, modelInfo).config
         dispatch = (options, dispatchRequest, deferCleanup) => adapterCall.stream(options, dispatchRequest, deferCleanup)
       } else {
@@ -1531,6 +1566,15 @@ export class LlmRuntime extends TypertRemoteService {
       { provider: options.provider, model: options.model, ...lifetime === undefined ? {} : { ownerSignal: lifetime } },
     )
   }
+}
+
+/** Refuse a conversation request addressed to a model that only serves another operation. */
+function assertChatModel(model: LlmResolvedModelInfo): void {
+  if (model.kind === undefined || model.kind === 'chat') return
+  throw new LlmError(
+    `Model "${model.provider}/${model.id}" is configured for ${model.kind} and cannot answer a conversation; select a chat model.`,
+    'MODEL_KIND_UNSUPPORTED',
+  )
 }
 
 /** Select middleware from the adapter generation's execution role. */

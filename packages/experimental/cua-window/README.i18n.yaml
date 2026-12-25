@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/cua-window/README.md
+document:
+  en: a7b240a5b7bf8d7c39938dbb79d961bb80d5c7ba
+  zh: b851b9fe277c894d4f8c86f4bc672a012ffd589b
+/:
+  en: a2f0dc5edb9f9514
+  zh: 697fb6bc5b084bd3
+/deepseek-ai-dsh-experimental-cua-window:
+  en: 5cb4b2984da51614
+  zh: 24a630c970b3f0ea
+/deepseek-ai-dsh-experimental-cua-window/summary:
+  en: b4ab421bb594f213
+  zh: 42cb8dc6563ab8c4
+/deepseek-ai-dsh-experimental-cua-window/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 364c80ee00a374ff
+/deepseek-ai-dsh-experimental-cua-window/use-this-package:
+  en: 389793b966716cb3
+  zh: e384c6669e6b55ef
+/deepseek-ai-dsh-experimental-cua-window/understand-the-implementation:
+  en: 77118b31466d3bdb
+  zh: 65751f78741f2245
+/deepseek-ai-dsh-experimental-cua-window/further-exploration:
+  en: 7931c476af637714
+  zh: e0b1989f60901224
+/deepseek-ai-dsh-experimental-cua-window/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-experimental-cua-window/model-experience/window-operations:
+  en: 96b91fdb180df545
+  zh: 9e701c14de29dc20
+/deepseek-ai-dsh-experimental-cua-window/model-experience/window-operations/what-the-model-sees:
+  en: b7f339703dc10cd4
+  zh: a235f15f99871f4f
+/deepseek-ai-dsh-experimental-cua-window/model-experience/window-operations/token-effect:
+  en: 139cfea4c6f68734
+  zh: 68d69d3419d8a6ad
+/deepseek-ai-dsh-experimental-cua-window/model-experience/window-operations/kv-cache-effect:
+  en: 4277e1767c3c6730
+  zh: ed15bb72666a6500
+/deepseek-ai-dsh-experimental-cua-window/known-limitations-and-deferred-work:
+  en: a7dcbc561fe166c8
+  zh: 458f74b30afac38b
+/deepseek-ai-dsh-experimental-cua-window/known-limitations-and-deferred-work/dev-note:
+  en: 0225ba087c5266f3
+  zh: 4e706f1b2b984e63

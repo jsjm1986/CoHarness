@@ -25,7 +25,7 @@ import { AccountPreferencesMirror } from './account-scope.ts'
 
 export type {
   SettingsGeneralItemOwnerProps, SettingsHeaderOwnerProps, SettingsOnboardingOwnerProps,
-  SettingsPluginsTabOwnerProps, SettingsSectionOwnerProps, SettingsTriggerOwnerProps,
+  SettingsPluginsTabOwnerProps, SettingsSectionIconOwnerProps, SettingsSectionOwnerProps, SettingsTriggerOwnerProps,
 } from './contract/slots.ts'
 export type { SettingsScopeController, SettingsScopeBinder, SettingsMutationScope } from './settings-scope.ts'
 export type { DeveloperToolsPreference } from './developer-tools.ts'
@@ -64,11 +64,27 @@ export function apply(ctx: ClientContext): void {
   // The standalone rescue origin has its own narrow editor. It cannot read
   // the Host settings document, even with a signed browser session.
   const rescueModels = !connection.isLoopback && Reflect.get(globalThis, '__DSH_RESCUE_MODELS__') === true
-  const mirror = new SettingsDescribeMirror(connection.api, rescueModels ? 'memory' : 'host', firstSubscription?.promise)
+  // Anonymous external share viewers may not read settings at all; serving
+  // the memory-backed mirror keeps every surface on its defaults without a
+  // forbidden describe read repeating against the share fence.
+  const shareView = (() => {
+    try {
+      return new URL(globalThis.location.href).searchParams.has('dshShare')
+    } catch (_unreadableLocation) {
+      return false
+    }
+  })()
+  const mirror = new SettingsDescribeMirror(
+    connection.api, rescueModels || shareView ? 'memory' : 'host', firstSubscription?.promise,
+  )
   const accountMirror = new AccountPreferencesMirror(connection.accountPreferences)
   ctx.effect(() => {
+    const remote = (ctx.get('remote') as ClientContext['remote']).$forTarget()
     const disposers = [
-      (ctx.get('remote') as ClientContext['remote']).$forTarget().$on('settings/document-updated', () => { void mirror.load() }),
+      remote.$on('settings/document-updated', () => { void mirror.load() }),
+      remote.$on('plugin-manager/changed', () => {
+        if (mirror.getSnapshot().status === 'ready') void mirror.load()
+      }),
       ctx.on('connection/reset', () => {
         firstSubscription?.resolve(true)
         void mirror.load()

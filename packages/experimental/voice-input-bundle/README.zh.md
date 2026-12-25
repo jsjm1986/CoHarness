@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-此可选 Bundle 组合语音服务定义、本地 SenseVoice Provider、带认证的 Remote 与浏览器麦克风控件。随包配置默认禁用。
+此可选 Bundle 组合语音服务定义、本地 SenseVoice Provider、可选的云端识别器、带认证的 Remote 与浏览器麦克风控件。随包配置默认禁用。
 
 ## 目录
 
@@ -25,6 +25,8 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用此包
 
+如需云听写，在 Host 上设置 `COHARNESS_CLOUD_DICTATION=1`，启用此 Bundle，再到语音设置中选择 DeepSeek。默认地址为 `https://api.deepseek.com/v1/tools/asr`，凭据引用为 Host 的 `DEEPSEEK_API_KEY`。改用其他 HTTPS 地址时，同时设置 `COHARNESS_CLOUD_DICTATION_ENDPOINT` 和 `COHARNESS_CLOUD_DICTATION_CREDENTIAL_REF` 以使用单独的凭据。每次录音都要确认。[朗读](../read-aloud-bundle/README.zh.md)有独立的开关和确认。
+
 打开 Web 侧栏的插件管理页并启用带蓝色声波图标的“语音输入”。模型需要准备时，弹窗提供“前往安装”和“稍后”选项；“前往安装”打开「设置 → 插件 → 语音」。缓存完整时不会提示安装。在语音设置页中选择“下载并准备”；默认折叠的当前步骤摘要可展开为完整步骤列表。下载报告真实字节，校验和加载显示等待时间。就绪后点击模型选择器与发送按钮之间的麦克风，再点击停止以插入转写文字。语音设置页通过 Settings 服务保存识别器和语言。禁用 Bundle 会取消当前任务；缓存资源保留在磁盘上。
 
 -----
@@ -35,7 +37,7 @@ kind: "package-bundle"
 <details>
 <summary>维护者信息 — 点击展开</summary>
 
-静态 `cordis.patch.yml` 添加四个语音条目，选择 `sensevoice-local` 作为默认识别器，并通过 `dshHomePath` 提供 Provider 缓存目录。可选 Bundle 安装使插件管理器能够发现此包，但不会在默认配置中选择它。浏览器贡献拥有其生成 Remote 的挂载；稳定 API Remotes 不导入实验性代码。
+静态 `cordis.patch.yml` 添加五个语音条目，选择 `sensevoice-local` 作为默认识别器，并通过 `dshHomePath` 提供 Provider 缓存目录。可选 Bundle 安装使插件管理器能够发现此包，但不会在默认配置中选择它。浏览器贡献拥有其生成 Remote 的挂载；稳定 API Remotes 不导入实验性代码。
 
 </details>
 
@@ -61,7 +63,7 @@ kind: "package-bundle"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- 此 Bundle 提供一个本地识别器。额外 Provider 使用不同 id 注册到同一服务；云端识别需要显式增加 Provider 与凭据配置。Bundle 不增加模型工具或修改智能体循环。
+- 云端请求失败后不会自动转交给本地识别器或其他云端识别器。Bundle 不增加模型工具或修改智能体循环。
 - 安装 dsh 时会一并安装 `sherpa-onnx-node` 及其平台原生运行时（含 ONNX Runtime），即使此 Bundle 处于禁用状态。运行时的磁盘占用和下载量独立于“下载并准备”所下载的模型；原生包体积随平台和版本变化。
 
 -----

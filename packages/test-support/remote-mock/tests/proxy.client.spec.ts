@@ -72,6 +72,19 @@ async function drainValues(source: AsyncIterable<unknown>): Promise<unknown[]> {
   return (await drain(source)).map(item => (item as { ok: true; value: unknown }).value)
 }
 
+it('persists and resets the coding view on one mock account with revision checks', async () => {
+  const account = RemoteMock.create().accountPreferences
+  const field = { namespace: 'ui-settings', field: 'enabled' } as const
+  expect((await account.describe()).values['ui-settings']).toEqual({ enabled: true })
+  const set = await account.mutate({ ...field, operation: 'set', value: false, expectedRevision: 0 })
+  expect(set.values['ui-settings']).toEqual({ enabled: false })
+  expect(set.overrides['ui-settings']).toEqual({ enabled: false })
+  await expect(account.mutate({ ...field, operation: 'unset', expectedRevision: 0 })).rejects.toThrow('stale')
+  const reset = await account.mutate({ ...field, operation: 'unset', expectedRevision: set.revision })
+  expect(reset.values['ui-settings']).toEqual({ enabled: true })
+  expect(reset.overrides['ui-settings']).toEqual({})
+})
+
 describe('RemoteMock.remote unary proxies', () => {
   it('caches native namespace/method identities and leaves thenable/symbol probes inert', async () => {
     const mock = RemoteMock.create()

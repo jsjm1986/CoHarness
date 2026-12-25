@@ -17,6 +17,7 @@
       "@deepseek-ai/dsh-session-persistence-jsonl": ["../packages/session/session-persistence-jsonl/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-app-boot": ["../packages/boot/app-boot/lib/types/index.d.ts"],
       "@deepseek-ai/dsh-host-webserver": ["../packages/host/webserver/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-jobs": ["../packages/jobs/jobs/lib/types/index.d.ts"],
       "@deepseek-ai/node-addon-system/flock": [
         "../native/system/packages/entry/lib/flock.d.ts"
       ],

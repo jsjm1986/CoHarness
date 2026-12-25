@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/system-prompt.md
 document:
-  en: 2b707b4cf7d68ea222172005a0da05ffe8bda248
-  zh: 2f0c8e5d1da240053f9f7dd9ed5f79fbf953a383
+  en: f8abc60a7178a6deebb24bbf6df1728075440413
+  zh: 9d26d854673a9094d0d85de895ddab50afcb1623
 /system-prompt-assembly:
   en: 7ad02b2146520e7b
   zh: 93cb93c7aa12ceb4

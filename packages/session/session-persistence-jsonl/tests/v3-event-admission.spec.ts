@@ -110,6 +110,23 @@ describe('current V7 event admission at EOF', () => {
     },
   )
 
+  it('refuses a duplicate system notice index before tail repair can discard it', async () => {
+    const event = {
+      type: 'system/message', seq: 1, time: 2, surfaceOp: 'append',
+      data: { turn: 1, step: 1, message: {
+        id: 'system', role: 'system', content: [{ type: 'text', text: 'policy' }],
+        source: { kind: 'system-prompt', sections: [
+          { name: 'policy', state: 'active', order: 0, contentIndex: 0, noticeIndex: [0] },
+        ] },
+      } },
+    }
+    const bytes = Buffer.from(prefix + '{not json\n' + JSON.stringify(event) + '\n')
+    expect(() => scanLog(bytes)).toThrow('invalid system section attribution')
+    const path = await store(bytes)
+    await expect(ctx.sessionPersistence.open(id, 'write')).rejects.toThrow('invalid system section attribution')
+    expect(await readFile(path)).toEqual(bytes)
+  })
+
   it.each(['', '{not json\n', 'null\n'])('refuses malformed system payloads after %j without modifying storage', async (corruption) => {
     const malformed = { type: 'system/message', seq: 1, time: 2, data: null, surfaceOp: 'append' }
     const bytes = Buffer.from(prefix + corruption + JSON.stringify(malformed) + '\n')

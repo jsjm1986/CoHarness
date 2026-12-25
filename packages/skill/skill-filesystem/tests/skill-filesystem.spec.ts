@@ -623,6 +623,10 @@ describe('FileSystemSkillProvider', () => {
       ['backend-root', 'project-agents'],
       ['text-skill', 'user-dsh'],
     ])
+    expect((await ctx.skills.list({ cwd: join(project, 'packages'), signal: new AbortController().signal })).map(skill => [skill.name, skill.source])).toEqual([
+      ['backend-root', 'project-agents'],
+      ['text-skill', 'user-dsh'],
+    ])
     expect(fs.listDirCalls).toBeGreaterThan(0)
     expect(await ctx.skills.get('binary-skill')).toBeUndefined()
 

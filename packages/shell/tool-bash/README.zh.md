@@ -39,7 +39,7 @@ kind: "package-reference"
 
 | 参数 | 类型 | 说明 |
 |---|---|---|
-| `description` | string（必填） | 用一行主动语态概述命令（5～10 个词），仅用于 UI／日志显示，不影响执行。schema 将它列在 `command` 前并要求模型先输出它；这用于引导流式展示，不强制 JSON 成员顺序。 |
+| `description` | string（模型参数声明中必填） | 要求模型在 `command` 前用 5～10 个词的主动语态说明命令。执行时不限制字段顺序，允许省略说明。传入时必须使用非空白字符串。 |
 | `command` | string（必填） | 通过 `bash -c` 运行。调用之间不保留状态；请使用 `workdir`，不要使用 `cd`。 |
 | `timeoutMs` | number | 以毫秒为单位覆盖超时时间。执行器会应用其配置的默认值和上限。 |
 | `workdir` | string | 本次调用的工作目录。默认为 Session 的当前工作目录（`ctx.workingDirectory`），使每个会话都在自己的工作区中运行；相对 `workdir` 也以该目录为基准解析。 |
@@ -64,7 +64,7 @@ kind: "package-reference"
 <a id="ui-presentation"></a>
 ## UI 展示
 
-工具持有自己的 `presentCall`/`presentResult` 渲染意图。前台调用是终端卡片，包含命令、说明、cwd、输出和解析后的退出状态。由于卡片以独立的 pill 展示退出状态，解析所消耗的 `[exit code: N]` / `[killed by signal: …]` 标记会从输出中移除；其他所有标记（截断、超时、沙箱）都保留在输出中。后台启动只返回 job id，因此使用通用执行卡片；通用 `job_*` 工具持有各自的卡片。这些 presenter 是纯函数，可安全回放。
+工具持有自己的 `presentCall`/`presentResult` 渲染意图。前台调用的终端卡片包含命令、cwd、输出和解析后的退出状态，有说明时一并显示。由于卡片以独立的 pill 展示退出状态，解析所消耗的 `[exit code: N]` / `[killed by signal: …]` 标记会从输出中移除；其他所有标记（截断、超时、沙箱）都保留在输出中。后台启动只返回 job id，因此使用通用执行卡片。省略说明时不显示说明块。通用 `job_*` 工具持有各自的卡片。这些 presenter 是纯函数，可安全回放。
 
 <a id="the-tool-builds-its-request-from-named-args-only"></a>
 ## 工具仅使用具名参数构建请求

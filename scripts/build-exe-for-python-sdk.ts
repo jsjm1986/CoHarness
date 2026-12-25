@@ -15,7 +15,6 @@ import { parseArgs } from 'node:util'
 import { resolveLinuxNodePtyAddon, resolveWindowsNodePtyAddons } from './executable-native-pty.ts'
 import { deployLockedPackage, pnpmInvocation, withIsolatedPkgInput } from './executable-packaging.ts'
 import { copyOfficeSidecar, OFFICE_ASSET_IGNORES } from './build-exe-for-python-sdk-office.ts'
-import { prepareMacosBuiltinAddon } from './build-exe-for-python-sdk-macos.ts'
 import { syncPythonRuntimeProduct } from './build-exe-for-python-sdk-resources.ts'
 import { preparePrimaryRuntime, smokePrimaryRuntime, type PrimaryRuntimeTarget } from './primary-runtime/prepare.ts'
 
@@ -62,6 +61,9 @@ const ASSET_GLOBS = [
   'node_modules/**/*.wasm',
   'node_modules/**/*.yaml',
   'node_modules/**/*.yml',
+  // The local document provider and SQLite session store load these from the packaged module path.
+  'node_modules/**/@deepseek-ai/dsh-session-persistence-sqlite/resources/zstd-dictionary.bin',
+  'node_modules/**/@deepseek-ai/dsh-session-persistence-sqlite/resources/sql/*.sql',
   // web-app builds this path dynamically, so pkg cannot discover the static frontend.
   'node_modules/@deepseek-ai/dsh-web-frontend/dist/**/*',
   // skill-badge resolves both Markdown and image resources through import.meta.url.
@@ -312,7 +314,6 @@ class SingleExeBuild {
     const productBase = join(this.outDir, `${OUTPUT_BASENAME}-${target.platform}-${target.arch}`)
     const product = target.platform === 'win' ? `${productBase}.exe` : productBase
     await this.prepareNativePty(target)
-    if (target.platform === 'macos' && !this.cli.dryRun) await prepareMacosBuiltinAddon(this.staging, target.arch)
     if (!this.cli.dryRun) await mkdir(this.outDir, { recursive: true })
     const pack = (input: string) => this.runPnpmWithTransientNetworkRetry(`pkg ${target.spec}`, [
       'exec',

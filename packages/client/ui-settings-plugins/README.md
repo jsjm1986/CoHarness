@@ -47,6 +47,8 @@ The package registers one `plugins.item` entry per namespace it owns, keyed on t
 <a id="writes"></a>
 ## Writes
 
+The Web card defaults to fixed routing and displays the saved provider. A manager can enable model routing separately. The manual switch is disabled while automatic routing is active. Turning automatic routing off restores the prior selection without changing fetch settings or credentials.
+
 A form stages what the user types and writes it only when they save. Each control renders staged text, so what is on screen is exactly what a save would store; **Discard** drops the drafts. A reset stages the composed default rather than writing immediately, and a draft the field does not accept blocks the save instead of being dropped. Reverting a field drops that edit so later saves respect new values from the Host.
 
 Saving writes each staged field through the client settings scope, which fences every write with the namespace revision it read. A refusal, lost write access or transport failure stops the remaining writes and retains unacknowledged drafts. Accepted fields clear only the draft submitted by that save; edits made while it was in flight remain unsaved. A multi-field save can partly succeed and does not claim transactional rollback. The Web Search switch sends changes to both provider fields in one `web` mutation. If the pair is refused, the switch keeps its draft for retry.

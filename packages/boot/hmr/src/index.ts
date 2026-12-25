@@ -688,7 +688,7 @@ class Hmr extends Service {
       ...info, previous,
       fibers: [...info.runtime?.fibers ?? []].map((fiber) => {
         const entry = fiber.entry?.fiber?.uid === fiber.uid ? fiber.entry : undefined
-        const config: unknown = entry === undefined ? fiber._config : entry.options.config
+        const config: unknown = entry === undefined ? fiber.rawConfig : entry.options.config
         return { fiber, entry, config, moduleNamespace: entry?.moduleNamespace }
       }),
     }))
@@ -875,7 +875,7 @@ class Hmr extends Service {
       const owner = (fiber: Fiber): Entry | undefined => {
         for (let current = fiber; current.uid !== 0; current = current.parent.fiber) {
           const entry = current.entry
-          if (entry?.fiber === current && managed.has(entry) && affectedFibers.has(current)) return entry
+          if (entry?.fiber?.ctx.fiber === current && managed.has(entry) && affectedFibers.has(current)) return entry
         }
         return undefined
       }
@@ -1011,7 +1011,7 @@ class Hmr extends Service {
           return job !== undefined && namespaceOf(job) === undefined
         }))
       }, undefined)
-      const result = await recomposeProfile(this.ownerContext.root, patches, 'dsh', { requiredIds, running })
+      const result = await recomposeProfile(this.ownerContext[Context.root], patches, 'dsh', { requiredIds, running })
       const restartReason = compared === undefined || unavailable ? 'module-comparison' : result.restartReason
       return { warnings: result.warnings, pending, ...restartReason === undefined ? {} : { restartReason } }
     } finally {
@@ -1069,24 +1069,21 @@ export interface PendingModule {
   reason: 'host-module' | 'unmanaged-plugin' | 'module-comparison'
 }
 
-/** Node's `kErrored` module status, the same in every supported Node version. */
-const MODULE_ERRORED = 5
+/** Node's `kEvaluating` and `kEvaluated` module statuses, the same in every supported Node version. */
+const MODULE_EVALUATING = 3
+const MODULE_EVALUATED = 4
 
-/** The namespace of a cached module job, or `undefined` when it has none or its evaluation threw. */
+/**
+ * The namespace of a cached module job whose module is evaluating or evaluated, or `undefined` otherwise. A module that
+ * failed to link or evaluate, or that was instantiated but never evaluated because another module in its graph failed
+ * to evaluate, exports no running plugin, and reading its uninitialized bindings throws.
+ */
 function namespaceOf(job: ModuleJob | undefined): unknown {
   if (job?.module === undefined) return undefined
-  // A module whose evaluation threw keeps a namespace whose bindings were never initialized. `getStatus()` exists on
-  // ModuleWrap in every supported Node version, like the other loader internals HMR reads.
+  // `getStatus()` exists on ModuleWrap in every supported Node version, like the other loader internals HMR reads.
   const status: unknown = Reflect.apply(Reflect.get(job.module, 'getStatus') as () => number, job.module, [])
-  if (status === MODULE_ERRORED) return undefined
-  try {
-    return job.module.getNamespace()
-  /* v8 ignore start -- a cached module still linking in a concurrent import has no namespace yet; tests cannot hold an import there */
-  } catch (_error) {
-    // A module that has not been instantiated exports no running plugin.
-    return undefined
-  }
-  /* v8 ignore stop */
+  if (status !== MODULE_EVALUATING && status !== MODULE_EVALUATED) return undefined
+  return job.module.getNamespace()
 }
 
 /**

@@ -2,8 +2,13 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ProjectNameKeyring } from './project-name-keyring.ts'
+import { RESOURCE_160, VERIFICATION_160 } from './postgres/migration-160.ts'
 
-export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 160
+export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 165
+const CODING_VIEW_162_CHECKSUM = '4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
+const THREAD_MESSAGES_163_CHECKSUM = 'ee0deebabf155d9ac7c6ae5d7b63376b30c597244729e0d7b022de6e1b20c50b'
+const DOCUMENT_CATALOG_INVALIDATION_164_CHECKSUM = '61672f32d0da12e0ddbb1fc5dc0652518d4417ff925003677f215edfc4e7cbc9'
+const SESSION_SHARES_165_CHECKSUM = '62f6fbff44c216256ff2cf15828c39f8434ef31622675ca7c6f6f8765379c677'
 const dispositions = {safe:'restore-safe',reset:'reset-and-review',node:'node-owned',ephemeral:'ephemeral'} as const
 export type GovernanceColumnDisposition = typeof dispositions[keyof typeof dispositions]
 export interface GovernanceRebuildColumn {name:string;disposition:GovernanceColumnDisposition}
@@ -218,7 +223,7 @@ const schema156Tables = {
     ...columns({ ephemeral: 'boot_id' }),
   ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
 } as const
-export const governanceRebuildTables = {
+const resource160Tables = {
   ...schema156Tables,
   node_resource_requests: [
     ...schema156Tables.node_resource_requests,
@@ -228,6 +233,38 @@ export const governanceRebuildTables = {
     ...schema156Tables.node_resource_state,
     ...columns({ ephemeral: 'rejections' }),
   ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+} as const
+const verificationTables = {
+  verification_host_grants: columns({"node": "organization_id,host_id,project_id,user_id"}),
+  verification_hosts: columns({"node": "id,organization_id,node_id,public_id,revision,enabled,host,configuration"}),
+} as const
+const schema161Tables = {
+  ...resource160Tables,
+  ...verificationTables,
+} as const
+const schema162Tables = {
+  ...schema161Tables,
+  user_preferences: [
+    ...schema161Tables.user_preferences,
+    ...columns({ safe: 'coding_view_enabled,coding_view_migrated_at' }),
+  ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+} as const
+const schema164Tables = {
+  ...schema162Tables,
+  user_preferences: [
+    ...schema162Tables.user_preferences,
+    ...columns({ safe: 'thread_messages_enabled,thread_messages_cross_project,thread_messages_collaborators' }),
+  ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+} as const
+export const governanceRebuildTables = {
+  ...schema164Tables,
+  // Time-bounded shares are access credentials over sessions whose content never
+  // leaves the source nodes, and a rebuild closes admission for re-review; the
+  // grant rows and guest cookies are ephemeral like browser auth sessions. The
+  // organization sharing policy is durable governance configuration.
+  session_share_guests: columns({ ephemeral: 'cookie_hash,created_at,expires_at,guest_name,id,organization_id,revoked_at,share_id,source_ip,user_agent' }),
+  session_share_policies: columns({ safe: 'allow_guest_links,allow_personal_shares,allow_rw_shares,default_ttl_seconds,enabled,max_ttl_seconds,organization_id,updated_at,updated_by_user_id' }),
+  session_shares: columns({ ephemeral: 'access_count,audience_kind,created_at,expires_at,id,label,last_accessed_at,last_accessor_label,mode,organization_id,owner_user_id,passcode_hash,project_id,revoke_reason,revoked_at,revoked_by_user_id,runtime_id,runtime_kind,session_id,session_title,sharer_user_id,target_user_id,token_hash,token_prefix' }),
 } as const
 export type GovernanceRebuildTable = keyof typeof governanceRebuildTables
 type GovernanceInventoryTables = Partial<Record<GovernanceRebuildTable,readonly GovernanceRebuildColumn[]>>
@@ -244,12 +281,18 @@ const schema148Inventory=inventory(schema148Tables)
 const schema152Inventory=inventory(schema152Tables)
 const schema153Inventory=inventory(schema153Tables)
 const schema156Inventory=inventory(schema156Tables)
+const resource160Inventory=inventory(resource160Tables)
+const verification160Inventory=inventory({...schema156Tables,...verificationTables})
+const schema161Inventory=inventory(schema161Tables)
+const schema162Inventory=inventory(schema162Tables)
+const schema164Inventory=inventory(schema164Tables)
 const currentInventory=inventory(governanceRebuildTables)
 /** Resolve only reviewed immutable payload inventories; no newer-schema fallback is permitted.
  * @param version - final migration version sealed into the source package.
+ * @param checksum - final SQL checksum from a package. Omit for the canonical sequence.
  * @returns its literal inventory, or undefined for an unsupported package.
  */
-export function governanceRebuildInventory(version:number){
+export function governanceRebuildInventory(version:number,checksum?:string){
   return version===135?schema135Inventory
     :version===136||version===137||version===138?schema136Inventory
     :version===139||version===140||version===141||version===142?schema139Inventory
@@ -259,7 +302,13 @@ export function governanceRebuildInventory(version:number){
     :version===150||version===151||version===152?schema152Inventory
     :version===153||version===154||version===155?schema153Inventory
     :version===156||version===157||version===158||version===159?schema156Inventory
-    :version===160?currentInventory:undefined
+    :version===160&&checksum===VERIFICATION_160.checksum?verification160Inventory
+    :version===160&&(checksum===undefined||checksum===RESOURCE_160.checksum)?resource160Inventory
+    :version===161&&(checksum===undefined||checksum===VERIFICATION_160.checksum)?schema161Inventory
+    :version===162&&(checksum===undefined||checksum===CODING_VIEW_162_CHECKSUM)?schema162Inventory
+    :version===163&&(checksum===undefined||checksum===THREAD_MESSAGES_163_CHECKSUM)?schema164Inventory
+    :version===164&&(checksum===undefined||checksum===DOCUMENT_CATALOG_INVALIDATION_164_CHECKSUM)?schema164Inventory
+    :version===165&&(checksum===undefined||checksum===SESSION_SHARES_165_CHECKSUM)?currentInventory:undefined
 }
 /** Stable per-column decisions also accompany the encrypted package for administrator review. */
 export const governanceRebuildDispositions = currentInventory.dispositions
@@ -295,10 +344,11 @@ export interface GovernanceRebuildPackage {
 /** Return only explicitly retained columns; restore logic supplies closed admission defaults separately.
  * @param table - a statically known governance table.
  * @param version - reviewed source version; exports default to the installed schema.
+ * @param checksum - final SQL checksum when reading an external package.
  * @returns sorted names permitted in this table's payload.
  */
-export function governanceRebuildSafeColumns(table:GovernanceRebuildTable,version=GOVERNANCE_REBUILD_SCHEMA_VERSION):string[]{
-  const inventory=governanceRebuildInventory(version)
+export function governanceRebuildSafeColumns(table:GovernanceRebuildTable,version=GOVERNANCE_REBUILD_SCHEMA_VERSION,checksum?:string):string[]{
+  const inventory=governanceRebuildInventory(version,checksum)
   if(!inventory)throw new Error('Unsupported governance rebuilding schema')
   return (inventory.tables[table]??[]).filter(column=>column.disposition==='restore-safe').map(column=>column.name)
 }

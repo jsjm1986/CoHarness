@@ -66,24 +66,32 @@ export function apply(ctx: Context): void {
     isConcurrencySafe: () => true,
     output: {
       schema: {
-        type: 'array',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            name: { type: 'string', required: true },
-            status: { type: 'string', required: true, enum: ['running', 'inactive', 'corrupt', 'unsupported', 'unavailable'] },
-            description: { type: 'string' },
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          running: { type: 'integer', required: true },
+          limit: { type: 'integer', required: true },
+          agents: {
+            type: 'array', required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                name: { type: 'string', required: true },
+                status: { type: 'string', required: true, enum: ['running', 'inactive', 'corrupt', 'unsupported', 'unavailable'] },
+                description: { type: 'string' },
+              },
+            },
           },
         },
       },
-      render: (_args, entries) => [{
+      render: (_args, value) => [{
         type: 'text',
-        text: entries.length === 0
-          ? '(no subagents)'
-          : entries.map(entry =>
-            `${entry.name} [${entry.status}]${entry.description === undefined ? '' : ` — ${entry.description}`}`,
-          ).join('\n'),
+        text: [
+          `Subagent capacity: running=${value.running}, limit=${value.limit}`,
+          ...value.agents.map(entry =>
+            `${entry.name} [${entry.status}]${entry.description === undefined ? '' : ` — ${entry.description}`}`),
+        ].join('\n'),
       }],
     },
     async execute(_args, exec) {
@@ -96,12 +104,15 @@ export function apply(ctx: Context): void {
       // The registry drains started tool bodies, so the scan must observe the
       // call's signal rather than finish a slow listing after cancellation.
       const entries = await ctx.subagents.listDescendants(root.id, exec.signal)
-      return [
-        { name: ROOT_AGENT_NAME, status: statusOf(ctx.agents, root.id), description: 'root agent' },
-        ...entries
-          .map(entry => project(ctx.agents, entry))
-          .filter(entry => entry !== undefined),
-      ]
+      return {
+        ...ctx.subagents.capacityOf(parent),
+        agents: [
+          { name: ROOT_AGENT_NAME, status: statusOf(ctx.agents, root.id), description: 'root agent' },
+          ...entries
+            .map(entry => project(ctx.agents, entry))
+            .filter(entry => entry !== undefined),
+        ],
+      }
     },
   }))
 }

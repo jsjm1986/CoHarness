@@ -676,6 +676,7 @@ describe('events frame schemas', () => {
       { type: 'host/workspace-order-changed', workspaceIds: ['w'] },
       { type: 'host/archived-sessions-changed', archivedSessionIds: ['s'], archiveRevision: 1 },
       { type: 'host/pinned-sessions-changed', pinnedSessionIds: ['s'] },
+      { type: 'host/projections-changed' },
       { type: 'host/remote-event', event: 'commands/change', args: [] },
       { type: 'host/remote-event', event: 'settings/document-updated', args: ['ns', 3] },
       { type: 'host/remote-event', event: 'agent-preset/selected', args: ['s', 'minimal'] },

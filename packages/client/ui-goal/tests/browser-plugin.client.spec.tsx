@@ -382,4 +382,14 @@ describe('ui-goal node half', () => {
   it('the node apply is an inert loader seat', () => {
     expect(() => { nodeApply() }).not.toThrow()
   })
+
+  it('returns no-op subscriptions when a dying component subscribes after fiber disposal', async () => {
+    const { fiber, entry, activationObserverCount } = await bench({ projection: makeProjection() })
+    await fiber.await()
+    const injected = entry()!.inject!(sid('s1'))
+    await fiber.dispose()
+    const stop = injected.hooks.goalActivation.subscribe(() => {})
+    stop()
+    expect(activationObserverCount()).toBe(0)
+  })
 })

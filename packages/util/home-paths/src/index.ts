@@ -153,7 +153,8 @@ export function resolveAgentsHome(configured?: string, env: Record<string, strin
 }
 
 /**
- * Join path segments onto the resolved DeepSeek Harness home.
+ * Join path segments onto the resolved DeepSeek Harness home. It addresses the
+ * existing top-level entries; a new path uses {@link dshPath} with its category.
  * @param segments - path segments appended to the Harness home; an empty list returns the home itself.
  * @returns the normalized absolute joined path.
  */
@@ -168,8 +169,35 @@ export function dshHomePath(...segments: string[]): string {
  * @returns the normalized absolute cache path.
  */
 export function dshCachePath(optionsOrSegment: { dshHome?: string } | string = {}, ...segments: string[]): string {
-  if (typeof optionsOrSegment === 'string') return dshHomePath('cache', optionsOrSegment, ...segments)
-  return join(resolveDshHome(optionsOrSegment.dshHome), 'cache', ...segments)
+  if (typeof optionsOrSegment === 'string') return dshPath('cache', optionsOrSegment, ...segments)
+  return dshPath({ category: 'cache', dshHome: optionsOrSegment.dshHome }, ...segments)
+}
+
+/**
+ * Category directory under the Harness home, named after the XDG Base Directory
+ * kinds (`config`, `data`, `state`, `cache`, `backup`). Existing top-level entries
+ * keep their current locations while new paths use their owning category.
+ */
+export type DshHomeCategory = 'config' | 'data' | 'state' | 'cache' | 'backup'
+
+/** A category directory under an explicitly configured Harness home. */
+export interface DshPathLocation {
+  /** Category directory to join under. */
+  category: DshHomeCategory
+  /** Explicit harness-home override, resolved by {@link resolveDshHome}; omission uses `$DSH_HOME`, then `~/.dsh`. */
+  dshHome?: string | undefined
+}
+
+/**
+ * Join path segments onto one category directory of the Harness home without
+ * creating it.
+ * @param location - category under the resolved home, or a category with an explicit home override.
+ * @param segments - path segments appended to the category directory; an empty list returns the directory itself.
+ * @returns the normalized absolute path.
+ */
+export function dshPath(location: DshHomeCategory | DshPathLocation, ...segments: string[]): string {
+  const { category, dshHome } = typeof location === 'string' ? { category: location, dshHome: undefined } : location
+  return join(resolveDshHome(dshHome), category, ...segments)
 }
 
 /**

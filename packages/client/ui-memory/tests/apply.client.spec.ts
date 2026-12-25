@@ -165,9 +165,14 @@ describe('ui-memory apply', () => {
   })
 
   it('drops the dictionary when the fiber disposes (HMR safety)', async () => {
-    const { dictionaries, fiber } = await boot()
+    const { dictionaries, fiber, registered, on } = await boot()
+    const body = registered.find(entry => entry.name === 'sidebar.right.pane.tab')
+    const face = body?.inject?.('s1') as MemoryInjected
     expect(dictionaries.has('memory')).toBe(true)
     await fiber.dispose()
     expect(dictionaries.has('memory')).toBe(false)
+    const stop = face.hooks.memory.subscribe(() => {})
+    stop()
+    expect(on).not.toHaveBeenCalled()
   })
 })

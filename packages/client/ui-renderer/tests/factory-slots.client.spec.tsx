@@ -271,6 +271,8 @@ describe('Factory rendering', () => {
     })
     const view = runtime.renderRoot()
 
+    expect(view.container.querySelectorAll('[data-slot-factory="renderer.factory"]')).toHaveLength(2)
+    expect(view.container.querySelectorAll('[data-slot-factory-children="renderer.factory:view"]')).toHaveLength(1)
     expect(handles).toHaveLength(2)
     expect(view.getByText('A:injected:suffix:renderer-factory:word').getAttribute('data-view')).toBe('custom')
     expect(view.getByText('B:injected:suffix:renderer-factory:word').getAttribute('data-view')).toBe('default')

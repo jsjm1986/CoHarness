@@ -418,7 +418,7 @@ describe('web e2e: authorized Office preview', () => {
       await localPage.goto(scaffold!.authenticatedUrl)
       await localPage.getByRole('button', { name: 'Workbook above the limit', exact: true }).click()
       const alert = localPage.getByRole('region', { name: 'over-limit.xlsx', exact: true }).getByRole('alert')
-      await alert.getByText('This workbook exceeds the preview size limit. Open it in a spreadsheet app or preview a smaller copy.', { exact: true }).waitFor()
+      await alert.getByText('This workbook exceeds the preview size limit. Download it to open in a spreadsheet app, or preview a smaller copy.', { exact: true }).waitFor()
       const expected = fileURLToPath(new URL('./expected/workspace-office/expanded-limit.expected.md', import.meta.url))
       await compareOrRefreshGolden(expected, await alert.ariaSnapshot(), webSnapshotMode())
     } finally { await localPage.close() }

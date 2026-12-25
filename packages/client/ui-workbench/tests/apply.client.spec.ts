@@ -94,7 +94,7 @@ async function harness(services: HarnessServices = {}) {
     ensureSession: vi.fn(async (_target: SessionRuntimeTarget, _id: SessionId, _signal?: AbortSignal) => true),
     createSession: vi.fn(async (_target: SessionRuntimeTarget, _signal?: AbortSignal) => A), setBaseRuntimeTarget: vi.fn(),
     runtimeTargetFor: vi.fn((_id: SessionId) => undefined as SessionRuntimeTarget | undefined),
-    list: { getSnapshot: () => ({ current: A as SessionId | undefined }) },
+    list: { getSnapshot: () => ({ current: A as SessionId | undefined, byId: {} }) },
   }
   const sidebarRight = { openSessionResource: vi.fn() }
   const layout = { focusRightbar: vi.fn(), selectPanel: vi.fn() }
@@ -135,6 +135,7 @@ async function harness(services: HarnessServices = {}) {
     deleteWorkbench(id: string): void
     switchWorkbench(id: string): void
     openWorkspaceResource(request: unknown): void
+    insertWorkspaceFile(owner: unknown, entry: unknown, signal: AbortSignal): Promise<boolean>
     listWorkspaceDirectory(owner: unknown, path: string, signal: AbortSignal): Promise<unknown>
     readPreview(request: unknown, signal: AbortSignal): Promise<unknown>
     readBytesPreview(request: unknown, signal: AbortSignal): Promise<unknown>
@@ -710,6 +711,56 @@ describe('workspace file serving', () => {
       },
     },
     forTarget: vi.fn(),
+  })
+
+  it('rechecks the file version, runtime, directory and binding before a draft revision can accept a reference', async () => {
+    const conn = connection()
+    const target = connection()
+    conn.forTarget.mockReturnValue(target)
+    let version = 'v1', cwd = '/repo', draftRev = 3
+    let binding = { ctx: {} }
+    const stat = vi.fn(async () => ({ result: { ok: true, value: { type: 'file', version } } }))
+    Object.assign(target.api.workspaceFiles, { stat })
+    const h = await harness({ connection: conn })
+    try {
+      Object.assign(h.sessions, {
+        binding: () => binding,
+        list: { getSnapshot: () => ({ byId: { [A]: { cwd } } }) },
+      })
+      h.sessions.runtimeTargetFor.mockReturnValue(projOwner.runtimeTarget)
+      const insertReference = vi.fn((_chip: unknown, span: { draftRev: number }) => span.draftRev === draftRev)
+      const input = { state: { getSnapshot: () => ({ draft: 'abc', draftRev }) }, insertReference }
+      h.ctx.provide('conversation', { input: { for: () => input } } as never)
+      const controller = new AbortController()
+      const insert = () => h.actions.insertWorkspaceFile({ ...projOwner, cwd: '/repo' }, {
+        path: 'a b.txt', name: 'a b.txt', type: 'file', version: 'v1',
+      }, controller.signal)
+      const changedDirectory = insert()
+      cwd = '/another'
+      await expect(changedDirectory).resolves.toBe(false)
+      cwd = '/repo'
+      const rebound = insert()
+      binding = { ctx: {} }
+      await expect(rebound).resolves.toBe(false)
+      const changedTarget = insert()
+      h.sessions.runtimeTargetFor.mockReturnValue(undefined)
+      await expect(changedTarget).resolves.toBe(false)
+      h.sessions.runtimeTargetFor.mockReturnValue(projOwner.runtimeTarget)
+      version = 'v2'
+      await expect(insert()).resolves.toBe(false)
+      expect(insertReference).not.toHaveBeenCalled()
+      version = 'v1'
+      const edited = insert()
+      draftRev++
+      await expect(edited).resolves.toBe(false)
+      expect(insertReference).toHaveBeenLastCalledWith(expect.objectContaining({ appearance: 'file' }), { start: 3, end: 3, draftRev: 3 })
+      await expect(insert()).resolves.toBe(true)
+      const cancelled = insert()
+      controller.abort()
+      await expect(cancelled).resolves.toBe(false)
+      expect(insertReference).toHaveBeenCalledTimes(2)
+      expect(stat).toHaveBeenCalledWith({ sessionId: A, path: 'a b.txt' }, controller.signal)
+    } finally { await h.ctx.fiber.dispose() }
   })
 
   it('routes directory listing and previews through the owner runtime target', async () => {

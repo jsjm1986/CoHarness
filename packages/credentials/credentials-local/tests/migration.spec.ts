@@ -4,7 +4,7 @@
 // keeps the loud rejection local.spec exercises.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -151,7 +151,8 @@ describe('flat-layout boot migration', () => {
     const replacement = 'version: 1\nrefs:\n  DSH_CRED_TEST: external-document\n'
     migration.beforeLockedRead = async (locked) => {
       expect(locked).toBe(path)
-      await writeFileAtomic(path, replacement, { mode: 0o644, dirMode: 0o700 })
+      await writeFileAtomic(path, replacement, { mode: 0o600, dirMode: 0o700 })
+      await chmod(path, 0o644)
     }
     await expect(boot({ path, watch: false })).rejects.toThrow('readable beyond its owner')
     expect(await readFile(path, 'utf8')).toBe(replacement)

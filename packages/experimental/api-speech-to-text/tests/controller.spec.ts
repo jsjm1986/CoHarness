@@ -1,7 +1,9 @@
 /** Authenticated speech domain methods validate audio before selecting a recognizer. */
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
-import SpeechToText from '@deepseek-ai/dsh-experimental-speech-to-text'
+import SpeechToText, { SpeechTranscriptionError } from '@deepseek-ai/dsh-experimental-speech-to-text'
+import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import type { SpeechProviderId } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
 import * as wave from '@deepseek-ai/dsh-experimental-speech-to-text/wave'
 import SpeechController from '../src/index.ts'
@@ -74,6 +76,10 @@ it('preserves cancellation and reports recognizer failures', async () => {
   await expect(api.transcribe({ audioBase64: recording() }, new AbortController().signal)).rejects.toMatchObject({ code: 'speech/transcription-failed', message: 'offline' })
   recognize.mockRejectedValueOnce('failed')
   await expect(api.transcribe({ audioBase64: recording() }, new AbortController().signal)).rejects.toMatchObject({ message: 'failed' })
+  recognize.mockRejectedValueOnce(new SpeechTranscriptionError('rate-limited', 'Try again later'))
+  await expect(api.transcribe({ audioBase64: recording() }, new AbortController().signal)).rejects.toMatchObject({
+    code: 'speech/transcription-failed', details: { reason: 'Try again later', code: 'rate-limited' },
+  })
 })
 
 it('reports a plain validation failure without starting recognition', async () => {
@@ -89,4 +95,35 @@ it('reports a plain validation failure without starting recognition', async () =
   } finally {
     validate.mockRestore()
   }
+})
+
+it.each(['https://speech.invalid', undefined])('binds recording approval to one Session and one upload (destination %s)', async (endpoint) => {
+  const ctx = new Context(); roots.push(ctx)
+  const providerId = 'cloud' as SpeechProviderId, sessionId = 's1' as SessionId, destination = endpoint ?? 'Cloud'
+  const speech = new SpeechToText(ctx, SpeechToText.Config({ defaultProvider: providerId, language: 'auto' }))
+  const transcribe = vi.fn(async () => ({ text: 'a draft', audioSeconds: 1, inferenceSeconds: 0.1 }))
+  speech.register({ info: {
+    id: providerId, location: 'cloud', name: 'Cloud', languages: ['auto'], ...endpoint ? { destination: endpoint } : {},
+  }, transcribe })
+  const api = new SpeechController(ctx, { maxAudioBytes: 32044, maxDurationSeconds: 1 })
+  const caller = new AbortController(), signal = caller.signal
+  const approval = { purpose: 'send-recording' as const, sessionId, providerId, destination }
+  const audioBase64 = recording()
+  await expect(api.transcribe({ audioBase64 }, signal)).rejects.toThrow('separate Session approval')
+  await expect(api.authorize({ ...approval, destination: 'other' }, signal)[Symbol.asyncIterator]().next()).rejects.toThrow('unavailable')
+  const stream = api.authorize(approval, signal)[Symbol.asyncIterator]()
+  const first = await stream.next()
+  if (first.done) throw new Error('No approval')
+  const request = { sessionId, providerId, grant: first.value, audioBase64 }
+  const readers = new Map(remoteMethods(api).map(marker => [marker.method, marker.resources]))
+  expect(readers.get('authorize')?.['session']?.(approval)).toBe(sessionId)
+  expect(readers.get('transcribeCloud')?.['session']?.(request)).toBe(sessionId)
+  expect(readers.get('transcribe')).toBeUndefined()
+  await expect(api.transcribeCloud({ ...request, sessionId: 's2' as SessionId }, signal)).rejects.toThrow('approval required')
+  expect(transcribe).not.toHaveBeenCalled()
+  await expect(api.transcribeCloud(request, signal)).resolves.toMatchObject({ text: 'a draft' })
+  await expect(api.transcribeCloud(request, signal)).rejects.toThrow('already used')
+  expect(transcribe).toHaveBeenCalledTimes(1)
+  caller.abort()
+  expect((await stream.next()).done).toBe(true)
 })

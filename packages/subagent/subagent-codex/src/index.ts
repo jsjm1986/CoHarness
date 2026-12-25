@@ -24,7 +24,6 @@ import {
   SubagentError,
   type ChildExecution,
   type ContinuableCreateRequest,
-  type ContinuableCreateSpec,
   type ResolvedSubagentStartRequest,
   type SubagentCapabilities,
   type SubagentProvider,
@@ -147,7 +146,9 @@ class CodexProvider implements SubagentProvider {
     }
   }
 
-  async prepareContinuable(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec> {
+  readonly continuable = true
+
+  async prepareMember(request: ContinuableCreateRequest): Promise<void> {
     this.assertMemberRoute()
     const selection = resolveModel(this.ctx, request.parent, this.config, this.memberStore)
     const execution = await resolveChildExecution(this.ctx, request.parent, this.config.memberCwd ?? request.cwd, request.signal)
@@ -156,7 +157,6 @@ class CodexProvider implements SubagentProvider {
     request.signal.throwIfAborted()
     this.assertMemberRoute()
     this.memberStore.selectModel(request.sessionId, selection)
-    return {}
   }
 
   async start(request: ResolvedSubagentStartRequest) {

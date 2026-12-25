@@ -4,7 +4,7 @@
   - text: Uninstall
 - switch "Enable Machine translation of reasoning"
 - heading "Machine translation of reasoning" [level=3]
-- text: v0.2.1-rc.1.coharness.1 Experimental
+- text: v0.3.0-rc.4 Experimental
 - paragraph:
   - code: "@deepseek-ai/dsh-experimental-cot-translation-bundle"
 - paragraph: Machine translation of expanded reasoning; source text is sent to the selected service
@@ -36,4 +36,4 @@
 - term: Code source
 - definition: Built in
 - term: Current version
-- definition: 0.2.1-rc.1.coharness.1
+- definition: 0.3.0-rc.4

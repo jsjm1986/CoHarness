@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/agent-loop/README.md
 document:
-  en: 922160ed72827582aa82f0bb16cdf23c184b0747
-  zh: cebb0bcea6b879df038c978eb2ae41d6cddad6b7
+  en: efab02dec122dcf7fb69464d269b9ad2cfea02fe
+  zh: 9b9492ccfdfcd0b6376a94545422a77d88212f5b
 /:
   en: c66a79e8f336e414
   zh: 61495d48365178df
@@ -18,8 +18,8 @@ document:
   en: cc3ecaff83d86bd3
   zh: dbbaa77042c26abd
 /dsh-agent-loop/service-agentloop-ctx-key-agentloop:
-  en: 84ddef3e30b22560
-  zh: 324d4a65ec82c114
+  en: e67342d31b58bb6b
+  zh: afa68c2241a0c479
 /dsh-agent-loop/service-agentloop-ctx-key-agentloop/public-api:
   en: 292845b483bf8132
   zh: c2cdd60ad916abc6
@@ -30,8 +30,8 @@ document:
   en: c757ba891d021ae0
   zh: 6adb6753afe1f6d1
 /dsh-agent-loop/service-agentloop-ctx-key-agentloop/internal-concrete-driver:
-  en: b0b6cd51f13dc9eb
-  zh: c5e7454b17a46b4c
+  en: 13c34b7439de59da
+  zh: d40b713b675ab14d
 /dsh-agent-loop/service-agentloop-ctx-key-agentloop/loop-lifecycle-agent-ts:
   en: 7b37b4ce5f13b64d
   zh: fe9c1ced607a2229
@@ -48,8 +48,8 @@ document:
   en: 5507d83eb979c737
   zh: 0ffde85d627b3933
 /dsh-agent-loop/model-experience/complete-conversation-request/what-the-model-sees:
-  en: f5da4e729c4db412
-  zh: 4a3f13f075b89b6d
+  en: 22675bdf25eb4702
+  zh: 27bc517da46d986d
 /dsh-agent-loop/model-experience/complete-conversation-request/token-effect:
   en: ad93d8d61968a25d
   zh: 268ff858b0fa96e8

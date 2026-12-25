@@ -157,8 +157,8 @@ Center settings are validated at startup. Node directory pages share the [Gatewa
 | `HGW_NODE_CHANNEL_MAX_FRAME_BYTES` | 16384 | Complete control-message byte limit, within 1024–65536 |
 | `HGW_NODE_CHANNEL_MAX_BUFFERED_BYTES` | 65536 | Control socket buffer budget, covering at least one frame |
 | `HGW_NODE_SERVICE_FORWARDING` | `off` | Legacy primary initialization only; saved organization policy controls aggregation |
-| `HGW_NODE_SERVICE_MAX_CONNECTIONS` | 64 | Pending and active service connections across nodes |
-| `HGW_NODE_SERVICE_MAX_PER_NODE` | 16 | Pending and active service connections for one node |
+| `HGW_NODE_SERVICE_MAX_CONNECTIONS` | 512 | Pending and active service connections across nodes |
+| `HGW_NODE_SERVICE_MAX_PER_NODE` | 128 | Pending and active service connections for one node |
 | `HGW_NODE_SERVICE_CONNECT_TIMEOUT_MS` | 10000 | Service connection acquisition deadline |
 | `HGW_NODE_SERVICE_HTTP2_TRUNK` | `on` | Multiplex independent HTTP requests on one service connection to a compatible node. The `off` setting and older nodes use HTTP/1.1. Browser WebSocket upgrades use dedicated HTTP/1.1 connections. |
 | `HGW_NODE_SERVICE_HTTP_IDLE_TIMEOUT_MS` | 120000 | Maximum idle lifetime of a reusable HTTP service connection |
@@ -185,7 +185,7 @@ Node settings are resolved before file or network acquisition.
 | `HGW_NODE_AGENT_CHANNEL_MAX_FRAME_BYTES` | 16384 | Complete received/sent control-message byte limit |
 | `HGW_NODE_AGENT_CHANNEL_MAX_BUFFERED_BYTES` | 65536 | Outbound control buffer budget |
 | `HGW_NODE_LOCAL_GATEWAY_URL` | Unset | Fixed `http://127.0.0.1:<port>` or IPv6 loopback origin for the existing Gateway |
-| `HGW_NODE_AGENT_SERVICE_MAX_CONNECTIONS` | 16 | Concurrent local Gateway bridges, independent of probes |
+| `HGW_NODE_AGENT_SERVICE_MAX_CONNECTIONS` | 128 | Concurrent local Gateway bridges, independent of probes |
 
 `HGW_NODE_CENTER_DIAL_URLS` names the transport, never the identity. Every listed origin must reach the same center: the credential file still binds `HGW_NODE_CENTER_URL`, and enrollment, identity and state checks do not move. The list covers deployments where the public origin is not the node's best route — an SSH reverse tunnel to loopback (`http://127.0.0.1:<port>`), a LAN address, a mesh overlay, then the public origin last. An attempt that gets no HTTP response — a refused connection, a timeout, a socket that dies before `open` — moves dialing to the next entry; any HTTP response, including a refusal, counts as reaching a center and never triggers failover. An in-flight attempt is never replayed to another origin; only the next fresh attempt sees the change.
 

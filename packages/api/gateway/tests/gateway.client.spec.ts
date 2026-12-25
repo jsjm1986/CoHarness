@@ -194,7 +194,7 @@ describe('Client Typert API', () => {
     const ctx = await bench(call)
     const first = ctx.extend({ fixtureId: 'a' }), second = ctx.extend({ fixtureId: 'b' })
     ctx.typert.contexts.registerClient('fixture', {
-      identity: candidate => (candidate as Context & { fixtureId?: string }).fixtureId,
+      identity: candidate => 'fixtureId' in candidate ? (candidate as Context & { fixtureId?: string }).fixtureId : undefined,
       resolve: () => undefined,
     })
     try {
@@ -575,7 +575,7 @@ describe('Client Typert API', () => {
     const ctx = await bench(call)
     const agentCtx = ctx.extend({ fixtureId: 'agent-2' }) as FixtureContext
     ctx.typert.contexts.registerClient('fixture', {
-      identity: candidate => (candidate as Context & { fixtureId?: string }).fixtureId,
+      identity: candidate => 'fixtureId' in candidate ? (candidate as Context & { fixtureId?: string }).fixtureId : undefined,
       resolve: id => id === 'agent-2' ? agentCtx : undefined,
     })
     const assembly = ctx.plugin(Object.assign(
@@ -606,7 +606,7 @@ describe('Client Typert API', () => {
     const ctx = await bench(call)
     const agentCtx = ctx.extend({ fixtureId: 'agent-2' }) as FixtureContext
     ctx.typert.contexts.registerClient('fixture', {
-      identity: candidate => (candidate as Context & { fixtureId?: string }).fixtureId,
+      identity: candidate => 'fixtureId' in candidate ? (candidate as Context & { fixtureId?: string }).fixtureId : undefined,
       resolve: id => id === 'agent-2' ? agentCtx : undefined,
     })
     const assembly = ctx.plugin(Object.assign(
@@ -652,7 +652,7 @@ describe('Client Typert API', () => {
     const ctx = await bench(call)
     const agentCtx = ctx.extend({ fixtureId: 'agent-remounted' }) as FixtureContext
     ctx.typert.contexts.registerClient('fixture', {
-      identity: candidate => (candidate as Context & { fixtureId?: string }).fixtureId,
+      identity: candidate => 'fixtureId' in candidate ? (candidate as Context & { fixtureId?: string }).fixtureId : undefined,
       resolve: id => id === 'agent-remounted' ? agentCtx : undefined,
     })
     const direct = directDescriptor()
@@ -1350,7 +1350,7 @@ it('routes an unscoped roster-style call through its actual Agent Context withou
   const ctx = await bench(baseCall)
   const scoped = ctx.extend({ fixtureSessionKey: 'project-session' })
   ctx.typert.contexts.registerClient('agent', {
-    identity: candidate => (candidate as Context & { fixtureSessionKey?: SessionId }).fixtureSessionKey,
+    identity: candidate => 'fixtureSessionKey' in candidate ? (candidate as Context & { fixtureSessionKey?: SessionId }).fixtureSessionKey : undefined,
     resolve: id => id === 'project-session' ? scoped : undefined,
   })
   const forSession = vi.fn(() => ({ rpc: { call: targetCall } } as unknown as ConnectionHandle))
@@ -1362,4 +1362,49 @@ it('routes an unscoped roster-style call through its actual Agent Context withou
     expect(targetCall).toHaveBeenCalledWith('/api', 'probe/maybe', { args: { value: 'project-session' } }, expect.any(AbortSignal))
     expect(await ctx.remote.probe.maybe('project-session')).toEqual({ ok: true, value: 'base' })
   } finally { await dispose() }
+})
+
+it('unmounts independent Remote namespaces concurrently without deadlocking dependent consumers', async () => {
+  const ctx = await bench(vi.fn<ConnectionHandle['rpc']['call']>())
+  const betaMounted = Promise.withResolvers<undefined>()
+  const ownerA = ctx.plugin({
+    name: 'owner-a',
+    inject: ['remote'],
+    apply: async (scope) => {
+      await scope.remote.$mount({
+        package: '@fixture/ns-a',
+        descriptors: [{ ...directDescriptor(), id: '@fixture/ns-a#alpha/create', namespace: 'alpha' }],
+      })
+    },
+  })
+  const runtimeConsumer = ctx.plugin({
+    name: 'runtime-consumer',
+    inject: ['remote.alpha'],
+    apply: (scope) => {
+      scope.provide('downstreamService' as never, {} as never)
+    },
+  })
+  const ownerB = ctx.plugin({
+    name: 'owner-b',
+    inject: ['remote', 'downstreamService'],
+    apply: async (scope) => {
+      try {
+        await scope.remote.$mount({
+          package: '@fixture/ns-b',
+          descriptors: [{ ...directDescriptor(), id: '@fixture/ns-b#beta/create', namespace: 'beta' }],
+        })
+        betaMounted.resolve(undefined)
+      } catch (error) {
+        betaMounted.reject(error)
+        throw error
+      }
+    },
+  })
+  await Promise.all([ownerA, runtimeConsumer, ownerB, betaMounted.promise])
+  expect(ctx.get('remote.alpha')).toBeDefined()
+  expect(ctx.get('remote.beta')).toBeDefined()
+  // Teardown must settle even when owner-a unmounts alpha before owner-b unmounts beta.
+  await ctx.fiber.dispose()
+  expect(ctx.get('remote.alpha')).toBeUndefined()
+  expect(ctx.get('remote.beta')).toBeUndefined()
 })

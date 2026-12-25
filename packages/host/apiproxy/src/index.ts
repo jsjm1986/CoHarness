@@ -24,7 +24,7 @@ import {
   DEFAULT_COLD_BLANK_PROBE_MAX_BYTES,
 } from './api-proxy.ts'
 import { DEFAULT_DESKTOP_COPY_MAX_BYTES, DEFAULT_DESKTOP_COPY_MAX_FILES, DEFAULT_DESKTOP_COPY_MIN_RETENTION_MS } from './desktop-document-copies.ts'
-import { DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY, DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES } from './workspace-files.ts'
+import { DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY, DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES, DEFAULT_WORKSPACE_FILE_UPLOAD_MAX_BYTES } from './workspace-files.ts'
 import { DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES, DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES } from './cold-summary-cache.ts'
 import {
   DEFAULT_SESSION_LOG_COMPRESSION_LEVEL,
@@ -49,7 +49,7 @@ export type { IApiClient } from './fetch/client.ts'
 export {
   createApiProxy,
 } from './api-proxy.ts'
-export { DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES } from './workspace-files.ts'
+export { DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES, DEFAULT_WORKSPACE_FILE_UPLOAD_MAX_BYTES } from './workspace-files.ts'
 export type { ApiProxyDefaults } from './api-proxy.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -103,6 +103,8 @@ export interface Config {
   workspaceFileStatConcurrency?: number
   /** Maximum Client metadata records retained for this runtime. */
   workspaceFileMaxResources?: number
+  /** Maximum bytes accepted by one Workspace file upload. */
+  workspaceFileUploadMaxBytes?: number
 }
 
 /**
@@ -132,6 +134,7 @@ export class ApiProxyService extends Service implements ApiProxy {
     workspaceFileStatConcurrency: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_STAT_CONCURRENCY),
     workspaceFileMaxEntries: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_MAX_ENTRIES),
     workspaceFileMaxResources: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_MAX_RESOURCES),
+    workspaceFileUploadMaxBytes: z.number().step(1).min(1).default(DEFAULT_WORKSPACE_FILE_UPLOAD_MAX_BYTES),
   })
 
   readonly openPersonalSessionCatalog: NonNullable<ApiProxy['openPersonalSessionCatalog']>
@@ -181,6 +184,7 @@ export class ApiProxyService extends Service implements ApiProxy {
       ...(config.workspaceFileStatConcurrency === undefined ? {} : { workspaceFileStatConcurrency: config.workspaceFileStatConcurrency }),
       ...(config.workspaceFileMaxEntries === undefined ? {} : { workspaceFileMaxEntries: config.workspaceFileMaxEntries }),
       ...(config.workspaceFileMaxResources === undefined ? {} : { workspaceFileMaxResources: config.workspaceFileMaxResources }),
+      ...(config.workspaceFileUploadMaxBytes === undefined ? {} : { workspaceFileUploadMaxBytes: config.workspaceFileUploadMaxBytes }),
     })
     this.openPersonalSessionCatalog = api.openPersonalSessionCatalog.bind(api)
     this.desktop = api.desktop

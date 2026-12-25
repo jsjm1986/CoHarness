@@ -10,6 +10,9 @@ it.each([
   '/plugins/combo.js??@deepseek-ai/dsh-client-runtime/client.js.map,fixture/client.js.map&rev=012345abcdef',
   `/plugins/@deepseek-ai/dsh-client-runtime/client.lazy-chunk.js?rev=${'a'.repeat(64)}`,
   '/plugins/fixture/client.lazy.js.map?rev=012345abcdef',
+  '/plugins/@deepseek-ai/dsh-client-ui-plugin-manager/assets/badge-skill-preview-012345abcdef.svg',
+  '/plugins/fixture/assets/icons/whale%402x-012345abcdef.png',
+  '/plugins/fixture/assets/fonts/mono-012345abcdef.woff2',
   '/assets/index-abcdEF12.js',
   '/assets/index-abcdEF12.css.map',
 ])('admits only GET and HEAD for the immutable resource protocol %s', path => {
@@ -32,13 +35,27 @@ it.each([
   '/plugins/fixture/client.js?rev=012345abcdef',
   '/plugins/fixture/client.lazy.js?rev=012345abcdef&extra=1',
   '/plugins/fixture/client.lazy.js?rev=012345abcdef&rev=012345abcdef',
+  '/plugins/fixture/assets/icon.svg',
+  '/plugins/fixture/assets/icon-012345abcdef.svg?extra=1',
+  '/plugins/fixture/assets/icon-012345abcdef.html',
+  '/plugins/fixture/assets/../icon-012345abcdef.svg',
+  '/plugins/fixture/assets/%2e%2e/icon-012345abcdef.svg',
+  '/plugins/fixture/assets/a%2fb-012345abcdef.svg',
+  '/plugins/fixture/assets/a%5cb-012345abcdef.svg',
+  '/plugins/fixture/assets//icon-012345abcdef.svg',
+  '/plugins/fixture/assets/%ZZ-012345abcdef.svg',
+  '/plugins/@scope/assets/icon-012345abcdef.svg',
   '/assets/index.js', '/assets/index-abcdEF12.js?extra=1', '/assets/path/index-abcdEF12.js',
 ])('keeps nonimmutable or malformed resource requests out of read-only admission: %s', path => {
   expect(isImmutableRuntimeAssetRequest('GET', path)).toBe(false)
   expect(isImmutableRuntimeAssetRequest('HEAD', path)).toBe(false)
 })
 
-it.each(['/assets/index-12345678.js', '/favicon.svg', '/plugins/combo.js', '/plugins/runtime/client.js', '/plugins/runtime/client.css.map'])(
+it.each([
+  '/assets/index-12345678.js', '/favicon.svg', '/plugins/combo.js', '/plugins/runtime/client.js', '/plugins/runtime/client.css.map',
+  '/plugins/@deepseek-ai/dsh-client-ui-plugin-manager/assets/badge-skill-preview-012345abcdef.svg',
+  '/plugins/fixture/assets/icon.png',
+])(
   'treats %s as observation-only browser resource traffic', pathname => {
     expect(isRuntimeAssetRequest('GET', pathname)).toBe(true)
     expect(isRuntimeAssetRequest('HEAD', pathname)).toBe(true)
@@ -46,7 +63,7 @@ it.each(['/assets/index-12345678.js', '/favicon.svg', '/plugins/combo.js', '/plu
   },
 )
 
-it.each(['/', '/plugins/events', '/plugins/runtime/settings', '/api/prepare/v1/session.create', '/api/events.mux'])(
+it.each(['/', '/plugins/events', '/plugins/runtime/settings', '/plugins/fixture/assets/page.html', '/plugins/fixture/assets/../icon.svg', '/api/prepare/v1/session.create', '/api/events.mux'])(
   'keeps %s on its existing operation route', pathname => {
     expect(isRuntimeAssetRequest('GET', pathname)).toBe(false)
     expect(isRuntimeAssetRequest(undefined, pathname)).toBe(false)

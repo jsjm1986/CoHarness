@@ -67,8 +67,9 @@ env -u NODE_USE_ENV_PROXY DSH_COMPUTER_USE_NATIVE_E2E=1 node node_modules/vitest
 | 文件 | 职责 |
 |---|---|
 | [src/index.ts](src/index.ts) | 原生运行时所有权、目录校验、工具注册和提供者指导文本 |
+| [src/error.ts](src/error.ts) | 原生 SDK 错误码 |
 
-工具定义复用现有 MCP 结果适配器。Cua Driver 的 JSON 目录决定 schema，其原始结果提供规范文本、结构化输出和图像字节。电脑操作服务只保存提供者名称并保证独占注册。
+工具定义复用现有 MCP 结果适配器。Cua Driver 的 JSON 目录决定 schema，其原始结果提供规范文本、结构化输出和图像字节。电脑操作服务对每次调用实施桌面授权。取消或租约撤销导致 SDK 中断时，调用方收到取消原因。其他 SDK 调用失败使用 `CUA_DRIVER_FAILED`，JSON 格式错误使用 `CUA_DRIVER_INVALID_RESULT`。提供者保留原始错误原因和驱动自身的工具拒绝结果。
 
 </details>
 

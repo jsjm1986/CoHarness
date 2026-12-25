@@ -1,0 +1,6 @@
+- id: tool-todo
+  config:
+    allowParallelInProgress: true
+    reminder:
+      enabled: true
+      intervalSteps: 2

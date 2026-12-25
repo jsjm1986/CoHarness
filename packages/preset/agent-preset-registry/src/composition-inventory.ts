@@ -1,10 +1,9 @@
 /** Read-only flattened plugin rows for Agent-preset inventory consumers. */
 
 import { readFile } from 'node:fs/promises'
-import { load } from 'js-yaml'
 import { FiberState } from '@deepseek-ai/cordis'
 import { isJsExpr, type EntryTree } from '@deepseek-ai/cordis-plugin-loader'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import { entryListProblem } from './definition.ts'
 import type { PresetTrust } from './preset.ts'
 
@@ -133,7 +132,7 @@ export async function fileComposition(
 ): Promise<{ rows: AgentPresetCompositionRow[] } | { broken: string }> {
   let rows: unknown
   try {
-    rows = load(await readFile(path, 'utf8'), { schema: entryListSchema })
+    rows = parseEntryYaml(await readFile(path, 'utf8'))
   } catch (error) {
     /* v8 ignore next -- node:fs and js-yaml report Error instances for every native failure here */
     return { broken: error instanceof Error ? error.message : String(error) }

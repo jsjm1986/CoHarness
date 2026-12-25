@@ -10,7 +10,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Called tools"
+- button "Called tools" [expanded]
 - button "Context injection runtime-context":
   - img
   - img
@@ -32,6 +32,10 @@
   - text: Thinking The workflow returned successfully with the reply "WF_CHILD_OK". Now I need to reply with exactly "WORKFLOW_DONE" and stop.
 - paragraph: WORKFLOW_DONE
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

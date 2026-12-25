@@ -4,6 +4,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - text: "Assemble the link gallery: write the report and styles, inspect the sources, and summarize."
@@ -14,7 +16,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Wrote files, called tools, searched code, etc."
+- button "Wrote files, called tools, searched code, etc." [expanded]
 - button "Write":
   - img
   - img
@@ -217,6 +219,10 @@
 - text: + 2 files
 - button "Show in folder"
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

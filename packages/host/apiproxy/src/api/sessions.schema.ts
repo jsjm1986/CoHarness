@@ -12,7 +12,7 @@ import type { RequestPayload, ResponseValue } from './rpc-map.ts'
 import { rpcIdSchema } from './rpc.schema.ts'
 import type { Wire } from './rpc.schema.ts'
 import type {
-  HistoryEntry, HistoryOmittedSpan, ModelCatalogFailure, ModelCatalogModel, ModelProviderGroup, ModelReasoning,
+  HistoryContext, HistoryEntry, HistoryOmittedSpan, ModelCatalogFailure, ModelCatalogModel, ModelProviderGroup, ModelReasoning,
   ModelReasoningEffort, ModelSelection, SessionDraftId, SessionHistoryIndexItem,
   SessionListMetadata, SessionProjectionsBlock, SessionSearchItem, SessionSummary,
 } from './sessions.ts'
@@ -193,14 +193,16 @@ export const sessionRenameValueSchema = z.object({
 
 /** session.fork request payload (atSeq anchors the completed-turn cut). */
 export const sessionForkRequestSchema = z.object({
+  forkPurpose: z.literal('sidechat').optional(),
   sessionId: sessionIdSchema,
   atSeq: z.number().int().nonnegative().optional(),
 }) satisfies z.ZodType<Wire<RequestPayload<'session.fork'>>>
 
-/** session.fork response value (the child session id). */
-export const sessionForkValueSchema = z.object({
+/** session.fork response value (the child session id and optional list-level projections). */
+export const sessionForkValueSchema: z.ZodType<Wire<ResponseValue<'session.fork'>>> = z.object({
   sessionId: sessionIdSchema,
-}) satisfies z.ZodType<Wire<ResponseValue<'session.fork'>>>
+  projections: z.lazy(() => sessionProjectionsBlockSchema).optional(),
+})
 
 /** Inclusive seq range of omitted historical chunk runs. */
 export const historyOmittedSpanSchema = z.object({
@@ -299,16 +301,44 @@ export const historyEntrySchema: z.ZodType<Wire<HistoryEntry>> = z.object({
   view: toolEventViewSchema.optional(),
 }) as unknown as z.ZodType<Wire<HistoryEntry>>
 
+/** Maximum length of one plain-text history excerpt, in Unicode code points. */
+export const HISTORY_EXCERPT_CODE_POINTS = 240
+const historyPosition = z.number().int().nonnegative()
+const historyExcerpt = z.object({
+  seq: historyPosition,
+  text: z.string().min(1).refine(text => truncateUnicodeCodePoints(text, HISTORY_EXCERPT_CODE_POINTS) === text),
+})
+
+const historyContextSchema = z.object({
+  turn: historyPosition,
+  startSeq: historyPosition,
+  prompt: historyExcerpt.extend({ rpcId: rpcIdSchema.optional() }).optional(),
+  previous: z.object({
+    turn: historyPosition,
+    startSeq: historyPosition,
+    endSeq: historyPosition,
+    prompt: historyExcerpt.optional(),
+    response: historyExcerpt.optional(),
+  }).optional(),
+}).refine(({ startSeq, prompt, previous }) =>
+  (prompt === undefined || prompt.seq > startSeq)
+  && (previous === undefined || (previous.startSeq < previous.endSeq && previous.endSeq < startSeq
+    && [previous.prompt, previous.response].every(item =>
+      item === undefined || (previous.startSeq < item.seq && item.seq < previous.endSeq)))),
+) satisfies z.ZodType<Wire<HistoryContext>>
+
 /**
  * Projection baseline passthrough: `values` stays a wide record — each value
  * was already parsed by its provider's own schema on the host side, and
  * deep-validating here would import every domain's schema into the carrier.
  */
-export const sessionProjectionsBlockSchema = z.object({
+export const sessionProjectionsBlockSchema: z.ZodType<Wire<SessionProjectionsBlock>> = z.object({
+  historyContext: historyContextSchema.optional(),
+  serverNow: z.number().int().nonnegative().optional(),
   // -1 = empty log (the lastSeq convention of session/subscribed).
   asOfSeq: z.number().int().min(-1),
   values: z.record(z.string(), z.unknown()),
-}) as unknown as z.ZodType<Wire<SessionProjectionsBlock>>
+})
 
 /** Create receipt with the caller's decoder for an optional logical or fetch-encoded history page.
  * @param history - page decoder returning the same logical history as a separate active Session read.
@@ -389,10 +419,20 @@ export const sessionPromptRequestSchema = z.object({
   { message: 'durable prompt admission requires a bounded requestId' })
 
 /** Receipt lookup for one immutable browser intent in the authenticated Session. */
-export const sessionPromptStatusRequestSchema = z.object({ sessionId: sessionIdSchema, requestId: rpcIdSchema.refine(id => id.length > 0 && id.length <= 256), confirmInput: z.literal(true).optional() }) satisfies z.ZodType<Wire<RequestPayload<'session.promptStatus'>>>
+export const sessionPromptStatusRequestSchema = z.object({
+  sessionId: sessionIdSchema, requestId: rpcIdSchema.refine(id => id.length > 0 && id.length <= 256),
+  confirmInput: z.literal(true).optional(),
+  watch: z.strictObject({ timeoutMs: z.int().min(0).max(120_000), afterCursor: z.string().max(128).optional() }).optional(),
+}).refine(value => !value.watch || !value.confirmInput && /^thread-message-NEW_TASK-[a-f0-9]{64}$/u.test(value.requestId)) satisfies z.ZodType<Wire<RequestPayload<'session.promptStatus'>>>
 
 /** A positive receipt represents a flushed input. */
-export const sessionPromptStatusValueSchema = z.object({ state: z.enum(['accepted', 'unknown']), inputProof:z.string().regex(/^[a-f0-9]{64}$/u).optional() }) satisfies z.ZodType<Wire<ResponseValue<'session.promptStatus'>>>
+export const sessionPromptStatusValueSchema = z.object({
+  state: z.enum(['accepted', 'unknown']), inputProof: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  progress: z.strictObject({
+    status: z.enum(['queued', 'running', 'approval', 'input', 'completed', 'failed', 'interrupted']),
+    cursor: z.string().min(1).max(128),
+  }).optional(),
+}) satisfies z.ZodType<Wire<ResponseValue<'session.promptStatus'>>>
 
 /** session.prompt response value. */
 export const sessionPromptValueSchema = z.object({

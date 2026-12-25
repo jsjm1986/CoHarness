@@ -1,9 +1,9 @@
 # Security model
 
-Repository: `jsjm1986/CoHarness` (DeepSeek Harness, `@deepseek-ai/dsh`). The repo has no `SECURITY_MODEL.md`. `SAFETY.md` is a pre-release disclaimer: sandboxing, approvals, Gateway authentication, project ACLs and credential isolation reduce risk but are not guaranteed isolation. The infrastructure description below comes from the in-repo deployment code (`gateway/deploy/`); no separate infrastructure repository was used.
+Repository: `jsjm1986/CoHarness`. `SAFETY.md` is a pre-release disclaimer: sandboxing, approvals, Gateway authentication, project ACLs and credential isolation reduce risk but are not guaranteed isolation. The infrastructure description below comes from the in-repo deployment code (`gateway/deploy/`); no separate infrastructure repository was used.
 
 ## User-provided facts (from the setup questions)
-- Deployment: a **multi-user Gateway exposed to the internet** (e.g. `harness.maycran.com`), behind TLS / Nginx or a Cloudflare Tunnel.
+- Deployment: a **multi-user Gateway exposed to the internet** (e.g. `harness.example.com`), behind TLS / Nginx or a Cloudflare Tunnel.
 - Attackers: **all of them matter**: unauthenticated internet users, signed-in users going after other users' projects, sessions or admin, prompt injection through model output, web pages or files, malicious plugins, MCP servers, skills or hooks, and a compromised node agent or remote computer.
 - Assets: **all are equally critical**: provider API keys and credentials, host and user files, session transcripts, the admin control plane.
 - Out of scope / accepted risk: **nothing**. The whole repository is in scope, including `packages/experimental`, the Android shell, macOS and Windows paths.

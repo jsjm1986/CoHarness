@@ -20,6 +20,7 @@ import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import type { HostFrame, MuxFrame, RpcRequest, RpcResponse } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api/rpc'
 import { authorizeTypertRemote, createApiProxy, invokeTypertRemote } from '../src/api-proxy.ts'
+import { PromptWatches } from '../src/prompt-watches.ts'
 
 // The Host canonicalizes the project root through realpath, so it must exist
 // on every platform; a bare `/tmp` gains a drive letter on Windows and does not.
@@ -201,6 +202,23 @@ describe('user terminal Remote admission', () => {
     expect(ctx.agents.get(sessionId)).toBeUndefined()
   })
 
+  it.each(['agentTerminals', 'agentOutput', 'agentInput', 'handBack'])(
+    'checks terminal access before resolving an Agent for %s and denies revoked creators',
+    async (method) => {
+      const { ctx } = await harness(readOnlyAuthority())
+      const authorizeSession = vi.fn(async () => {})
+      ctx.provide('terminalController', { authorizeSession } as never)
+      const agentId = SessionId('unloaded-agent-terminal')
+      const signal = new AbortController().signal
+      const request = { ...typertRequest(`terminal/${method}`, { agentId }), signal }
+      await authorizeTypertRemote(ctx, request)
+      expect(authorizeSession).toHaveBeenCalledWith(agentId, signal)
+      authorizeSession.mockRejectedValueOnce(new Error('Terminal qualification revoked'))
+      await expect(authorizeTypertRemote(ctx, request)).rejects.toThrow('Terminal qualification revoked')
+      expect(ctx.agents.get(agentId)).toBeUndefined()
+    },
+  )
+
   it('refuses missing admission and unknown terminal endpoints', async () => {
     const { ctx } = await harness(readOnlyAuthority())
     await expect(authorizeTypertRemote(ctx, typertRequest('terminal/create', { agentId: 'private' }))).rejects.toThrow('authorization is unavailable')
@@ -287,6 +305,24 @@ describe('project collaboration Typert Remote ACL', () => {
     expect(authorize.mock.calls).toEqual(cases.map(entry => [sessionId, entry.action]))
   })
 
+  it('separates Session lenses from personal code-host access, approvals and direct checkout writes', async () => {
+    const base = controlledAuthority().authority
+    const { ctx } = await harness({
+      ...base,
+      participant: {
+        ...base.participant,
+        scope: { kind: 'project', projectId: 41, projectName: 'Compiler', mode: 'rw', canManage: true },
+      },
+    })
+    for (const method of ['writeConfirmations', 'answerWrite', 'localWrite', 'reviewLists', 'reviewMerge', 'providerHosts']) {
+      const failure = await expectTypertCollaborationFailure(authorizeTypertRemote(
+        ctx, typertRequest(`forgePanel/${method}`, { sessionId: SessionId('project-session') }),
+      ))
+      expect(failure.failure).toMatchObject({ code: 'collaboration-forbidden' })
+    }
+    await authorizeTypertRemote(ctx, typertRequest('forgePanel/extensions', {}))
+  })
+
   it('returns the collaboration error branch for a denied session Remote', async () => {
     const { ctx } = await harness(readOnlyAuthority())
     const sessionId = SessionId('read-only-session')
@@ -326,6 +362,12 @@ describe('project collaboration Typert Remote ACL', () => {
     }
     const { ctx } = await harness(authority)
     const sessionId = SessionId('read-only-session')
+
+    for (const method of ['worktreeBases', 'changesLens', 'revisit']) {
+      await authorizeTypertRemote(ctx, typertRequest(`forgePanel/${method}`, { sessionId }))
+      await expectTypertCollaborationFailure(authorizeTypertRemote(ctx, typertRequest(`forgePanel/${method}`, {})))
+    }
+    await expectTypertCollaborationFailure(authorizeTypertRemote(ctx, typertRequest('forgePanel/setAutoMerge', { sessionId })))
 
     for (const endpoint of ['commands/list', 'fileReferences/list', 'sessionReferenceResolver/candidates']) {
       await expect(authorizeTypertRemote(
@@ -987,6 +1029,68 @@ describe('project collaboration streams', () => {
     }
   })
 
+  it.each(['revoked', 'different account'])('withholds task progress when authorization changes during a wait (%s)', async (mode) => {
+    const { authority } = controlledAuthority()
+    const { ctx, api } = await harness(authority)
+    const sessionId = ctx.sessions.create(SessionId('watched-task')).id
+    const requestId = RpcId('thread-message-NEW_TASK-' + 'a'.repeat(64))
+    const watch = { timeoutMs: 1000 }
+    const wait = vi.spyOn(PromptWatches.prototype, 'wait').mockImplementationOnce(async () => {
+      if (mode === 'revoked') authority.authorize = () => Promise.reject(new CollaborationError('forbidden'))
+      else Object.assign(authority.participant, { userId: 8 })
+      return { status: 'approval' as const, cursor: '1-approval' }
+    })
+    try {
+      const { result } = await api.sessions.promptStatus(request({ sessionId, requestId, watch }))
+      expect(wait.mock.calls[0]?.[4]).toBe(7)
+      expect(result).toMatchObject(mode === 'revoked'
+        ? collaborationForbidden('read', sessionId)
+        : { ok: false, error: { code: 'prompt-durability-unavailable' } })
+    } finally {
+      wait.mockRestore()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('routes verification prompts to their operator on replay and rejects a different signed responder', async () => {
+    const authority = controlledAuthority().authority
+    authority.readableSessionIds = ids => Promise.resolve(new Set(ids))
+    const claim = vi.fn<CollaborationAuthority['claimInteraction']>().mockResolvedValue(true)
+    authority.claimInteraction = claim
+    const { ctx, api } = await harness(authority)
+    const session = ctx.sessions.create(SessionId('private-approval'))
+    session.append('turn/start', { turn: 1 })
+    const cancel = new AbortController()
+    const agent = stubAgent(ctx, session)
+    const ask = (userId: number) => ctx.approval.request({
+      toolName: 'verify_on_host', agent, interactiveOnly: true, signal: cancel.signal, userId, reason: 'operator-' + String(userId),
+    })
+    const other = ask(8)
+    const own = ask(7)
+    const stream = new AbortController()
+    try {
+      for await (const { rpcId, payload } of api.events.mux(request({}), stream.signal)) {
+        if (payload.type !== 'approval/requested') continue
+        expect(payload.reason).toBe('operator-7')
+        const value = { sessionId: session.id, approvalId: payload.approvalId, outcome: 'allowed-once' }
+        const reply = () => api.respond({ type: 'client-response', rpcId, result: { ok: true, value } })
+        Object.assign(authority.participant, { userId: 8 })
+        expect(await reply()).toEqual({ accepted: false, reason: 'bad-response' })
+        expect(claim).not.toHaveBeenCalled()
+        Object.assign(authority.participant, { userId: 7 })
+        expect(await reply()).toEqual({ accepted: true })
+        break
+      }
+      expect(await own).toBe('allowed-once')
+      expect(claim).toHaveBeenCalledOnce()
+    } finally {
+      stream.abort()
+      cancel.abort()
+      await other
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('does not claim an approval cancelled while authorization is pending', async () => {
     const authority = controlledAuthority().authority
     const authorization = Promise.withResolvers<Awaited<ReturnType<CollaborationAuthority['authorize']>>>()
@@ -1450,6 +1554,207 @@ describe('read-write project scope containment', () => {
     expect(expectOk(await api.workspace.insertBefore(request({
       workspaceId: inside.id as never,
     })))).toEqual({ workspaceIds: [inside.id] })
+  })
+
+  it('announces late-materializing drafts and workspace-attached sessions, and preserves monotonic workspace/archive ordering', async () => {
+    const existingId = SessionId('existing-visible')
+    const draftId = SessionId('pre-opened-draft')
+    const privateDraftId = SessionId('pre-opened-private-draft')
+    const raceDraftId = SessionId('race-disposed-draft')
+    const attachedId = SessionId('workspace-attached-draft')
+    const phantomId = SessionId('not-live-session')
+    const allowed = new Set<SessionId>([existingId, draftId, raceDraftId, attachedId, phantomId])
+    const slowWorkspace = Promise.withResolvers<ReadonlySet<SessionId>>()
+    const deleteRaceWorkspace = Promise.withResolvers<ReadonlySet<SessionId>>()
+    const slowArchived = Promise.withResolvers<ReadonlySet<SessionId>>()
+    const duplicateCheck = Promise.withResolvers<ReadonlySet<SessionId>>()
+    const disposeRaceCheck = Promise.withResolvers<ReadonlySet<SessionId>>()
+    let duplicateCheckStarted = false
+    let disposeRaceStarted = false
+    const authority = controlledAuthority().authority
+    authority.readableSessionIds = (sessionIds) => {
+      if (sessionIds.length === 1 && sessionIds[0] === draftId && !duplicateCheckStarted) {
+        duplicateCheckStarted = true
+        return duplicateCheck.promise
+      }
+      if (sessionIds.length === 1 && sessionIds[0] === raceDraftId && !disposeRaceStarted) {
+        disposeRaceStarted = true
+        return disposeRaceCheck.promise
+      }
+      if (sessionIds.includes(phantomId) && sessionIds.includes(existingId) && sessionIds.length === 2) {
+        return slowWorkspace.promise
+      }
+      if (sessionIds.includes(phantomId) && sessionIds.length === 1) {
+        return deleteRaceWorkspace.promise
+      }
+      if (sessionIds.includes(existingId) && sessionIds.includes(draftId) && sessionIds.length === 2) {
+        return slowArchived.promise
+      }
+      return Promise.resolve(new Set(sessionIds.filter(id => allowed.has(id))))
+    }
+
+    const workspace = {
+      id: 'ws-ordering',
+      path: PROJECT_DIR,
+      title: 'Initial',
+      sessionIds: [existingId],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    const { ctx, api } = await harness(authority, {
+      list: () => [workspace],
+      get: (workspaceId: string) => workspaceId === workspace.id ? workspace : undefined,
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+      archiveSnapshot: () => ({ revision: 0, archivedSessionIds: [] }),
+    })
+
+    const userMsg = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const existing = ctx.sessions.create(existingId, { meta: { cwd: PROJECT_DIR } })
+    existing.append('user/message', userMsg('already live'), { surfaceOp: 'append' })
+    const draft = ctx.sessions.create(draftId, { meta: { cwd: PROJECT_DIR, draft: true } })
+    const privateDraft = ctx.sessions.create(privateDraftId, { meta: { cwd: PROJECT_DIR, draft: true } })
+    const raceDraft = ctx.sessions.prepare(raceDraftId, { meta: { cwd: PROJECT_DIR, draft: true } })
+    const detachRaceDraft = ctx.sessions.enter(raceDraft)
+    ctx.sessions.announce(raceDraft)
+    ctx.sessions.create(attachedId, { meta: { cwd: PROJECT_DIR, draft: true } })
+
+    const abort = new AbortController()
+    const frames: HostFrame[] = []
+    const consuming = (async () => {
+      for await (const envelope of api.events.host(request({}), abort.signal)) {
+        frames.push(envelope.payload)
+      }
+    })()
+
+    try {
+      // Wait for host stream initialization to settle via a harmless status ping.
+      ctx.emit('agent/status', { agent: stubAgent(ctx, existing), status: 'running' })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/session-status' && frame.sessionId === existingId)).toBe(true)
+      })
+
+      // Non-materializing events on a blank draft do not announce it; already-announced sessions ignore materializing events.
+      draft.append('turn/start', { turn: 1 })
+      existing.append('user/message', userMsg('second msg'), { surfaceOp: 'append' })
+
+      // Private draft stays hidden on materialization.
+      privateDraft.append('user/message', userMsg('secret'), { surfaceOp: 'append' })
+
+      // Two rapid materializing events on the same draft coalesce cleanly without double-announcing.
+      draft.append('user/message', userMsg('hello'), { surfaceOp: 'append' })
+      draft.append('user/message', userMsg('follow-up'), { surfaceOp: 'append' })
+
+      // A draft disposed while its materialization check is in flight is skipped cleanly.
+      raceDraft.append('user/message', userMsg('ephemeral'), { surfaceOp: 'append' })
+      await vi.waitFor(() => { expect(duplicateCheckStarted && disposeRaceStarted).toBe(true) })
+      await detachRaceDraft()
+      disposeRaceCheck.resolve(new Set([raceDraftId]))
+      duplicateCheck.resolve(new Set([draftId]))
+
+      await vi.waitFor(() => {
+        expect(frames.filter(frame => frame.type === 'host/session-added' && frame.sessionId === draftId)).toHaveLength(1)
+      })
+      expect(frames.find(frame => frame.type === 'host/session-added' && frame.sessionId === draftId)).toMatchObject({
+        type: 'host/session-added',
+        sessionId: draftId,
+        blank: false,
+      })
+      expect(frames.some(frame => frame.type === 'host/session-added' && frame.sessionId === privateDraftId)).toBe(false)
+      expect(frames.some(frame => frame.type === 'host/session-added' && frame.sessionId === raceDraftId)).toBe(false)
+
+      // Attaching an unannounced live draft (plus a non-live session id) announces host/session-added BEFORE host/workspace-changed.
+      // Emit a slow older workspace update first, then a fast newer update; the slower one must not overwrite the newer one.
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: 'workspaces',
+        operation: 'put',
+        key: workspace.id,
+        value: { ...workspace, title: 'Stale', sessionIds: [existingId, phantomId] },
+      })
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: 'workspaces',
+        operation: 'put',
+        key: workspace.id,
+        value: { ...workspace, title: 'Fresh', sessionIds: [existingId, attachedId, phantomId] },
+      })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/workspace-changed' && frame.workspace.title === 'Fresh')).toBe(true)
+      })
+      const addedIdx = frames.findIndex(frame => frame.type === 'host/session-added' && frame.sessionId === attachedId)
+      const changedIdx = frames.findIndex(frame => frame.type === 'host/workspace-changed' && frame.workspace.title === 'Fresh')
+      expect(addedIdx).toBeGreaterThanOrEqual(0)
+      expect(addedIdx).toBeLessThan(changedIdx)
+      expect(frames.some(frame => frame.type === 'host/session-added' && frame.sessionId === phantomId)).toBe(false)
+
+      // Resolving the slow older update now must be dropped by monotonic ordering.
+      slowWorkspace.resolve(new Set([existingId, phantomId]))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(frames.some(frame => frame.type === 'host/workspace-changed' && frame.workspace.title === 'Stale')).toBe(false)
+
+      // A workspace deleted while an older update is in flight must not be resurrected.
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: 'workspaces',
+        operation: 'put',
+        key: workspace.id,
+        value: { ...workspace, title: 'BeforeDelete', sessionIds: [phantomId] },
+      })
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: 'workspaces',
+        operation: 'deleted',
+        key: workspace.id,
+      })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/workspace-removed' && frame.workspaceId === workspace.id)).toBe(true)
+      })
+      deleteRaceWorkspace.resolve(new Set([phantomId]))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(frames.some(frame => frame.type === 'host/workspace-changed' && frame.workspace.title === 'BeforeDelete')).toBe(false)
+
+      // Out-of-order archive updates keep the latest revision only.
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: '',
+        operation: 'put',
+        key: '',
+        value: { initialized: true, workspaceIds: [], archivedSessionIds: [existingId, draftId], archiveRevision: 1 },
+      })
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: '',
+        operation: 'put',
+        key: '',
+        value: { initialized: true, workspaceIds: [], archivedSessionIds: [draftId], archiveRevision: 2 },
+      })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/archived-sessions-changed' && frame.archiveRevision === 2)).toBe(true)
+      })
+      slowArchived.resolve(new Set([existingId, draftId]))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(frames.some(frame => frame.type === 'host/archived-sessions-changed' && frame.archiveRevision === 1)).toBe(false)
+
+      // Verify a fresh blank draft created after stream open stays eligible for later materialization announcement.
+      const freshDraftId = SessionId('post-open-draft')
+      allowed.add(freshDraftId)
+      const freshDraft = ctx.sessions.create(freshDraftId, { meta: { cwd: PROJECT_DIR, draft: true } })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/session-added' && frame.sessionId === freshDraftId && frame.blank)).toBe(true)
+      })
+      freshDraft.append('user/message', userMsg('now materialized'), { surfaceOp: 'append' })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/session-added' && frame.sessionId === freshDraftId && !frame.blank)).toBe(true)
+      })
+    } finally {
+      abort.abort()
+      await consuming
+      await ctx.fiber.dispose()
+    }
   })
 })
 

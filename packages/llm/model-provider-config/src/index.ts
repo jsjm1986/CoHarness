@@ -16,6 +16,13 @@ export type ManagedModelProviderScope = 'organization' | 'project'
 /** Model request modalities accepted by the pi-ai adapter. */
 export type ManagedModelModality = 'text' | 'image'
 
+/** What a managed model is called for. */
+export type ManagedModelKind = 'chat' | 'image-generation'
+
+/** Request formats of a managed image model. */
+export type ManagedModelImageApi = 'openai-images' | 'openai-chat' | 'openai-responses' | 'google' | 'openrouter' | 'seedream'
+  | 'dashscope' | 'minimax' | 'siliconflow' | 'xai' | 'flux'
+
 /** Reasoning levels offered by a managed model and their wire spellings. */
 export type ManagedModelReasoningEfforts = Partial<Record<'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max', string | null>>
 
@@ -31,6 +38,10 @@ export interface ManagedModelProfile {
   id: string
   /** Display name shown by model selectors. */
   name: string
+  /** What the model is called for; absent means `chat`. */
+  kind?: ManagedModelKind
+  /** Request format of an image model; absent recognizes it from the endpoint and the model name. */
+  imageApi?: ManagedModelImageApi
   /** Maximum combined request and response context. */
   contextWindow?: number
   /** Maximum output tokens. */

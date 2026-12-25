@@ -1,6 +1,6 @@
 /** Workflow child ownership and progress over the shared sandboxed PTC executor. */
 import { executionAuthorityOf, type ExecutionInheritance } from '@deepseek-ai/dsh-execution-authority'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { PtcBindingFunction, PtcJsonValue, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
@@ -156,8 +156,8 @@ export class PtcWorkflowRun implements WorkflowRun {
     else signal?.addEventListener('abort', this.externalAbort, { once: true })
     this.cwd = ctx.workingDirectory.ensure(parent, this.controller.signal)
     const busy = (): boolean => !this.terminal || this.pending.size > 0 || this.children.size > 0
-    const releaseRuntime = ctx.root.on('runtime/idle-release-check', () => busy() ? 'busy' : undefined, { global: true })
-    const releaseAgent = ctx.root.on('agent/idle-release-check', ({ agent }) =>
+    const releaseRuntime = ctx[Context.root].on('runtime/idle-release-check', () => busy() ? 'busy' : undefined, { global: true })
+    const releaseAgent = ctx[Context.root].on('agent/idle-release-check', ({ agent }) =>
       agent === parent && busy() ? 'busy' : undefined, { global: true })
     this.releaseIdle = () => { releaseRuntime(); releaseAgent() }
     // Consumers attach durable run recording after start() returns.
@@ -362,6 +362,7 @@ export class PtcWorkflowRun implements WorkflowRun {
       const outcome = await this.runtime.run(this.runtime.resolve({
         program: {
           'function-body': PROGRAM,
+          'scoped-repl': `await (async () => {\n${PROGRAM}\n})()`,
           repl: `await (async () => {\n${PROGRAM}\n})()`,
           script: `(async () => {\n${PROGRAM}\n})()`,
         }[this.runtime.programFormat],

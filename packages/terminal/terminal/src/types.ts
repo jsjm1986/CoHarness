@@ -134,6 +134,12 @@ export interface TerminalSignalResult {
   targetPgid: number
 }
 
+/** The verified operator of a persistent terminal, scoped to one Host's account policy. */
+export type TerminalUserId = Branded<'TerminalUserId'>
+
+/** Who may supply input to an interactive PTY. */
+export type TerminalSessionControl = 'agent' | 'user'
+
 /** Owner-visible summary of one published PTY session. */
 export interface TerminalSessionSnapshot {
   /** Registry-minted identity used by every operation. */
@@ -144,12 +150,20 @@ export interface TerminalSessionSnapshot {
   type: string
   /** Top-level process id when the backend has one. */
   pid?: number
+  /** Absent for backends that do not support user input. */
+  control?: TerminalSessionControl
   /** Current top-level process status. */
   status: TerminalSessionStatus
 }
 
 /** Backend-owned live session retained by {@link TerminalSessionService}. */
 export interface TerminalBackendSession {
+  /**
+   * Submit explicit user input to the existing Agent PTY. Refuse during a send or teardown.
+   * @param data - terminal text or control bytes.
+   * @returns settles when the backend accepted the input.
+   */
+  userInput?(data: string): Promise<void>
   /** Initial bounded terminal output returned from `terminal_open`. */
   readonly motd: string
   /** Top-level process id when one exists. */

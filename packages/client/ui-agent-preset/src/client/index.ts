@@ -21,7 +21,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: pulls the settings shell's SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { ClientContext, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
+import { observeUserDocSave, type ClientContext, type SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only: pulls the Plugins page's SlotMap merge (the 'plugins.add.actions' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 // Type-only: pulls the shell layout's Context merge (ctx.layout) for the
@@ -85,7 +85,12 @@ export function apply(ctx: ClientContext): void {
   const section = new AgentPresetSectionController(
     ctx.remote,
     api,
-    () => connection.hostDescription.getSnapshot()?.canOpenPath ?? false,
+    () => {
+      const description = connection.hostDescription.getSnapshot()
+      return connection.isLoopback
+        && description?.executionAuthorityRequired === false
+        && description.canOpenPath
+    },
     ctx.settingsScope.describe(),
     () => {
       invalidateRoster()
@@ -161,10 +166,11 @@ export function apply(ctx: ClientContext): void {
   // The new-session chip and the header label: one controller, because the
   // staged choice belongs to the flow rather than to any one session.
   ctx.inject(['slots', 'conversation', 'sessions', 'workspaces'], (scope: ClientContext) => {
+    const sessions = scope.sessions
     const seat = new AgentPresetSeatController(scope.remote, (): SeatSessionSummary | undefined => {
-      const state = (scope.sessions.currentScopeList ?? scope.sessions.list).getSnapshot()
+      const state = (sessions.currentScopeList ?? sessions.list).getSnapshot()
       const summary = state.current === undefined ? undefined : state.byId[state.current]
-      if (summary !== undefined && scope.sessions.runtimeTargetFor?.(summary.id) !== undefined) return undefined
+      if (summary !== undefined && sessions.runtimeTargetFor?.(summary.id) !== undefined) return undefined
       return summary === undefined
         ? undefined
         : {
@@ -173,7 +179,7 @@ export function apply(ctx: ClientContext): void {
           ...summary.agentPreset === undefined ? {} : { agentPreset: summary.agentPreset },
         }
     }, (sessionId, agentPreset) => {
-      scope.sessions.noteAgentPreset(sessionId as never, agentPreset)
+      sessions.noteAgentPreset(sessionId as never, agentPreset)
     })
     seatRef = seat
 
@@ -245,12 +251,12 @@ export function apply(ctx: ClientContext): void {
         },
       } }
       const paneSeat = new AgentPresetSeatController(remote, () => {
-        if (scope.sessions.binding(id) !== binding) return undefined
-        const summary = scope.sessions.list.getSnapshot().byId[id]
+        if (sessions.binding(id) !== binding) return undefined
+        const summary = sessions.list.getSnapshot().byId[id]
         return summary === undefined ? undefined : { id, blank: summary.blank,
           ...(summary.agentPreset === undefined ? {} : { agentPreset: summary.agentPreset }) }
       }, (sessionId, preset) => {
-        if (scope.sessions.binding(id) === binding) scope.sessions.noteAgentPreset(sessionId as SessionId, preset)
+        if (sessions.binding(id) === binding) sessions.noteAgentPreset(sessionId as SessionId, preset)
       })
       const paneLabels = new AgentPresetSettingsController(paneConnection.api, remote, ctx.settingsScope.describe())
       const owned = {
@@ -261,22 +267,22 @@ export function apply(ctx: ClientContext): void {
       }
       panes.set(id, owned)
       binding.ctx.effect(() => {
-        const stop = scope.sessions.list.subscribe(() => { void owned.seat.apply() })
+        const stop = sessions.list.subscribe(() => { void owned.seat.apply() })
         return () => { active = false; pending = undefined; stop(); if (panes.get(id) === owned) panes.delete(id) }
       }, 'ui-agent-preset: pane identity')
       return owned
     }
     const seatInjected = (id?: SessionId): AgentPresetSeatInjected =>
-      id === undefined || scope.sessions.keyFor === undefined ? baseSeatFace : pane(id).seatFace
+      id === undefined || sessions.keyFor === undefined ? baseSeatFace : pane(id).seatFace
 
     const labelInjected = (id: SessionId): AgentPresetLabelInjected =>
-      scope.sessions.keyFor === undefined ? baseLabelFace : pane(id).labelFace
+      sessions.keyFor === undefined ? baseLabelFace : pane(id).labelFace
 
     scope.effect(() => {
       // A session start creates a session or reuses a blank, and either way
       // the chip's pick predates it — so the stage is applied when the
       // session arrives, not when it was made.
-      const stop = scope.sessions.list.subscribe(() => { void seat.apply() })
+      const stop = sessions.list.subscribe(() => { void seat.apply() })
       // The chip opens on the deployment default, so a default changed from
       // the settings surface moves it too — otherwise the screen that starts
       // the next session keeps offering the previous default until a reload,
@@ -290,7 +296,7 @@ export function apply(ctx: ClientContext): void {
       // Every tab folds the committed preset into the shared session row; the
       // initiating tab may already have applied the RPC echo, which is idempotent.
       const presetSelected = scope.remote.$on('agent-preset/selected', (sessionId, agentPreset) => {
-        scope.sessions.noteAgentPreset(sessionId, agentPreset)
+        sessions.noteAgentPreset(sessionId, agentPreset)
       })
       // A local change can complete without a forwarded settings event.
       // Each mounted chip must read from its own host.
@@ -358,8 +364,10 @@ export function apply(ctx: ClientContext): void {
     }, CreatePluginMenuItem))
   })
 
+  const canSaveToDocuments = observeUserDocSave(ctx)
   const sectionInjected = (): AgentPresetSectionInjected => ({
-    hooks: { agentPresetSection: section.store },
+    hooks: { agentPresetSection: section.store, canSaveToDocuments },
+    saveToDocuments: (source) => { ctx.get('userDocSave')?.open(source) },
     load: () => section.load(),
     view: (id: string) => section.view(id),
     closeView: () => { section.closeView() },

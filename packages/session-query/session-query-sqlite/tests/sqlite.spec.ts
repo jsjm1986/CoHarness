@@ -1461,6 +1461,80 @@ describe('SQLite reconciliation and source lifecycle', () => {
     await expect(ctx.sessionQuery.searchEvents({ sessionId: live.id, query: 'needle' }))
       .resolves.toMatchObject({ items: [{ seq: 2 }] })
   })
+
+  it('skips unsupported or corrupt historical sessions during corpus search while preserving targeted failures', async () => {
+    const healthy = header('healthy')
+    const broken = header('legacy-v3-broken')
+    const degraded = header('degraded-later')
+    TestPersistence.reset([
+      { meta: healthy, events: messageEvents('healthy needle') },
+      { meta: broken, events: messageEvents('broken needle') },
+      { meta: degraded, events: messageEvents('degraded needle') },
+    ])
+    const ctx = await liveContext()
+    const firstPersistence = await ctx.plugin(TestPersistence)
+    const unsupported = () => Object.assign(new Error('unsupported v3 migration'), { name: 'SessionFormatUnsupportedError' })
+    const corrupt = () => Object.assign(new Error('corrupt persisted artifact'), { name: 'SessionPersistenceCorruptionError' })
+    let failDegraded = false
+    let failBroken = true
+    const originalInspect = Object.getOwnPropertyDescriptor(
+      TestPersistence.prototype,
+      'inspect',
+    )!.value as (this: TestPersistence, id: SessionIdType, signal?: AbortSignal) => Promise<SessionInspection>
+    const inspectSpy = vi.spyOn(TestPersistence.prototype, 'inspect').mockImplementation(async function (this: TestPersistence, id, signal) {
+      if (id === broken.id && failBroken) {
+        TestPersistence.inspections.set(id, (TestPersistence.inspections.get(id) ?? 0) + 1)
+        throw unsupported()
+      }
+      if (id === degraded.id && failDegraded) {
+        TestPersistence.inspections.set(id, (TestPersistence.inspections.get(id) ?? 0) + 1)
+        throw corrupt()
+      }
+      return originalInspect.call(this, id, signal)
+    })
+
+    try {
+      const first = await ctx.sessionQuery.searchSessions({ query: 'needle' })
+      expect(first.items.map(item => item.header.id).sort()).toEqual([degraded.id, healthy.id].sort())
+      expect(TestPersistence.inspections.get(broken.id)).toBe(1)
+
+      // Repeat corpus search reuses the cached unreadable revision without re-inspecting it.
+      const second = await ctx.sessionQuery.searchSessions({ query: 'needle' })
+      expect(second.items.map(item => item.header.id).sort()).toEqual([degraded.id, healthy.id].sort())
+      expect(TestPersistence.inspections.get(broken.id)).toBe(1)
+
+      // Targeted single-session search still surfaces the unreadable artifact failure.
+      await expect(ctx.sessionQuery.searchEvents({ sessionId: broken.id, query: 'needle' }))
+        .rejects.toThrow(expectCode('SESSION_QUERY_PERSISTENCE_FAILED'))
+
+      // A previously indexed session that becomes corrupt is removed from persisted search hits.
+      failDegraded = true
+      TestPersistence.set({ meta: degraded, events: messageEvents('degraded corrupted') })
+      const third = await ctx.sessionQuery.searchSessions({ query: 'needle' })
+      expect(third.items.map(item => item.header.id)).toEqual([healthy.id])
+
+      // A previously unreadable session that repairs to a new readable revision becomes searchable again,
+      // and deleting an unreadable session prunes its cached failure entry.
+      failBroken = false
+      TestPersistence.set({ meta: broken, events: messageEvents('repaired needle') })
+      TestPersistence.entries.delete(degraded.id)
+      const fourth = await ctx.sessionQuery.searchSessions({ query: 'needle' })
+      expect(fourth.items.map(item => item.header.id).sort()).toEqual([broken.id, healthy.id].sort())
+
+      // Switching persistence bindings clears cached unreadable revisions.
+      failBroken = true
+      TestPersistence.set({ meta: broken, events: messageEvents('broken again') })
+      await ctx.sessionQuery.searchSessions({ query: 'needle' })
+      await firstPersistence.dispose()
+      const secondPersistence = await ctx.plugin(TestPersistence)
+      const before = TestPersistence.inspections.get(broken.id) ?? 0
+      await ctx.sessionQuery.searchSessions({ query: 'needle' })
+      expect(TestPersistence.inspections.get(broken.id)).toBe(before + 1)
+      await secondPersistence.dispose()
+    } finally {
+      inspectSpy.mockRestore()
+    }
+  })
 })
 
 describe('SQLite schema, cancellation, and real persistence integration', () => {

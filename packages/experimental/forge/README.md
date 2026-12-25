@@ -25,6 +25,8 @@ Read and act on pull requests and merge requests without coupling consumers to o
 <a id="use-this-package"></a>
 ## Use this package
 
+Providers declare their hosts, display name, change request noun and supported review lists. Registration replacement cancels outstanding reads and writes. The optional command registry lets each provider contribute its own CLI rules. A provider can require an independent interactive owner decision before each mutation through `confirmWrite`.
+
 Mount the registry with at least one provider package, such as the GitHub provider.
 
 ```yaml

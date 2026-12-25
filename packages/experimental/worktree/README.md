@@ -9,7 +9,9 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Create an isolated checkout from a local commit and continue the same Session in it. Each operation creates a new named branch and leaves the source checkout intact. The existing sandbox governs all writes. Leaving the checkout retains its files and branch.
+Create or enter a checkout in the worktree pool under the Session policy. The Session records directory changes. Leaving a checkout retains its branch and files.
+
+`enter` verifies an existing checkout in the source checkout's pool, including both Git directory references. `exit` returns the Session to its recorded source without deleting the checkout. The Web panel can explicitly request a remote base refresh. The model tools resolve only local revisions. Shared Git directories keep their existing sandbox grants.
 
 ## Table of Contents
 
@@ -38,7 +40,7 @@ When a settings provider is mounted, the `worktree` namespace persists `retainOn
 - name: '@deepseek-ai/dsh-experimental-tool-worktree'
 ```
 
-`ctx.worktrees.create(agent, { name?, from? }, signal?)` creates a new branch and checkout, then enters the canonical checkout directory through `ctx.workingDirectory.set`. `from` resolves to a local commit before creation and defaults to `HEAD`; staged, unstaged, untracked, and ignored source files are not copied. `baseCommit` reports the resolved commit object name; repository-local replacement refs still apply to the checked-out content. Checkout disables configured Git clean, smudge, and process filters without changing repository configuration. An existing branch or checkout path is an error. The returned record contains `path`, `branch`, `baseCommit`, and `repositoryRoot`.
+`ctx.worktrees.create(agent, { name?, from?, fetch? }, signal?)` creates a new branch and checkout, then enters the canonical checkout directory through `ctx.workingDirectory.set`. `from` resolves to a local commit before creation and defaults to `HEAD`; staged, unstaged, untracked, and ignored source files are not copied. `baseCommit` reports the resolved commit object name; repository-local replacement refs still apply to the checked-out content. Checkout disables configured Git clean, smudge, and process filters without changing repository configuration. An existing branch or checkout path is an error. The returned record contains `path`, `branch`, `baseCommit`, and `repositoryRoot`.
 
 The default checkout directory is `<current checkout root>/.agents/worktrees/<name>`. The returned `repositoryRoot` is the top-level directory of the caller’s current checkout; when it is a linked checkout, the pool is nested inside it. Generated names default to the `dsh-` prefix. The suffix uses the first eight hexadecimal digits of the first UUID in the Session id, a hyphen and four random hexadecimal digits. Without a UUID it uses eight random hexadecimal digits. The service writes a `.gitignore` containing `*` and a trailing newline only when its allocation creates the pool; existing files and ignore rules are preserved. Relative `directory`, generated `namePrefix`, executable choices, and process limits are configurable in the [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-experimental-worktree).
 
@@ -50,13 +52,14 @@ The default checkout directory is `<current checkout root>/.agents/worktrees/<na
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-Git and directory allocation run through the mounted subprocess and sandbox providers with the calling Session's existing file policy. Creation does not widen write access to the destination or shared Git administration directory. Directory creation claims the destination exclusively; cancellation and failed setup can leave retained artifacts, whose path appears in the error. Service disposal aborts pending operations and waits for their settlement.
+Git and directory allocation run through the mounted subprocess and sandbox providers with the calling Session's existing file policy. Creation, restoration and archive cleanup use the source checkout recorded for that operation. Under `workspace-write`, existing grants must cover both the source checkout and its Git directory. A linked checkout must point to `<common>/worktrees/<name>`, with matching `commondir` and `gitdir` files. These checks confer no permission. Changing the Session's working directory leaves its workspace root intact. Windows process confinement still ignores extra roots. Directory creation claims the destination exclusively; cancellation and failed setup can leave retained artifacts, whose path appears in the error. Service disposal aborts pending operations and waits for their settlement.
 
 | Source | Responsibility |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Resolve the source revision, create the checkout, and publish the new working directory |
 | [`src/process.ts`](src/process.ts) | Confine literal argv, cap output, and await process termination |
 | [`src/directory.ts`](src/directory.ts) | Claim the destination and initialize a newly created pool's ignore file |
+| [`src/metadata.ts`](src/metadata.ts) | Check a Git registration against its source repository and existing grants |
 
 </details>
 
@@ -87,7 +90,7 @@ This package contributes no prompt text. Its consumers own the appended tool res
 <a id="known-limitations-and-deferred-work"></a>
 
 - **Retained artifacts** — leaving a worktree keeps its branch and files. Setup failures can also retain partial artifacts; removal, pruning, and branch deletion belong to the user or another consumer.
-- **Local revisions only** — creation does not fetch commits or missing partial-clone objects, initialize submodules, install dependencies, or copy uncommitted files. On Git that meets the execution requirements, missing local objects cause creation to fail.
+- **Remote bases** — Only an explicit panel refresh fetches a remote ref. Worktree tools use local revisions.
 - **Filtered representations** — checkout skips configured filters to avoid executing repository-configured programs or triggering implicit downloads. Git LFS pointers and encrypted blobs stay in their stored representation; hydration or decryption is a separate user-controlled operation.
 - **Execution requirements** — the subprocess provider must offer Git and Node in the same execution world as the filesystem provider. Git must honor `GIT_NO_LAZY_FETCH`, which Git 2.45 and the 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4, and 2.44.1 maintenance releases do; older releases ignore it and proceed instead of failing, so creation can fetch missing partial-clone objects from a promisor remote. The `git --no-lazy-fetch` option would reject these releases, but it exists only in Git 2.45 and later and also rejects the patched maintenance releases. The existing sandbox must permit all checkout and shared Git metadata writes.
 

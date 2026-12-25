@@ -68,11 +68,39 @@ function call(ctx: Context, name: string, args: unknown, agent?: Agent) {
 }
 
 describe('MCP resource tools', () => {
+  it('serves resources when the prompt registry is isolated from the resource plugin', async () => {
+    const root = new Context()
+    roots.push(root)
+    await root.plugin(SystemPrompt)
+    await root.plugin(ToolRuntime)
+    await root.plugin(NativeToolExecutor)
+    const ctx = root.isolate('systemPrompt')
+    await ctx.plugin(McpResources)
+    ctx.mcpResources.register('docs', { request: async () => ({ resources: [] }) })
+    expect(visibleResourceTools(ctx)).toEqual([...resourceToolNames].sort())
+    expect(await call(ctx, 'list_mcp_resources', { server: 'docs' })).toMatchObject({ isError: false })
+    expect(renderPrompt(await root.systemPrompt.assemble())).not.toContain('MCP resource servers')
+  })
+
+  it('omits a server withdrawn after prompt sections were selected', async () => {
+    const ctx = await setup()
+    const remove = ctx.mcpResources.register('docs', { request: async () => ({ resources: [] }) })
+    ctx.systemPrompt.section({
+      name: 'withdraw-docs',
+      order: ctx.systemPrompt.getSectionOrder('MCP_SERVERS') - 1,
+      text: () => { remove(); return '' },
+    })
+    const prompt = await ctx.systemPrompt.assemble()
+    expect(prompt.sections.find(section => section.name === 'mcp-resource-servers')?.text).toBe('')
+    expect(visibleResourceTools(ctx)).toEqual([])
+  })
+
   it.each(['native', 'ptc'] as const)('omits every MCP contribution with no servers in %s mode', async (mode) => {
     const ctx = await setup(mode)
     expect(visibleResourceTools(ctx)).toEqual([])
     const assembly = await ctx.systemPrompt.assemble()
     expect(renderPrompt(assembly)).not.toContain('mcp')
+    expect(assembly.sections.map(section => section.name)).not.toContain('mcp-resource-servers')
     expect(assembly.tools.map(tool => tool.name).filter(name => resourceToolNames.includes(name))).toEqual([])
     for (const name of resourceToolNames) {
       expect(ctx.tools.get(name)).toBeUndefined()
@@ -257,7 +285,11 @@ describe('MCP resource tools', () => {
     expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('MCP resource servers')
     ctx.mcpResources.register('docs{{literal}}', { request: async () => ({ resources: [] }) })
 
-    const prompt = renderPrompt(await ctx.systemPrompt.assemble())
+    const assembly = await ctx.systemPrompt.assemble()
+    expect(assembly.sections).toContainEqual(expect.objectContaining({
+      name: 'mcp-resource-servers', retirement: 'The instructions for mcp-resource-servers no longer apply.',
+    }))
+    const prompt = renderPrompt(assembly)
     expect(prompt).toContain('MCP resource servers')
     expect(prompt).toContain('server argument: ["docs{{literal}}"]')
   })
@@ -342,6 +374,7 @@ describe('MCP resource tools', () => {
     expect((await call(ctx, 'read_mcp_resource', { uri: 'docs://text' })).isError).toBe(true)
     const result = await call(ctx, 'read_mcp_resource', { server: 'missing', uri: 'docs://text' })
     expect(result.isError).toBe(true)
+    expect(result).toMatchObject({ error: { info: { code: 'INVALID_ARGS' } } })
     expect(JSON.stringify(result.content)).toContain('unavailable in this agent')
   })
 

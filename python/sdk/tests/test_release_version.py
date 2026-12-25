@@ -34,7 +34,7 @@ def test_wheel_verification_uses_distribution_metadata_not_nested_libraries(tmp_
         archive.writestr("deepseek_harness_sdk-1.2.3.dist-info/WHEEL", "Tag: py3-none-any\n")
         archive.writestr("deepseek_harness_sdk-1.2.3.dist-info/METADATA",
                          "Name: deepseek-harness-sdk\nVersion: 1.2.3\nLicense-Expression: Apache-2.0\n"
-                         "License-File: LICENSE\nRequires-Dist: deepseek-harness-runtime-bin==1.2.3\n")
+                         "License-File: LICENSE\nLicense-File: NOTICE\nRequires-Dist: deepseek-harness-runtime-bin==1.2.3\n")
     build_python_release.verify_wheel(wheel, "sdk", "1.2.3", None)
 
 
@@ -75,9 +75,9 @@ def test_pep440_version_spells_a_prerelease_the_python_way() -> None:
 
 
 def test_macos_wheel_tag_does_not_claim_unsupported_node_platforms() -> None:
-    assert build_python_release.PLATFORMS["macos-arm64"][0] == "macosx_14_0_arm64"
+    assert build_python_release.PLATFORMS["macos-arm64"][0] == "macosx_15_0_arm64"
     assert build_python_release.PLATFORMS["macos-arm64"][1] == "deepseek-harness-sdk-runtime-macos-arm64"
-    assert build_python_release.PLATFORMS["macos-x64"][0] == "macosx_14_0_x86_64"
+    assert build_python_release.PLATFORMS["macos-x64"][0] == "macosx_15_0_x86_64"
     assert build_python_release.PLATFORMS["macos-x64"][1] == "deepseek-harness-sdk-runtime-macos-x64"
 
 
@@ -91,7 +91,7 @@ def test_windows_wheel_tag_and_payload_are_x64_only() -> None:
 
 def test_platform_manifest_rejects_incomplete_entries(tmp_path: Path) -> None:
     manifest = tmp_path / "platforms.json"
-    manifest.write_text('{"macos-arm64":{"tag":"macosx_14_0_arm64"}}\n')
+    manifest.write_text('{"macos-arm64":{"tag":"macosx_15_0_arm64"}}\n')
 
     with pytest.raises(ValueError, match="tag and executable fields"):
         build_python_release.load_platforms(manifest)
@@ -107,8 +107,9 @@ def test_stage_sdk_keeps_distribution_module_and_runtime_pin_distinct(tmp_path: 
     assert 'version = "1.2.3"' in pyproject
     assert 'license = "Apache-2.0"' in pyproject
     assert '"deepseek-harness-runtime-bin==1.2.3"' in pyproject
-    assert 'license-files = ["LICENSE"]' in pyproject
-    assert (destination / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
+    assert 'license-files = ["LICENSE", "NOTICE"]' in pyproject
+    for filename in ("LICENSE", "NOTICE"):
+        assert (destination / filename).read_bytes() == (ROOT / filename).read_bytes()
     assert (destination / "src" / "deepseek_harness" / "__init__.py").is_file()
 
 
@@ -162,11 +163,11 @@ def test_stage_runtime_copies_only_the_files_owned_by_each_platform_wheel(tmp_pa
         pyproject = (destination / "pyproject.toml").read_text()
         assert f'name = "{build_python_release.RUNTIME_DISTRIBUTIONS[part]}"' in pyproject
         assert 'license = "Apache-2.0"' in pyproject
-        assert 'license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]' in pyproject
+        assert 'license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]' in pyproject
         assert ('dsh = "deepseek_harness_runtime:main"' in pyproject) is (part == "runtime")
         for name in ("office", "tools", "python"):
             assert (f'"deepseek-harness-runtime-{name}==1.2.3"' in pyproject) is (part == "runtime")
-        for filename in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        for filename in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
             assert (destination / filename).read_bytes() == (ROOT / filename).read_bytes()
 
 
@@ -191,9 +192,8 @@ def test_wheel_gate_blocks_the_size_limit_before_reading_the_archive(tmp_path: P
 
 
 @pytest.mark.parametrize("platform_tag,selected", [
-    ("manylinux_2_28_x86_64", "wasm"), ("macosx_14_0_arm64", "darwin-arm64"),
-    ("macosx_14_0_x86_64", "darwin-x64"), ("win_amd64", "win32-x64"),
-    ("manylinux_2_28_x86_64", "linux-x64"), ("macosx_14_0_arm64", "wasm"),
+    ("manylinux_2_28_x86_64", "linux-x64-glibc"), ("manylinux_2_28_aarch64", "linux-arm64-glibc"),
+    ("macosx_15_0_arm64", "darwin-arm64"), ("macosx_15_0_x86_64", "darwin-x64"), ("win_amd64", "win32-x64"),
 ])
 @pytest.mark.parametrize("invalid", [None, "asset", "missing-engine", "foreign-engine", "helper-mode"])
 def test_office_wheel_requires_only_target_engine(
@@ -201,11 +201,9 @@ def test_office_wheel_requires_only_target_engine(
 ) -> None:
     root = "runtime-office/node_modules"
     wheel = tmp_path / "office.zip"
-    native = selected != "wasm"
-    if invalid == "helper-mode" and (not native or platform_tag == "win_amd64"):
+    if invalid == "helper-mode" and platform_tag == "win_amd64":
         pytest.skip("executable mode applies to POSIX native helpers")
-    engine = ({"kind": "native", "executable": "bin/helper"} if native else
-              {"kind": "wasm", "loader": "loader.cjs", "wasm": "engine.wasm", "data": "engine.data", "metadata": "fonts.json"})
+    engine = {"kind": "native", "executable": "bin/helper"}
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr(f"{root}/@deepseek-ai/libreoffice-kit/package.json", json.dumps({
             "optionalDependencies": {f"@deepseek-ai/libreoffice-kit-{selected}": "0.0.1"},
@@ -213,15 +211,15 @@ def test_office_wheel_requires_only_target_engine(
         base = f"{root}/@deepseek-ai/libreoffice-kit-{selected}"
         if invalid != "missing-engine":
             archive.writestr(f"{base}/prebuilds.json", json.dumps({"engine": engine}))
-        for field in (("executable",) if native else ("loader", "wasm", "data", "metadata")):
-            if invalid == "asset" and field == ("executable" if native else "data"):
+        for field in ("executable",):
+            if invalid == "asset":
                 continue
             asset = zipfile.ZipInfo(f"{base}/{engine[field]}")
             asset.external_attr = (0o644 if invalid == "helper-mode" else 0o755) << 16
             archive.writestr(asset, b"payload")
         if invalid == "foreign-engine":
-            foreign = "wasm" if native else "darwin-arm64"
-            archive.writestr(f"{root}/@deepseek-ai/libreoffice-kit-{foreign}/prebuilds.json", "{}")
+            # WASM is no longer a kit engine; even a declared-looking fallback is foreign payload.
+            archive.writestr(f"{root}/@deepseek-ai/libreoffice-kit-wasm/prebuilds.json", "{}")
     with zipfile.ZipFile(wheel) as archive:
         if invalid is None:
             build_python_release.verify_office_payload(archive, root, platform_tag)

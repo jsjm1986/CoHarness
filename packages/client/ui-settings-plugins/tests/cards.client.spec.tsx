@@ -294,6 +294,7 @@ describe('WebSearchCard', () => {
       apiSwitchAvailable: false,
       apiSwitchBlocked: false,
       useSearchApi: false,
+      routeSearchByModel: false,
       sendOriginalQuestion: true,
       baseURL: field(''),
       maxUses: field('5'),
@@ -310,8 +311,25 @@ describe('WebSearchCard', () => {
     return actions
   }
 
-  it('shows the excerpt choice separately when using the Search API', () => {
+  it('labels automatic billing, keeps manual settings and denies writes where the project is read-only', () => {
     const actions = renderWebSearch({ apiSwitchAvailable: true, useSearchApi: true })
+    expect(screen.getByText(en.webSearchRouteByModelHint)).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch', { name: en.webSearchRouteByModel }))
+    expect(actions.edit).toHaveBeenCalledWith('routeSearchByModel', 'true')
+    expect(actions.setSearchApi).not.toHaveBeenCalled()
+    cleanup()
+    const member = renderWebSearch({ apiSwitchAvailable: true, writable: false, routeSearchByModel: true })
+    fireEvent.click(screen.getByRole('switch', { name: en.webSearchRouteByModel }))
+    fireEvent.click(screen.getByRole('switch', { name: en.webSearchUseSearchApi }))
+    expect(member.edit).not.toHaveBeenCalled()
+    expect(member.setSearchApi).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { useSearchApi: true, routeSearchByModel: false },
+    { useSearchApi: false, routeSearchByModel: true },
+  ])('lets administrators control excerpts whenever a search can use the Search API ($routeSearchByModel)', (selection) => {
+    const actions = renderWebSearch({ apiSwitchAvailable: true, ...selection })
     expect(screen.getByText(en.webSearchQuestionHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('switch', { name: en.webSearchQuestion }))
     expect(actions.edit).toHaveBeenCalledWith('sendOriginalQuestion', 'false')

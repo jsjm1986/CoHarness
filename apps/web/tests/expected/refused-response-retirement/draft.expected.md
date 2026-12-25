@@ -33,6 +33,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - textbox "Message COHARNESS": Keep this draft after the refused send

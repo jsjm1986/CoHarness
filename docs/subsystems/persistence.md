@@ -207,6 +207,8 @@ Creating a `Session` through the store takes a `seed` (initial replay or fork hi
  * store folds into a {@link SessionHeader}.
  */
 interface CreateSessionOptions {
+  /** Optional persisted parent prefix to verify before the child acquires storage. */
+  readonly parentSource?: SessionParentSource
   /** Initial replay or fork history supplied at construction. */
   readonly seed?: readonly SessionEvent[]
   /**
@@ -267,7 +269,9 @@ interface SessionRawArtifact extends SessionStorageMetadata {
 
 ## Preparation and restoration ownership
 
-`SessionStore.prepare()` accepts ordinary creation options or fresh persistence graphs transferred through `RestoredSessionOptions`. The restoration branch validates and freezes the transferred header and events in place, so callers must retain no mutable aliases. `SessionPreparation` then owns the exact unpublished Session until publication or rollback; disposal is synchronous and idempotent. Persistence inspection exposes only `SessionInspection`, an immutable logical view borrowed from the same prepared Session.
+`SessionStore.prepare()` accepts creation options, `RestoredSessionOptions`, or `SessionData` from the same `ctx.sessionData` service. Restoration validates and freezes the transferred header and events in place. Callers must release mutable aliases. `SessionPreparation` owns the unpublished Session until publication or rollback. Disposal is synchronous and idempotent. `SessionInspection` borrows an immutable view of that Session.
+
+When a fork declares `parentSource`, persistence flushes a live parent and compares its stored events before `endSeq` with the child seed. A mismatch rejects creation. An in-memory repair can extend the inherited cut past the stored prefix, so `persistedEventCount` limits the comparison.
 
 ```ts type-equiv
 /**
@@ -335,6 +339,8 @@ declare class SessionPreparation implements Disposable {
 ```ts type-equiv
 /** Immutable logical session prepared from persistence or a live owner. */
 interface SessionInspection extends SessionStorageMetadata {
+  /** Durable prefix before synthetic recovery events. Omitted if the complete cut can be verified. */
+  readonly persistedEventCount?: SessionLogOffset
   /** Validated contiguous logical event log. */
   readonly events: readonly SessionEvent[]
 }

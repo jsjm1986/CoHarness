@@ -8,8 +8,7 @@
 
 import { existsSync, globSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import * as yaml from 'js-yaml'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 
 const GATE = 'verify-plugin-surfaces'
 const PACKAGE_GLOB = 'packages/*/*/package.json'
@@ -157,7 +156,7 @@ function patchRows(value: unknown): Record<string, unknown>[] {
 
 /** Read one Bundle patch and return every directly or nested declared row. */
 function rowsFromPatch(root: string, path: string): Record<string, unknown>[] {
-  const parsed = yaml.load(readFileSync(resolve(root, path), 'utf8'), { schema: entryListSchema })
+  const parsed = parseEntryYaml(readFileSync(resolve(root, path), 'utf8'))
   return patchRows(parsed)
 }
 

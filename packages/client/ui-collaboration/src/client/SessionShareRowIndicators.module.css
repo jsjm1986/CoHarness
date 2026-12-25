@@ -1,0 +1,27 @@
+.trailingLabel {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--dsw-alias-state-warn-label);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+/* The hover card is a dark surface in both themes; this matches its other lines. */
+.hoverShare {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: #CFD3D6;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.hoverShareIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 16px;
+}

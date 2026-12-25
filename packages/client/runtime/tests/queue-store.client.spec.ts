@@ -276,6 +276,20 @@ describe('queue reconnect semantics', () => {
   })
 })
 
+describe('queue row authorship', () => {
+  it('projects the recorded participant and omits it for unattributed input', () => {
+    const session = makeSession()
+    const participant = { userId: 7, displayName: 'Lin' }
+    session.handleMuxEnvelope(rid('p1'), queueFrame([
+      { id: 'a', body: 'one', message: createUserMessage({ content: text('one'), source: { kind: 'user', participant } as never }) },
+      { id: 'b', body: 'two' },
+    ]))
+    const [named, plain] = session.getSnapshot().queue
+    expect(named?.participant).toEqual(participant)
+    expect(plain).not.toHaveProperty('participant')
+  })
+})
+
 describe('manager buffering of queue snapshots', () => {
   it('replays only the latest snapshot for an uninstantiated session', () => {
     const manager = new SessionManager(new FakeApiClient(), fakeRemote())

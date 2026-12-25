@@ -4,6 +4,7 @@
  * `memory/changed` event and by connection resets.
  */
 import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
+import type { SaveToDocumentsSource } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
   MemoryDeleteRequest, MemoryEntry, MemoryScope, MemoryScopeCatalog, MemorySaveRequest,
   MemoryWriteResult,
@@ -53,7 +54,10 @@ export interface MemorySnapshot {
 
 /** Component callbacks the page's slot registration injects. */
 export interface MemoryInjected {
-  readonly hooks: { readonly memory: HostObservable<MemorySnapshot> }
+  readonly hooks: {
+    readonly memory: HostObservable<MemorySnapshot>
+    readonly canSaveToDocuments?: HostObservable<boolean>
+  }
   /** Select a scope by its {@link scopeKeyOf} key and load its entries. */
   readonly select: (scopeKey: string) => void
   /** Re-read the catalog and the selected scope. */
@@ -66,6 +70,8 @@ export interface MemoryInjected {
   readonly sourceKey: (sessionId: SessionId) => SessionId
   /** Open the attributed Host Session in the same Runtime used for membership checks. */
   readonly openSource: (sessionId: SessionId) => void
+  /** Optional Save to My Documents dialog opener. */
+  readonly saveToDocuments?: (source: SaveToDocumentsSource) => void
 }
 
 /**

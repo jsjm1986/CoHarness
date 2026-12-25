@@ -765,7 +765,11 @@ function useFactorySlotRuntime(name: string, fallback: FC<InjectedProps>): FC<In
           name={`${definition.name}:${name}`}
           onEntryError={(error) => { host.reportFactoryError(definition.name, localOwner, error) }}
         >
-          <Selected {...provided} {...localProps} />
+          {usesFallback
+            ? <Selected {...provided} {...localProps} />
+            : <div data-slot-factory-children={`${definition.name}:${name}`} style={ANCHOR_STYLE}>
+              <Selected {...provided} {...localProps} />
+            </div>}
         </FactoryErrorBoundary>
       )
     }
@@ -888,7 +892,9 @@ function FactoryOccurrenceBody({
   const Comp = definition.component as FC<InjectedProps>
   return (
     <FactoryOccurrenceContext.Provider value={context}>
-      <Comp {...provided} {...inputProps} />
+      <div data-slot-factory={definition.name} style={ANCHOR_STYLE}>
+        <Comp {...provided} {...inputProps} />
+      </div>
     </FactoryOccurrenceContext.Provider>
   )
 }
@@ -1177,7 +1183,7 @@ function renderOutletContent(
   return (
     <>
       {list.map((item, i) => item.entry !== undefined
-        ? guarded(item.entry, `e${entryKeyOf(renderer, item.entry)}`)
+        ? <div data-slot-item="" style={ANCHOR_STYLE} key={`e${entryKeyOf(renderer, item.entry)}`}>{guarded(item.entry)}</div>
         : <div data-slot-error={slotKey} key={`x${item.id ?? i}`} />)}
     </>
   )

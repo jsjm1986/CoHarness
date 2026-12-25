@@ -74,14 +74,21 @@ describe('web e2e: durable Tool detail tab', () => {
       element.scrollTop = 0
       element.dispatchEvent(new Event('scroll'))
     })
-    // The whole-turn process disclosure carries the durable counts as data
-    // attributes; opening it reveals the collapsed step group over the calls.
+    // Detailed history opens the process and its steps together. Toggling
+    // the group must keep the original call available for the sidebar.
     const process = page.locator('[data-turn-process="1"]')
     await process.waitFor()
     expect(await process.getAttribute('data-turn-process-tool-calls')).toBe('2')
     await process.click()
-    await page.getByRole('button', { name: 'Read files', exact: true }).click()
+    const group = page.getByRole('button', { name: 'Read files', exact: true })
     const call = page.locator(`[data-chat-call-id="${CALL}"]`)
+    await expect.poll(() => group.getAttribute('aria-expanded')).toBe('true')
+    await call.waitFor({ state: 'visible' })
+    await group.click()
+    await expect.poll(() => group.getAttribute('aria-expanded')).toBe('false')
+    await call.waitFor({ state: 'hidden' })
+    await group.click()
+    await expect.poll(() => group.getAttribute('aria-expanded')).toBe('true')
     await call.getByRole('button', { name: 'Read', exact: true }).click()
     await call.getByRole('button', { name: 'Open details in sidebar', exact: true }).click()
     const panel = page.locator('[data-sidebar-right-panel]')

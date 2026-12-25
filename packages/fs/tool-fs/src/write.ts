@@ -63,10 +63,10 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
   ctx.systemPrompt.section({
     name: 'tool:write',
     order: ctx.systemPrompt.getSectionOrder('TOOL_WRITE'),
-    text: ({ scope }) => ctx.tools.get('write', scope) === undefined
+    text: ({ scope }) => ctx.tools.getBinding('write', scope) === undefined
       ? ''
       : 'Read an existing file before overwriting it with write'
-        + (ctx.tools.get('edit', scope) === undefined ? '' : ' and prefer edit for targeted changes')
+        + (ctx.tools.getBinding('edit', scope) === undefined ? '' : ' and prefer edit for targeted changes')
         + '.',
   })
 

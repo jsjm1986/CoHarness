@@ -206,8 +206,8 @@ export class LocalJobRegistry extends JobRegistry {
     this.selfCtx = ctx
     this.hub = new JobEventHub(this.layers, (message) => { ctx.logger.warn(message) })
     ctx.effect(() => {
-      const releaseRuntime = ctx.root.on('runtime/idle-release-check', () => this.producers.size > 0 ? 'busy' : undefined, { global: true })
-      const releaseAgent = ctx.root.on('agent/idle-release-check', ({ agent }) => this.producers.has(agent) ? 'busy' : undefined, { global: true })
+      const releaseRuntime = ctx[Context.root].on('runtime/idle-release-check', () => this.producers.size > 0 ? 'busy' : undefined, { global: true })
+      const releaseAgent = ctx[Context.root].on('agent/idle-release-check', ({ agent }) => this.producers.has(agent) ? 'busy' : undefined, { global: true })
       let disposed = false
       this.releaseProducerIdle = () => {
         if (!disposed || this.producers.size > 0) return

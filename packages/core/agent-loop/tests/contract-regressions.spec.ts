@@ -64,8 +64,8 @@ it('refuses restored identities through direct factories and completes a fresh c
   const old = SessionId('recovered-old')
   installAgentExecutionAdmission(ctx, [old])
   await expect(ctx.agentLoop.create(old)).rejects.toMatchObject({ code: 'recovery-read-only' })
-  await expect(ctx.agentLoop.createAgent(ctx, { sessionId: old })).rejects.toMatchObject({ code: 'recovery-read-only' })
-  await expect(ctx.agentLoop.resume(ctx, { resumeSessionId: old })).rejects.toMatchObject({ code: 'recovery-read-only' })
+  await expect(ctx.agents.create({ sessionId: old })).rejects.toMatchObject({ code: 'recovery-read-only' })
+  await expect(ctx.agents.resume({ resumeSessionId: old })).rejects.toMatchObject({ code: 'recovery-read-only' })
   expect(ctx.sessions.get(old)).toBeUndefined()
   expect(ctx.agents.get(old)).toBeUndefined()
   const agent = await ctx.agentLoop.create(SessionId('recovered-new'), { provider: 'mock', model: 'fixture' })
@@ -1060,7 +1060,7 @@ describe('turn and step boundary recovery', () => {
     expect(agent.session.snapshotEvents().some(event => event.type === 'turn/start'
       || event.type === 'user/message')).toBe(false)
     expect(agent.inbox.nextTurn).toHaveLength(1)
-    expect(errors.map(error => error.message)).toEqual(['reject turn-start before commit'])
+    expect(errors).toMatchObject([{ name: 'AggregateError', errors: [{ message: 'reject turn-start before commit' }] }])
     expect(adapter.requests).toHaveLength(0)
   })
 
@@ -1089,7 +1089,7 @@ describe('turn and step boundary recovery', () => {
       errors: 1,
     })
     expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')).toMatchObject({
-      data: { reason: { kind: 'error', error: { message: 'reject step-start before commit', code: 'UNKNOWN' } } },
+      data: { reason: { kind: 'error', error: { message: 'one or more listeners of event "internal/dispatch" failed [reject step-start before commit]', code: 'UNKNOWN' } } },
     })
   })
 
@@ -1115,9 +1115,7 @@ describe('turn and step boundary recovery', () => {
     await waitForIdle(ctx, agent)
 
     expect(adapter.requests).toHaveLength(1)
-    expect(errors.map(error => error.message)).toEqual([
-      'reject first step-end',
-    ])
+    expect(errors).toMatchObject([{ name: 'AggregateError', errors: [{ message: 'reject first step-end' }] }])
     // The rejected step/end is not retried, so step 1 stays open in the
     // durable log while the turn closes with the rejection.
     expect(boundaryCounts(agent)).toMatchObject({
@@ -1128,7 +1126,7 @@ describe('turn and step boundary recovery', () => {
       errors: 1,
     })
     expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')).toMatchObject({
-      data: { reason: { kind: 'error', error: { message: 'reject first step-end', code: 'UNKNOWN' } } },
+      data: { reason: { kind: 'error', error: { message: 'one or more listeners of event "internal/dispatch" failed [reject first step-end]', code: 'UNKNOWN' } } },
     })
   })
 

@@ -36,6 +36,8 @@ kind: "package-reference"
 <a id="composition"></a>
 ## 组合
 
+加入草稿前，文件浏览器向当前窗格的运行环境核验文件版本。目录、Session 绑定或草稿版本发生变化时拒绝插入。离开目录会取消待处理的插入。可识别的源码按需加载只读 CodeMirror 预览，搜索和行号以当前页为准。翻页或关闭预览会释放编辑器并清除搜索状态。编辑器无法加载时仍可阅读纯文本。
+
 交给桌面打开前，侧栏会验证资源仍属于同一 Runtime 和会话工作区。
 
 `apply()` 等待 `conversationViewport`，通过 `ctx.slots.inject()` 注册工作台控件。工具栏禁用视口不支持的命名布局操作。重命名、复制和删除需要有当前布局。侧栏面板列出已暂存的面板并提供聚焦与关闭操作，Add 与等宽操作绑定同一个选择器 store 和 viewport 能力，可退出回单会话模式，并声明由 ui-conversation 以紧凑显示偏好行填充的 `conversation.workbench.display` 孔位。提供方拥有有界 Session stage 集合；卸载工作台会释放额外历史窗口，保留普通当前会话视图。Gateway 返回经过 ACL 过滤的账户级目录，选中的项目运行时使用独立的目标传输和 principal assertion。在云端 Web 中，`workspace/resource-open` 请求预览消费方接收明确绑定 runtime 的文件。工具栏每次浏览一个 Workspace 目录，以按钮列表提供原生 Tab、Enter 和 Space 导航，并在共享右侧栏打开文件，绑定发起操作的 Session 和 runtime。标签经注入的 `keyedHooks.workspaceResource` 源订阅资源元数据；各预览接收普通的 `WorkspacePreviewResource` face——不可变 `{status, value, error, accessDenied}` 元数据加绑定的 `reload`/`revoke` 回调——从不持有 registry。读取通过带版本保护的 `workspaceFiles.read` 分页，二进制内容使用有界 Base64 窗口。

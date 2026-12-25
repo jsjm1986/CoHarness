@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write apps/desktop-shell/README.md
+document:
+  en: 39978678d3bfb1e2706c9fb9417b079571b7bd4f
+  zh: b53811db49c58844a2d93b5612fbbd2c3999fc95
+/coharness-desktop-shell:
+  en: 39ee63b544e1e9bb
+  zh: 345c0a663abfdd21
+/coharness-desktop-shell/multi-server-model:
+  en: 705011ee52a84aa9
+  zh: 4beafbd48bd67a6d
+/coharness-desktop-shell/development:
+  en: 7d4fd9983fecfc51
+  zh: d1af813e6a8a636e
+/coharness-desktop-shell/releasing:
+  en: a1a14c2d032ad332
+  zh: f61dad454323874f
+/coharness-desktop-shell/icons:
+  en: d561cd947bfdd242
+  zh: 54a95c7435eb1788

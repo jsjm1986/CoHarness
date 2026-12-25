@@ -317,8 +317,28 @@
     },
     {
       "doc": "docs/subsystems/compaction.md",
+      "symbol": "CompactionBudget",
+      "source": "packages/compaction/compaction-threshold/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/compaction.md",
+      "symbol": "CompactionFacts",
+      "source": "packages/compaction/compaction-threshold/src/budget.ts"
+    },
+    {
+      "doc": "docs/subsystems/compaction.md",
+      "symbol": "CompactionPosition",
+      "source": "packages/compaction/compaction-threshold/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/compaction.md",
       "symbol": "CompactionResult",
       "source": "packages/compaction/compaction/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/compaction.md",
+      "symbol": "CompactionThresholdApplies",
+      "source": "packages/compaction/compaction-threshold/src/types.ts"
     },
     {
       "doc": "docs/subsystems/compaction.md",
@@ -648,7 +668,7 @@
     },
     {
       "doc": "docs/subsystems/forge.md",
-      "symbol": "ForgeBranches",
+      "symbol": "ForgeWorktreeBases",
       "source": "packages/experimental/client-ui-forge/src/types.ts"
     },
     {
@@ -1022,6 +1042,46 @@
       "source": "packages/goal/goal/src/types.ts"
     },
     {
+      "doc": "docs/subsystems/image-generation.md",
+      "symbol": "GenerateImageRequest",
+      "source": "packages/image/image-generation/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/image-generation.md",
+      "symbol": "GenerateImageResult",
+      "source": "packages/image/image-generation/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/image-generation.md",
+      "symbol": "GeneratedImage",
+      "source": "packages/image/image-generation/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/image-generation.md",
+      "symbol": "ImageGenerationRequest",
+      "source": "packages/image/image-generation/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/image-generation.md",
+      "symbol": "ImageModelCatalog",
+      "source": "packages/image/image-generation/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/image-generation.md",
+      "symbol": "ImageModelChoice",
+      "source": "packages/image/image-generation/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/image-generation.md",
+      "symbol": "ImageOutputOptions",
+      "source": "packages/image/image-generation/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/image-generation.md",
+      "symbol": "ImageQuality",
+      "source": "packages/image/image-generation/src/types.ts"
+    },
+    {
       "doc": "docs/subsystems/jobs.md",
       "symbol": "JobChunk",
       "source": "packages/jobs/jobs/src/view.ts"
@@ -1201,6 +1261,11 @@
     {
       "doc": "docs/subsystems/llm-streaming.md",
       "symbol": "LlmModelInfo",
+      "source": "packages/llm/llm/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/llm-streaming.md",
+      "symbol": "LlmModelKind",
       "source": "packages/llm/llm/src/types.ts"
     },
     {
@@ -2504,11 +2569,6 @@
     {
       "doc": "docs/subsystems/subagent.md",
       "symbol": "ContinuableCreateRequest",
-      "source": "packages/subagent/subagent/src/types.ts"
-    },
-    {
-      "doc": "docs/subsystems/subagent.md",
-      "symbol": "ContinuableCreateSpec",
       "source": "packages/subagent/subagent/src/types.ts"
     },
     {

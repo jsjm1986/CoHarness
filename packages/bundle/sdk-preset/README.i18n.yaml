@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/bundle/sdk-preset/README.md
+document:
+  en: 882fd57fa606eb9d0077af4cd13d8420d9a0e9ec
+  zh: c89d9c8a8ce5494f9c3adf0bd3a796d673527d2f
+/:
+  en: 9a9d5c19c3d4ef4b
+  zh: 4d95ddc9a0261a68
+/deepseek-ai-dsh-sdk-preset:
+  en: 6504f62d7a47511e
+  zh: 3683b818b35e0dc1
+/deepseek-ai-dsh-sdk-preset/summary:
+  en: 0809b5e5de084169
+  zh: cbba9dd1fff14aa2
+/deepseek-ai-dsh-sdk-preset/table-of-contents:
+  en: 4e53164159b5ce41
+  zh: 89582dc0294d0776
+/deepseek-ai-dsh-sdk-preset/use-this-package:
+  en: 318c6ef9e22b7981
+  zh: 0f797152fa36579a
+/deepseek-ai-dsh-sdk-preset/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-sdk-preset/model-experience/session-tools:
+  en: ef1e254f29227c17
+  zh: ecb7b4bc581146d5
+/deepseek-ai-dsh-sdk-preset/model-experience/session-tools/what-the-model-sees:
+  en: e2d6b510ea79f508
+  zh: 9b23b90adb5f6d00
+/deepseek-ai-dsh-sdk-preset/model-experience/session-tools/token-effect:
+  en: 33778ce652b7bb8a
+  zh: b7ed80e9135cefc9
+/deepseek-ai-dsh-sdk-preset/model-experience/session-tools/kv-cache-effect:
+  en: 207c7bb28782b814
+  zh: ac9c5406370541f0
+/deepseek-ai-dsh-sdk-preset/known-limitations-and-deferred-work:
+  en: 72de8329d086c9c6
+  zh: 7822c576f2a03561
+/deepseek-ai-dsh-sdk-preset/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: e88aeb617ffb74ea

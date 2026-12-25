@@ -31,6 +31,8 @@ Each provider sees the exact serialized base body, the request `AbortSignal`, pl
 
 The registry owns addition and lifecycle, not field semantics. `@deepseek-ai/dsh-session-log-deepseek` owns `dsh_session_log`; `@deepseek-ai/dsh-plugin-package-inventory-deepseek` owns `dsh_plugin_packages`. The provider-neutral LLM seam and `llm-pi-ai` do not consume this registry.
 
+The adapter includes the resolved `endpoint` during preparation. A field may provide a synchronous `canSend()` check. Just before sending, `forDispatch()` removes revoked fields and fields whose original registration has been disposed. Call `accept()` only on the transaction actually sent.
+
 <a id="model-experience"></a>
 ## Model Experience
 

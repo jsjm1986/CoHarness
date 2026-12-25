@@ -202,6 +202,42 @@ Typed Remote control of transient Session-owned terminal processes.
 
 ```ts cordis-catalog
 /**
+ * List interactive Agent PTYs visible to this Session's authorized human. Browser-owned terminals never enter this list.
+ * @param agent - live Session owner.
+ * @param signal - request cancellation.
+ * @returns empty when the persistent terminal extension is absent.
+ */
+@Remote async agentTerminals(agent: Agent, signal: AbortSignal): Promise<AgentTerminalInfo[]>
+
+/**
+ * Read a bounded tail of one Agent terminal without changing input control.
+ * @param agent - live Session owner.
+ * @param id - persistent Agent PTY.
+ * @param signal - request cancellation.
+ * @returns sanitized text in the configured scrollback window.
+ */
+@Remote async agentOutput(agent: Agent, id: AgentTerminalId, signal: AbortSignal): Promise<string>
+
+/**
+ * Submit human input to a persistent Agent PTY. Reauthorize each request and never retry an uncertain input.
+ * @param agent - live Session owner.
+ * @param id - persistent Agent PTY.
+ * @param data - input including any explicit line terminator.
+ * @param signal - cancellation before submission.
+ * @returns settles after the PTY accepts the input.
+ */
+@Remote async agentInput(agent: Agent, id: AgentTerminalId, data: string, signal: AbortSignal): Promise<void>
+
+/**
+ * Return input control to the owning Agent only on an explicit request by the account holding it.
+ * @param agent - live Session owner.
+ * @param id - persistent Agent PTY.
+ * @param signal - cancellation before hand-back.
+ * @returns whether the caller held control.
+ */
+@Remote async handBack(agent: Agent, id: AgentTerminalId, signal: AbortSignal): Promise<boolean>
+
+/**
  * Reject unauthorized terminal callers before transport lookup can activate an Agent.
  * @param sessionId - codec-validated Session identity from the Remote request.
  * @param signal - request cancellation.
@@ -373,6 +409,21 @@ get(id: WorkspaceId): Workspace | undefined
  * @returns a fresh ordered array of workspace entities.
  */
 list(): Workspace[]
+
+/**
+ * Check one Session against the same committed membership and canonical cwd as Workspace.sessionIds.
+ * @param workspaceId - Workspace to check.
+ * @param sessionId - Session whose membership is requested.
+ * @returns whether the Session is visible in the Workspace.
+ */
+hasSession(workspaceId: WorkspaceId, sessionId: SessionId): boolean
+
+/**
+ * Check one Session against the committed archive without scanning the archive order.
+ * @param sessionId - Session to check.
+ * @returns whether the Session is archived.
+ */
+isArchived(sessionId: SessionId): boolean
 
 /**
  * Delete one workspace registration while retaining its directory and every

@@ -33,6 +33,8 @@ kind: "package-reference"
 <a id="measurement-contract"></a>
 ## 测量约定
 
+`answeredRoute(session)` 读取最近一次完成模型回答时对应的请求头，缺少该请求头时返回 `undefined`。后续请求失败不会替换成功回答的路由。
+
 `ctx.tokenMeter` 直接公开两个操作：
 
 - `measure(session, requestHeader?)` 在同一个已消费日志 revision 上返回请求压力与当前已计价表层。

@@ -84,6 +84,42 @@
   display: none;
 }
 
+.actionGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.menuTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-label-tertiary);
+  background: transparent;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .menuTrigger:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.menuTrigger:disabled {
+  color: var(--dsw-alias-label-dimmed);
+  cursor: wait;
+}
+
+:global([data-viewport='compact']) .actionGroup {
+  display: none;
+}
+
 /* Confirmation mode: the button switches to a warning tone to signal
    that the next click will start the actual download. */
 .sessionLogConfirming {

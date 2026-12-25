@@ -56,6 +56,7 @@ function request(
 }
 
 interface ListedSummary {
+  projectId?: number
   updatedAt: number
   origin?: 'subagent'
   parentId?: SessionId
@@ -224,6 +225,19 @@ async function bench(
 }
 
 describe('apply', () => {
+  it('asks the destination resolver for the exact dragged Session, rechecking access after the lookup', async () => {
+    const listed = { target: { updatedAt: 1, projectId: 7 }, source: { updatedAt: 2, projectId: 7 } }
+    const { ctx } = await bench(undefined, undefined, listed)
+    const request = { source: sid('source'), target: session.sessionId, signal: new AbortController().signal }
+    await expect(ctx.bail('conversation/reference-session', request)).resolves.toEqual({
+      label: 'Research', mention: '@[Research](dsh-session:InNvdXJjZSI)',
+    })
+    const pending = ctx.bail('conversation/reference-session', request)
+    listed.source.projectId = 8
+    await expect(pending).resolves.toBeUndefined()
+    await expect(ctx.bail('conversation/reference-session', request)).resolves.toBeUndefined()
+  })
+
   it('declares its services and releases the @ reference registration on disposal', async () => {
     expect(inject).toEqual([
       'inputTriggers', 'locale', 'sessions', 'remote', 'remote.fileReferences',

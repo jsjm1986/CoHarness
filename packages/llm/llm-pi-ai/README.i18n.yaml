@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm-pi-ai/README.md
 document:
-  en: 0b4fed052d75b9a03caca1b94ed1f16adebb534d
-  zh: 71f45000c884f4d194b9d17bbd9c0d3fb86eff68
+  en: a4b6f6e9a6fcd70440a134ee33c5a8c939ec7ab9
+  zh: 10f7bcdcf9f51ee134c1f7fc467958c5c7a30a6b
 /:
   en: 5b95296b78f8bc9c
   zh: 61495d48365178df
@@ -21,20 +21,23 @@ document:
   en: f505c0a654bbcefd
   zh: c795c807a4e8413b
 /deepseek-ai-dsh-llm-pi-ai/catalog-resolution:
-  en: ed449fd67b1a8299
-  zh: 0d41e6e620d12214
+  en: 37709fe31e856c79
+  zh: 1d31a641801133ed
+/deepseek-ai-dsh-llm-pi-ai/catalog-resolution/image-models:
+  en: ecf90e0c69ab11c5
+  zh: 40ded9f55d3b5730
 /deepseek-ai-dsh-llm-pi-ai/catalog-resolution/per-model-reasoning-efforts:
-  en: 49ba15b62a08f6ac
-  zh: aed02a85886dbe96
+  en: a77fa06844b4e9ff
+  zh: f412b94219d17002
 /deepseek-ai-dsh-llm-pi-ai/catalog-resolution/wire-compatibility-switches:
-  en: 5101c25307565011
-  zh: 204dcf70f727a0fc
+  en: d4cc290ea93d54da
+  zh: 5548b5773d3b6445
 /deepseek-ai-dsh-llm-pi-ai/dynamic-configuration-settings-credentials:
-  en: 39b93fe6edcc261f
-  zh: c66cc8d4b530a874
+  en: a6a6f69657d75abd
+  zh: dbc48c5979011889
 /deepseek-ai-dsh-llm-pi-ai/endpoint-interrogation:
-  en: 7f578c1cf4e3d329
-  zh: 079a81829d70ad44
+  en: bf0e4d3f0ba82960
+  zh: 91b057b98070d939
 /deepseek-ai-dsh-llm-pi-ai/provider-model-routing-and-replay:
   en: cc014a4d7ad0c971
   zh: 0b533f784b622165
@@ -81,8 +84,8 @@ document:
   en: b6bd570c0159ba08
   zh: 1c706ee993b1e0bf
 /deepseek-ai-dsh-llm-pi-ai/known-limitations-and-deferred-work:
-  en: 98e9de0e03c38d7c
-  zh: a3b508062fda8196
+  en: 6b8036789382a5e5
+  zh: 6d0fedf31b361f1a
 /deepseek-ai-dsh-llm-pi-ai/known-limitations-and-deferred-work/dev-note:
   en: ef199c04b68e1898
   zh: d926f372c8a5803c

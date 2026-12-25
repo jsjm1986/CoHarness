@@ -15,7 +15,7 @@ The boot page uses plain DOM and local CSS, so client-bundle and plugin-activati
 
 `PLATFORM_MODULES` (src/platform.ts) is the single source of truth for shell-seeded shared modules. Together with `PRELOADED_CLIENT_EXTERNALS`, it defines the implicit external baseline for every dynamic bundle; `dsh.client.external` adds only exact non-baseline requests.
 
-The optional override parameter `seams` forwards the module system's `loadBundle` transport override (`BootSeams`) for environments where external `<script>` execution cannot reach the page context; ordinary browser callers omit it.
+The optional override parameter `seams` forwards the module system's `loadBundle` and `resolveAsset` transport overrides (`BootSeams`) for environments where external `<script>` execution or document-relative asset requests cannot reach the page context; pre-injected `globalThis.__DSH_TRANSPORT__` hooks serve as defaults ahead of ordinary browser requests, while explicit `seams` win.
 
 Sampled browser timings are reported to a Gateway endpoint relative to the document base, so both deferred requests and fallback requests follow the deployment's URL prefix. Resource entries count only when a readable `responseStatus` verifies a 2xx response; entries without one cannot be distinguished from aborted or failed requests and are excluded. Each batch holds up to 64 samples and starts a one-minute delivery window with its first sample. Full batches use a low-priority keepalive request and free space for subsequent samples. If deferred requests are unavailable, a keepalive request also sends partial batches when the window ends or the document is hidden or disposed.
 
@@ -32,6 +32,10 @@ When the draft writer is still preparing, the browser combines incoming changes 
 The deferred entry sends `x-dsh-bootstrap-preload: 1` to request application preload rows. With the registration queue installed, the page runs bootstrap scripts at high priority in order and retries a failed revision-pinned bootstrap download once at the same URL. It can execute one same-origin, revision-pinned application combo at low priority in parallel. The [module system](../modules/README.md) receives the actual script outcome, not an assumption that a download hint was reused. The complete renderer waits for required plugin activation.
 
 A full-index response is an ordinary continuation, not a plugin failure. With an empty draft, the browser replaces the current page with the full index for the exact selected target. With a nonempty draft, the editor retains focus and stays editable in the original page, and its full-workspace link opens that same target separately. A same-principal Runtime switch can reuse the shell when both indexes declare only recognized globals and bootstrap effects and the release and module loader match. Custom scripts, markup, raw transforms, and unverified source documents require full navigation. A newer navigation cancels the earlier probe. A draft entered during the probe keeps its document, including on browser Back. If the application chunk fails to load, the thin entry cancels its early request and displays a reload message.
+
+A shell may pass `BootSeams.reactRuntime` for a single boot. It supplies React, its JSX runtime and both React DOM entry points together. The standard Web shell uses its bundled React 19 modules.
+
+The Web build uses the selected profile’s mark for the browser favicon, the 180 px Apple touch icon, the 192 px and 512 px install icons and a separate 512 px maskable icon. Content hashes in the PNG paths keep cached icons specific to their artwork.
 
 ## Summary
 

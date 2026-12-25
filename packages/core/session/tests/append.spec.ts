@@ -203,7 +203,9 @@ describe('multiple Session appends', () => {
     expect(() => session.append([
       ['turn/start', { turn: 1 }],
       ['user/message', message('candidate'), { surfaceOp: 'append' }],
-    ])).toThrow('veto final event')
+    ])).toThrow(expect.objectContaining({
+      name: 'AggregateError', errors: [expect.objectContaining({ message: 'veto final event' })],
+    }))
     expect(session.seq).toBe(0)
     expect(session.surface.nodes).toEqual([])
     expect(observed).toEqual([])

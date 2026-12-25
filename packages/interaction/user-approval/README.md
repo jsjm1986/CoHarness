@@ -53,6 +53,10 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 Cancellation is checked before each answerer, including after dispatch observers or a delayed middleware continuation. Service withdrawal cancels accepted requests and waits for their audit completion; late grants cannot dispatch the tool or open another answerer. References to a withdrawn service reject requests and policy writes before changing the Session, including after a replacement provider starts with a different default policy.
 
+Use `interactiveOnly: true` for operations requiring the authenticated user's direct reply. The service dispatches only `approval/interactive-request`, bypassing ordinary answerers, stored grants and automatic review. A server-supplied `userId` selects the recipient and forces the same route. Neither field enters the Session. With no eligible interaction channel the request fails closed.
+
+`TargetApprovals.confirm()` shares a pending question for the same live Session, user, target, directory and registration revision. Only `allowed-once` confirms the destination. Revocation, Session disposal or plugin unload retires the grant. A fresh confirmation covers each transfer and command together, even after the user confirmed the destination.
+
 ### What the model and user see
 
 The model sees only the asking consumer's eventual tool outcome — allowed, rejected, cancelled, or unavailable — plus the current policy in the runtime-context snapshot; the audit events and the human permission UI are not model context. A `never` switch is announced to the model by a sourced user message, and both policies contribute their complete current meaning to the snapshot.

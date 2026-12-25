@@ -27,6 +27,7 @@ export type PluginsSettingsLocaleKey =
   | 'webSearchApiKeyChecking' | 'webSearchApiKeyUnknown'
   | 'webSearchBaseUrl' | 'webSearchBaseUrlHint' | 'webSearchMaxUses' | 'webSearchMaxUsesHint'
   | 'webSearchQuestion' | 'webSearchQuestionHint' | 'webSearchQuestionInactive'
+  | 'webSearchRouteByModel' | 'webSearchRouteByModelHint' | 'webSearchManualProviderHint'
   | 'webSearchUseSearchApi' | 'webSearchUseSearchApiHint' | 'webSearchSearchGuide' | 'webSearchSearchGuideUrl'
   | 'webSearchApiBaseUrl' | 'webSearchApiBaseUrlHint' | 'webSearchCount' | 'webSearchCountHint' | 'webSearchInvalidCount'
 
@@ -103,6 +104,9 @@ export const en: Record<PluginsSettingsLocaleKey, string> = {
   webSearchQuestion: 'Include an excerpt of the user’s question with search terms',
   webSearchQuestionHint: 'When enabled, the Search API also receives the start of the user’s question for this turn, up to 128 characters after whitespace is collapsed. Review this choice when changing the service URL.',
   webSearchQuestionInactive: 'This choice applies only to the Search API. Switching back retains the excerpt setting.',
+  webSearchRouteByModel: 'Route searches by model',
+  webSearchManualProviderHint: 'This switch shows your saved manual provider. The key, endpoint and limit below belong to that provider. The excerpt setting applies whenever a search uses the Search API. See the ',
+  webSearchRouteByModelHint: 'Official DeepSeek and account routes use Messages search, billed by model tokens. Other requests use the Search API. Turning this off restores the saved search provider. Fetch stays unchanged.',
   webSearchUseSearchApi: 'Use the new Web Search API',
   webSearchUseSearchApiHint: 'The switch reflects the search provider. The standard setup uses the Search API and reads pages over HTTP. Turning it off selects Messages and HTTP. Turning it back on selects the Search and Fetch APIs. See the ',
   webSearchSearchGuide: 'Search & Fetch guide',
@@ -186,6 +190,9 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   webSearchQuestion: '随搜索词附上用户问题片段',
   webSearchQuestionHint: '开启后，Search API 会在搜索词之外收到本轮用户问题的开头片段（合并空白后最多 128 个字符）。更改服务地址时请确认是否仍要附上原文。',
   webSearchQuestionInactive: '此选项只用于 Search API。切换回该服务时会沿用原文片段设置。',
+  webSearchRouteByModel: '按模型自动选择搜索方式',
+  webSearchManualProviderHint: '此开关显示手动选择的服务。下方的密钥、地址和限制对应这项选择。每次路由到 Search API 时都会使用问题片段设置。详见',
+  webSearchRouteByModelHint: 'DeepSeek 官方和账号路由使用 Messages 搜索，按模型 token 计费。其他请求使用 Search API。关闭后恢复已保存的搜索方式。抓取方式不变。',
   webSearchUseSearchApi: '启用新版 Web 搜索 API',
   webSearchUseSearchApiHint: '开关显示搜索方式。标准配置用 Search API 搜索，通过 HTTP 读取网页。关闭后改用 Messages 搜索和 HTTP 读取，重新开启后改用 Search 和 Fetch API。详见',
   webSearchSearchGuide: '网页搜索与抓取指南',

@@ -66,7 +66,7 @@ describe('published PDF.js licenses', () => {
       const pdf = run('tar', ['-xOf', resolve(packageRoot, packed.filename), 'package/lib/client.pdf.js'], packageRoot, task.timeout)
       const asyncChunks = new Set(Array.from(client.matchAll(/require\.async\((["'`])(\.\/client[^"'`/]*\.js)\1\)/gu), match => match[2]))
       expect([...asyncChunks].sort())
-        .toEqual(['./client.excel.js', './client.frontmatter-fields.js', './client.pdf.js'])
+        .toEqual(['./client.excel.js', './client.frontmatter-fields.js', './client.pdf.js', './client.source.js'])
       expect(client).not.toMatch(/\brequire\((["'`])\.\/client[^"'`/]*\.js\1\)/u)
       expect([...pdf.matchAll(/require\((["'`])(\.\/client[^"'`/]*\.js)\1\)/gu)].map(match => match[2]))
         .toEqual([])

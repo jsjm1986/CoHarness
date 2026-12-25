@@ -24,6 +24,8 @@ The Web turn tail shows recorded workspace changes and explicit file deliveries.
 <a id="historical-review-and-current-files"></a>
 ## Historical review and current files
 
+On touch screens, the file icon and name form a preview target separate from Open and the file menu. The review toolbar can wrap to keep its controls reachable.
+
 Desktop apps receive a verified private copy of the current file. To edit the Workspace original, choose the file manager from the same menu.
 
 The [workspace recorder](../../deliverables/workspace-changes/README.md) announces summaries with `workspace/changes`; the [present tool](../../deliverables/tool-present/README.md) records `deliverables/presented`. `deliverablesDefinition` folds these events into turn data without scanning conversation history. Mutation-location fallback retains support for tools that declare diff or edit render intent. When code comparison is hidden, a change announcement leaves the ordinary produced-file links visible unless the turn presents an explicit deliverable.

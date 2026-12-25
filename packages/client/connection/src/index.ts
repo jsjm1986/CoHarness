@@ -1,5 +1,4 @@
 /** Host HTTP bridge for browser-client RPC. */
-import { retainConnectionConsumers } from './consumer-lifetime.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingHttpHeaders } from 'node:http'
 import z from '@deepseek-ai/schemastery'
@@ -439,7 +438,6 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
   })
   ctx.effect(function* () {
     yield unbind
-    yield retainConnectionConsumers(ctx)
     yield ingress.dispose
   }, 'client-connection: admitted ingress')
   await ingress.await()

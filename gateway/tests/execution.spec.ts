@@ -533,6 +533,67 @@ describePg('Gateway execution identities', () => {
     expect(snapshot.grants[0]).toMatchObject({ state: 'released' })
   })
 
+  it('expires an unused desktop application and renews it only for desktop activity', async () => {
+    const f = await fixture(), root = await f.session()
+    const policies = new DesktopAccess(f.context)
+    await policies.set({ kind: 'project', id: f.project.id }, true, '0')
+    await policies.set({ kind: 'user', id: f.admin.id }, true, '0')
+    await f.enter(root, await f.admit(root))
+    const address = { sessionId: root, desktop: 'display-0' }
+    const lease = (action: string, value: object) => f.call(`/internal/runtime/desktop/${action}`, { ...address, ...value })
+    const apply = () => f.call('desktop-confirm', { ...address, confirmed: true }, f.admin)
+    const age = (minutes: number) => pool.query(`UPDATE harness.desktop_session_confirmations
+      SET confirmed_at=now()-$1*interval '1 minute' WHERE organization_id=$2 AND session_id=$3`, [minutes, f.organizationId, root])
+    const status = () => f.call('desktop-confirmation', address, f.admin)
+    await apply()
+    await age(29)
+    expect(await status()).toMatchObject({ status: 200, body: { confirmed: true, idleTtlMs: 1_800_000 } })
+    const acquired = await lease('acquire', { requestId: 'first' })
+    expect(acquired).toMatchObject({ status: 200, body: { status: 'granted' } })
+    const grantId = acquired.body.grantId as string
+    await age(29)
+    expect((await lease('heartbeat', { grantId })).status).toBe(200)
+    await age(31)
+    expect(await status()).toMatchObject({ status: 200, body: { eligible: true, confirmed: false } })
+    for (const active of [false, true]) {
+      expect(await lease('heartbeat', { grantId, active })).toMatchObject({ status: 403, body: { error: 'desktop-application-required' } })
+    }
+    expect(await lease('release', { grantId })).toMatchObject({ status: 200, body: { released: true } })
+    await apply()
+    const second = await lease('acquire', { requestId: 'second' })
+    await age(29)
+    expect((await lease('heartbeat', { grantId: second.body.grantId, active: true })).status).toBe(200)
+    const { rows } = await pool.query<{ fresh: boolean }>(`SELECT confirmed_at>now()-interval '1 minute' fresh
+      FROM harness.desktop_session_confirmations WHERE organization_id=$1 AND session_id=$2`, [f.organizationId, root])
+    expect(rows).toEqual([{ fresh: true }])
+    expect((await lease('heartbeat', { grantId: second.body.grantId, active: 'yes' })).status).toBe(400)
+  })
+
+  it('admits a window viewer once under a current application and records the end after withdrawal', async () => {
+    const f = await fixture(), root = await f.session()
+    const policies = new DesktopAccess(f.context)
+    await policies.set({ kind: 'project', id: f.project.id }, true, '0')
+    for (const person of [f.admin, f.member]) await policies.set({ kind: 'user', id: person.id }, true, '0')
+    await f.enter(root, await f.admit(root))
+    const address = { sessionId: root, desktop: 'display-0' }
+    const lease = (action: string, value: object, person?: typeof f.admin) => f.call(`/internal/runtime/desktop/${action}`, { ...address, ...value }, person)
+    await f.call('desktop-confirm', { ...address, confirmed: true }, f.admin)
+    const grantId = (await lease('acquire', { requestId: 'first' })).body.grantId as string
+    expect((await lease('view-start', { grantId })).status).toBe(403)
+    expect((await lease('view-start', { grantId }, f.member)).status).toBe(403)
+    expect(await lease('view-start', { grantId }, f.admin)).toMatchObject({ status: 200, body: { recorded: true } })
+    const revision = async () => (await pool.query<{ access_revision: string }>(
+      'SELECT access_revision::text FROM harness.organizations WHERE id=$1', [f.organizationId])).rows[0]!.access_revision
+    const before = await revision()
+    expect((await f.call('desktop-confirm', { ...address, confirmed: false }, f.admin)).status).toBe(200)
+    // Withdrawal is a single-feature gesture enforced by fresh confirmation reads; it must not
+    // invalidate access, since invalidation aborts every in-flight operation of the account.
+    expect(await revision()).toBe(before)
+    expect((await lease('view-start', { grantId }, f.admin)).status).toBe(403)
+    expect((await lease('view-end', { grantId, userId: f.admin.id, frames: 0 })).status).toBe(400)
+    expect(await lease('view-end', { grantId, userId: f.admin.id, frames: 2 })).toMatchObject({ status: 200, body: { recorded: true } })
+  })
+
   it('keeps stopped input exclusive until its exact workflow confirms drainage after revocation', async () => {
     const f = await fixture(), first = await f.session(), second = await f.session()
     const policies = new DesktopAccess(f.context)
@@ -632,11 +693,10 @@ describePg('Gateway execution identities', () => {
     await policies.set(project, false, '1'); await policies.set(project, true, '2')
     expect((await authorize()).status).toBe(403)
     expect((await confirm()).status).toBe(200)
-    await f.accessMonitor.synchronize()
-    const invalidated = vi.fn(); cleanup.push(f.accessMonitor.subscribe(invalidated))
     expect((await f.call('desktop-confirm', { ...request, confirmed: false }, f.admin)).status).toBe(200)
-    await f.accessMonitor.synchronize()
-    expect(invalidated).toHaveBeenCalledWith({ userId: f.admin.id })
+    // Withdrawal is immediate because every authorization re-reads the confirmation rows, not
+    // because access invalidation propagates: invalidation aborts the account's in-flight
+    // operations, including the response to the withdrawal request itself.
     expect((await authorize()).status).toBe(403)
     await policies.set(user, false, '3')
     expect((await confirm()).status).toBe(403)

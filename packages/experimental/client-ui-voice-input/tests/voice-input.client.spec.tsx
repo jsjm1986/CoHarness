@@ -8,6 +8,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SpeechPreparationState, SpeechProviderId, Transcript } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
+import type { VoiceGrant } from '@deepseek-ai/dsh-experimental-api-speech-to-text/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { VoiceInput, type VoiceInputProps } from '../src/client/VoiceInput.tsx'
 import { RecordingError, Recording } from '../src/client/audio.ts'
@@ -31,7 +32,7 @@ function fixture(recording?: Recording) {
   } })
   const transcribe = vi.fn<(request: unknown, signal: AbortSignal) => Promise<RemoteResult<Transcript>>>(
     async () => ({ ok: true, value: transcript }))
-  const props: VoiceInputProps = { sessionId: 'one' as SessionId, inputActions, transcribe,
+  const props: VoiceInputProps = { sessionId: 'one' as SessionId, inputActions, transcribe, authorize: vi.fn<VoiceInputProps['authorize']>(),
     session: { removed: false } as VoiceInputProps['session'], input: { phase: 'plain' } as VoiceInputProps['input'],
     openSettings: vi.fn(), prepare: vi.fn(async () => {}), cancelPreparation: vi.fn(async () => {}), configure: vi.fn(async () => {}),
     selectMicrophone: vi.fn(), useMicrophoneDevice: bindSnapshotSelector(createSnapshotStore({ id: '', label: '' })),
@@ -394,4 +395,93 @@ it.each(['later', 'escape', 'ready', 'session'])('dismisses unavailable recognit
     open()
     expect(screen.getByRole('dialog')).toBeTruthy()
   }
+})
+
+it('stops capturing and discards any late transcript when the recording approval stream ends', async () => {
+  const b = fixture(), state = b.readiness.getSnapshot()
+  const providerId = 'deepseek-asr' as SpeechProviderId, destination = 'https://speech.invalid'
+  const closed = Promise.withResolvers<undefined>()
+  const approve = vi.mocked(b.props.authorize)
+  approve.mockImplementation(async function* () {
+    yield 'grant' as VoiceGrant
+    await closed.promise
+  })
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  act(() => { b.readiness.set({ ...state, catalog: {
+    ...state.catalog!, selection: { providerId, language: 'auto' }, providers: [
+      { ...state.catalog!.providers[0]!, id: providerId, location: 'cloud', destination },
+    ],
+  } }) })
+  fireEvent.click(screen.getByRole('button', { name: zh.start }))
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining(destination))
+  expect(approve).not.toHaveBeenCalled()
+  expect(b.capture.start).not.toHaveBeenCalled()
+  confirm.mockReturnValue(true)
+  await start()
+  expect(approve.mock.calls[0]?.[0]).toEqual({ purpose: 'send-recording', providerId, destination, sessionId: 'one' })
+  await act(async () => { closed.resolve(undefined) })
+  expect(screen.getByRole('status').textContent).toBe(zh.cloudRevoked)
+  expect(approve.mock.calls[0]?.[1].aborted).toBe(true)
+  expect(b.capture.dispose).toHaveBeenCalled()
+  expect(b.transcribe).not.toHaveBeenCalled()
+  expect(b.inputActions.insertText).not.toHaveBeenCalled()
+})
+
+function cloudFixture() {
+  const b = fixture()
+  const state = b.readiness.getSnapshot()
+  const catalog = state.catalog!
+  const providerId = 'deepseek-asr' as SpeechProviderId
+  const provider = { ...catalog.providers[0]!, id: providerId, location: 'cloud' as const }
+  const cloud = { ...state, catalog: { ...catalog, selection: { providerId, language: 'auto' as const }, providers: [provider] } }
+  vi.stubGlobal('confirm', vi.fn(() => true))
+  act(() => { b.readiness.set(cloud) })
+  return { ...b, state, cloud, provider, approve: vi.mocked(b.props.authorize) }
+}
+
+it.each(['destination', 'local provider', 'disconnected', 'removed'])('ignores a pending approval after a change to %s', async (change) => {
+  const b = cloudFixture()
+  const pending = Promise.withResolvers<VoiceGrant>()
+  b.approve.mockImplementation(async function* () { yield await pending.promise })
+  fireEvent.click(screen.getByRole('button', { name: zh.start }))
+  const [request, signal] = b.approve.mock.calls[0]!
+  expect(request.destination).toBe(b.provider.name)
+  act(() => {
+    if (change === 'destination') b.readiness.set({ ...b.cloud, catalog: { ...b.cloud.catalog,
+      providers: [{ ...b.provider, destination: 'https://other.invalid' }],
+    } })
+    else if (change === 'disconnected') b.readiness.set({ ...b.cloud, connected: false })
+    else if (change === 'removed') b.view.rerender(<VoiceInput {...b.props} session={{ ...b.props.session, removed: true }} />)
+    else b.readiness.set(b.state)
+  })
+  expect(signal.aborted).toBe(true)
+  await act(async () => { pending.resolve('expired' as VoiceGrant) })
+  expect(b.capture.start).not.toHaveBeenCalled()
+  expect(b.transcribe).not.toHaveBeenCalled()
+})
+
+it('does not open the microphone if a cloud approval stream ends without an upload grant', async () => {
+  const b = cloudFixture()
+  b.approve.mockImplementation(async function* () { yield* [] })
+  fireEvent.click(screen.getByRole('button', { name: zh.start }))
+  expect((await screen.findByRole('status')).textContent).toContain(zh.cloudRevoked)
+  expect(b.capture.start).not.toHaveBeenCalled()
+})
+
+it('sends one grant for the current Session and preserves a classified cloud failure after the stream closes', async () => {
+  const b = cloudFixture()
+  const closed = Promise.withResolvers<undefined>()
+  b.approve.mockImplementation(async function* () { yield 'single' as VoiceGrant; await closed.promise })
+  b.transcribe.mockResolvedValueOnce({ ok: false, error: new RemoteError('speech/transcription-failed', 'retry', {
+    code: 'rate-limited', reason: 'retry',
+  }) })
+  await start()
+  stop()
+  await screen.findByText(zh['cloudFailure.rate-limited'])
+  expect(b.transcribe).toHaveBeenCalledOnce()
+  expect(b.transcribe.mock.calls[0]?.[0]).toMatchObject({ providerId: b.provider.id, grant: 'single', sessionId: 'one' })
+  await act(async () => { closed.resolve(undefined) })
+  expect(screen.getByRole('status').textContent).toBe(zh['cloudFailure.rate-limited'])
+  expect(b.inputActions.insertText).not.toHaveBeenCalled()
 })

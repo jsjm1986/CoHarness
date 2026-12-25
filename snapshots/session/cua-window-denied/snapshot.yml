@@ -1,0 +1,10 @@
+version: 1
+scenario: cua-window-denied
+profile: headless
+composition: cua-window-denied
+recording: authored
+header:
+  class: cua-window-denied
+  pin: true
+replay:
+  override: true

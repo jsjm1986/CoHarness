@@ -136,6 +136,64 @@ describe('ConversationController', () => {
     await b.runtime.dispose()
   })
 
+  it('keeps unsent text in the original composer and refuses replacement sessions or revoked access', async () => {
+    const b = await bench()
+    try {
+      const id = b.runtime.sessions.behavior('s1').sessionId
+      expect(b.root.captureDraftAppender('missing' as never)('lost')).toBe(false)
+      const append = b.scoped.captureDraftAppender(id)
+      b.shell.setDraft('already here')
+      await b.runtime.sessions.add({ id: 's2' })
+      const other = b.hub.shellFor(b.runtime.sessions.binding('s2')!)
+      expect(append('  ')).toBe(false)
+      expect(append('unfinished')).toBe(true)
+      expect(b.shell.state.getSnapshot().draft).toBe('already here\n\nunfinished')
+      expect(other.state.getSnapshot().draft).toBe('')
+      const revoke = b.runtime.ctx.on('conversation/document-admission', () => 'deny')
+      // Refused documents do not make the text composer read-only.
+      expect(append('kept')).toBe(true)
+      revoke()
+      b.shell.setDraft('')
+      b.root.blocks.set(id, { reason: 'Read only' })
+      expect(append('blocked')).toBe(false)
+      b.root.blocks.set(id, undefined)
+      b.runtime.sessions.list.update((draft) => {
+        const summary = draft.byId[id]
+        if (summary !== undefined) summary.executionRestriction = 'recovery-read-only'
+      })
+      expect(append('recovered session')).toBe(false)
+      await b.runtime.sessions.remove('s1')
+      await b.runtime.sessions.add({ id: 's1' })
+      expect(append('old generation')).toBe(false)
+      expect(b.root.captureDraftAppender(id)('new')).toBe(true)
+      expect(b.hub.shell(id).state.getSnapshot().draft).toBe('new')
+    } finally { await b.runtime.dispose() }
+  })
+
+  it('checks verified account and node ownership again when recovering an edit', async () => {
+    const b = await bench()
+    try {
+      const id = 's1' as never
+      let account: number | undefined = 7
+      let nodeId = 'node-a'
+      Object.assign(b.runtime.sessions, { runtimeIdentityFor: () => ({ kind: 'personal', nodeId }) })
+      b.runtime.ctx.reflect.provide('connection', { hostDescription: { getSnapshot: () => ({ executionAuthorityRequired: true }) } })
+      b.runtime.ctx.reflect.provide('projectUiPolicy', { getSnapshot: () => ({ verifiedAccountId: account }) })
+      const append = b.root.captureDraftAppender(id)
+      expect(append('original')).toBe(true)
+      account = undefined
+      expect(append('unverified')).toBe(false)
+      const unavailable = b.root.captureDraftAppender(id)
+      account = 8
+      expect(append('other account')).toBe(false)
+      expect(unavailable('no owner')).toBe(false)
+      account = 7
+      nodeId = 'node-b'
+      expect(append('other node')).toBe(false)
+      expect(b.shell.state.getSnapshot().draft).toBe('original')
+    } finally { await b.runtime.dispose() }
+  })
+
   it('refuses document admission for an absent, blocked or no-longer-authorized captured conversation', async () => {
     const b = await bench()
     try {

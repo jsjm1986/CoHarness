@@ -6,7 +6,7 @@ English | [中文](2026-08-14-gateway-public-settings-and-browse.zh.md)
 
 ## Problem
 
-A browser on the tunneled public origin (`harness.maycran.com`) is the same single-user instance the operator reaches at `127.0.0.1`, but two client checks treated the public hostname as a remote, unauthenticated LAN client. Settings scopes bound `memory` persistence from `connection.isLoopback`, so plugin configuration, theme, locale, models, credentials, and permission rows never called `settings.describe` and rendered blank. Gateway instances bind `127.0.0.1` on a machine with a display, so `directory-picker-auto` mounted the native OS chooser; the gateway rewrites `Host`/`Origin` to the instance loopback, so `host.pickDirectory` succeeded and the Finder dialog opened on the host display, invisible to a browser on another device.
+A browser on the tunneled public origin (`harness.example.com`) is the same single-user instance the operator reaches at `127.0.0.1`, but two client checks treated the public hostname as a remote, unauthenticated LAN client. Settings scopes bound `memory` persistence from `connection.isLoopback`, so plugin configuration, theme, locale, models, credentials, and permission rows never called `settings.describe` and rendered blank. Gateway instances bind `127.0.0.1` on a machine with a display, so `directory-picker-auto` mounted the native OS chooser; the gateway rewrites `Host`/`Origin` to the instance loopback, so `host.pickDirectory` succeeded and the Finder dialog opened on the host display, invisible to a browser on another device.
 
 ## Decision
 

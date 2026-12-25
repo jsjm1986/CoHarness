@@ -1,6 +1,6 @@
 /** Persisted rebuilding metadata accepts only its reviewed management fields, including nested historical review receipts. */
-import { randomUUID } from 'node:crypto'
-import { readdir } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFile, readdir } from 'node:fs/promises'
 import { expect,it } from 'vitest'
 import { GOVERNANCE_REBUILD_SCHEMA_VERSION,governanceRebuildInventory,governanceRebuildSafeColumns,type GovernanceRebuildTable } from '../src/peer-governance-rebuild-manifest.ts'
 import { governanceRebuildRecordDigest,parseGovernanceRebuildRecord } from '../src/peer-governance-rebuild-validation.ts'
@@ -15,6 +15,60 @@ it('reviews the latest bundled PostgreSQL migration before exporting a recovery 
   const files = await readdir(new URL('../deploy/postgres/migrations/', import.meta.url))
   const latest = files.filter(name => /^\d{3}_[a-z0-9_-]+\.sql$/u.test(name)).sort().at(-1)
   expect(GOVERNANCE_REBUILD_SCHEMA_VERSION).toBe(Number(latest?.slice(0, 3)))
+  for (const name of files.filter(name => /^16[0-4]_.+\.sql$/u.test(name))) {
+    const version = Number(name.slice(0, 3))
+    const sql = await readFile(new URL('../deploy/postgres/migrations/' + name, import.meta.url))
+    const checksum = createHash('sha256').update(sql).digest('hex')
+    expect(governanceRebuildInventory(version, checksum)).toBe(governanceRebuildInventory(version))
+  }
+})
+
+it('keeps canonical verification at 161 and restores coding view preferences only from 162', () => {
+  const coding = '4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
+  const verification = 'a1faedd67c4d3bdb5667cb81bb3e0ed6702cce5e25820dfebb3a008874acd4dd'
+  expect(governanceRebuildInventory(161, verification)?.digest).toBe('c73b3624785439676daf454d0083eb3a2fa7c9cabb19592307d2adfd1ee914f0')
+  expect(governanceRebuildInventory(161, coding)).toBeUndefined()
+  expect(governanceRebuildInventory(162, verification)).toBeUndefined()
+  expect(governanceRebuildInventory(162, coding)).toBe(governanceRebuildInventory(162))
+  for (const column of ['coding_view_enabled', 'coding_view_migrated_at']) {
+    expect(governanceRebuildSafeColumns('user_preferences', 160)).not.toContain(column)
+    expect(governanceRebuildSafeColumns('user_preferences', 161)).not.toContain(column)
+    expect(governanceRebuildSafeColumns('user_preferences', 162)).toContain(column)
+  }
+})
+
+it('distinguishes the two 160 inventories by the SQL checksum and rejects an unknown fork', () => {
+  const verifier = governanceRebuildInventory(160, 'a1faedd67c4d3bdb5667cb81bb3e0ed6702cce5e25820dfebb3a008874acd4dd')
+  expect(verifier?.digest).toBe('c726eea3a97c280d5ebc8b673b9cc04e3ba4732018f89537a22a43e5ef7d6b44')
+  expect(governanceRebuildInventory(160)?.digest).toBe('ed9892b92b9a3c8962213867a07b1666bdd27963091a74d07e46c0033b2eb65a')
+  expect(governanceRebuildInventory(160, '0'.repeat(64))).toBeUndefined()
+  expect(verifier?.tables.verification_hosts?.every(column => column.disposition === 'node-owned')).toBe(true)
+  expect(verifier?.tables.node_resource_state).not.toContainEqual(expect.objectContaining({ name: 'rejections' }))
+})
+
+it('leaves old inventories untouched and keeps all dedicated verification access local to the node', () => {
+  for (const table of ['verification_host_grants', 'verification_hosts'] as const) {
+    expect(governanceRebuildInventory(159)?.tables[table]).toBeUndefined()
+    expect(governanceRebuildInventory(160)?.tables[table]).toBeUndefined()
+    expect(governanceRebuildInventory(161)?.tables[table]?.length).toBeGreaterThan(0)
+    expect(governanceRebuildSafeColumns(table)).toEqual([])
+  }
+})
+
+it('keeps the coding view inventory at 162 and adds only thread message permissions at 163', () => {
+  const coding = '4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
+  const messages = 'ee0deebabf155d9ac7c6ae5d7b63376b30c597244729e0d7b022de6e1b20c50b'
+  expect(governanceRebuildInventory(162, coding)?.digest).toBe('79f5455523d38760044318af6068fface364fd2e45eb2f65f688d266a545a68c')
+  expect(governanceRebuildInventory(162, messages)).toBeUndefined()
+  expect(governanceRebuildInventory(163, coding)).toBeUndefined()
+  expect(governanceRebuildInventory(163, messages)).toBe(governanceRebuildInventory(163))
+  const previous = governanceRebuildSafeColumns('user_preferences', 162)
+  const added = ['thread_messages_enabled', 'thread_messages_cross_project', 'thread_messages_collaborators']
+  expect(governanceRebuildSafeColumns('user_preferences', 163)).toEqual([...previous, ...added].sort())
+  for (const column of added) {
+    expect(previous).not.toContain(column)
+    expect(governanceRebuildSafeColumns('user_preferences', 161)).not.toContain(column)
+  }
 })
 
 it('preserves pre-diagnostics inventories and excludes transient resource evidence from governance recovery', () => {

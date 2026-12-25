@@ -1,13 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
+import { observeUserDocSave, type ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import type { PerformanceUsageMode } from '../../submission-settings.ts'
 import type { TurnTailPerformanceInjected } from './TurnTailNodeView.tsx'
 import { NS } from '../locales.ts'
 import { AssistantNodeView } from './AssistantNodeView.tsx'
 import { CommandNodeView, ManualCompactionNodeView } from './CommandNodeView.tsx'
 import {
-  CompactionNodeView, ContextMessageNodeView, RetryNodeView, TurnErrorNodeView,
-  TurnMaxTokensNodeView, UnknownNodeView, UserMessageNodeView,
+  CompactionActivityNodeView, CompactionNodeView, ContextMessageNodeView, RetryNodeView, TurnErrorNodeView,
+  TurnMaxTokensNodeView, UnknownNodeView, UserMessageNodeView, DurableUserMessageNodeView, InheritedHistoryNodeView,
 } from './MessageItem.tsx'
 import { TurnTailNodeView } from './TurnTailNodeView.tsx'
 import { TurnTriggerNodeView } from './TurnTriggerNodeView.tsx'
@@ -24,7 +24,12 @@ export function registerChatNodeRenderers(
   ctx: Context, performanceUsage: ObservableSnapshot<PerformanceUsageMode>,
 ): void {
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
-    { name: 'conversation.chat.node', key: 'user', locale: NS }, UserMessageNodeView))
+    { name: 'conversation.chat.node', key: 'inherited-history', locale: NS }, InheritedHistoryNodeView))
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
+    {
+      name: 'conversation.chat.node', key: 'user', locale: NS,
+      children: { 'conversation.chat.user-actions': { kind: 'list', scope: 'session' } },
+    }, DurableUserMessageNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'steering', locale: NS }, UserMessageNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
@@ -61,16 +66,24 @@ export function registerChatNodeRenderers(
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'compaction', locale: NS }, CompactionNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
+    { name: 'conversation.chat.node', key: 'compaction-activity', locale: NS }, CompactionActivityNodeView))
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
+    { name: 'conversation.chat.node', key: 'compaction-paused', locale: NS }, CompactionActivityNodeView))
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'model-retry', locale: NS }, RetryNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'turn-error', locale: NS }, TurnErrorNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'turn-max-tokens', locale: NS }, TurnMaxTokensNodeView))
+  const canSaveToDocuments = observeUserDocSave(ctx)
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node',
     key: 'turn-tail',
     locale: NS,
-    inject: (): TurnTailPerformanceInjected => ({ hooks: { performanceUsage } }),
+    inject: (): TurnTailPerformanceInjected => ({
+      hooks: { performanceUsage, canSaveToDocuments },
+      saveToDocuments: (source) => { ctx.get('userDocSave')?.open(source) },
+    }),
     children: {
       'conversation.chat.turnTail': { kind: 'list', scope: 'session' },
       'conversation.chat.assistant-actions': { kind: 'list', scope: 'session' },

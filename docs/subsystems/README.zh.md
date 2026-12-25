@@ -11,6 +11,7 @@
 | [token-meter.md](token-meter.zh.md) | 不可变的标量与位置回放度量，附带已消费日志修订号 |
 | [scope.md](scope.zh.md) | 作用域注册标识、dispatch 载体，以及拥有的 `Scope` 上下文 |
 | [typert.md](typert.zh.md) | 远程调用描述符、lookup/Context 声明、Typert 注册表，以及 Host Gateway/Client API 边界 |
+| [image-generation.md](image-generation.zh.md) | 生图模型选择、接口格式、生成的图片，以及 `ctx.imageGeneration` 服务 |
 | [goal.md](goal.zh.md) | 持久 goal 标识、生命周期快照、激活、变更记录与 Round 归属 |
 | [memory.md](memory.zh.md) | 作用域种类、条目/修订/来源类型、写入者联合、写入拒绝，以及 `ctx.memory` 持久记录服务 |
 | [schedule.md](schedule.zh.md) | 宿主持有的提醒记录、本地钟表规则、时间修改、投递记录与 Session 跟进交付 |
@@ -45,6 +46,7 @@
 | [compaction.md](compaction.zh.md) | 压缩（compaction）seam：`compaction/*` 会话事件、`CompactionResult`、`CompactionEngine` 接口 |
 | [subagent.md](subagent.zh.md) | subagent seam：命名提供方注册表、`SubagentStartRequest`/`Result`/`Run`、启动时与运行时能力拆分 |
 | [voice-input.md](voice-input.zh.md) | 实验性具名语音识别、临时音频和受版本保护的草稿插入 |
+| [read-aloud.md](read-aloud.zh.md) | 云朗读独立授权、已完成回复的播放和固定示例试听 |
 | [translation.md](translation.zh.md) | 实验性免登录文本翻译与显式 Provider 请求 |
 | [agent-team.md](agent-team.zh.md) | Agent Teams：隐式 Lead 身份、具名 continuable teammate、持久 peer mailbox 与共享任务 DAG |
 | [claude-code-mods.md](claude-code-mods.zh.md) | 经实验性桥接运行的 Claude Code 模组：与 Claude Code 行为不同的每个事件、`$` 成员、链规则、绘制特性与示例模组 |

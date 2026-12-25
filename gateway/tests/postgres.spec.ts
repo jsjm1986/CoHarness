@@ -3207,7 +3207,7 @@ describePg('PostgreSQL baseline', () => {
   }, 60_000)
 
   describe('desktop coordination', () => {
-    const DESKTOP_CONFIG = { grantTtlMs: 1_000, stoppingTtlMs: 2_000, queueTtlMs: 5_000, queueCapacity: 4 }
+    const DESKTOP_CONFIG = { grantTtlMs: 1_000, stoppingTtlMs: 2_000, queueTtlMs: 5_000, queueCapacity: 4, idleTtlMs: 1_800_000 }
     const generations = { generationOf: async (_target: RuntimeTarget) => 1 }
 
     function claims(over: { runtimeId?: number; userId?: number; generation?: number } = {}): GatewayPrincipalClaims {

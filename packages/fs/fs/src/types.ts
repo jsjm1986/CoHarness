@@ -133,6 +133,9 @@ export type FsWriteIntent =
   | { kind: 'createIfAbsent' }
   | { kind: 'replaceIfVersion'; version: FsVersion }
 
+/** Byte publication exposes the operation and resulting identity without a text diff. */
+export type FsWriteBytesOutcome = Pick<FsWriteOutcome, 'operation' | 'version'>
+
 /** Outcome of a full-file write. */
 export interface FsWriteOutcome {
   /** Whether the write created a new file or replaced an existing one. */

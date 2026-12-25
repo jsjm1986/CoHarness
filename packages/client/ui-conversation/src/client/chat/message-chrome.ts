@@ -1,6 +1,19 @@
 // Shared localized time and count labels for conversation chrome.
 
+import type { TurnLocation } from '@deepseek-ai/dsh-client-runtime/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+
+/**
+ * Recover the latest settled duration even when paging excluded its opening event.
+ * @param turn - Turn location of the rendered row.
+ * @param recoveredStart - Matching host start when the first event is outside the window.
+ * @returns Logged interval in milliseconds, absent without a matching pair.
+ */
+export function settledTime(turn: TurnLocation | undefined, recoveredStart: number | undefined): number | undefined {
+  if (turn?.end === undefined) return undefined
+  const start = turn.start?.time ?? recoveredStart
+  return start === undefined ? undefined : Math.max(0, turn.end.time - start)
+}
 
 /** The date-template share of the conversation dictionary the clock consumes. */
 export type ClockTranslate = Translate<'clock.md' | 'clock.ymd'>
@@ -102,12 +115,13 @@ export function formatTokensPerSecond(tps: number): string {
  * @param time - Unix epoch ms from the source session event.
  * @param t - translate seat supplying the `clock.md` / `clock.ymd` templates.
  * @param now - Reference instant for the day/year cut (defaults to wall clock).
+ * @param seconds - Include seconds for a precise turn start.
  * @returns Date-aware clock string (24-hour, zero-padded time).
  */
-export function formatMessageClock(time: number, t: ClockTranslate, now: number = Date.now()): string {
+export function formatMessageClock(time: number, t: ClockTranslate, now: number = Date.now(), seconds = false): string {
   const d = new Date(time)
   const n = new Date(now)
-  const clock = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  const clock = `${pad2(d.getHours())}:${pad2(d.getMinutes())}${seconds ? `:${pad2(d.getSeconds())}` : ''}`
   if (
     d.getFullYear() === n.getFullYear()
     && d.getMonth() === n.getMonth()

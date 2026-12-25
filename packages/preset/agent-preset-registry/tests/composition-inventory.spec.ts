@@ -104,7 +104,7 @@ describe('mounted composition inventory', () => {
       name: 'cordis:active',
       disabled: { __jsExpr: 'false' } as unknown as boolean,
     })
-    await ctx.loader.create({ name: 'cordis:active', group: true })
+    await ctx.loader.create({ name: 'cordis:active', group: true, config: [] })
 
     const rows = mountedCompositionRows(ctx.loader)
     const byId = new Map(rows.map(row => [row.entryId, row]))
@@ -158,7 +158,7 @@ describe('AgentPresetRegistry.compositionInventory', () => {
       id: 'documented', trust: 'user', name: '我的模式', isDefault: true,
       rows: [{ entryId: 'child', moduleName: '@deepseek-ai/dsh-system-prompt', enabled: true }],
     }])
-    expect(livePresetMounts(ctx.root.fiber)).toEqual([])
+    expect(livePresetMounts(ctx[Context.root].fiber)).toEqual([])
   })
 
   it('prefers live mounted rows and preserves a broken discovered preset', async () => {

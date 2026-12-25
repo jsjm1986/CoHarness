@@ -265,7 +265,8 @@ export class DomainImpl {
       this.ctx.emit('domain/changed', change)
     } catch (error) {
       try {
-        this.ctx.logger.warn(`domain '${this.name}': domain/changed listener failed: ${String(error)}`)
+        const members = error instanceof AggregateError ? ` [${error.errors.map(String).join('; ')}]` : ''
+        this.ctx.logger.warn(`domain '${this.name}': domain/changed listener failed: ${String(error)}${members}`)
       } catch {
         // Formatting or reporting an observer failure cannot undo a committed write.
       }

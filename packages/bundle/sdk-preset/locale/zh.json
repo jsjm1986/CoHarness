@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "使用智能体预设的 SDK",
+    "description": "在 SDK 中沿用 Web 的智能体预设，按会话选择工具与指令。"
+  }
+}

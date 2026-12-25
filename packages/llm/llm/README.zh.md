@@ -29,6 +29,8 @@ kind: "package-reference"
 
 `listModels` 描述目录驱动界面提供的模型。核心解析与流式调用仍可接受未列出的 ID。GUI 的模型选择与提交要求模型出现在目录中；供 GUI 使用的适配器必须实现 `listModels`，公布其可用模型。基类实现返回空列表，因此不向 GUI 提供模型。
 
+选定的路由决定每次出现的图片尺寸、字节上限和 token 估算。准备图片时保留消息顺序。已卸载图片只估算占位文本的 token 数，其持久化引用仍保留在历史中。
+
 异步读取模型目录的适配器必须处理 `listModels` 的取消信号，并在清理结束后结算。卸载适配器注册时会取消其目录读取，并等待这些读取结算。
 
 任何调用模型提供方的组合——agent loop（智能体循环）、会话标题生成器、压缩（compaction）摘要器——都会通过本服务流式发起请求。与至少一个提供方适配器一起挂载它。`streamCloseTimeoutMs` 限制适配器迭代器清理时长，默认为 1,000 ms；提供方协议配置由适配器插件负责。
@@ -86,6 +88,8 @@ for await (const chunk of ctx.llm.stream({
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+系统消息可通过 `source.sections` 标明指令和提示的来源。活跃来源以 `contentIndex` 指向正文块，退役来源没有正文块。按顺序应用更新，遇到 `reset` 时清除旧来源。原有整段提示词仍可读取。
+
 <details>
 <summary>实现细节——点击展开</summary>
 
@@ -118,7 +122,7 @@ for await (const chunk of ctx.llm.stream({
 | [`src/content.ts`](src/content.ts) | 共享文件与图片辅助函数：内容遍历、文件投影、图片卸载计数与已卸载图片投影 |
 | [`src/api-key.ts`](src/api-key.ts) | 每个适配器共享的凭据格式校验 |
 | [`src/adapter-failure.ts`](src/adapter-failure.ts) | 把失败归一化为终止 finish 分片 |
-| [`src/discovery.ts`](src/discovery.ts) | 面向 OpenAI 兼容与 Anthropic Messages 端点的提供方中立 HTTP 模型发现 |
+| [`src/discovery.ts`](src/discovery.ts) | 面向 OpenAI 兼容、Anthropic Messages 与 Gemini 端点的提供方中立 HTTP 模型发现 |
 | [`src/text-thinking-guard.ts`](src/text-thinking-guard.ts) | 失败关闭防护：拦截普通文本块中序列化的带标签推理前缀 |
 | [`src/never.ts`](src/never.ts) | 面向封闭联合类型的 `assertNever` 穷尽性断言 |
 

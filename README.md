@@ -22,9 +22,7 @@ English | [中文](README.zh.md)
 
 **CoHarness is a fully pluginized harness for teams to build, validate, and strengthen their own patterns for people-and-agent work.**
 
-CoHarness combines the Cordis plugin runtime from [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) with a product layer for authenticated teams. It does not prescribe one fixed kind of agent or one fixed collaboration workflow. A team can assemble the models, tools, roles, context, permissions, delegation paths, and workflows that fit its work, then capture practices proven in real projects as plugins, skills, profiles, bundles, or workflows. The user-facing brand is CoHarness; runtime package names, plugin ids, file conventions, and compatibility-facing APIs intentionally retain the `dsh` vocabulary so upstream alignment remains practical.
-
-CoHarness is an independent derivative project, not a rebranded upstream release. Upstream DSH remains the reference for the underlying plugin and agent-runtime contracts. CoHarness adds and maintains its own Gateway, collaboration, administration, document, deployment, and Android capabilities. Synchronization with upstream is selective and behavior-based; this repository does not promise byte-for-byte or commit-for-commit parity with every upstream release.
+CoHarness combines the Cordis plugin runtime with a product layer for authenticated teams: a Gateway, collaboration, administration, documents, deployment tooling, and desktop and Android apps. It does not prescribe one fixed kind of agent or one fixed collaboration workflow. A team can assemble the models, tools, roles, context, permissions, delegation paths, and workflows that fit its work, then capture practices proven in real projects as plugins, skills, profiles, bundles, or workflows. The command-line tool is `dsh`, and package names, plugin ids, and configuration files use the same prefix.
 
 <a id="contents"></a>
 
@@ -37,7 +35,7 @@ Choose your entry point by role:
 - **Personal users trying it on one machine**: jump to [Start as a personal user](#individual).
 - **Developers and integrators**: the [architecture document](docs/architecture.md), the [repository map](#repo-layout), and [development and verification](#development).
 
-On this page: [Who it is for](#audience) · [Choose a setup](#deployment-options) · [Desktop and mobile apps](#apps) · [Start as a personal user](#individual) · [Use it as a team](#team) · [Collaboration philosophy](#philosophy) · [What it provides](#capabilities) · [Run locally](#run) · [Repository map](#repo-layout) · [Development and verification](#development) · [Status and compatibility](#status) · [Contributing and support](#support) · [License and attribution](#license)
+On this page: [Who it is for](#audience) · [Choose a setup](#deployment-options) · [Desktop and mobile apps](#apps) · [Start as a personal user](#individual) · [Use it as a team](#team) · [Collaboration philosophy](#philosophy) · [What it provides](#capabilities) · [Run locally](#run) · [Repository map](#repo-layout) · [Development and verification](#development) · [Status and compatibility](#status) · [Contributing and support](#support) · [License](#license)
 
 <a id="audience"></a>
 
@@ -198,7 +196,7 @@ Follow [gateway/deploy/README.md](gateway/deploy/README.md) for database prepara
 | [`gateway/`](gateway/README.md) | Authenticated PostgreSQL control plane, Admin SPA, proxy, runtime lifecycle, governance, usage, audit, and deployment assets. |
 | [`packages/`](packages/README.md) | Cordis capability packages and browser/host UI packages. |
 | [`engineering/`](engineering/README.md) | Cross-package quality, performance, and security records. |
-| [`upgrades/`](upgrades/README.md) | Per-release upstream plans, manifests, alignment matrices, and audits. |
+| [`upgrades/`](upgrades/README.md) | Release upgrade plans, manifests, and audits. |
 | [`plugins/`](plugins) | Tree-external policy and security plugins, including model governance and directory enforcement. |
 | [`python/`](python/README.md) | Python SDK and bundled runtime carriers. |
 | [`native/`](native/README.md) | Native launchers, including Landlock-based process confinement. |
@@ -236,7 +234,7 @@ PostgreSQL tests require a disposable `HGW_TEST_DATABASE_URL`; provider e2e test
 
 CoHarness is in pre-release development. Public APIs, configuration, database schemas, session formats, and deployment procedures may change without compatibility guarantees. PostgreSQL migrations are applied by the Gateway startup runner; SQLite is retained as a stopped-writes import and rollback source rather than the production control plane.
 
-The project targets teams that want to run the complete workspace themselves. A deployment may use only the local DSH runtime, only the Gateway, or both. Features that depend on PostgreSQL, Linux systemd, Android vendor services, Codex, Claude Code, or external model Providers require those dependencies to be configured; they are not silently replaced by an unrelated fallback.
+The project targets teams that want to run the complete workspace themselves. A deployment may use only the local runtime, only the Gateway, or both. Features that depend on PostgreSQL, Linux systemd, Android vendor services, Codex, Claude Code, or external model Providers require those dependencies to be configured; they are not silently replaced by an unrelated fallback.
 
 <a id="support"></a>
 
@@ -244,14 +242,12 @@ The project targets teams that want to run the complete workspace themselves. A 
 
 - Report CoHarness issues and product questions in [GitHub Issues](https://github.com/jsjm1986/CoHarness/issues).
 - The project website is [jsjm1986.github.io/CoHarness](https://jsjm1986.github.io/CoHarness/).
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) before preparing a change.
+- Pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Report security problems as described in [SECURITY.md](SECURITY.md).
 - Use the [developer documentation](docs/user/develop/basic/index.md) for plugins, tools, services, and LLM adapters.
-- For upstream DSH contracts, ecosystem packages, and upstream discussions, consult [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 
 <a id="license"></a>
 
-## License and attribution
+## License
 
-CoHarness is distributed under the [Apache License 2.0](LICENSE). The repository is an independent derivative of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), with upstream copyright and license notices retained as required.
-
-Third-party dependencies, vendored sources, and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The repository license does not replace third-party notices or provider, platform, and service terms that apply outside the source tree.
+CoHarness is licensed under the [Apache License 2.0](LICENSE). Third-party notices are in [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

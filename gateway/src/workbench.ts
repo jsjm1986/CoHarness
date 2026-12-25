@@ -124,7 +124,7 @@ export function createGatewayWorkbenchCatalogHandler(deps: {
         if (row === undefined || typeof row.sessionId !== 'string' || row.sessionId === ''
           || typeof row.updatedAt !== 'number' || !Number.isFinite(row.updatedAt)
           || typeof row.blank !== 'boolean') throw new Error('personal workbench catalog returned an invalid session')
-        if (row.parentSessionId !== undefined || row.origin === 'subagent') return []
+        if (row.origin === 'subagent') return []
         const title = object(object(row.projections)?.values)?.title
         return [{
           sessionId: row.sessionId,

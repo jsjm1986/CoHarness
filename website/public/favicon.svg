@@ -1,28 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
   <style>
-    .wing{fill:#fff;stroke:#101828}
-    .body{fill:#101828}
-    .ant{stroke:#101828}
-    .acc{fill:#2563eb}
-    .cut{fill:#fff}
-    @media (prefers-color-scheme: dark){
-      .wing{fill:#1c2434;stroke:#dbe4f4}
-      .body{fill:#dbe4f4}
-      .ant{stroke:#dbe4f4}
-      .acc{fill:#6b93ff}
-      .cut{fill:#1c2434}
+    .arc { stroke: #1f2124; }
+    .bar { stroke: #2563eb; }
+    .dot { fill: #2563eb; }
+    @media (prefers-color-scheme: dark) {
+      .arc { stroke: #f8fafc; }
+      .bar { stroke: #6b93ff; }
+      .dot { fill: #6b93ff; }
     }
   </style>
-  <ellipse class="wing" cx="20" cy="26" rx="10.5" ry="5.5" stroke-width="2.6" transform="rotate(-28 20 26)"/>
-  <ellipse class="wing" cx="44" cy="20" rx="10.5" ry="5.5" stroke-width="2.6" transform="rotate(-36 44 20)"/>
-  <path class="ant" d="M26 14 q-3.5-6-9.5-7.5 M30.5 12.5 q-.5-7-4.5-11" stroke-width="1.9" stroke-linecap="round"/>
-  <circle class="acc" cx="41" cy="44.5" r="13" opacity=".14"/>
-  <circle class="body" cx="29" cy="19" r="6.8"/>
-  <ellipse class="body" cx="33.5" cy="30.5" rx="7" ry="10" transform="rotate(16 33.5 30.5)"/>
-  <ellipse class="acc" cx="40" cy="44" rx="6.4" ry="7.2" transform="rotate(16 40 44)"/>
-  <circle class="cut" cx="38.5" cy="42.5" r="1.8" opacity=".8"/>
-  <circle class="acc" cx="52" cy="38.5" r="1.7"/>
-  <circle class="acc" cx="53.5" cy="47" r="1.3"/>
-  <circle class="acc" cx="47" cy="53.5" r="1.5"/>
-  <circle class="cut" cx="26.6" cy="18.5" r="1.5"/>
+  <path class="arc" d="M16.875 7.125a8.25 8.25 0 1 0 0 9.75" stroke-width="2.6" stroke-linecap="round"/>
+  <path class="bar" d="M7.5 12h7.1" stroke-width="2.6" stroke-linecap="round"/>
+  <circle class="dot" cx="16.6" cy="12" r="2.2"/>
 </svg>

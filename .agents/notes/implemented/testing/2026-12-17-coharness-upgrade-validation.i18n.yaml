@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-17-coharness-upgrade-validation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-17-coharness-upgrade-validation.md
+document:
+  en: 2772943d2ad8f7b07dac7ee12a25cf7f50f9e32b
+  zh: da18a1bba31ca9a2c30bce30863de034faecbde8
+/agent-note-coharness-measures-visible-workspace-latency-during-upgrades:
+  en: 5d478ec7b569aa25
+  zh: dbbe6525313fb005
+/agent-note-coharness-measures-visible-workspace-latency-during-upgrades/problem:
+  en: 8902c8470a7df05d
+  zh: 971a9ba4f064855c
+/agent-note-coharness-measures-visible-workspace-latency-during-upgrades/decision:
+  en: 7ec771ad59c1e447
+  zh: 70c0822de17f9e9d
+/agent-note-coharness-measures-visible-workspace-latency-during-upgrades/alternatives-considered:
+  en: 61069b60208f89af
+  zh: 3fca3062e83e2398
+/agent-note-coharness-measures-visible-workspace-latency-during-upgrades/consequences:
+  en: 113d4c8ef381adf3
+  zh: 4520db07125eea6c

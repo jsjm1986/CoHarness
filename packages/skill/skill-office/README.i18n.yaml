@@ -3,41 +3,41 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/skill/skill-office/README.md
 document:
-  en: f2984cf70d7d4f96476c0c94348ef9abc7fd4e9f
-  zh: 333d6f50a7ef27b1823f5928fe7dd727237cdbde
+  en: 9724a2dee1e05d7176c9915804403693ca146b8d
+  zh: cc15ec0d3df3370f7c8c06249cfb8e8b91e8f85a
 /:
-  en: b65118b967447a79
-  zh: 83afe7dbc1a82c44
+  en: 37d51ab7e946c445
+  zh: 74b2ac91f65d7a5f
 /deepseek-ai-dsh-skill-office:
   en: f855ac5e12b4e604
   zh: b2e875d31d56cb2e
 /deepseek-ai-dsh-skill-office/summary:
-  en: 3f41e39809756048
-  zh: 5ec8623eeb617755
+  en: fc47ac546b465a69
+  zh: 43d0d6152bfad167
 /deepseek-ai-dsh-skill-office/table-of-contents:
   en: c361195a73cf5755
   zh: 745b04e7be0be369
 /deepseek-ai-dsh-skill-office/use-this-package:
-  en: 19eed2338e2ef369
-  zh: e796744ce8fba384
+  en: fbc8ccca3039c224
+  zh: e275d5475f009d94
 /deepseek-ai-dsh-skill-office/use-this-package/progressive-loading:
-  en: d251c551dc229a2b
-  zh: 82201ee78d37948a
+  en: 88392f696485836d
+  zh: 6e941a96895cd10b
 /deepseek-ai-dsh-skill-office/understand-the-implementation:
-  en: 6946e30f3663c72f
-  zh: 81dd5de9c7e61562
+  en: 75e5b453026b9819
+  zh: a05352cc3822b8e0
 /deepseek-ai-dsh-skill-office/further-exploration:
-  en: 23830c100287ffb8
-  zh: 7a4100e87057bc20
+  en: cae566489ae62547
+  zh: bb7f70aef828bbe2
 /deepseek-ai-dsh-skill-office/model-experience:
-  en: bbd979fd20e7b308
-  zh: 7e6b6e04f2aedb02
+  en: 646ee91c9e00c0de
+  zh: 6cfacb48ef02bd7c
 /deepseek-ai-dsh-skill-office/model-experience/kv-cache-effect:
-  en: dc9e9205d989f1d0
-  zh: 01bdbbfba743813a
+  en: e23a87cc4b2d96c5
+  zh: ff57cfc7e53e4b51
 /deepseek-ai-dsh-skill-office/known-limitations-and-deferred-work:
-  en: 1f718fc3bb4352d9
-  zh: c1aa108ad2b05fdd
+  en: bb8d082768d817f7
+  zh: 3e583aeab6213e69
 /deepseek-ai-dsh-skill-office/known-limitations-and-deferred-work/dev-note:
-  en: f57d5fcd5b2e8a44
+  en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for 2026-12-16-coharness-todo-reminder.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-16-coharness-todo-reminder.md
+document:
+  en: a02ff862b0da81ec8eb008f9382afa6b07a712a0
+  zh: 5cf35d5e9c1a12b927bee3d520f47b2df2fc5e22
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-16-coharness-todo-reminder:
+  en: 94bcf033a8a4c8f0
+  zh: eeb7afd2903592b7
+/2026-12-16-coharness-todo-reminder/summary:
+  en: cf6c094fd414e2c9
+  zh: ed8e1b265db71a15
+/2026-12-16-coharness-todo-reminder/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-16-coharness-todo-reminder/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-16-coharness-todo-reminder/compatibility:
+  en: 08591379da6053d4
+  zh: 7f8d69beed5748a1
+/2026-12-16-coharness-todo-reminder/verification:
+  en: 334f9a950dd212c9
+  zh: e746bff9de6b0265
+/2026-12-16-coharness-todo-reminder/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

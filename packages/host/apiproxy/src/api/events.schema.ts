@@ -5,6 +5,7 @@
  */
 
 import { z } from 'zod'
+import type { JsonValue } from '@deepseek-ai/dsh-session/types'
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions/types'
 import type { QueuedInboxItem, HostFrame, MuxFrame } from './events.ts'
 import type { Wire } from './rpc.schema.ts'
@@ -57,6 +58,7 @@ export const muxFrameSchema = z.discriminatedUnion('type', [
     type: z.literal('session/subscribed'),
     sessionId: sessionIdSchema,
     lastSeq: z.number().int(),
+    serverNow: z.number().int().nonnegative().optional(),
     assistantStream: z.unknown().optional(),
   }),
   z.object({ type: z.literal('approval/requested'), sessionId: sessionIdSchema, approvalId: approvalRequestIdSchema, toolName: z.string(), callId: z.string().optional(), reason: z.string().optional(), displayReason: z.object({ en: z.string() }).catchall(z.string()).optional() }),
@@ -103,10 +105,11 @@ export const hostFrameSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('host/archived-sessions-changed'), archivedSessionIds: z.array(sessionIdSchema), archiveRevision: z.number().int().nonnegative().optional() }),
   z.object({ type: z.literal('host/pinned-sessions-changed'), pinnedSessionIds: z.array(sessionIdSchema) }),
   z.object({ type: z.literal('host/workspace-file-changed'), sessionId: sessionIdSchema, path: z.string().min(1), present: z.boolean(), version: z.string().min(1).optional() }),
+  z.object({ type: z.literal('host/projections-changed') }),
   // args stays wide, the same posture as session/projection's value: the frame
   // arrives from JSON.parse, so every element is already a JSON value, and the
   // structural contract belongs to the owner package's cordis `Events`
   // declaration — the host validated JSON-safety before forwarding.
-  z.object({ type: z.literal('host/remote-event'), event: z.string().min(1), args: z.array(z.unknown()) }),
+  z.object({ type: z.literal('host/remote-event'), event: z.string().min(1), args: z.array(z.custom<JsonValue>()) }),
   z.object({ type: z.literal('stream/error'), error: rpcErrorSchema }),
-]) as unknown as z.ZodType<HostFrame>
+]) as z.ZodType<HostFrame>

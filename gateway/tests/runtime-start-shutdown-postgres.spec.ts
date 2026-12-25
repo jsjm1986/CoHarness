@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { expect, it } from 'vitest'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
-import { testEnvironment } from './test-config.ts'
+import { freePort, testEnvironment } from './test-config.ts'
 import type { RuntimeDrainReport } from '../src/runtime-shutdown.ts'
 const gateway=resolve(import.meta.dirname,'..')
 const databaseUrl=postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
@@ -25,7 +25,7 @@ it.skipIf(databaseUrl===undefined||process.platform!=='darwin')('cancels a Runti
   const slug=randomUUID(),org=(await pool.query("INSERT INTO harness.organizations(slug,display_name) VALUES($1,'Synthetic start drain') RETURNING id",[slug])).rows[0].id
   await pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'start-drain')",[org])
   await writeFile(preload,`import {Server} from 'node:net';import fs from 'node:fs';const listen=Server.prototype.listen;Server.prototype.listen=function(...args){if(args[0]===8899){args[0]=0;this.once('listening',()=>fs.writeFileSync(${JSON.stringify(bound)},JSON.stringify(this.address())))}else if(args[0]===8900)args[0]=0;return listen.apply(this,args)};\n`)
-  const env=testEnvironment(root,{PATH:process.env.PATH,HOME:root,LANG:'C.UTF-8',HGW_DATABASE_URL:url.href,HGW_ORGANIZATION_SLUG:slug,HGW_COMPUTE_NODE_NAME:'start-drain',HGW_STEWARD:'on',HGW_STEWARD_ROOT:join(root,'steward'),HGW_STEWARD_WORKSPACE:join(root,'steward/workspace'),HGW_STEWARD_RUNTIME_USER:'synthetic-steward',HGW_DSH_COMMAND:JSON.stringify(join(root,'never-launch-a-runtime'))+' --no-open',HGW_LAUNCHER:'local',HGW_PORT:'8899',HGW_INTAKE_PORT:'8900',HGW_NODE_HEARTBEAT_MS:'100',HGW_DSH_REPO_ROOT:join(gateway,'..'),HGW_RESOURCE_SAMPLE_MS:'60000',HGW_RESOURCE_STALE_MS:'120000',HGW_RESOURCE_QUEUE_WAIT_MS:'120000',TSX_TSCONFIG_PATH:join(gateway,'tsconfig.run.json')})
+  const env=testEnvironment(root,{HGW_INSTANCE_PORT_BASE:String(await freePort()),PATH:process.env.PATH,HOME:root,LANG:'C.UTF-8',HGW_DATABASE_URL:url.href,HGW_ORGANIZATION_SLUG:slug,HGW_COMPUTE_NODE_NAME:'start-drain',HGW_STEWARD:'on',HGW_STEWARD_ROOT:join(root,'steward'),HGW_STEWARD_WORKSPACE:join(root,'steward/workspace'),HGW_STEWARD_RUNTIME_USER:'synthetic-steward',HGW_DSH_COMMAND:JSON.stringify(join(root,'never-launch-a-runtime'))+' --no-open',HGW_LAUNCHER:'local',HGW_PORT:'8899',HGW_INTAKE_PORT:'8900',HGW_NODE_HEARTBEAT_MS:'100',HGW_DSH_REPO_ROOT:join(gateway,'..'),HGW_RESOURCE_SAMPLE_MS:'60000',HGW_RESOURCE_STALE_MS:'120000',HGW_RESOURCE_QUEUE_WAIT_MS:'120000',TSX_TSCONFIG_PATH:join(gateway,'tsconfig.run.json')})
   child=spawn(process.execPath,['--import',import.meta.resolve('tsx/esm'),'--import',preload,join(gateway,'src/index.ts')],{cwd:gateway,env,stdio:['ignore','pipe','pipe']})
   exited=new Promise((done,fail)=>{child!.once('error',fail);child!.once('exit',done)})
   const capture=(data:Buffer)=>{logs=(logs+data.toString()).slice(-20000)};child.stdout!.on('data',capture);child.stderr!.on('data',capture)

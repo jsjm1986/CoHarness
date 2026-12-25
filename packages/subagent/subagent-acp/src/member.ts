@@ -7,7 +7,7 @@
  * prove the outcome of an interrupted prompt.
  *
  * `session/load` is an OPTIONAL ACP capability: the provider probes it during
- * `prepareContinuable` so an agent that cannot resume rejects the member at
+ * `continuable` so an agent that cannot resume rejects the member at
  * creation instead of failing its first turn.
  *
  * @module @deepseek-ai/dsh-subagent-acp/member

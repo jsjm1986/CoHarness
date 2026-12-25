@@ -72,6 +72,7 @@ function bench(
   opts: {
     seed?: Record<string, unknown>
     gated?: string[]
+    resolveAsset?: (reference: string) => string
     pending?: ClientBundleRegistration[]
     defaultTransport?: boolean
     chunks?: Record<string, Factory | null>
@@ -152,6 +153,7 @@ function bench(
       batches,
     },
     staticModules: opts.seed ?? {},
+    ...(opts.resolveAsset === undefined ? {} : { resolveAsset: opts.resolveAsset }),
     ...(opts.preloadedBundles === undefined ? {} : { preloadedBundles: opts.preloadedBundles }),
     ...(opts.defaultTransport === true ? {} : { loadBundle }),
   })
@@ -804,6 +806,18 @@ describe('boot manifest wire', () => {
     }
   })
 
+  it('rejects isolation requests before any package is evaluated in the shared document', () => {
+    const graph = (isolation: string | null) => ({
+      rev: 'graph',
+      entries: [{ id: 'a', url: '/a', rev: '1', isolation }],
+      batches: [{ phase: 'application', url: '/batch.js', rev: 'batch', entries: ['a'] }],
+    })
+    expect(parseBootManifest(graph(null)).modules).toHaveLength(1)
+    for (const mode of ['script', 'style', 'scriptandstyle', 'unknown']) {
+      expect(() => parseBootManifest(graph(mode))).toThrow('unsupported client isolation')
+    }
+  })
+
   it('normalizes absent shared-module fields and carries the declared ones', () => {
     const manifest = parseBootManifest({
       rev: 'graph',
@@ -974,6 +988,44 @@ describe('HMR reset', () => {
 })
 
 describe('style claiming', () => {
+  it('resolves assets only on materialization and deduplicates legacy and deferred sheets per package', async () => {
+    const meta = vi.fn(() => ({ stylesheets: {
+      'theme.css': { text: ({ asset }: { asset: (url: string) => string }) => 'a { background: url(' + asset('icon.svg') + ') }' },
+      'old.css': { text: () => 'duplicate' },
+    } }))
+    const b = bench([row('a')], {}, {
+      pending: [{ id: 'a', factory: require => ({ url: require.asset('icon.svg') }), meta }],
+      resolveAsset: url => '/assets/' + url,
+    })
+    expect(meta).not.toHaveBeenCalled()
+    const old = document.createElement('style')
+    old.dataset.plugin = 'a'
+    old.dataset.pluginCss = 'a/old.css'
+    document.head.appendChild(old)
+    expect(await b.loader.import('a', '', {})).toEqual({ url: '/assets/icon.svg' })
+    await b.loader.import('a', '', {})
+    expect(meta).toHaveBeenCalledTimes(1)
+    expect(document.querySelectorAll('style[data-plugin="a"]')).toHaveLength(2)
+    expect(document.querySelector('style[data-path="theme.css"]')?.textContent).toContain('/assets/icon.svg')
+    removeOwnedStyles('a')
+    expect(document.querySelector('style[data-plugin="a"]')).toBeNull()
+  })
+
+  it('removes partial stylesheet metadata on failure without touching other owners', async () => {
+    const other = document.createElement('style')
+    other.dataset.plugin = 'b'
+    document.head.appendChild(other)
+    const b = bench([row('a')], {}, {
+      pending: [{ id: 'a', factory: () => ({}), meta: () => ({ stylesheets: {
+        'first.css': { text: ({ asset }) => asset('style') },
+        'last.css': { text: () => { throw new Error('resource unavailable') } },
+      } }) }],
+    })
+    await expect(b.loader.import('a', '', {})).rejects.toThrow('resource unavailable')
+    expect([...document.querySelectorAll('style')]).toEqual([other])
+    expect(b.loader.loadCache.has('a')).toBe(false)
+  })
+
   it('claims untagged style tags for the materializing plugin and inventories owned css ids', async () => {
     const foreign = document.createElement('style')
     foreign.setAttribute('data-plugin', 'other')

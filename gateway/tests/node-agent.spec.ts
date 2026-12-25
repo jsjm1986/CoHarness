@@ -87,9 +87,13 @@ it('validates an independent service dial list without selecting a different cen
   }
 })
 
-it('defaults the preferred-retry window to sixty seconds', () => {
+it('defaults the preferred-retry window to sixty seconds and remote service tunnel concurrency to 128', () => {
   expect(loadNodeAgentConfig({ HGW_NODE_CENTER_URL: 'https://example.invalid' }).dialPreferredRetryMs).toBe(60_000)
   expect(loadNodeAgentConfig({ HGW_NODE_CENTER_URL: 'https://example.invalid', HGW_NODE_AGENT_DIAL_PREFERRED_RETRY_MS: '5000' }).dialPreferredRetryMs).toBe(5000)
+  expect(loadNodeAgentConfig({
+    HGW_NODE_CENTER_URL: 'https://example.invalid',
+    HGW_NODE_LOCAL_GATEWAY_URL: 'http://127.0.0.1:3010',
+  }).maxServices).toBe(128)
 })
 
 describe.skipIf(process.platform === 'win32')('POSIX node agent lifecycle', () => {

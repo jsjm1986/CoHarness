@@ -31,7 +31,8 @@
 .reviewLink { display: inline-flex; align-items: center; min-block-size: 24px; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; cursor: pointer; }
 .reviewLink:hover { color: var(--dsw-alias-label-primary); }
 .reviewLink:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 3px; }
-.preview { position: relative; height: 100%; overflow: auto; padding: 20px 24px 40px; box-sizing: border-box; }
+.preview { position: relative; height: 100%; overflow: auto; padding: 16px 24px 40px; box-sizing: border-box; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dsw-space-2); margin-bottom: var(--dsw-space-4); padding-bottom: var(--dsw-space-3); border-bottom: 0.5px solid var(--dsw-alias-border-l3); }
 .document { color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
 .message { padding: 24px; color: var(--dsw-alias-label-secondary); font-size: 14px; }
 .titleIcon { flex: none; }

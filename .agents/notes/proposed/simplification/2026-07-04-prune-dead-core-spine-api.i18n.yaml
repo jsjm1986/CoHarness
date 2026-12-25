@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/simplification/2026-07-04-prune-dead-core-spine-api.md
 document:
-  en: f2b5636e569630b3072f2c4dc7a79c54a3e51e49
-  zh: dbf68c4ccf97b848cedc70388b7601263229e3da
+  en: e58e89b438a0ae2df7935513e19739b7726cc752
+  zh: 3ca88d760663a9ea026cbc301c7b21395b9e4bd4
 /agent-note-prune-dead-public-api-and-result-fields:
   en: 53e0304fd6d4f146
   zh: b446e1ba47225fa2
 /agent-note-prune-dead-public-api-and-result-fields/problem:
-  en: c2767c139f5e92bc
-  zh: d623229f6097ee06
+  en: 24ac68ad97b81075
+  zh: ca904913257ad3e3
 /agent-note-prune-dead-public-api-and-result-fields/problem/grouped-helper-export-inventory:
   en: 84cb62303daf31bf
   zh: 3478dd10d2a761fc

@@ -5,7 +5,11 @@
  * @module @deepseek-ai/dsh-sdk-jsonrpc-server/server
  */
 
-import type { Context } from '@deepseek-ai/cordis'
+import { FiberState, type Context, type Fiber } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-fs'
+import type {} from '@deepseek-ai/dsh-mcp-manager'
+import type {} from '@deepseek-ai/dsh-permission-presets'
+import { resolveSessionPreset } from '@deepseek-ai/dsh-agent-preset-registry'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { resolve } from 'node:path'
 import { QueryActivity } from './query-activity.ts'
@@ -16,6 +20,7 @@ import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { admitEncodedImages, type EncodedImageAttachment, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { ReasoningEffortId, createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import type { SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import type {
@@ -46,6 +51,23 @@ interface SessionRecord {
   handle: AgentHandle
   /** Latest live failure not superseded by a subsequently committed terminal. */
   failure: { readonly error: unknown; readonly atOffset: SessionLogOffset } | undefined
+  /** When the registry dropped this Agent while the server still held its handle, and the first plugin unloading at that time. */
+  disposal: { readonly at: Date; readonly origin: string | undefined } | undefined
+}
+
+/** A process event observed by the hosting plugin entry. */
+export interface RuntimeProcessEvent {
+  /** Event name and, for a failure, the first line of its message. */
+  readonly description: string
+  readonly at: Date
+}
+
+/** What the hosting plugin entry observes about the runtime that surrounds the server. */
+export interface RuntimeObservation {
+  /** Whether disposal of the whole runtime is in progress, which ends every plugin in the process. */
+  unloading(): boolean
+  /** The last process event recorded before that disposal began; an observation, not an established cause. */
+  lastProcessEvent(): RuntimeProcessEvent | undefined
 }
 
 interface SessionAdmission {
@@ -79,6 +101,10 @@ async function durablePromptContent(ctx: Context, blocks: SessionPromptParams['c
 export interface HarnessSdkJsonRpcServerOptions {
   /** Report max-token termination as an accepted result instead of an infrastructure error. */
   maxTokensAsSuccess?: boolean
+  /** Runtime state that a liveness failure reports; without it the failure makes no statement about the runtime. */
+  runtime?: RuntimeObservation
+  /** Longest `initialize` wait, in milliseconds, for startup work that finishes after Loader settlement; omission or `0` skips it. */
+  startupWaitMs?: number
   /** Maximum live SDK sessions retained by one runtime. */
   maxSessions?: number
   /** Maximum UTF-8 bytes and number of blocks accepted by one prompt. */
@@ -108,6 +134,8 @@ export class HarnessSdkJsonRpcServer {
   private maxTokens: number | undefined
   private llmFiber: { dispose(): Promise<void> } | undefined
   private readonly sessions = new Map<string, SessionRecord>()
+  private readonly unloading = new Set<Fiber>()
+  private unloadOrigin: string | undefined
   private readonly sessionCreations = new Map<string, Promise<SessionRecord>>()
   private readonly sessionAdmissions = new Map<string, SessionAdmission>()
   private readonly commandTasks = new Set<Promise<CommandExecution | undefined>>()
@@ -184,6 +212,19 @@ export class HarnessSdkJsonRpcServer {
       const record = this.sessions.get(agent.session.id)
       if (record?.handle.agent !== agent) return
       record.failure = { error, atOffset: agent.session.seq }
+    }))
+    this.disposers.push(ctx.on('agent/disposed', ({ agent }) => {
+      const record = this.sessions.get(agent.session.id)
+      if (record?.handle.agent === agent) record.disposal = { at: new Date(), origin: this.unloadOrigin }
+    }))
+    this.disposers.push(ctx.on('internal/status', (fiber, previous) => {
+      if (fiber.state === FiberState.UNLOADING) {
+        if (this.unloading.size === 0) this.unloadOrigin = fiber.name
+        this.unloading.add(fiber)
+      } else if (previous === FiberState.UNLOADING) {
+        this.unloading.delete(fiber)
+        if (this.unloading.size === 0) this.unloadOrigin = undefined
+      }
     }))
     this.disposers.push(ctx.on('agent/status', ({ agent, status }) => {
       notify('session.status', { sessionId: String(agent.session.id), status })
@@ -291,6 +332,8 @@ export class HarnessSdkJsonRpcServer {
         }, this.lifetime.signal)
       }
       this.lifetime.signal.throwIfAborted()
+      await this.awaitStartup()
+      this.lifetime.signal.throwIfAborted()
       this.cwd = requested.cwd
       this.provider = requested.provider
       this.model = requested.model
@@ -321,20 +364,37 @@ export class HarnessSdkJsonRpcServer {
   }
 
   /**
+   * Wait, for at most `startupWaitMs`, for startup work that finishes after Loader settlement, so its results reach the
+   * first prompt: MCP manager servers in their first connection attempt. An exhausted budget logs the work still
+   * pending and returns; that work keeps running and its results join later requests.
+   */
+  private async awaitStartup(): Promise<void> {
+    const timeoutMs = this.options.startupWaitMs
+    const manager = this.ctx.get('mcpManager')
+    if (manager === undefined || timeoutMs === undefined || timeoutMs === 0) return
+    const pending = await manager.whenSettled(AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(timeoutMs)]))
+    if (pending.length > 0) {
+      this.ctx.logger.warn(`sdk-jsonrpc-server: initialize continues after ${String(timeoutMs)} ms while MCP servers are still connecting: ${pending.join(', ')}`)
+    }
+  }
+
+  /**
    * Queue one identified prompt without assigning later activity to it.
-   * @param params - target session and user content.
+   * @param params - target session, user content and optional UTC or IANA Area/Location time zone.
+   * @throws TypeError before admission if a supplied zone is invalid.
    * @returns the admitted message identity.
    */
   async prompt(params: SessionPromptParams): Promise<SessionPromptResult> {
     if (!this.initialized) throw new Error('SDK server must be initialized before session/prompt')
-    this.validatePromptLimits(params, 'session/prompt')
-    return this.withSessionAdmission(params.sessionId, admission => this.submitPrompt(params, admission))
+    const clientTimeZone = this.validatePrompt(params, 'session/prompt')
+    return this.withSessionAdmission(params.sessionId, admission => this.submitPrompt(params, admission, clientTimeZone))
   }
 
   /**
    * Dispatch text as a Desktop-style input; native commands own Session state changes.
    * An idle command-lookup Agent with an empty log releases its slot after unsuccessful admissions settle.
-   * @param params - ordered content blocks and receiving Session.
+   * @param params - ordered content blocks, receiving Session and optional prompt time zone.
+   * @throws TypeError before routing if a supplied zone is invalid. Native commands record no time zone.
    * @returns a prompt receipt or native command acknowledgment; command activity completes by notification.
    * @throws on runtime failure; a recognized command failure never falls back to a prompt.
    */
@@ -346,13 +406,13 @@ export class HarnessSdkJsonRpcServer {
     if (text === undefined || commands === undefined) {
       return { kind: 'prompt', ...await this.prompt(params) }
     }
-    this.validatePromptLimits(params, 'session/query')
+    const clientTimeZone = this.validatePrompt(params, 'session/query')
     return this.withSessionAdmission(params.sessionId, async (admission) => {
       const rec = await this.getOrCreateSession(params.sessionId, admission)
       this.lifetime.signal.throwIfAborted()
       this.assertLiveAgent(rec, params.sessionId)
       const line = queryCommand(text.text, commands.list(rec.handle.agent))
-      if (line === undefined) return { kind: 'prompt', ...await this.submitPrompt(params, admission) }
+      if (line === undefined) return { kind: 'prompt', ...await this.submitPrompt(params, admission, clientTimeZone) }
       const images = queryCommandImages(params.contentBlocks, text)
       const invocation = Symbol()
       const activity = new QueryActivity(this.ctx, rec.handle.agent, this.transport,
@@ -382,7 +442,11 @@ export class HarnessSdkJsonRpcServer {
     })
   }
 
-  private async submitPrompt(params: SessionPromptParams, admission: SessionAdmission): Promise<SessionPromptResult> {
+  private async submitPrompt(
+    params: SessionPromptParams,
+    admission: SessionAdmission,
+    clientTimeZone: string | undefined,
+  ): Promise<SessionPromptResult> {
     const existing = this.sessions.get(params.sessionId) ?? this.sessionCreations.get(params.sessionId)
     let rec: SessionRecord | undefined
     if (existing === undefined) {
@@ -397,7 +461,10 @@ export class HarnessSdkJsonRpcServer {
     rec ??= await this.getOrCreateSession(params.sessionId)
     this.lifetime.signal.throwIfAborted()
     this.assertLiveAgent(rec, params.sessionId)
-    const message = createUserMessage({ content, source: { kind: 'user' } })
+    const message = createUserMessage({
+      content,
+      source: clientTimeZone === undefined ? { kind: 'user' } : { kind: 'user', clientTimeZone },
+    })
     rec.handle.agent.followup(message)
     admission.candidate = undefined
     return { messageId: message.id }
@@ -482,7 +549,8 @@ export class HarnessSdkJsonRpcServer {
    * Restore a persisted session and repair its interrupted final turn without sending input.
    * Uses the initialized model route while preserving the stored session identity and directory.
    * Rejects subagent, missing, unreadable, or already owned sessions; never creates a replacement.
-   * @param params - persisted session identity in the configured persistence store.
+   * A supplied permission preset is validated before opening the Session and applied before publication.
+   * @param params - persisted session identity and optional permission mode.
    * @returns an empty result after the Agent is ready for prompts.
    */
   async resume(params: SessionResumeParams): Promise<Record<string, never>> {
@@ -492,7 +560,7 @@ export class HarnessSdkJsonRpcServer {
     if (this.sessions.has(sessionId) || this.sessionCreations.has(sessionId)) {
       throw new Error(`SDK session is already open or opening: ${sessionId}`)
     }
-    await this.openSession(sessionId, true)
+    await this.openSession(sessionId, true, undefined, params.permissionMode)
     return {}
   }
 
@@ -523,9 +591,25 @@ export class HarnessSdkJsonRpcServer {
   }
 
   private assertLiveAgent(rec: SessionRecord, sessionId: string): void {
-    if (this.ctx.agents.get(rec.handle.agent.id) !== rec.handle.agent) {
-      throw new Error(`session agent was disposed outside the server: ${sessionId}`)
+    // Root disposal also unloads the registry; reading it as optional keeps one failure for both stages.
+    if (this.ctx.get('agents')?.get(rec.handle.agent.id) === rec.handle.agent) return
+    throw new Error(`session agent was disposed outside the server: ${sessionId}; ${this.disposalContext(rec)}`)
+  }
+
+  private disposalContext(rec: SessionRecord): string {
+    const runtime = this.options.runtime
+    if (runtime?.unloading()) {
+      const event = runtime.lastProcessEvent()
+      return event === undefined
+        ? 'the runtime is shutting down; no process event was observed before teardown'
+        : `the runtime is shutting down; last process event before teardown: ${event.description} at ${event.at.toISOString()}`
     }
+    if (this.shuttingDown) return 'the SDK server is shutting down'
+    // Runtime disposal removes this server's listeners before the Agent leaves, so a record exists only here.
+    const at = rec.disposal === undefined ? '' : ` at ${rec.disposal.at.toISOString()}`
+    const running = runtime === undefined ? '' : ' while the runtime keeps running'
+    const origin = rec.disposal?.origin ? `; first plugin unloading at that time: "${rec.disposal.origin}"` : ''
+    return `the agent loop was unloaded${at}${running}${origin}`
   }
 
   /**
@@ -535,7 +619,7 @@ export class HarnessSdkJsonRpcServer {
    */
   async getWorkingDirectory(params: SessionWorkingDirectoryParams): Promise<SessionWorkingDirectoryResult> {
     const agent = await this.workingDirectoryAgent(params.sessionId)
-    return { cwd: await this.ctx.workingDirectory.ensure(agent) }
+    return { cwd: await this.requireWorkingDirectory().ensure(agent) }
   }
 
   /**
@@ -545,11 +629,19 @@ export class HarnessSdkJsonRpcServer {
    */
   async setWorkingDirectory(params: SessionWorkingDirectorySetParams): Promise<SessionWorkingDirectoryResult> {
     const agent = await this.workingDirectoryAgent(params.sessionId)
-    return { cwd: await this.ctx.workingDirectory.set(agent, params.path) }
+    return { cwd: await this.requireWorkingDirectory().set(agent, params.path) }
+  }
+
+  private requireWorkingDirectory() {
+    const service = this.ctx.get('workingDirectory')
+    if (service === undefined) throw new Error('working-directory: service unavailable. Retry after the plugin reloads.')
+    return service
   }
 
   private async workingDirectoryAgent(sessionId: string): Promise<Agent> {
     if (!this.initialized) throw new Error('SDK server must be initialized before session/working-directory')
+    // A loader reload may briefly withdraw the service. Refuse before creating a durable Session.
+    this.requireWorkingDirectory()
     return this.withSessionAdmission(sessionId, async (admission) => {
       const rec = await this.getOrCreateSession(sessionId)
       this.lifetime.signal.throwIfAborted()
@@ -624,22 +716,33 @@ export class HarnessSdkJsonRpcServer {
         return this.prompt(params as unknown as SessionPromptParams)
       case 'session/query': {
         if (typeof params?.sessionId !== 'string' || params.sessionId.length === 0
-          || Object.keys(params).some(key => key !== 'sessionId' && key !== 'contentBlocks')) {
-          throw new TypeError('session/query requires only a non-empty sessionId and contentBlocks')
+          || Object.keys(params).some(key => key !== 'sessionId' && key !== 'contentBlocks' && key !== 'timeZone')) {
+          throw new TypeError('session/query requires only a non-empty sessionId, contentBlocks and an optional timeZone')
+        }
+        if (params.timeZone !== undefined && typeof params.timeZone !== 'string') {
+          throw new TypeError('session/query timeZone must be a string')
         }
         if (params.sessionId.length > 512 || Array.isArray(params.contentBlocks) && params.contentBlocks.length > this.maxPromptBlocks) {
           throw new TypeError('session/query sessionId and contentBlocks are too large')
         }
         return this.query({
           sessionId: SessionId(params.sessionId), contentBlocks: queryContent(params.contentBlocks),
+          ...params.timeZone === undefined ? {} : { timeZone: params.timeZone },
         })
       }
       case 'session/resume': {
-        const sessionId = params?.sessionId
-        if (typeof sessionId !== 'string' || sessionId.length === 0) {
+        if (typeof params?.sessionId !== 'string' || params.sessionId.length === 0) {
           throw new TypeError('session/resume requires a non-empty sessionId string')
         }
-        return this.resume({ sessionId })
+        const unknownKey = Object.keys(params).find(key => key !== 'sessionId' && key !== 'permissionMode')
+        if (unknownKey !== undefined) {
+          throw new TypeError(`unknown session/resume parameter ${JSON.stringify(unknownKey)}; expected sessionId and optional permissionMode`)
+        }
+        const { sessionId, permissionMode } = params
+        if (permissionMode !== undefined && (typeof permissionMode !== 'string' || permissionMode.length === 0)) {
+          throw new TypeError('session/resume permissionMode must be a non-empty string')
+        }
+        return this.resume({ sessionId, ...permissionMode === undefined ? {} : { permissionMode } })
       }
       case 'session/wait': {
         const sessionId = params?.sessionId
@@ -664,7 +767,7 @@ export class HarnessSdkJsonRpcServer {
     }
   }
 
-  private validatePromptLimits(params: SessionPromptParams, method: string): void {
+  private validatePrompt(params: SessionPromptParams, method: string): string | undefined {
     if (typeof params.sessionId !== 'string' || params.sessionId.length === 0 || params.sessionId.length > 512
       || !Array.isArray(params.contentBlocks) || params.contentBlocks.length > this.maxPromptBlocks) {
       throw new TypeError(`${method} sessionId and contentBlocks are invalid or too large`)
@@ -682,6 +785,13 @@ export class HarnessSdkJsonRpcServer {
     if (promptBytes > this.maxPromptBytes) {
       throw new TypeError(`${method} content exceeds ${String(this.maxPromptBytes)} bytes`)
     }
+    if (params.timeZone === undefined) return undefined
+    if (typeof params.timeZone !== 'string') throw new TypeError(`${method} timeZone must be a string`)
+    const zone = canonicalClientTimeZone(params.timeZone)
+    if (zone === undefined) {
+      throw new TypeError(`timeZone must be UTC or a valid IANA Area/Location name: ${JSON.stringify(params.timeZone)}`)
+    }
+    return zone
   }
 
   private async getOrCreateSession(sessionId: string, admission?: SessionAdmission): Promise<SessionRecord> {
@@ -699,9 +809,11 @@ export class HarnessSdkJsonRpcServer {
     }
   }
 
-  private openSession(sessionId: string, resume: boolean, admission?: SessionAdmission): Promise<SessionRecord> {
+  private openSession(
+    sessionId: string, resume: boolean, admission?: SessionAdmission, permissionMode?: string,
+  ): Promise<SessionRecord> {
     this.assertSessionCapacity()
-    const creation = this.createSession(sessionId, resume, admission)
+    const creation = this.createSession(sessionId, resume, admission, permissionMode)
     this.sessionCreations.set(sessionId, creation)
     void creation.then(
       () => { this.sessionCreations.delete(sessionId) },
@@ -710,14 +822,21 @@ export class HarnessSdkJsonRpcServer {
     return creation
   }
 
-  private async createSession(sessionId: string, resume: boolean, admission?: SessionAdmission): Promise<SessionRecord> {
+  private async createSession(
+    sessionId: string, resume: boolean, admission?: SessionAdmission, permissionMode?: string,
+  ): Promise<SessionRecord> {
+    const permissions = permissionMode === undefined ? undefined : this.ctx.get('permissionPresets')
+    if (permissionMode !== undefined) {
+      if (permissions === undefined) throw new Error('session/resume permissionMode requires the permission-presets service')
+      permissions.resolve(permissionMode)
+    }
     if (resume && (await this.ctx.get('sessionPersistence')?.stat(SessionId(sessionId)))?.header.origin === 'subagent') {
       throw new Error(`subagent session "${sessionId}" cannot be resumed directly; resume its root session instead`)
     }
-    // No preset composition: this server's compositions keep the model-facing
-    // rows in the host plane, so this agent reads them from the global layer. A
-    // deployment that configures a roster has to join one here first
-    // (@deepseek-ai/dsh-agent-preset-registry README, "Composing a child agent").
+    const presets = this.ctx.get('agentPresets')
+    const createdPreset = presets === undefined || resume ? undefined : (await presets.resolve()).id
+    const fs = this.ctx.get('fs')
+    const cwd = resume || fs === undefined ? this.cwd : fs.processPath(await fs.resolve(this.cwd, { signal: this.lifetime.signal }))
     const agentOptions = {
       provider: this.provider,
       model: this.model,
@@ -726,15 +845,22 @@ export class HarnessSdkJsonRpcServer {
     }
     const handle = await (resume ? this.ctx.agents.resume({
       resumeSessionId: SessionId(sessionId),
-      // agentOptions already outranks the restored log's recorded and pending
-      // selections in this fork's model-selection fold, so no setup is needed.
       agentOptions,
+      setup: async (agentCtx, agent) => {
+        if (presets !== undefined) {
+          const view = agent.session.readonlyView()
+          const selected = resolveSessionPreset({ header: view.header, events: await view.readEvents() })
+          await presets.mount(agentCtx, selected)
+        }
+        if (permissionMode !== undefined && permissions !== undefined) permissions.set(agent.session, permissionMode)
+      },
     }) : this.ctx.agents.create({
       sessionId: SessionId(sessionId),
-      meta: { cwd: this.cwd },
+      meta: { cwd, ...createdPreset === undefined ? {} : { agentPreset: createdPreset } },
       agentOptions,
+      setup: async (agentCtx) => { await presets?.mount(agentCtx, createdPreset) },
     }))
-    const rec: SessionRecord = { handle, failure: undefined }
+    const rec: SessionRecord = { handle, failure: undefined, disposal: undefined }
     if (admission !== undefined) admission.candidate = handle
     this.sessions.set(sessionId, rec)
     return rec

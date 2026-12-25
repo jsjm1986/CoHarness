@@ -50,14 +50,29 @@ const PROJECT_RUNTIME_PATCH = `- id: session-persistence-jsonl
  * provisioned Cua Driver provider, and `gateway-execution` starts publishing
  * the managed desktop authorization policy for that identifier.
  */
-function managedDesktopPatch(cfg: GatewayConfig, desktop: string): string {
+function managedDesktopPatch(cfg: GatewayConfig, desktop: string, verification: boolean): string {
+  const settings = `${verification ? '\n    verificationHosts: true' : ''}\n    desktopIdleMs: ${String(cfg.desktop.idleTtlMs)}`
+  if (cfg.windowDriver) {
+    return `- id: gateway-execution
+  config:
+    desktop: ${JSON.stringify(desktop)}${settings}
+- insert:
+    - id: computer-use
+      name: '@deepseek-ai/dsh-computer-use'
+    - id: cua-window
+      name: '@deepseek-ai/dsh-experimental-cua-window'
+      inject: [resourceBudget, computerUseAuthorization]
+      config: ${JSON.stringify({ enabled: true, ...cfg.windowDriver })}
+`
+  }
   const driverConfig: string[] = []
   if (cfg.desktopDriverCommand !== undefined) driverConfig.push(`        command: ${JSON.stringify(cfg.desktopDriverCommand)}`)
   if (cfg.desktopDriverArgs !== undefined) driverConfig.push(`        args: ${JSON.stringify(cfg.desktopDriverArgs)}`)
+  if (cfg.desktopPreview) driverConfig.push('        preview: true')
   const config = driverConfig.length === 0 ? '' : `\n      config:\n${driverConfig.join('\n')}`
   return `- id: gateway-execution
   config:
-    desktop: ${JSON.stringify(desktop)}
+    desktop: ${JSON.stringify(desktop)}${settings}
 - insert:
     - id: computer-use
       name: '@deepseek-ai/dsh-computer-use'
@@ -212,7 +227,20 @@ export function policyPatchText(cfg: GatewayConfig, variant: LaunchVariant): str
   }
   let patchText = readFileSync(governancePatch, 'utf8').trimEnd() + '\n'
   const readinessPlugins = ['model-governance', 'gateway-execution', 'desktop-availability', ...(cfg.guardPatch === '' ? [] : ['directory-guard'])]
-  if (variant.kind === 'project' && !variant.steward) readinessPlugins.push('project-questions-gateway')
+  if (cfg.windowDriver) readinessPlugins.push('cua-window')
+  if (variant.kind === 'project' && !variant.steward) {
+    readinessPlugins.push('project-questions-gateway')
+    if (cfg.verificationPackage) {
+      readinessPlugins.push('tool-verify-host')
+      patchText += `- insert:
+    - id: tool-verify-host
+      name: '@deepseek-ai/dsh-experimental-tool-verify-host'
+      inject: [verificationAuthorization, approval, sandboxPolicy, workspaceChanges]
+      config:
+        enabled: true
+`
+    }
+  }
   patchText += `- id: gateway-runtime\n  config:\n    requiredPlugins: ${JSON.stringify(readinessPlugins)}\n    modelTimings: ${String(cfg.performanceEnabled)}\n`
   patchText += `- id: gateway-resource-budget\n  config:\n    requestTimeoutMs: ${String(cfg.runtimeRequestTimeoutMs)}\n    cleanupTimeoutMs: ${String(cfg.runtimeCleanupTimeoutMs)}\n`
   // Cordis replaces the connection config as a whole for each patch row.
@@ -275,7 +303,9 @@ ${historyLimit}    recovery:
     recordingDir: ${JSON.stringify(join(cfg.remoteDesktopDir, 'recordings'))}
 `
   else patchText += '- id: remote-desktop-vnc\n  disabled: true\n- id: remote-desktop-stream\n  disabled: true\n'
-  if (cfg.desktopId !== undefined) patchText += managedDesktopPatch(cfg, cfg.desktopId)
+  const verification = variant.kind === 'project' && !variant.steward && !!cfg.verificationPackage
+  if (cfg.desktopId !== undefined) patchText += managedDesktopPatch(cfg, cfg.desktopId, verification)
+  else if (verification) patchText += '- id: gateway-execution\n  config:\n    verificationHosts: true\n'
   return patchText
 }
 
@@ -356,6 +386,7 @@ export function computeLaunchStamps(
         .update('\0').update(variant.steward ? JSON.stringify(policyPackageDigest(cfg.steward.toolsPackage)) : '')
         .update('\0').update(policyPatchText(cfg, variant))
       if (variant.kind === 'project') {
+        if (!variant.steward && cfg.verificationPackage) stamp.update('\0verification\0').update(JSON.stringify(policyPackageDigest(cfg.verificationPackage)))
         stamp.update('\0market-indexes\0').update(JSON.stringify(cfg.projectPluginMarketIndexes))
           .update('\0web-proxies\0').update(JSON.stringify(cfg.trustedProjectWebProxyOrigins))
       }

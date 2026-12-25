@@ -4,7 +4,7 @@ import { useId, useState, useSyncExternalStore, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type { ForgePendingReview } from '@deepseek-ai/dsh-experimental-forge/types'
+import type { ForgePendingReview, ForgeReviewEvent } from '@deepseek-ai/dsh-experimental-forge/types'
 import type { ReviewQueue } from './review-queue.ts'
 import type { NS } from './locales.ts'
 import css from './SubmitReview.module.css'
@@ -19,7 +19,7 @@ import reviewCss from './ReviewComposer.module.css'
  * @returns a portalled modal with keyboard focus ownership.
  */
 export function SubmitReview({
-  queue, url, headSha, pending, own, busy, error, submit, discard, close, check, reconcile, t,
+  queue, url, headSha, pending, own, reviewEvents, busy, error, submit, discard, close, check, reconcile, t,
 }: PropsLocale<typeof NS> & {
   readonly queue: ReviewQueue
   readonly url: string
@@ -28,6 +28,8 @@ export function SubmitReview({
   readonly pending: ForgePendingReview | null
   /** Whether the signed-in user authored the change request, which the code host lets them only comment on. */
   readonly own: boolean
+  /** The decisions this provider accepts, when the current review has loaded. */
+  readonly reviewEvents?: readonly ForgeReviewEvent[] | undefined
   readonly busy: boolean
   readonly error: string | null
   readonly submit: () => void
@@ -48,7 +50,9 @@ export function SubmitReview({
   const locked = busy || state.uncertain !== null
   const fieldsLocked = locked || state.error === 'load'
   // A decision kept from another change request stays chosen until the reader picks Comment.
-  const refused = own && state.event !== 'comment'
+  const unavailable = (event: ForgeReviewEvent): boolean =>
+    (own && event !== 'comment') || (reviewEvents !== undefined && !reviewEvents.includes(event))
+  const refused = unavailable(state.event)
   const count = pending?.comments ?? state.comments.length
   // Drafts kept in the browser join only a review published without a pending one on the code host.
   const blocked = pending !== null && state.comments.length > 0
@@ -85,7 +89,7 @@ export function SubmitReview({
       </div>
       <div className={css.decisions}>
         {(['comment', 'approve', 'request-changes'] as const).map(value => <label key={value}>
-          <input type="radio" name={name} value={value} checked={state.event === value} disabled={fieldsLocked || (own && value !== 'comment')}
+          <input type="radio" name={name} value={value} checked={state.event === value} disabled={fieldsLocked || unavailable(value)}
             onChange={() => { queue.summarize(state.body, value) }} />
           {t(value === 'comment' ? 'review.commentOnly' : value === 'approve' ? 'review.approve' : 'review.requestChanges')}
         </label>)}

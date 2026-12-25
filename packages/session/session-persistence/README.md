@@ -30,6 +30,8 @@ This package lets applications persist and resume session event logs through a b
 <a id="service-api-ctxsessionpersistence"></a>
 ## Service API (`ctx.sessionPersistence`)
 
+When `create` receives `parentSource`, it flushes a live parent and verifies the declared stored prefix against the supplied child `seed` before reserving the child writer. An inherited suffix of synthetic recovery events stays outside that comparison. A mismatch fails with `SESSION_FORK_PREFIX_NOT_PERSISTED`. The caller writes the child batch after setup. Provider withdrawal invalidates existing readers and writers, while repeated close remains safe.
+
 `create`/`open` return the per-session {@link SessionHandle} — the canonical channel with `read`/`write` access, offset/length reads, append, per-handle `flush`, and idempotent `close`/`AsyncDisposable`. A write handle claims single-writer ownership; a second writer rejects with `SESSION_ALREADY_OWNED`, and a read handle rejects `append`/`flush` with `SESSION_READ_ONLY`. `create` is lazy: the session is observable through `stat`/`list`/`open` in this process immediately, but no durable artifact exists until the first `append` or `flush`; closing a still-pending write handle erases the reservation. `createHandle`/`openHandleAsync`/`openHandle` remain as the legacy ownership seam while providers and Consumers migrate.
 
 | Method | Contract |

@@ -6,6 +6,9 @@ const IMMUTABLE_ASSET = /^\/assets\/(?:(?:langs|fonts)\/)?[^/?%\\]+-[A-Za-z0-9_-
 const PLUGIN_PACKAGE = '(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*'
 const COMBO_RESOURCE = new RegExp(`^${PLUGIN_PACKAGE}/client\\.js(\\.map)?$`, 'u')
 const PLUGIN_CHUNK = new RegExp(`^/plugins/${PLUGIN_PACKAGE}/client\\.[A-Za-z0-9][A-Za-z0-9._-]*\\.js(?:\\.map)?$`, 'u')
+const PLUGIN_ASSET = new RegExp(`^/plugins/${PLUGIN_PACKAGE}/assets/(.+)$`, 'u')
+const PLUGIN_ASSET_IMMUTABLE_FILE = /^.+-[a-f0-9]{12}\.(?:svg|png|webp|jpe?g|woff2?|ttf|otf)$/iu
+const PLUGIN_ASSET_EXTENSION = /\.(?:svg|png|webp|jpe?g|woff2?|ttf|otf)$/iu
 const IMMUTABLE_REVISION = /^[a-f0-9]{12}(?:[a-f0-9]{52})?$/u
 const COMBO_PATH = '/plugins/combo.js'
 const COMBO_QUERY = /^\?([^&]+)&rev=([^&]+)$/u
@@ -74,8 +77,22 @@ export const BROWSER_RUNTIME_ASSET_CACHE_CONTROL = 'private, no-store'
 /** Immutable built-in release combos verified by content hash share the same private cache rule as `/assets/*`. */
 export const BROWSER_RELEASE_ASSET_CACHE_CONTROL = 'private, max-age=31536000, immutable'
 
+function pluginAssetFilename(pathname: string): string | undefined {
+  const assetPath = PLUGIN_ASSET.exec(pathname)?.[1]
+  if (assetPath === undefined) return undefined
+  let last: string | undefined
+  for (const segment of assetPath.split('/')) {
+    if (segment === '') return undefined
+    let decoded: string
+    try { decoded = decodeURIComponent(segment) } catch { return undefined }
+    if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) return undefined
+    last = decoded
+  }
+  return last
+}
+
 /**
- * Qualify only versioned plugin modules and hashed release assets for read-only admission.
+ * Qualify only versioned plugin modules, package assets, and hashed release assets for read-only admission.
  * @param method - original HTTP method.
  * @param path - request target; Gateway selectors are removed without reserializing module queries.
  * @returns whether an exact GET or HEAD resource can bypass execution activity admission.
@@ -87,6 +104,8 @@ export function isImmutableRuntimeAssetRequest(method: string | undefined, path:
   const pathname = question < 0 ? resource : resource.slice(0, question)
   const query = question < 0 ? '' : resource.slice(question + 1)
   if (IMMUTABLE_ASSET.test(pathname)) return query === ''
+  const pluginAsset = pluginAssetFilename(pathname)
+  if (pluginAsset !== undefined) return query === '' && PLUGIN_ASSET_IMMUTABLE_FILE.test(pluginAsset)
   if (pathname === COMBO_PATH) {
     const resources = comboResources(query)
     if (resources === undefined) return false
@@ -103,8 +122,10 @@ export function isImmutableRuntimeAssetRequest(method: string | undefined, path:
  * @returns whether the request may use only an already-ready Runtime generation.
  */
 export function isRuntimeAssetRequest(method: string | undefined, pathname: string): boolean {
-  return (method === 'GET' || method === 'HEAD') && (pathname.startsWith('/assets/')
-    || pathname === '/favicon.svg' || /^\/plugins\/.+\.(?:js|css)(?:\.map)?$/u.test(pathname))
+  if (method !== 'GET' && method !== 'HEAD') return false
+  if (pathname.startsWith('/assets/') || pathname === '/favicon.svg' || /^\/plugins\/.+\.(?:js|css)(?:\.map)?$/u.test(pathname)) return true
+  const pluginAsset = pluginAssetFilename(pathname)
+  return pluginAsset !== undefined && PLUGIN_ASSET_EXTENSION.test(pluginAsset)
 }
 
 /**

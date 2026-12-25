@@ -1,0 +1,130 @@
+# The CLI supplies the same shipped preset root to sdk-preset and web.
+- id: sdk-app-startup
+  config:
+    profile: sdk-preset
+
+- id: hmr
+  disabled: !!js "!ctx.get('profileContext')"
+
+- insert:
+    - id: subagent-model-selection-settings
+      name: '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
+
+    - id: storage
+      name: '@deepseek-ai/dsh-storage'
+
+    - id: storage-json
+      name: '@deepseek-ai/dsh-storage-json'
+      config:
+        root: !!js dshHomePath('storages')
+
+    - id: storage-domain
+      name: '@deepseek-ai/dsh-storage-domain'
+      config:
+        backend: json
+
+    # Host plane: every session's agent-plane rows read this service, and the
+    # Gateway project runtime patch selects `space: project`.
+    - id: memory
+      name: '@deepseek-ai/dsh-memory'
+
+    - id: userdoc-local
+      name: '@deepseek-ai/dsh-userdoc-local'
+      config:
+        uploadRoot: !!js dshHomePath('documents')
+      disabled: !!js >-
+        ['DSH_GATEWAY_CREDENTIAL_FD', 'DSH_GATEWAY_CREDENTIAL_FILE'].some(name => {
+          const launch = ctx.get('launchEnvironment');
+          return launch === undefined ? process.env[name] : launch.getFrom(name, ['process'])?.value;
+        })
+
+    # Gateway-launched runtimes keep the same document API while all filesystem
+    # access and lifecycle authorization run in the Gateway process.
+    - id: userdoc-gateway
+      name: '@deepseek-ai/dsh-userdoc-gateway'
+      disabled: !!js >-
+        !['DSH_GATEWAY_CREDENTIAL_FD', 'DSH_GATEWAY_CREDENTIAL_FILE'].some(name => {
+          const launch = ctx.get('launchEnvironment');
+          return launch === undefined ? process.env[name] : launch.getFrom(name, ['process'])?.value;
+        })
+
+    - id: agent-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: standard
+
+# Each Session mounts its own model-facing tools and instructions.
+- id: tool-bash
+  disabled: true
+
+- id: tool-pwsh
+  disabled: true
+
+- id: tool-jobs
+  disabled: true
+
+- id: present
+  disabled: true
+
+- id: tool-fs
+  disabled: true
+
+- id: tool-fs-search
+  disabled: true
+
+- id: skill-filesystem
+  disabled: true
+
+- id: tool-skill
+  disabled: true
+
+- id: tool-document
+  disabled: true
+
+- id: tool-goal
+  disabled: true
+
+- id: plan-mode
+  disabled: true
+
+- id: compaction-basic
+  disabled: true
+
+- id: command-compact
+  disabled: true
+
+- id: tool-result-pruner
+  disabled: true
+
+- id: tool-subagent-control
+  disabled: true
+
+- id: tool-subagent-list-agents
+  disabled: true
+
+- id: tool-subagent
+  disabled: true
+
+- id: tool-subagent-fork
+  disabled: true
+
+- id: workflow-ptc
+  disabled: true
+
+- id: tool-workflow
+  disabled: true
+
+- id: agent-instructions
+  disabled: true
+
+- id: tool-todo
+  disabled: true
+
+- id: tool-web
+  disabled: true
+
+- id: tool-plugin-manager
+  disabled: true
+
+- id: tool-cordis
+  disabled: true

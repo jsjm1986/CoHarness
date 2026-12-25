@@ -88,7 +88,7 @@ async function setup(
     ? new DesktopCoordinator(
         new SqliteDesktopCoordinatorRepository(db),
         instances,
-        { grantTtlMs: 1_000, stoppingTtlMs: 1_000, queueTtlMs: 5_000, queueCapacity: 8 },
+        { grantTtlMs: 1_000, stoppingTtlMs: 1_000, queueTtlMs: 5_000, queueCapacity: 8, idleTtlMs: 1_800_000 },
         undefined,
         () => now,
       )
@@ -129,6 +129,30 @@ async function setup(
 }
 
 describe('admin JSON API', () => {
+  it('isolates verification host administration and rejects activation when the project plugin is off', async () => {
+    const { deps, base, cookie, admin } = await setup()
+    const member = await login(base, 'worker', 'pw-12345678')
+    const list = vi.fn(async () => [])
+    const change = vi.fn(async () => ({ action: 'enable' as const, targetId: 7, revision: '2' }))
+    deps.verificationHosts = { list, change, resolve: async () => { throw new Error('Runtime authorization is unavailable') } }
+    const url = base + '/admin/api/verification-hosts'
+    const request = { action: 'enable', targetId: 7, revision: '1' }
+    const enable = (principal: string, origin = base) => fetch(url, {
+      method: 'POST', headers: { cookie: principal, origin, 'content-type': 'application/json' }, body: JSON.stringify(request),
+    })
+    expect((await fetch(url, { headers: { cookie: member } })).status).toBe(403)
+    expect((await enable(member)).status).toBe(403)
+    expect(list).not.toHaveBeenCalled()
+    expect(await (await fetch(url, { headers: { cookie } })).json()).toEqual({ available: false, hosts: [] })
+    expect(list).toHaveBeenCalledWith(admin.id)
+    expect((await enable(cookie)).status).toBe(409)
+    deps.cfg.verificationPackage = '/fixture/verification'
+    expect((await enable(cookie, 'https://other.invalid')).status).toBe(403)
+    expect(change).not.toHaveBeenCalled()
+    expect((await enable(cookie)).status).toBe(200)
+    expect(change).toHaveBeenCalledWith(admin.id, request)
+  })
+
   it('identifies a project generation from its exact catalog row and starts only that project allocation', async () => {
     const { deps, base, cookie, admin } = await setup()
     const project = await deps.projects.create({ name: 'Reviewed', createdBy: admin.id })

@@ -3,14 +3,14 @@
 import { z } from 'zod'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { Client, InMemoryTransport, type Transport } from '@modelcontextprotocol/client'
+import { Client, InMemoryTransport, SdkErrorCode, SdkHttpError, type Transport } from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { startConnection, resolveReconnectPolicy } from '../src/connection.ts'
 import { probeServer } from '../src/probe.ts'
-import { McpGeneration } from '../src/generation.ts'
+import { eventStreamRefused, McpGeneration, sessionRejected } from '../src/generation.ts'
 import { McpStatusCell } from '../src/status.ts'
 import type { Config } from '../src/index.ts'
 
@@ -22,6 +22,21 @@ const config: Config = {
   toolCallTimeoutMs: 60_000, startupTimeoutMs: 30, closeTimeoutMs: 5_000,
   expandTemplates: false, failOnStartupError: true,
 }
+
+it('distinguishes rejected sessions from malformed requests and refused event streams', () => {
+  const post = (status: number, text?: unknown) =>
+    new SdkHttpError(SdkErrorCode.ClientHttpNotImplemented, 'POST', { status, text })
+  const get = new SdkHttpError(SdkErrorCode.ClientHttpFailedToOpenStream, 'GET', { status: 404 })
+  expect(sessionRejected(post(400, 'Unknown session'))).toBe(true)
+  expect(sessionRejected(post(400, 'Not initialized'))).toBe(true)
+  expect(sessionRejected(post(400, 'Malformed JSON'))).toBe(false)
+  expect(sessionRejected(post(400))).toBe(false)
+  expect(sessionRejected(post(401, 'session'))).toBe(false)
+  expect(sessionRejected(get)).toBe(false)
+  expect(eventStreamRefused(get)).toBe(true)
+  expect(eventStreamRefused(post(404))).toBe(false)
+  expect(eventStreamRefused(new Error('GET'))).toBe(false)
+})
 
 it('unregisters tools when disposal interrupts the registration result', async () => {
   const ctx = new Context()

@@ -1,12 +1,12 @@
 /** Explicit human confirmation bound to the displayed root, node and desktop. */
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { clientSessionKey, parseClientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type { DesktopConfirmation, DesktopStatus, SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { Button, IconFollowsystemOutline16, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { DesktopKey } from './desktop-locales.ts'
+import { saveDesktopApplication } from './desktop-target.ts'
 import css from './DesktopConfirmationAction.module.css'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -16,10 +16,21 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 /** Session-owned transport supplied by the permission plugin. */
-export interface DesktopConfirmationInjected { connection: ConnectionHandle }
+export interface DesktopConfirmationInjected {
+  connection: ConnectionHandle
+  /** Follow desktop phase changes of the root conversation shown by this pane. */
+  subscribeActivity: (listener: (root: SessionId) => void) => () => void
+}
 /** Session kit, localized copy and its exact runtime transport. */
 export type DesktopConfirmationProps = PropsRuntime<'conversation.session.header.utilities'>
   & PropsLocale<'permission.desktop'> & InjectFace<DesktopConfirmationInjected>
+
+/** Queue and holder state of the desktop, without the identity of other conversations. */
+function occupancyText({ available, inUse, heldByThisSession, queued }: DesktopConfirmation['occupancy'], t: DesktopConfirmationProps['t']): string {
+  if (!available) return t('occupancyUnavailable')
+  if (!inUse) return t('occupancyFree')
+  return heldByThisSession ? t('occupancyOwn') : t('occupancyBusy', { count: queued + 1 })
+}
 
 /**
  * Show personal confirmation and discard responses after scope or connection changes.
@@ -27,7 +38,8 @@ export type DesktopConfirmationProps = PropsRuntime<'conversation.session.header
  * @param props - exact Session binding and runtime transport.
  * @returns a managed-runtime header utility and accessible confirmation dialog.
  */
-export function DesktopConfirmationAction({ sessionId, connection, t }: DesktopConfirmationProps): React.JSX.Element | null {
+export function DesktopConfirmationAction({ sessionId, connection, subscribeActivity, t }: DesktopConfirmationProps):
+  React.JSX.Element | null {
   const connectionState = useSyncExternalStore(cb => connection.state.subscribe(cb), () => connection.state.getSnapshot())
   const host = useSyncExternalStore(cb => connection.hostDescription.subscribe(cb), () => connection.hostDescription.getSnapshot())
   const [open, setOpen] = useState(false)
@@ -83,16 +95,18 @@ export function DesktopConfirmationAction({ sessionId, connection, t }: DesktopC
     }
     return () => { active.current?.abort() }
   }, [open, ready, read, connection, sessionId, environmentReason])
+  const root = value !== undefined && value !== null && 'rootSessionId' in value ? value.rootSessionId : undefined
+  useLayoutEffect(() => ready && root !== undefined ? subscribeActivity((changed) => {
+    // An open dialog keeps its displayed target; its own refresh and save paths report later changes.
+    if (changed === root && !open && !busy) void read('low')
+  }) : undefined, [ready, root, open, busy, read, subscribeActivity])
   const save = async (target: DesktopConfirmation, confirmed: boolean) => {
     active.current?.abort()
     const request = new AbortController()
     active.current = request
     setBusy(true); setError(false)
     try {
-      const address = parseClientSessionKey(sessionId)
-      const rootSessionId = address === undefined ? target.rootSessionId : clientSessionKey(address.runtime, target.rootSessionId)
-      const response = await connection.api.desktop.confirm({ sessionId, rootSessionId,
-        nodeId: target.nodeId, desktop: target.desktop, confirmed }, request.signal)
+      const response = await saveDesktopApplication(connection, sessionId, target, confirmed, request.signal)
       if (request.signal.aborted) return
       if (!response.result.ok) throw new Error('desktop confirmation refused')
       setValue(response.result.value)
@@ -130,6 +144,7 @@ export function DesktopConfirmationAction({ sessionId, connection, t }: DesktopC
       <div className={css.body}>
         <div className={css.iconWrap} aria-hidden>🖥️</div>
         {!unavailable && <p className={css.desc}>{t('description')}</p>}
+        {confirmation !== undefined && <p className={css.desc}>{t('releaseNote', { minutes: Math.max(1, Math.round(confirmation.idleTtlMs / 60_000)) })}</p>}
         {unavailable ? <p role="status" className={css.desc}>{t(currentValue.unavailableReason === 'headless' ? 'headless' : 'disabled')}</p>
           : !ready ? <p role="status" className={css.desc}>{t('disconnected')}</p>
             : error ? <p role="alert" className={css.desc}>{t('failed')}</p>
@@ -139,6 +154,10 @@ export function DesktopConfirmationAction({ sessionId, connection, t }: DesktopC
                     <div className={css.metaRow}>
                       <dt className={css.metaLabel}>{t('desktop')}</dt>
                       <dd className={css.metaValue}>{currentValue.desktop}</dd>
+                    </div>
+                    <div className={css.metaRow}>
+                      <dt className={css.metaLabel}>{t('occupancy')}</dt>
+                      <dd className={css.metaValue}>{occupancyText(currentValue.occupancy, t)}</dd>
                     </div>
                     <div className={css.metaRow}>
                       <dt className={css.metaLabel}>{t('node')}</dt>

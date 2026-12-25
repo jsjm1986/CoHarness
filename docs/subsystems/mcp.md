@@ -175,6 +175,15 @@ register(name: string, entry: McpServerRegistration): () => void
 @Remote({ mode: 'stream' }) async* watch(signal: AbortSignal): AsyncIterable<McpManagedServerView[]>
 
 /**
+ * Wait until no listed server is in the first attempt of a connection: `list()` reports none as `connecting` with
+ * `attempt: 0`. Every later state counts, including failures, reconnect attempts, and waiting for credentials or
+ * authorization. Servers that join while the wait runs are included. Host callers only; this is not a Remote method.
+ * @param signal - ends the wait before every server leaves its first attempt.
+ * @returns the names still in their first attempt when the signal or manager disposal ended the wait; empty once settled.
+ */
+async whenSettled(signal: AbortSignal): Promise<string[]>
+
+/**
  * Rebuild one server from its current entry: dispose the live instance (if
  * any) and mount a fresh one with a fresh reconnect budget. Incomplete
  * cleanup blocks replacement until the Host restarts.
@@ -241,10 +250,10 @@ Wrap the actual MCP transport call with server-specific deployment policy. Liste
  * Listeners for other servers delegate without changing the execution.
  * @mode waterfall
  * @param serverName - configured MCP server identity.
- * @param invocation - immutable caller and invocation-owned transport cancellation.
+ * @param invocation - server tool name, immutable caller and invocation-owned transport cancellation.
  * @param next - dispatch the request once policy admits it.
  */
-'mcp/tool-call'( serverName: string, invocation: { readonly execution: ToolExecution; signal: AbortSignal }, next: () => Promise<unknown>, ): Promise<unknown>
+'mcp/tool-call'( serverName: string, invocation: { readonly tool: string; readonly execution: ToolExecution; signal: AbortSignal }, next: () => Promise<unknown>, ): Promise<unknown>
 ```
 
 Types: [ToolExecution](tools.md)

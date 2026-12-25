@@ -13,7 +13,7 @@ The agent persona as a composable row. It can either shadow the deployment perso
 
 ## Summary
 
-`dsh-persona` gives one agent its own persona: a preset mounts this composable row to register persona prefix and suffix sections, shadowing the deployment-wide defaults for that session. It can also make the prefix the session's complete system prompt, suppressing every other section, and can turn off optional runtime context for the session. Mount it inside a preset composition — mounting it globally collides with the prompt registry's own persona registration and fails loud. Without this row, a preset could change an agent's tools but never its identity.
+`dsh-persona` gives one agent its own persona: a preset mounts this composable row to register persona prefix and suffix sections, shadowing the deployment-wide defaults for that session. It can also make the prefix the session's complete system prompt, suppressing every other section, and can turn off optional runtime context for the session. Mount it inside a preset composition. A global mount fails before registration. Without this row, a preset could change an agent's tools but never its identity.
 
 ## Table of Contents
 
@@ -28,7 +28,7 @@ The agent persona as a composable row. It can either shadow the deployment perso
 <a id="scope-only"></a>
 ## Scope-only
 
-Mounting this row outside an agent scope collides with the registry's own `deployment:persona-prefix` registration and fails loud. That is not a limitation to work around: the deployment persona already has an owner, and the whole point of this row is to shadow it for one agent. Mount it inside a preset composition, where the preset mount supplies the agent scope.
+Mount this row inside an agent preset. It checks for a scope before registering either section, so a global mount fails before it can replace the deployment persona. Other contributors can still override a section within their own scope.
 
 <a id="config"></a>
 ## Config

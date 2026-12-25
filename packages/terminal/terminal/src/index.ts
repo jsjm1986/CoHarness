@@ -14,7 +14,9 @@ import type {
   TerminalReadResult,
   TerminalSendOperation,
   TerminalSendRequest,
+  TerminalSessionControl,
   TerminalSessionIdValue,
+  TerminalUserId,
   TerminalSessionSnapshot,
   TerminalSignal,
   TerminalSignalResult,
@@ -34,6 +36,8 @@ export type {
   TerminalSendResult,
   TerminalSessionSnapshot,
   TerminalSessionStatus,
+  TerminalSessionControl,
+  TerminalUserId,
   TerminalSignal,
   TerminalSignalResult,
   TerminalSpawnRequest,
@@ -69,6 +73,7 @@ export type TerminalErrorCode =
   | 'NO_SESSION'
   | 'OWNER_NOT_LIVE'
   | 'PROTOCOL_BUFFER_LIMIT'
+  | 'USER_CONTROL'
   | 'SEND_ACTIVE'
   | 'SERVICE_DISPOSING'
   | 'SESSION_CLOSING'
@@ -99,6 +104,8 @@ interface SessionRecord {
   readonly name: string | undefined
   readonly type: string
   readonly session: TerminalBackendSession
+  operator?: TerminalUserId
+  writing?: boolean
   active: TerminalSendOperation | undefined
   closing: Promise<void> | undefined
 }
@@ -274,7 +281,7 @@ export class TerminalSessionService extends Service {
    * @returns live operation handle for foreground await or task registration.
    */
   startSend(owner: Agent, id: TerminalSessionId, request: TerminalSendRequest): TerminalSendOperation {
-    const record = this.expectOwned(owner, id)
+    const record = this.agentControl(owner, id)
     if (record.closing !== undefined) throw new TerminalError(`PTY session ${id} is closing`, 'SESSION_CLOSING')
     if (record.active !== undefined) throw new TerminalError(`PTY session ${id} already has an active send`, 'SEND_ACTIVE')
     const operation = record.session.startSend(request)
@@ -305,7 +312,7 @@ export class TerminalSessionService extends Service {
    * @returns delivered foreground process-group identity.
    */
   signal(owner: Agent, id: TerminalSessionId, signal: TerminalSignal): Promise<TerminalSignalResult> {
-    return this.expectOwned(owner, id).session.signal(signal)
+    return this.agentControl(owner, id).session.signal(signal)
   }
 
   /**
@@ -316,7 +323,7 @@ export class TerminalSessionService extends Service {
    * @returns true for a newly closed session, false when the same close is already in flight.
    */
   async kill(owner: Agent, id: TerminalSessionId, reason: string = 'model request'): Promise<boolean> {
-    const record = this.expectOwned(owner, id)
+    const record = this.agentControl(owner, id)
     if (record.closing !== undefined) {
       await record.closing
       return false
@@ -343,6 +350,73 @@ export class TerminalSessionService extends Service {
     return [...this.sessions.values()]
       .filter(record => record.owner === owner)
       .map(record => this.snapshot(record))
+  }
+
+  private agentControl(owner: Agent, id: TerminalSessionId): SessionRecord {
+    const record = this.expectOwned(owner, id)
+    if (record.operator !== undefined) throw new TerminalError('Terminal is under user control. Wait for hand-back.', 'USER_CONTROL')
+    return record
+  }
+
+  private humanControl(owner: Agent, id: TerminalSessionId, operator: TerminalUserId): SessionRecord {
+    const record = this.expectOwned(owner, id)
+    if (record.operator !== undefined && record.operator !== operator) {
+      throw new TerminalError('This terminal is not available to the caller', 'FOREIGN_SESSION')
+    }
+    if (record.closing !== undefined) throw new TerminalError('Terminal is closing', 'SESSION_CLOSING')
+    return record
+  }
+
+  /**
+   * Return only interactive PTYs belonging to the exact live Agent and available to this account.
+   * @param owner - owning Agent.
+   * @param operator - authorized account.
+   * @returns accessible interactive PTYs.
+   */
+  interactive(owner: Agent, operator: TerminalUserId): (TerminalSessionSnapshot & { control: TerminalSessionControl })[] {
+    return this.list(owner).filter((item): item is TerminalSessionSnapshot & { control: TerminalSessionControl } => {
+      const record = this.sessions.get(item.sessionId)
+      return item.control !== undefined && record !== undefined && record.closing === undefined
+        && (record.operator === undefined || record.operator === operator)
+    })
+  }
+
+  /**
+   * Supply human input. The first input reserves control until an explicit hand-back, even on an uncertain delivery.
+   * @param owner - owning Agent.
+   * @param id - persistent Agent terminal.
+   * @param operator - verified account.
+   * @param data - exact user input.
+   * @returns settles once the provider acknowledges the input.
+   */
+  async userInput(owner: Agent, id: TerminalSessionId, operator: TerminalUserId, data: string): Promise<void> {
+    const record = this.humanControl(owner, id, operator)
+    if (record.session.userInput === undefined) throw new TerminalError('Terminal is not interactive', 'FOREIGN_SESSION')
+    if (data.length === 0) throw new Error('Empty terminal input')
+    if (record.writing || record.active !== undefined) throw new TerminalError('Terminal has an active send', 'SEND_ACTIVE')
+    if (record.session.status().kind !== 'running') throw new TerminalError('Terminal has exited', 'SESSION_EXITED')
+    record.operator = operator
+    record.writing = true
+    try {
+      await record.session.userInput(data)
+    } finally {
+      delete record.writing
+    }
+  }
+
+  /**
+   * Give the owning Agent input, signal and close access again.
+   * @param owner - owning Agent.
+   * @param id - persistent Agent terminal.
+   * @param operator - account that took control.
+   * @returns whether this caller held control.
+   */
+  handBack(owner: Agent, id: TerminalSessionId, operator: TerminalUserId): boolean {
+    const record = this.humanControl(owner, id, operator)
+    if (record.writing) throw new TerminalError('Terminal input is still pending', 'SEND_ACTIVE')
+    if (record.operator === undefined) return false
+    delete record.operator
+    return true
   }
 
   private assertActive(): void {
@@ -439,6 +513,7 @@ export class TerminalSessionService extends Service {
       ...record.name !== undefined ? { name: record.name } : {},
       type: record.type,
       ...pid !== undefined ? { pid } : {},
+      ...record.session.userInput === undefined ? {} : { control: record.operator === undefined ? 'agent' as const : 'user' as const },
       status: record.session.status(),
       ...motd !== undefined ? { motd } : {},
     }

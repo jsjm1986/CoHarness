@@ -30,6 +30,25 @@ function view(overrides: Partial<Record<string, unknown>> = {}): Record<string, 
 }
 
 describe('account preference browser transport', () => {
+  it('distinguishes an older Gateway, a default coding view and an explicit off choice', () => {
+    const raw = view()
+    const values = raw.values as Record<string, unknown>, overrides = raw.overrides as Record<string, unknown>
+    expect(parseAccountPreferences(raw).values).not.toHaveProperty('ui-settings')
+    overrides['ui-settings'] = {}
+    expect(() => parseAccountPreferences(raw)).toThrow('invalid account preferences response')
+    values['ui-settings'] = { enabled: true }
+    expect(parseAccountPreferences(raw).overrides['ui-settings']).toEqual({})
+    values['ui-settings'] = overrides['ui-settings'] = { enabled: false }
+    expect(parseAccountPreferences(raw)).toMatchObject({
+      values: { 'ui-settings': { enabled: false } }, overrides: { 'ui-settings': { enabled: false } },
+    })
+    for (const section of [values, overrides]) {
+      section['ui-settings'] = { enabled: 'false' }
+      expect(() => parseAccountPreferences(raw)).toThrow('invalid account preferences response')
+      section['ui-settings'] = { enabled: false }
+    }
+  })
+
   it.each([
     ['fontSize', 10, 22], ['codeFontSize', 10, 16], ['terminalFontSize', 10, 20],
   ] as const)('decodes %s and rejects an invalid effective value or override', (field, min, max) => {

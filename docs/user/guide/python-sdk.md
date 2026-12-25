@@ -8,7 +8,7 @@ This tutorial is the programmatic alternative to the Web UI. It installs the pub
 
 - Python 3.10 or newer
 - Git
-- Linux x64, Linux arm64, macOS 14 or newer on arm64, or Windows x64
+- Linux x64, Linux arm64, macOS 15 or newer on arm64, or Windows x64
 - A DeepSeek-compatible API endpoint and credential
 - An isolated workspace that the agent may modify
 
@@ -17,12 +17,14 @@ This tutorial is the programmatic alternative to the Web UI. It installs the pub
 Clone the repository for its runnable example, create a virtual environment, and install the SDK with its same-version bundled runtime:
 
 ```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
-cd deepseek-harness
+git clone https://github.com/jsjm1986/CoHarness.git
+cd CoHarness
 python -m venv .venv
 . .venv/bin/activate
 python -m pip install deepseek-harness-sdk
 ```
+
+To run CoHarness from source through the SDK, build the wheels from this repository with the [Python contributor workflows](../../../python/development.md).
 
 The installed runtime needs no system Node.js. Repository contributors who need to build the runtime or wheels from source should use the [Python contributor workflows](../../../python/development.md).
 

@@ -2,7 +2,7 @@
 import type { ReactNode, RefObject } from 'react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type {
-  FactoryComponentPropsOf, FactoryLocalComponentPropsOf, InjectFace, MaybeSnapshotSelectorHook,
+  FactoryComponentPropsOf, FactoryLocalComponentPropsOf, HostObservable, InjectFace, MaybeSnapshotSelectorHook,
   PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore,
   SlotHookFactory, SnapshotSelectorHook,
 } from '@deepseek-ai/dsh-client-ui-slots'
@@ -192,6 +192,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       hookContext: ChatNodeHookContext
       inject: ChatNodeInjected
     }
+    /** Session actions next to Copy on a durable user prompt. */
+    'conversation.chat.user-actions': { kind: 'list'; scope: 'session'; owner: UserActionOwnerProps }
     /** Optional renderer for one consecutive group of durable message images. */
     'conversation.message.images': { kind: 'single'; scope: 'session'; owner: MessageImagesOwnerProps }
     /** Current instructions for a skill named in a sent user message. */
@@ -351,6 +353,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       scope: 'session-maybe'
       owner: ComposerAttachmentsOwnerProps
     }
+    /** Localized inline hint for the current writable Session. */
+    'conversation.input.placeholder': { kind: 'chain'; scope: 'session'; owner: { sessionId: SessionId } }
     /**
      * The named plan-status seat in the composer tool row, immediately right
      * of the access-mode control — one occupant, so taking it means rendering
@@ -373,6 +377,19 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'conversation.input.model': { kind: 'single'; scope: 'session'; owner: InputControlOwnerProps }
     /** A session status trigger beside the composer tools, moved below the card after the context meter when compact space runs out. */
     'conversation.input.status': { kind: 'single'; scope: 'session'; owner: {} }
+    /**
+     * Marks drawn over the usage bar of the open context panel. An entry
+     * positions itself absolutely by window share: `left: 70%` sits where the
+     * bar reads 70%. The layer takes no pointer input; anything the user must
+     * operate belongs in `conversation.context.control`.
+     */
+    'conversation.context.marker': { kind: 'list'; scope: 'session'; owner: ContextUsageOwnerProps }
+    /**
+     * Controls about context capacity, stacked under the composition rows of
+     * the open context panel. Entries mount when the panel opens, so a read on
+     * mount is a read on open.
+     */
+    'conversation.context.control': { kind: 'list'; scope: 'session'; owner: ContextUsageOwnerProps }
   }
 
   /**
@@ -613,6 +630,18 @@ export interface ChatNodeInjected {
   }
 }
 
+/** Durable user prompt supplied to each registered message action. */
+export interface UserActionOwnerProps {
+  /** Durable identity when the projection carries one. */
+  messageId?: MessageId | undefined
+  /** Plain text used by Copy. */
+  text: string
+  /** Images and files attached to the prompt. */
+  attachmentCount: number
+  /** Sequence of the owning turn/start event. */
+  turnStartSeq: number
+}
+
 /** Stable owner currency delivered to one keyed Chat business renderer. */
 export interface ChatNodeOwnerProps {
   /** Open an independent auxiliary detail tab when the shell provides one. */
@@ -633,6 +662,8 @@ export interface ChatNodeOwnerProps {
   /** Render a historical image group through the attachment slot. */
   renderMessageImages: RenderMessageImages
   fileMentions: (owner: TurnTailOwnerProps) => MarkdownFileMentions | undefined
+  /** Logged start missing from the loaded window, only for the matching settled turn. */
+  recoveredTurnStart?: number | undefined
   /** Turn-process disclosure controller for the process summary row. `foldable`
    *  gates the toggle itself; `hasContent` reports process evidence to collapse. */
   turnProcess?: {
@@ -750,6 +781,11 @@ export interface ConversationSessionInjected {
 
 /** Business callbacks injected into the strict session header seat. */
 export interface ConversationSessionHeaderInjected {
+  /** Live per-Session activity providers and an optional authenticated preference namespace. */
+  panel?: {
+    hub: import('../panel/activities.ts').SessionPanelActivityHub
+    preferenceKey: string | undefined
+  }
   /** Views projected from the `conversation.view` slot ledger. */
   views: {
     list: () => readonly ViewTab[]
@@ -803,6 +839,8 @@ export interface ComposerBarOwnerProps {
 
 /** Injected share of the composer-bar entry (package-internal faces). */
 export interface ComposerBarInjected {
+  /** Resolve one in-document Session row into a reference at the current insertion point. */
+  dropSession?: (id: string, offset: number, signal: AbortSignal) => Promise<void>
   /** The InputBar-exclusive keyboard/DOM command face (private plane); absent with the session. */
   keyboard: ComposerKeyboard | undefined
   /** Report the first painted editable textarea; omitted after readiness and without a session. */
@@ -871,11 +909,20 @@ export interface InputControlOwnerProps {
   onOpenSettings?: (section: 'model' | 'reasoning' | 'permission') => void
 }
 
+/** Owner share of the context panel's marker and control entries. */
+export interface ContextUsageOwnerProps {
+  /** Estimated size of the next request, as shown in the panel header. */
+  usedTokens: number
+  /** Context capacity of the newest request route. */
+  contextWindow: number
+}
+
 /** Full composer-bar props: standard kit & owner share & control-seat render share & injected share (hooks bound) & locale seat. */
 export type ComposerBarProps =
   PropsRuntime<'conversation.composer.bar'>
   & PropsRenderSlots<
-    'conversation.input.attachments' | 'conversation.input.plan' | 'conversation.input.model' | 'conversation.input.status'
+    'conversation.input.attachments' | 'conversation.input.placeholder' | 'conversation.input.plan' | 'conversation.input.model' | 'conversation.input.status'
+    | 'conversation.context.marker' | 'conversation.context.control'
   >
   & InjectFace<ComposerBarInjected>
   & PropsLocale<'conversation'>
@@ -1151,6 +1198,8 @@ export interface ChatScrollPosition {
  * outside the view (layout orchestration; the session object layer).
  */
 export interface ChatViewInjected {
+  /** Append selected visible message text to the owning unsent draft if still editable. */
+  quote?: (text: string) => boolean
   /** Address a local file preview to the Runtime and Session that own the transcript. */
   fileMediaAddress?: (url: string) => string | undefined
   /** Open an HTTP(S) link beside this Session; absent delegates preserve native navigation. */
@@ -1164,8 +1213,10 @@ export interface ChatViewInjected {
    * by the chat view and preserved for retry.
    */
   openFile: (path: string, options?: { line?: number }) => Promise<void>
+  /** Observe the path against the same Session and runtime that own preview reads. */
+  filePresence?: (path: string, cwd: string | undefined) => HostObservable<boolean>
   loadOlder: () => void
-  /** Materialize older pages for an index-only turn marker before scrolling. */
+  /** Materialize older pages for a clipped or index-only turn before scrolling. Without it, readers can page manually. */
   loadHistoryUntil?: (targetSeq: number) => Promise<boolean>
   /** Resolve a session-authorized historical image for inline display. */
   loadImage: (attachment: ImageAttachmentRef) => Promise<string>

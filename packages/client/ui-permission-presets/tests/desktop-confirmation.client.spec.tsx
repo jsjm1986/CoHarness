@@ -11,14 +11,19 @@ afterEach(cleanup)
 const ok = <T,>(value: T) => ({ rpcId: 'r' as never, result: { ok: true as const, value } })
 function fixture() {
   const value: DesktopConfirmation = { rootSessionId: 'root' as SessionId, nodeId: 'node', desktop: 'display-0', userId: 12,
-    eligible: true, confirmed: false, occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 } }
+    eligible: true, confirmed: false, idleTtlMs: 1_800_000,
+    occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 } }
   const status = vi.fn<ConnectionHandle['api']['desktop']['status']>().mockResolvedValue(ok(value))
   const confirm = vi.fn<ConnectionHandle['api']['desktop']['confirm']>().mockImplementation(async payload => ok({ ...value, confirmed: payload.confirmed }))
   const state = createSnapshotStore<'connected' | 'reconnecting' | undefined>('connected')
   const host = createSnapshotStore<{ executionAuthorityRequired: boolean; computerUseUnavailableReason?: 'headless' | 'disabled' } | undefined>({ executionAuthorityRequired: true })
   const connection = { api: { desktop: { status, confirm } }, state, hostDescription: host } as unknown as ConnectionHandle
-  const props = { sessionId: 'pane' as SessionId, connection, t: (key: keyof typeof desktopEn) => desktopEn[key] } as DesktopConfirmationProps
-  return { value, status, confirm, state, host, props }
+  const activity = new Set<(root: SessionId) => void>()
+  const subscribeActivity = (listener: (root: SessionId) => void) => { activity.add(listener); return () => { activity.delete(listener) } }
+  const t = (key: keyof typeof desktopEn, params: Record<string, unknown> = {}) =>
+    desktopEn[key].replace(/\{(\w+)\}/gu, (_match, name: string) => String(params[name]))
+  const props = { sessionId: 'pane' as SessionId, connection, subscribeActivity, t } as DesktopConfirmationProps
+  return { value, status, confirm, state, host, props, activity }
 }
 
 it.each(['headless', 'disabled'] as const)('explains %s provider availability without offering a confirmation gesture', async (unavailableReason) => {
@@ -190,4 +195,35 @@ it.each([true, false])('discards a pending save after closing the dialog (resolv
   await act(async () => { if (resolves) reply.resolve(ok({ ...f.value, confirmed: true })); else reply.reject(new Error('cancelled')); await reply.promise.catch(() => undefined) })
   expect(f.confirm.mock.calls[0]![1]!.aborted).toBe(true)
   expect(screen.queryByText(desktopEn.granted)).toBeNull()
+})
+
+it.each([
+  [{ available: true, inUse: false, heldByThisSession: false, queued: 0 }, desktopEn.occupancyFree],
+  [{ available: true, inUse: true, heldByThisSession: true, queued: 2 }, desktopEn.occupancyOwn],
+  [{ available: true, inUse: true, heldByThisSession: false, queued: 2 }, 'In use by another conversation, 3 ahead'],
+  [{ available: false, inUse: true, heldByThisSession: false, queued: 0 }, desktopEn.occupancyUnavailable],
+])('shows who can use the desktop next and when an unused application is released', async (occupancy, text) => {
+  const f = fixture()
+  f.status.mockResolvedValue(ok({ ...f.value, occupancy }))
+  render(<DesktopConfirmationAction {...f.props} />)
+  fireEvent.click(screen.getByRole('button', { name: /Desktop access/ }))
+  await screen.findByText(text)
+  expect(screen.getByText(/After 30 minutes without a desktop operation/)).toBeTruthy()
+})
+
+it('refreshes the closed status dot after this conversation changes and ignores other conversations', async () => {
+  const f = fixture()
+  render(<DesktopConfirmationAction {...f.props} />)
+  const trigger = screen.getByRole('button', { name: /Desktop access/ })
+  await waitFor(() => { expect(trigger.getAttribute('aria-description')).toBe(desktopEn.statusPending) })
+  f.status.mockResolvedValue(ok({ ...f.value, confirmed: true }))
+  act(() => { for (const listener of f.activity) listener('other' as SessionId) })
+  expect(f.status).toHaveBeenCalledOnce()
+  act(() => { for (const listener of f.activity) listener('root' as SessionId) })
+  await waitFor(() => { expect(trigger.getAttribute('aria-description')).toBe(desktopEn.statusConfirmed) })
+  fireEvent.click(trigger)
+  await waitFor(() => { expect(f.status).toHaveBeenCalledTimes(3) })
+  expect(f.activity.size).toBe(1)
+  act(() => { for (const listener of f.activity) listener('root' as SessionId) })
+  expect(f.status).toHaveBeenCalledTimes(3)
 })

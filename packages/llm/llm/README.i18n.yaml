@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm/README.md
 document:
-  en: 4cda1eb5778b0859f5d4f06651fec6f78467afc1
-  zh: 4e37f612ca57d80315b1abe86064e24e087f1599
+  en: 0623fb2ba6245812045c74df813a825b4d267e74
+  zh: b12b49e62d946e77ebce133d57b0da0b85306db4
 /:
   en: 860509fb08c860f4
   zh: b2c4448e8afc1f12
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-llm/use-this-package:
-  en: 59f6ef8fec06b05a
-  zh: 7babada65594fe7f
+  en: 873f9ad3b86f41cc
+  zh: b19662fd9b8d063c
 /deepseek-ai-dsh-llm/use-this-package/when-to-choose-it:
   en: c3ecb5a1421f27db
   zh: 4bbd3c0e513845e1
@@ -33,14 +33,14 @@ document:
   en: 1407d574920a35c7
   zh: c381013be8723ace
 /deepseek-ai-dsh-llm/understand-the-implementation:
-  en: 9630d7e26193a512
-  zh: 94222c2a487c4b8c
+  en: 90cf789163fd2c6e
+  zh: 7891d8ae18974b4f
 /deepseek-ai-dsh-llm/understand-the-implementation/design-philosophy:
   en: 6a41eadc2871c01d
   zh: ab279b8f21d322fa
 /deepseek-ai-dsh-llm/understand-the-implementation/source-map:
-  en: 04db3e8b85a87c96
-  zh: e53c9f039d67d60f
+  en: 49e42c2b86a48995
+  zh: ba966ddf252560af
 /deepseek-ai-dsh-llm/understand-the-implementation/main-flow:
   en: da72f8a2e6211e02
   zh: bdd5bd373fada7e3

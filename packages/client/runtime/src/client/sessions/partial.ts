@@ -13,6 +13,7 @@ interface TextSlot {
   readonly mutable: true
   readonly kind: 'text'
   rawText: string
+  prefixResolved: boolean
   version: number
   snapshotVersion: number
   snapshot?: AssistantBlock
@@ -56,7 +57,7 @@ function isMutableSlot(value: AssistantBlock | MutableSlot): value is MutableSlo
 
 function newSlot(blockType: string): MutableSlot {
   switch (blockType) {
-    case 'text': return { mutable: true, kind: 'text', rawText: '', version: 0, snapshotVersion: -1 }
+    case 'text': return { mutable: true, kind: 'text', rawText: '', prefixResolved: false, version: 0, snapshotVersion: -1 }
     case 'reasoning': return { mutable: true, kind: 'reasoning', text: '', version: 0, snapshotVersion: -1 }
     case 'tool-call': return {
       mutable: true, kind: 'tool-call', callId: '', name: '', argumentsText: '', version: 0, snapshotVersion: -1,
@@ -65,12 +66,28 @@ function newSlot(blockType: string): MutableSlot {
   }
 }
 
+// Only an initial tag can hide text. Once a plain prefix or the answer after
+// a closed tag is visible, later appends cannot change that decision.
+function visibleText(slot: TextSlot): string {
+  if (slot.prefixResolved) return slot.rawText
+  const text = sanitizeAssistantText(slot.rawText)
+  if (text !== '' && (text !== slot.rawText || /^\s*[^\s<]/u.test(text))) {
+    slot.prefixResolved = true
+    slot.rawText = text
+  }
+  return text
+}
+
 function materializeSlot(value: AssistantBlock | MutableSlot): AssistantBlock {
   if (!isMutableSlot(value)) return value
   if (value.snapshot !== undefined && value.snapshotVersion === value.version) return value.snapshot
   let snapshot: AssistantBlock
   switch (value.kind) {
-    case 'text': snapshot = { kind: 'text', text: sanitizeAssistantText(value.rawText) }; break
+    case 'text': {
+      const text = visibleText(value)
+      snapshot = value.snapshot?.kind === 'text' && value.snapshot.text === text ? value.snapshot : { kind: 'text', text }
+      break
+    }
     case 'reasoning': snapshot = { kind: 'reasoning', text: value.text }; break
     case 'tool-call': snapshot = {
       kind: 'tool-call', callId: value.callId, name: value.name, argsRaw: value.argumentsText,
@@ -84,8 +101,8 @@ function materializeSlot(value: AssistantBlock | MutableSlot): AssistantBlock {
 
 /**
  * Incremental assistant block accumulator shared by Chat, Trajectory, and
- * partial-stream consumers. Delta admission is constant work; text is joined
- * and sanitized only when a consumer requests a published snapshot.
+ * partial-stream consumers. A snapshot coalesces pending deltas and checks
+ * the tagged prefix only until the visible answer is known.
  */
 export class IncrementalAssistantBlocks {
   private slots: Slot[]
@@ -116,6 +133,7 @@ export class IncrementalAssistantBlocks {
    */
   textDelta(index: number, text: string): void {
     const previous = this.slots[index]
+    if (text === '' && previous?.kind === 'text') return
     const slot = previous !== undefined && isMutableSlot(previous) && previous.kind === 'text'
       ? previous
       : newSlot('text') as TextSlot
@@ -133,6 +151,7 @@ export class IncrementalAssistantBlocks {
    */
   reasoningDelta(index: number, text: string): void {
     const previous = this.slots[index]
+    if (text === '' && previous?.kind === 'reasoning') return
     const slot = previous !== undefined && isMutableSlot(previous) && previous.kind === 'reasoning'
       ? previous
       : newSlot('reasoning') as ReasoningSlot
@@ -152,6 +171,8 @@ export class IncrementalAssistantBlocks {
    */
   toolCallDelta(index: number, id: string, name: string | undefined, argumentsDelta: string): void {
     const previous = this.slots[index]
+    if (argumentsDelta === '' && previous?.kind === 'tool-call'
+      && (previous.callId !== '' || id === '') && (name === undefined || name === previous.name)) return
     const slot = previous !== undefined && isMutableSlot(previous) && previous.kind === 'tool-call'
       ? previous
       : newSlot('tool-call') as ToolCallSlot
@@ -194,7 +215,16 @@ export class IncrementalAssistantBlocks {
    */
   snapshot(): AssistantBlock[] {
     if (!this.dirty) return this.value
-    this.value = this.slots.flatMap(slot => slot === undefined ? [] : [materializeSlot(slot)])
+    let updated: AssistantBlock[] | undefined
+    let index = 0
+    for (const slot of this.slots) {
+      if (slot === undefined) continue
+      const block = materializeSlot(slot)
+      if (updated === undefined && this.value[index] !== block) updated = this.value.slice(0, index)
+      updated?.push(block)
+      index++
+    }
+    if (updated !== undefined) this.value = updated
     this.dirty = false
     return this.value
   }
@@ -216,7 +246,6 @@ export function isVisibleAssistantChunk(type: string): boolean {
 /** Assistant stream accumulator: folds StreamChunks into AssistantBlock[] with block-level immutability. */
 export class PartialAccumulator {
   private readonly accumulator: IncrementalAssistantBlocks
-  private changed = true
   private snapshot: PartialAssistant
 
   /**
@@ -230,39 +259,34 @@ export class PartialAccumulator {
     initialBlocks: readonly AssistantBlock[] = [],
   ) {
     this.accumulator = new IncrementalAssistantBlocks(initialBlocks)
-    this.snapshot = { turn, step, blocks: [...initialBlocks] }
+    this.snapshot = { turn, step, blocks: this.accumulator.snapshot() }
   }
 
   /**
    * Fold one chunk.
    * @param chunk - the stream chunk.
-   * @returns whether it caused a visible change (usage/finish return false, skipping notification).
+   * @returns whether this chunk can change the visible blocks. Usage and finish skip notification.
    */
   push(chunk: StreamChunk): boolean {
     switch (chunk.type) {
       case 'block-start': {
         this.accumulator.start(chunk.index, chunk.blockType)
-        this.changed = true
         return true
       }
       case 'text-delta': {
         this.accumulator.textDelta(chunk.index, chunk.text)
-        this.changed = true
         return true
       }
       case 'reasoning-delta': {
         this.accumulator.reasoningDelta(chunk.index, chunk.text)
-        this.changed = true
         return true
       }
       case 'tool-call-delta': {
         this.accumulator.toolCallDelta(chunk.index, String(chunk.id), chunk.name, chunk.argumentsDelta)
-        this.changed = true
         return true
       }
       case 'block-end': {
         this.accumulator.end(chunk.index, chunk.block)
-        this.changed = true
         return true
       }
       default:
@@ -277,10 +301,8 @@ export class PartialAccumulator {
    * @returns the cached snapshot (the blocks array reference only changes after a mutation).
    */
   toPartial(): PartialAssistant {
-    if (this.changed) {
-      this.snapshot = { turn: this.turn, step: this.step, blocks: this.accumulator.snapshot() }
-      this.changed = false
-    }
+    const blocks = this.accumulator.snapshot()
+    if (blocks !== this.snapshot.blocks) this.snapshot = { turn: this.turn, step: this.step, blocks }
     return this.snapshot
   }
 }

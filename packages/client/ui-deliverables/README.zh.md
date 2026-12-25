@@ -24,6 +24,8 @@ Web 轮次末尾展示已记录的工作区变化与显式文件交付。每个�
 <a id="historical-review-and-current-files"></a>
 ## 历史审阅与当前文件
 
+在触屏上，文件图标和文件名组成预览区，与打开按钮和文件菜单各自独立。审阅工具栏可换行，以便用户点按各个控件。
+
 桌面应用打开当前文件经核验的私有副本。需要编辑工作区原文件时，可在同一菜单选择文件管理器。
 
 [工作区记录器](../../deliverables/workspace-changes/README.zh.md)通过 `workspace/changes` 通知摘要；[present 工具](../../deliverables/tool-present/README.zh.md)记录 `deliverables/presented`。`deliverablesDefinition` 将这些事件折叠为轮次数据，不扫描对话历史。修改位置回退保留对声明 diff 或 edit 渲染意图的工具的支持。隐藏代码对比后，变更公告不会再隐藏普通文件产物入口。显式交付物仍优先展示。

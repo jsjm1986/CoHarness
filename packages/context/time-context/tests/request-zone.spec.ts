@@ -21,12 +21,17 @@ function browserMessage(timeZone: string): UserMessage {
 }
 
 describe('browser request-zone context', () => {
-  it('derives missing, unique, and sorted mixed zones from user-rpc messages only', () => {
+  it('derives missing, unique, and sorted mixed zones from user messages with or without RPC ids', () => {
     const plugin = createUserMessage({
       content: [{ type: 'text', text: 'plugin' }],
       source: { kind: 'test' },
     })
     expect(deriveBrowserTimeZoneContext([plugin])).toEqual({ kind: 'missing' })
+    const sdkMessage = createUserMessage({
+      content: [{ type: 'text', text: 'sdk prompt' }],
+      source: { kind: 'user', clientTimeZone: 'Asia/Shanghai' },
+    })
+    expect(deriveBrowserTimeZoneContext([sdkMessage])).toEqual({ kind: 'resolved', timeZone: 'Asia/Shanghai' })
     expect(deriveBrowserTimeZoneContext([
       browserMessage('Asia/Shanghai'),
       browserMessage('Asia/Shanghai'),

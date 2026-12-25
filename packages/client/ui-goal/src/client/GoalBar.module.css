@@ -13,6 +13,7 @@
     var(--dsh-composer-dock-inset) -
     var(--dsh-composer-dock-inset)
   );
+  max-width: calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset));
   margin: 0 auto;
 }
 
@@ -22,10 +23,8 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  max-width: calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset));
   min-height: 36px;
   flex-wrap: wrap;
-  margin: 0 auto;
   padding: var(--dsw-space-1) 5px var(--dsw-space-1) var(--dsw-space-3);
   border: 0.5px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-lg);

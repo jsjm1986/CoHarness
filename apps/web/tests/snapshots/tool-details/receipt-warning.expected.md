@@ -18,7 +18,14 @@
 - button "Copy":
   - img
 - code: "{ \"job_id\": \"b824aa9f-0adf-4e55-a6e1-0d86dff0cb8b\", \"reason\": \"free the bounded task slot\" }"
-- text: Output Recorded result
+- text: Output
+- button "Download output":
+  - img
+  - text: Download output
+- button "Save to My Documents":
+  - img
+  - text: Save to My Documents
+- text: Recorded result
 - list:
   - listitem:
     - text: b824aa9f-0adf-4e55-a6e1-0d86dff0cb8b Cancellation requested

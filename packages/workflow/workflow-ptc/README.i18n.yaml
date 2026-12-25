@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/workflow/workflow-ptc/README.md
 document:
-  en: 8606f4e7d768a9e7333fc010a4a52c057091ff59
-  zh: 78598de3f658495f383926d69caebdb9e3d1a6d2
+  en: 6afa4a027401ca2e64031b7dca32beceedcd9de9
+  zh: 61ed6ff811dc7e66bc39685eb6c0d16ae9fcdc08
 /:
   en: c38b437e7e319d4b
   zh: 2da5213a6120586c
@@ -24,8 +24,8 @@ document:
   en: 9c31c6e17ba018ed
   zh: 85ffe20ce8a5a371
 /deepseek-ai-dsh-workflow-ptc/use-this-package/results-and-failures:
-  en: f9df868f730e6a7e
-  zh: 4cba9f1859a40b03
+  en: 84b17d2dd9987189
+  zh: d1db3e273b4efbcb
 /deepseek-ai-dsh-workflow-ptc/use-this-package/file-policy-and-cancellation:
   en: fb471dec664175bb
   zh: 5a14f31abcdab2c5

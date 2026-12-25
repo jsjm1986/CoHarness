@@ -12,7 +12,7 @@ Production executables are named `deepseek-harness-sdk-runtime-<platform>-<arch>
 
 Each target also requires `<executable-stem>-office/`, where the stem excludes `.exe`. This directory contains the complete installed Office packages and their dependencies, preserving engine resources, manifests, licenses, source inventories, and helper permissions. Copy this directory together with the executable and platform resources. A missing target engine fails the sidecar build with its npm package name and target platform/architecture.
 
-Each platform's installed set includes `<platform>-<arch>/primary-runtime/` (CPython, locked Office Python libraries, standalone Node, and pnpm) and sibling `office-skills/` (the seven Office skill folders). These are ordinary relocatable files, not bytes embedded in the executable. The shared builder selects target-native archives for all five wheel targets and executes its smoke on the native build host. Packaging and installed-runtime lookup check all seven `SKILL.md` files, the pnpm entry point, the Node package directory, platform metadata, and executable permissions for Python and Node. On Windows the ripgrep filename replaces the executable’s `.exe` suffix with `-rg.exe`. The short platform directory avoids repeating the executable name in Python DLL paths on Windows.
+Each platform ships `<platform>-<arch>/primary-runtime/` with CPython, Office libraries including `pypdf`, standalone Node and pnpm. The sibling `office-skills/` directory contains the `office` skill and the original seven workflows for explicitly configured CLI integrations.
 
 The packaged entry `runtime-bootstrap.mjs` supplies `DSH_BUNDLED_PRIMARY_RUNTIME` as a carrier default, resolves the adjacent `<executable-stem>-office/` package tree for the Office kit, and dispatches `DSH_SUBPROCESS_RUNNER` and PTC worker modes before the `dsh` CLI runs. The `sdk` profile uses the bundled primary runtime when `DSH_PRIMARY_RUNTIME` is unset; an explicit path overrides it, and an empty string disables the query and Office provider. External payloads retain the `primary-runtime/` plus sibling `office-skills/` layout. Loaded skills expose the bundled Node and adjacent Office CLI as absolute paths; custom Python-only payloads must patch `skill-office.config.cli: false` or supply `skill-office.config.node`. The SDK reads Python in place without copying it into `DSH_HOME`. Source and dev-only Node carriers have no bundled default; they use an explicit `DSH_PRIMARY_RUNTIME`.
 
@@ -23,11 +23,15 @@ Skill selection is independent of delivery: project, custom-directory, and user 
   disabled: true
 ```
 
-Office operation skills call the bundled Node executable and LibreOffice Kit CLI through absolute paths the provider appends at load. See the [Office provider](../../packages/skill/skill-office/README.md#use-this-package) for interpreter and CLI selection and for replacing the skill collection. Use the filesystem skill provider for arbitrary skill collections. Configuration patches apply at process startup; changing skills does not require rebuilding the runtime wheels or Python environment.
+The default skill invokes the document tools. The [Office provider](../../packages/skill/skill-office/README.md#use-this-package) accepts explicit `node` and `cli` paths for the original workflows. Linux x64 and arm64 sidecars use the declared glibc engine when present.
 
 Repository builds also materialize a dev-only `runtime/node/` carrier. It runs `node runtime/node/runtime-bootstrap.mjs` on system Node 22.19 or newer. It is never selected automatically and is excluded from wheels and sdists.
 
 Both carriers execute the same `dsh` grammar and shipped profiles, including the standalone `sdk-minimal` tree and the full `web` profile with its frontend assets. The private `dsh-python-runtime-closure` manifest defines the packaged dependency closure. This package also checks in `runtime/cordis.yml`, a bundled bootstrap composition selectable through an explicit `DSH_CORDIS_CONFIG` or argv config path.
+
+Both launch modes support `sdk-preset`. When the single executable resumes an older JSONL session, it verifies the migrated log before publishing the successor. The earlier generation remains at its original path.
+
+The keyless `sdk-restart` smoke checks V3 migration and restores an agent preset after the default changes. Use `--scenario sdk-preset` with `scripts/smoke-python-runtime.py --exe <path>` to check the four installed agent presets against the loopback model.
 
 The closure includes the [resource-budget service definition](../../packages/context/resource-budget/README.md) and [model-access service definition](../../packages/llm/model-access/README.md) required by model, native-operation and subprocess consumers. Provider activation remains owned by the selected composition.
 

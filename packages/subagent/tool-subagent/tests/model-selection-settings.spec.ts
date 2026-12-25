@@ -345,7 +345,7 @@ describe('SubagentModelSelectionConfig', () => {
       .mockReturnValue({ enabled: true, allowedModels: ALLOWED_MODELS })
 
     expect(() => { ctx.emit(scopeTarget({}, scopeOf(preset.ctx)), 'tools/change') })
-      .toThrow('transient settings read')
+      .toThrow(expect.objectContaining({ name: 'AggregateError', errors: [new Error('transient settings read')] }))
     ctx.emit(scopeTarget({}, scopeOf(preset.ctx)), 'tools/change')
     await vi.waitFor(() => { expect(selectable(ctx, handle.agent)).toBe(true) })
 

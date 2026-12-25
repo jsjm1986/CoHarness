@@ -300,6 +300,13 @@ export function parseProjectModelSettings(value: unknown): ProjectModelSettingsV
   }
 }
 
+/** Validate the level-to-value map of one discovered model. */
+function reasoningEfforts(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return undefined
+  return Object.fromEntries(Object.entries(object(value))
+    .map(([level, wire]) => [level, nonEmptyText(wire, 'discovered reasoning level')]))
+}
+
 function discoveredModels(value: unknown): DiscoveredModelView[] {
   if (!Array.isArray(value)) throw new Error('invalid project model discovery response')
   return value.map((modelValue) => {
@@ -307,12 +314,18 @@ function discoveredModels(value: unknown): DiscoveredModelView[] {
     const contextWindow = optionalPositiveInteger(model.contextWindow, 'discovered context window')
     const maxTokens = optionalPositiveInteger(model.maxTokens, 'discovered max tokens')
     const inputModalities = modalities(model.inputModalities, 'discovered input modalities')
+    const efforts = reasoningEfforts(model.reasoningEfforts)
+    if (model.reasoning !== undefined && typeof model.reasoning !== 'boolean') {
+      throw new Error('invalid project model settings discovered reasoning support')
+    }
     return {
       id: nonEmptyText(model.id, 'discovered model id'),
       ...model.name === undefined ? {} : { name: nonEmptyText(model.name, 'discovered model name') },
       ...contextWindow === undefined ? {} : { contextWindow },
       ...maxTokens === undefined ? {} : { maxTokens },
       ...inputModalities === undefined ? {} : { inputModalities },
+      ...model.reasoning === undefined ? {} : { reasoning: model.reasoning },
+      ...efforts === undefined ? {} : { reasoningEfforts: efforts },
     }
   })
 }

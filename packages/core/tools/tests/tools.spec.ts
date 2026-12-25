@@ -727,7 +727,7 @@ describe('ToolRuntime', () => {
       callId: ToolCallId('nested'),
       name: 'meta-suppression',
       arguments: {},
-      parent: Symbol('outer') as ToolExecutionToken,
+      parent: { token: Symbol('outer') as ToolExecutionToken, host: undefined },
     })
     expect(direct.meta).toEqual({ card: true })
     expect(nested.meta).toEqual({ card: true })
@@ -756,7 +756,7 @@ describe('ToolRuntime', () => {
       async execute(_args, exec) {
         call += 1
         const nested = await executeToolFixture(ctx, {
-          signal: exec.signal, callId: ToolCallId(`nested-${call}`), name: 'terminal-nested', arguments: {}, parent: exec.token,
+          signal: exec.signal, callId: ToolCallId(`nested-${call}`), name: 'terminal-nested', arguments: {}, parent: Object.freeze({ token: exec.token, host: exec.host }),
         })
         if (nested.concludesTurn) exec.concludeTurn()
         return nested.isError ? 'nested failed, composite recovered' : 'nested succeeded'
@@ -2376,7 +2376,7 @@ describe('ToolRuntime', () => {
     })
 
     // The throwing emit must roll the entry back, not leak it.
-    expect(() => ctx.tools.register(echoTool)).toThrow('boom change listener')
+    expect(() => ctx.tools.register(echoTool)).toThrow(expect.objectContaining({ name: 'AggregateError', errors: [new Error('boom change listener')] }))
     expect(ctx.tools.get('echo')).toBeUndefined() // rolled back, not leaked
     expect(ctx.tools.schemas()).toHaveLength(0)
 

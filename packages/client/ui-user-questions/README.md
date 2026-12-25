@@ -25,6 +25,8 @@ This package presents an agent's question in the Web client as an interactive ca
 <a id="use-this-package"></a>
 ## Use this package
 
+A terminal recommendation badge is presentation text. Submissions omit it unless removing it would empty the option or make it indistinguishable from another answer. Review recognizes both older labeled replies and stripped labels.
+
 When the agent asks a question, the attached card temporarily occupies the composer seat: answer each question, navigate with the pager, or skip it. Enter and Space activate the focused option without submitting answers. Single-select choices advance immediately. In a text field, Enter continues the flow and submits once every question is answered or skipped, while Shift+Enter breaks a line instead (during IME composition Enter only confirms the input candidate without advancing).
 
 ### Answering
@@ -54,6 +56,8 @@ The card has two sources. A live Host request creates it and carries the answer 
 A pending answer or cancellation waits for the transport receipt. A transport failure or refused receipt keeps the card and draft available and restores the controls with a localized retry message; the original failure is recorded in browser diagnostics without the draft. An accepted receipt does not replace the Host projection, so the card keeps its draft until that projection closes it. If the call turns continued while a submission is in flight, the controls re-arm with a hint so the same draft goes through the Remote path. Pristine focus freezes this browser's remaining countdown and blur resumes that remainder. The first answer mutation changes the local wait to indefinite, and `Take time` does the same explicitly. Those choices persist with this browser's draft across Session navigation and reload. Another browser has its own countdown and can still settle the shared request; the Host projection remains the authority for whether the question is open or continued. A failed timeout receipt stops the local countdown but keeps its answer channel available, and emits a warning for the unconfirmed timeout.
 
 Each Session and pending request has an independent draft in browser storage. Switching Sessions, reloading the page, or restarting the same browser restores unfinished input; a hidden panel keeps its draft for the next time it is opened, a closed card clears its own, and a later card prunes drafts no card owns. Drafts do not synchronize to another browser or device; the Host-projected question does.
+
+When the Host withdraws an open question, closing its last request moves the unsent answers from the mounted card to the original writable Session composer once. Each answer includes the question and its selected or typed values. The composer skips untouched suggestions, skipped questions, continued requests, reviews and locally accepted submissions or cancellations. If withdrawal precedes the receipt, recovery waits for the result.
 
 A browser that reconnects while the tool call is open receives the pending request again and can still complete it with the remaining time. A Session reopened after the agent or process ended shows the card as continued; submitting resumes the Session's root agent and enters the answer as a new user turn.
 

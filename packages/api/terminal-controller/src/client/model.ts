@@ -21,6 +21,7 @@ export type { TerminalInputChannel, TerminalInputChannelFactory, TerminalInputCh
 
 /** The generated terminal namespace's browser-facing operations. */
 export type TerminalRemote = Pick<ClientRemote['terminal'], 'environment' | 'shells' | 'list' | 'create' | 'retain' | 'follow' | 'write' | 'resize' | 'rename' | 'close'>
+  & Partial<Pick<ClientRemote['terminal'], 'agentTerminals' | 'agentOutput' | 'agentInput' | 'handBack'>>
 
 /** Product error identifiers translated by the terminal UI. */
 export type TerminalViewIssue = 'pendingCreation' | 'missingTerminal' | 'inputFull' | 'attachmentEnded' | 'invalidOutput' | 'terminalLimit' | 'forbidden'

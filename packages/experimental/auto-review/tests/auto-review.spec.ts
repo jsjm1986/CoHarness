@@ -1091,7 +1091,7 @@ describe('PTC and bypass semantics', () => {
     const result = await executeToolFixture(ctx, {
       signal: new AbortController().signal,
       rootCallId: outerCallId,
-      parent: Symbol('outer execution') as ToolExecutionToken,
+      parent: { token: Symbol('outer execution') as ToolExecutionToken, host: undefined },
       callId: subCallId,
       name: 'probe',
       schema: { name: 'probe', description: 'logged inner description', parameters },
@@ -1189,7 +1189,7 @@ describe('PTC and bypass semantics', () => {
     const result = await executeToolFixture(ctx, {
       signal: new AbortController().signal,
       rootCallId: outerCallId,
-      parent: Symbol('outer execution') as ToolExecutionToken,
+      parent: { token: Symbol('outer execution') as ToolExecutionToken, host: undefined },
       callId: subCallId,
       name: 'probe',
       schema: { name: 'probe', description: 'current inner description', parameters: { type: 'object' } },
@@ -1869,7 +1869,7 @@ describe('logged-fact failures', () => {
       const result = await executeToolFixture(ctx, {
         signal: new AbortController().signal,
         rootCallId: item.execute?.root ?? outer,
-        parent: Symbol('parent') as ToolExecutionToken,
+        parent: { token: Symbol('parent') as ToolExecutionToken, host: undefined },
         callId: inner,
         name: item.execute?.name ?? 'probe',
         ...item.schema === null ? {} : { schema: item.schema ?? { name: 'probe', description: 'probe', parameters: { type: 'object' } } },

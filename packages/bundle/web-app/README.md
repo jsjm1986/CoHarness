@@ -13,6 +13,8 @@ The active Web runtime owns URL publication and browser handoff while Loader set
 
 The Web bundle selects document storage from the inherited Gateway credential channel captured at launch. A managed launch waits for the Gateway provider and never opens the local provider while dependencies load; standalone launches use local storage. Project and user environment files cannot change this selection. Raw Loader hosts without a launch snapshot use their process environment.
 
+The document manager keeps its existing upload, preview and download permissions. To add document authoring, enable the `skill-office` row with `pythonEnvironment: user` or supply a configured Python runtime. The `standard` and `ptc` presets declare document tools after the skill loads.
+
 ## Summary
 
 Run `dsh --profile web` to open a browser GUI with chat, model and settings management, and session history. It uses the same model access, tools, and safety defaults as other dsh surfaces. Startup prints an authenticated URL and normally opens the default browser; SSH sessions and `--no-open` require manual opening. Change the port, allow extra authorities, bind one concrete local IP, and serve HTTPS from a certificate you supply; wildcard addresses are rejected. Remote access uses an advertised HTTP(S) URL behind a prefix-stripping proxy, listener TLS, or plain HTTP on a non-loopback bind. Use `dsh-headless` for one-shot command-line tasks.

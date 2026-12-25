@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   ComposerAttachment, ComposerAttachmentsProps,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { downloadBlob, safeDownloadFilename } from '@deepseek-ai/dsh-client-runtime/client'
 import { AttachmentRail } from '../AttachmentRail.tsx'
 import type { AttachmentRailItem } from '../AttachmentRail.tsx'
 import { DropOverlay } from '../DropOverlay.tsx'
+import type { ImageSaveTarget } from '../MessageImage.tsx'
 import { ImageLightbox } from '@deepseek-ai/dsh-client-ui-primitives'
 import { attachmentRailLabels, dropOverlayLabels, lightboxLabels } from './labels.ts'
 import css from './ComposerAttachments.module.css'
@@ -17,7 +19,12 @@ interface ComposerRailItem extends AttachmentRailItem {
 /** Draft-image rail, document drop target, and original-image preview slot entry. */
 export function ComposerAttachments({
   attachments, lockedImageIds, canAcceptDrop, onAddImages, onRemoveImage, dropLimits, t, active = true,
-}: ComposerAttachmentsProps) {
+  useCanSaveToDocuments, saveToDocuments,
+}: ComposerAttachmentsProps & {
+  useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S
+  saveToDocuments?: (target: ImageSaveTarget) => void
+}) {
+  const canSave = useCanSaveToDocuments?.(value => value) ?? (saveToDocuments !== undefined)
   const [preview, setPreview] = useState<ComposerAttachment | null>(null)
   const [dragActive, setDragActive] = useState(false)
   const dragDepth = useRef(0)
@@ -115,6 +122,19 @@ export function ComposerAttachments({
           alt={preview.file.name || t('image.original')}
           labels={lightboxLabels(t)}
           onClose={closePreview}
+          onDownload={() => {
+            const name = safeDownloadFilename(preview.file.name, 'image', 'png')
+            downloadBlob(preview.file, name)
+          }}
+          onSaveToDocuments={!canSave || saveToDocuments === undefined
+            ? undefined
+            : () => {
+              saveToDocuments({
+                src: preview.previewUrl,
+                fileName: safeDownloadFilename(preview.file.name, 'image', 'png'),
+                mediaType: preview.file.type || 'image/png',
+              })
+            }}
         />
       )}
     </>

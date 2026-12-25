@@ -1,9 +1,19 @@
 /** Runtime-side resolution and revocation of administrator-registered SSH targets. */
 import { readGatewayResponseJson, type GatewayRuntime } from '@deepseek-ai/dsh-gateway-runtime'
-import type { SshAuthorization, SshInvalidationSubject, SshResolvedTarget } from '@deepseek-ai/dsh-ssh'
+import type { SshAuthorization, SshInvalidationSubject, SshResolvedTarget, VerificationRequest } from '@deepseek-ai/dsh-ssh'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
 import { discardGatewayRead } from './response.ts'
+
+const verification = z.strictObject({
+  userId: z.number().int().positive(),
+  revision: z.string().min(1), verificationId: z.uuid(),
+  verificationTasks: z.array(z.strictObject({ name: z.string().min(1), argv: z.array(z.string().min(1)).min(1) })).min(1),
+  config: z.strictObject({
+    host: z.string().min(1), node: z.string().min(1), helper: z.string().min(1),
+    helperHash: z.string().regex(/^[0-9a-f]{64}$/u), workspace: z.string().min(1),
+  }),
+})
 
 const resolvedConfig = z.object({
   host: z.string().min(1), node: z.string().min(1), helper: z.string().min(1),
@@ -51,17 +61,45 @@ export class GatewaySshAuthorization implements SshAuthorization {
     const config = isRecord(value) ? resolvedConfig.safeParse(value.config) : undefined
     if (!this.available() || revision !== this.revision || config === undefined || !config.success || !isRecord(value)
       || value.userId !== principal.claims.user.id) throw denied()
+    return this.track(principal.claims.user.id, config.data)
+  }
+
+  /**
+   * Resolve a dedicated machine from a verified project execution without using personal SSH.
+   * @param targetId - administrator-issued verification machine id.
+   * @param request - live agent and logged call.
+   * @param signal - request cancellation.
+   * @param resolve - revalidate the execution scope and request the dedicated machine.
+   * @returns a tracked grant with a fixed set of commands.
+   */
+  async verification(targetId: number, request: VerificationRequest, signal: AbortSignal,
+    resolve: (input: { targetId: number; sessionId: string; callId: string; action: 'verify' }, signal: AbortSignal) =>
+    Promise<{ actor: number; response: unknown }>): Promise<SshResolvedTarget> {
+    const revision = this.revision, combined = AbortSignal.any([signal, this.lifetime.signal])
+    combined.throwIfAborted()
+    if (!this.available() || this.runtime.identity.kind !== 'project') throw denied()
+    const { actor, response } = await resolve({
+      targetId, sessionId: request.agent.id, callId: request.callId, action: request.action,
+    }, combined)
+    combined.throwIfAborted()
+    const value = verification.safeParse(response)
+    if (!value.success || actor !== value.data.userId || !this.available() || revision !== this.revision) throw denied()
+    const { config, revision: hostRevision, verificationId, verificationTasks } = value.data
+    return { ...this.track(actor, config), revision: hostRevision, verificationId, verificationTasks }
+  }
+
+  private track(userId: number, config: z.infer<typeof resolvedConfig>): SshResolvedTarget {
     const identity = this.runtime.identity
     const grant = {
-      userId: principal.claims.user.id,
+      userId: userId,
       ...(identity.kind === 'project' ? { projectId: identity.id } : {}),
       lifetime: new AbortController(),
     }
     this.grants.add(grant)
     grant.lifetime.signal.addEventListener('abort', () => { this.grants.delete(grant) }, { once: true })
     return {
-      userId: principal.claims.user.id,
-      config: connectionConfig(config.data),
+      userId: userId,
+      config: connectionConfig(config),
       signal: grant.lifetime.signal,
       release: () => { grant.lifetime.abort() },
     }

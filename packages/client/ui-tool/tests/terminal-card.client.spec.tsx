@@ -22,7 +22,7 @@ import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts
 import { SpillLocator } from '@deepseek-ai/dsh-spill'
 import { formatSpillNotice } from '@deepseek-ai/dsh-spill-policy/notice'
 import {
-  isSettledPersistentShellCall, isSpilledShellCall, terminalBlockLabels, terminalCardModel, terminalFailed,
+  isBackgroundShellCall, isSettledPersistentShellCall, isStatuslessShellCall, terminalBlockLabels, terminalCardModel, terminalFailed,
 } from '../src/client/tool/models/terminal-card-model.ts'
 import { createChatStore } from '@deepseek-ai/dsh-client-ui-conversation/src/client/stores.ts'
 import { GenericToolCard, type GenericToolCardProps } from '../src/client/tool/toolviews/GenericToolCard.tsx'
@@ -272,33 +272,121 @@ describe('terminalCardModel', () => {
       content: [{ type: 'text', text: preview }],
       resultView: resultTerminal({ output: preview, exitCode: 0 }),
     })
-    expect(isSpilledShellCall(block)).toBe(true)
+    expect(isStatuslessShellCall(block)).toBe(true)
     expect(terminalCardModel(block)).toBeNull()
     // A notice-only result (the preview could not fit) stays generic as well.
     const noticeOnly = settled({
       content: [{ type: 'text', text: notice }],
       resultView: resultTerminal({ output: notice, exitCode: 0 }),
     })
-    expect(isSpilledShellCall(noticeOnly)).toBe(true)
+    expect(isStatuslessShellCall(noticeOnly)).toBe(true)
     expect(terminalCardModel(noticeOnly)).toBeNull()
   })
 
+  it('keeps a shell result moved to a background job generic: the timeout marker is not an exit status', () => {
+    // A foreground command that outlives its timeout returns its output so far
+    // plus the still-running marker owned by the shell tools' Host renderers;
+    // the command was still running, so no exit status exists to infer.
+    for (const text of [
+      'partial\n[still running after 120000ms; moved to background job bash-7]',
+      '[still running after 1500.5ms; moved to background job pwsh-0123456789abcdef]',
+      // The shape the Host renderers actually emit: the marker, then the job
+      // hand-off guidance as the result tail.
+      'partial\n[still running after 120000ms; moved to background job bash-7]\nThe command keeps running in the background. You will be notified when it finishes; read newer output with job_output, stop it with job_kill.',
+    ]) {
+      const block = settled({
+        content: [{ type: 'text', text }],
+        resultView: resultTerminal({ output: text, exitCode: 0 }),
+      })
+      expect(isStatuslessShellCall(block)).toBe(true)
+      expect(terminalCardModel(block)).toBeNull()
+    }
+    // A marker followed by more output is not the result tail: the exit status
+    // inference stays available.
+    const trailing = 'partial\n[still running after 120000ms; moved to background job bash-7]\nordinary output\n[exit code: 0]'
+    const earlier = settled({
+      content: [{ type: 'text', text: trailing }],
+      resultView: resultTerminal({ output: trailing, exitCode: 0 }),
+    })
+    expect(isStatuslessShellCall(earlier)).toBe(false)
+    // An explicit background launch is already off the exit-status path.
+    const launch = settled({
+      call: { name: 'bash', argsRaw: '{"command":"ls","description":"List","run_in_background":true}' },
+      content: [{ type: 'text', text: 'partial\n[still running after 120000ms; moved to background job bash-7]' }],
+    })
+    expect(isStatuslessShellCall(launch)).toBe(false)
+  })
+
   it('keeps ordinary and background shell results off the spill guard', () => {
-    expect(isSpilledShellCall(settled())).toBe(false)
+    expect(isStatuslessShellCall(settled())).toBe(false)
     const background = settled({
       call: { name: 'bash', argsRaw: '{"command":"ls","description":"List","run_in_background":true}' },
     })
-    expect(isSpilledShellCall(background)).toBe(false)
+    expect(isStatuslessShellCall(background)).toBe(false)
     const foreign = settled({ call: { name: 'fs_read', argsRaw: '{"path":"a"}' } })
-    expect(isSpilledShellCall(foreign)).toBe(false)
-    expect(isSpilledShellCall(running())).toBe(false)
+    expect(isStatuslessShellCall(foreign)).toBe(false)
+    expect(isStatuslessShellCall(running())).toBe(false)
   })
 
-  it('identifies persistent-shell calls by their descriptionless schema', () => {
+  it.each([
+    ['bash', '/at-execution'],
+    ['pwsh', 'C:\\at-execution'],
+  ])('uses the recorded %s directory to identify a one-shot result without a description', (name, cwd) => {
+    const block = settled({
+      call: { name, argsRaw: '{"command":"exit 3"}' },
+      callView: { card: 'terminal', title: 'exit 3' },
+      resultView: resultTerminal({ output: 'failed', exitCode: 3 }),
+      meta: { cwd },
+    })
+    expect(isSettledPersistentShellCall(block)).toBe(false)
+    expect(terminalCardModel(block, '/reopened')?.card).toMatchObject({
+      command: 'exit 3', cwd, output: 'failed', exitCode: 3,
+    })
+    expect(terminalCardModel({ ...block, parentCallId: 'parent' })?.card.exitCode).toBe(3)
+    expect(terminalCardModel({ ...block, meta: { cwd: 'relative' } }, '/reopened')).toBeNull()
+    const legacy = { ...block, meta: {} }
+    expect(isSettledPersistentShellCall(legacy)).toBe(true)
+    expect(terminalCardModel(legacy)).toBeNull()
+  })
+
+  it.each([
+    ['bash', '/work'],
+    ['pwsh', 'C:\\work'],
+  ])('does not infer an exit status from a background %s acknowledgement without a description', (name, cwd) => {
+    const block = settled({
+      call: { name, argsRaw: '{"command":"pwd","run_in_background":true}' },
+      meta: { cwd },
+      content: [{ type: 'text', text: `started background job ${name}-1` }],
+    })
+    expect(isBackgroundShellCall(block)).toBe(true)
+    expect(isSettledPersistentShellCall(block)).toBe(false)
+    expect(terminalCardModel(block)).toBeNull()
+  })
+
+  it.each([
+    { description: null }, { description: ' ' }, { command: ' ' }, { timeoutMs: '1000' },
+    { timeoutMs: 0 }, { workdir: 7 }, { run_in_background: 'true' }, { sandbox_permissions: 'workspace-write' },
+  ])('does not present malformed shell arguments as a job launch %j', (fields) => {
+    const argsRaw = JSON.stringify({ command: 'pwd', run_in_background: true, ...fields })
+    expect(isBackgroundShellCall(settled({ call: { name: 'bash', argsRaw } }))).toBe(false)
+  })
+
+  it.each([
+    ['C:/projects/app', 'C:/projects/app'],
+    ['//server/share/projects/../app', '\\\\server\\share\\app'],
+  ])('keeps the Windows working directory visible before a descriptionless Bash result for %s', (cwd, expected) => {
+    const argsRaw = JSON.stringify({ command: 'pwd', workdir: cwd, timeoutMs: 1000 })
+    const callView: ToolCallView = { card: 'terminal', title: 'pwd', cwd }
+    expect(terminalCardModel(running({ argsRaw, callView }))?.card.cwd).toBe(expected)
+    expect(isBackgroundShellCall(running({ argsRaw, callView }))).toBe(false)
+  })
+
+  it('keeps descriptionless PowerShell results without a recorded directory on the persistent path', () => {
     const persistent = settled({
       call: { name: 'pwsh', argsRaw: '{"command":"Get-ChildItem"}' },
     })
     expect(isSettledPersistentShellCall(persistent)).toBe(true)
+    expect(terminalCardModel(persistent)).toBeNull()
     expect(isSettledPersistentShellCall(settled())).toBe(false)
     expect(isSettledPersistentShellCall(running())).toBe(false)
     const foreign = settled({ call: { name: 'fs_read', argsRaw: '{"path":"a"}' } })
@@ -465,10 +553,17 @@ describe('BashRow terminal card', () => {
     expect(runStateOf(settledView.container)).toBe('done')
   })
 
-  it('a failing exit status surfaces as the collapsed row\'s error state', () => {
+  it.each([
+    [ARGS, 'List files'],
+    ['{"command":"ls -la"}', 'ls -la'],
+  ])('shows the failed command summary for %s', (argsRaw, summary) => {
     const view = render(<BashRow {...rowProps(settled({
+      call: { name: 'bash', argsRaw },
+      callView: argsRaw === ARGS ? callTerminal() : { card: 'terminal', title: 'ls -la' },
+      meta: { cwd: '/work' },
       resultView: resultTerminal({ exitCode: 2 }),
     }))} />)
+    expect(view.getByText(summary)).toBeTruthy()
     expect(view.container.querySelector('[data-variant="bash"]')?.getAttribute('data-state')).toBe('error')
   })
 

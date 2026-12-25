@@ -1,3 +1,4 @@
+import { LLM_IMAGE_APIS, type LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
 import { GatewayInputError } from '../input-error.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -47,6 +48,7 @@ import type { Queryable } from './database.ts'
 import { transaction } from './database.ts'
 import { lockProjectManagement } from './project-management-authority.ts'
 import { lockAdministrator } from './administrator-authority.ts'
+import { imageModelSql } from './image-model-sql.ts'
 import { internalProjectId, internalUserId, type PostgresRuntimeContext } from './runtime-context.ts'
 import { RuntimeCatalogError, type RuntimeId } from '../runtime-catalog.ts'
 import {
@@ -392,6 +394,8 @@ export function runtimePolicyFromRows(version: number, rows: readonly RuntimePol
       providers.set(key, projection)
     }
     const configured = projection.models.get(row.model)
+    const kind = configured?.kind === 'image-generation' ? configured.kind : undefined
+    const imageApi = kind === undefined ? undefined : LLM_IMAGE_APIS.find(name => name === configured?.imageApi)
     const contextWindow = typeof configured?.contextWindow === 'number' ? configured.contextWindow : undefined
     const maxTokens = typeof configured?.maxTokens === 'number' ? configured.maxTokens : undefined
     const input = Array.isArray(configured?.input)
@@ -409,6 +413,8 @@ export function runtimePolicyFromRows(version: number, rows: readonly RuntimePol
     projection.provider.models.push({
       id: row.model,
       name: row.model_name,
+      ...kind === undefined ? {} : { kind },
+      ...imageApi === undefined ? {} : { imageApi },
       ...contextWindow === undefined ? {} : { contextWindow },
       ...maxTokens === undefined ? {} : { maxTokens },
       ...input === undefined ? {} : { input },
@@ -863,7 +869,7 @@ export class PostgresModelGovernanceService {
     api?: string
     apiKey?: string
     signal?: AbortSignal
-  }): Promise<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>> {
+  }): Promise<LlmDiscoveredModel[]> {
     const { actorUserId, ...draft } = request
     const prepared = await transaction(this.context.pool, async client => {
       if (actorUserId !== undefined) await lockAdministrator(client, this.context, actorUserId)
@@ -1081,7 +1087,7 @@ export class PostgresModelGovernanceService {
     apiKey?: string
     signal?: AbortSignal
     allowPrivateNetwork: boolean
-  }): Promise<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>> {
+  }): Promise<LlmDiscoveredModel[]> {
     const prepared = await transaction(this.context.pool, async (client) => {
       const project = await lockProjectManagement(client, this.context, request.projectId, request.actorUserId)
       const stored = request.apiKey === undefined
@@ -1109,7 +1115,9 @@ export class PostgresModelGovernanceService {
       output_price: string
       cache_read_price: string
       cache_write_price: string
+      generates_images: boolean
     }>(`SELECT m.provider_key provider,m.model_key model,m.display_name,m.enabled,
+      ${imageModelSql('provider', 'm')} generates_images,
       COALESCE(a.allowed,true) admin_allowed,COALESCE(u.allowed,false) user_allowed,
       COALESCE(p.input_per_million,0)::text input_price,
       COALESCE(p.output_per_million,0)::text output_price,
@@ -1139,6 +1147,7 @@ export class PostgresModelGovernanceService {
       outputMicrosPerMillion: decimalToMicros(row.output_price),
       cacheReadMicrosPerMillion: decimalToMicros(row.cache_read_price),
       cacheWriteMicrosPerMillion: decimalToMicros(row.cache_write_price),
+      ...row.generates_images ? { kind: 'image-generation' as const } : {},
     }))
   }
 

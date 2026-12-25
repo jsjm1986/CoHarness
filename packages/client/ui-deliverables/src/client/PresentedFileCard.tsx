@@ -25,7 +25,9 @@ function cardDescription(description: string | undefined, extension: string, fal
  * @param props - durable file metadata, Sidebar preview, Host capabilities, association read, gesture status, and localized copy.
  * @returns the file card and its anchored action menu.
  */
-export function PresentedFileCard({ file, cwd, phase, apps, host, onPreview, onLoadApps, onAction, t }: {
+export function PresentedFileCard({
+  file, cwd, phase, apps, host, onPreview, onLoadApps, onAction, onDownload, onSaveToDocuments, onCopyPath, t,
+}: {
   file: PresentedPath
   cwd: string | undefined
   phase: PresentedOpenPhase | undefined
@@ -34,11 +36,16 @@ export function PresentedFileCard({ file, cwd, phase, apps, host, onPreview, onL
   onPreview: () => void
   onLoadApps: () => void
   onAction: (action: PresentedAction, application?: string) => void
+  onDownload?: (() => void) | undefined
+  onSaveToDocuments?: (() => void) | undefined
+  onCopyPath?: (() => void) | undefined
 } & PropsLocale<typeof NS>) {
   const [menuOpen, setMenuOpen] = useState(false)
   const previewRef = useRef<HTMLButtonElement>(null)
   const pending = phase === 'opening' || phase === 'revealing'
-  const menuDisabled = pending || host === null || !host.available
+  const hasNative = host !== null && host.available
+  const hasWebActions = onDownload !== undefined || onSaveToDocuments !== undefined || onCopyPath !== undefined
+  const menuDisabled = pending || (!hasNative && !hasWebActions)
   if (menuDisabled && menuOpen) setMenuOpen(false)
   const reveal = host?.fileManager ?? 'directory'
   const act = (action: PresentedAction, application?: string) => {
@@ -72,11 +79,12 @@ export function PresentedFileCard({ file, cwd, phase, apps, host, onPreview, onL
           onClick={onPreview}>{t('presented.action')}</button>
         <NativeOpenMenu className={css.menuAnchor} open={menuOpen && !menuDisabled} apps={apps} host={host} t={t}
           onClose={() => { setMenuOpen(false) }} onAction={act}
+          onDownload={onDownload} onSaveToDocuments={onSaveToDocuments} onCopyPath={onCopyPath}
           anchor={<button type="button" className={css.chevron} disabled={menuDisabled}
             aria-haspopup="menu" aria-expanded={menuOpen && !menuDisabled}
             aria-label={t('presented.more', { name: file.path })}
             onClick={() => {
-              if (!menuOpen) onLoadApps()
+              if (!menuOpen && hasNative) onLoadApps()
               setMenuOpen(value => !value)
             }}>
             <IconChevronDownOutline14 size={11} />

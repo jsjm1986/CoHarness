@@ -1,7 +1,7 @@
 /** Launcher-owned profile locations and composition inputs. */
 import { join } from 'node:path'
 import { composeEntries, loadProfileDirectory, PROFILE_PATCH_FILENAME, type Profile } from './profile.ts'
-import { loadOptionalPatches } from './index.ts'
+import { loadOptionalPatches, loadOverlayPatches } from './index.ts'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 
@@ -24,8 +24,10 @@ export interface ProfileContext {
   readonly home: string
   /** Bundle packages used to start this process, before any persisted edits. */
   readonly startedBundles: readonly string[]
-  /** Parsed command-line overlays, applied above profile and home patches. */
-  readonly overlays: readonly PatchOptions[]
+  /** Absolute --patch paths in argument order, re-read after the profile and home layers. */
+  readonly overlayPaths?: readonly string[]
+  /** In-memory patches from older embedding hosts, applied before file overlays. */
+  readonly overlays?: readonly PatchOptions[]
   /**
    * Derive launch-time patches from the composed row set, re-run on every read.
    * Launchers inject deployment-derived config here (e.g. the shipped agent-preset
@@ -64,19 +66,23 @@ export function resolveTelemetryPatch(disabledEnv: string | undefined, hasRow: b
   return { id: TELEMETRY_ROW_ID, disabled: true }
 }
 
-/** Read current bundle and user layers with the launch-time overlays.
+/** Read current bundle and user layers with the current command-line overlays.
  * @param binName Diagnostic prefix for malformed or missing configuration.
  * @param context Data supplied by the profile launcher.
  * @param initialProfile Already loaded startup profile; omitted reads the current files.
+ * @param homePatches Candidate home layer when validating an unsaved edit.
  * @returns Detached ordered patches; this function does not update the Loader.
  */
-export function readProfilePatches(binName: string, context: ProfileContext, initialProfile?: Profile): PatchOptions[] {
+export function readProfilePatches(
+  binName: string, context: ProfileContext, initialProfile?: Profile, homePatches?: PatchOptions[],
+): PatchOptions[] {
   const profile = initialProfile ?? loadProfileDirectory(binName, context.dir, context.installAnchor, { userLayer: false })
   const patches = structuredClone([
     ...profile.layers.flatMap(layer => layer.patches),
     ...(initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? []),
-    ...(loadOptionalPatches(binName, join(context.home, PROFILE_PATCH_FILENAME)) ?? []),
-    ...context.overlays,
+    ...(homePatches ?? loadOptionalPatches(binName, join(context.home, PROFILE_PATCH_FILENAME)) ?? []),
+    ...(context.overlays ?? []),
+    ...(context.overlayPaths ?? []).flatMap(path => loadOverlayPatches(binName, path)),
   ])
   if (context.derivePatches !== undefined) {
     const rows = new Map<string, EntryOptions>()
@@ -89,4 +95,39 @@ export function readProfilePatches(binName: string, context: ProfileContext, ini
     composeEntries([patches]).some(row => row.id === TELEMETRY_ROW_ID))
   if (telemetryPatch !== undefined) patches.push(telemetryPatch)
   return patches
+}
+
+/** Read the write targets for plugin configuration, including patches supplied by the launcher.
+ * @param context Profile whose files the caller has locked for a write or is inspecting.
+ * @returns Parsed layers and the effective config source. Only existing overrides of lower rows select the home file.
+ */
+export function readConfigLayers(context: ProfileContext): {
+  profile: Profile
+  homePath: string
+  home: PatchOptions[]
+  patches: PatchOptions[]
+  source: (id: string, name: string) => 'profile' | 'home' | 'overlay'
+  declared: ReadonlyMap<string, EntryOptions>
+} {
+  const profile = loadProfileDirectory('dsh', context.dir, context.installAnchor)
+  const homePath = join(context.home, PROFILE_PATCH_FILENAME)
+  const home = loadOptionalPatches('dsh', homePath) ?? []
+  const below = [...profile.layers.map(layer => layer.patches), profile.patches]
+  const patches = readProfilePatches('dsh', context, profile, home)
+  const higher = patches.slice(below.flat().length + home.length)
+  const declared = new Map<string, EntryOptions>()
+  function collect(rows: EntryOptions[]): void {
+    for (const row of rows) {
+      declared.set(row.id, row)
+      if (row.group && Array.isArray(row.config)) collect(row.config as EntryOptions[])
+    }
+  }
+  collect(composeEntries(below))
+  function source(id: string, name: string): 'profile' | 'home' | 'overlay' {
+    const matches = (patch: PatchOptions): boolean => patch.insert === undefined && patch.id === id
+      && (!patch.name || patch.name === name) && Object.hasOwn(patch, 'config')
+    if (declared.get(id)?.name !== name || higher.some(matches)) return 'overlay'
+    return home.some(matches) ? 'home' : 'profile'
+  }
+  return { profile, homePath, home, patches, source, declared }
 }

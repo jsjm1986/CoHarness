@@ -47,6 +47,8 @@ export interface SessionListEntry {
   pendingInteraction?: PendingInteractionStatus
   /** Finished running while not selected and not yet opened — the sidebar's green "done" reminder (clears on select or the next run). */
   completed: boolean
+  /** The unread completion ended with a model or runtime error. */
+  completionFailed?: boolean
   /** Lineage indent depth: root = 0; the UI just multiplies by the indent width. */
   depth: number
 }
@@ -58,6 +60,8 @@ export const MAX_LINEAGE_EXPANDED_NODES = 100_000
 
 /** Optional limits for one lineage projection. */
 export interface FlattenLineageOptions {
+  /** Failed unread completions in this manager. */
+  readonly failures?: ReadonlySet<SessionId>
   /** Maximum depth at which child expansion is attempted. */
   readonly maxDepth?: number
   /** Maximum number of summary nodes whose children are expanded. */
@@ -128,6 +132,7 @@ export function flattenLineage(
       ...s,
       ...(pendingInteraction === undefined ? {} : { pendingInteraction }),
       completed: completed?.has(s.sessionId) ?? false,
+      ...options.failures?.has(s.sessionId) ? { completionFailed: true } : {},
       depth,
     })
     const kids = children.get(s.sessionId)
@@ -166,6 +171,7 @@ export function flattenLineage(
         ...current.summary,
         ...(pendingInteraction === undefined ? {} : { pendingInteraction }),
         completed: completed?.has(current.summary.sessionId) ?? false,
+        ...options.failures?.has(current.summary.sessionId) ? { completionFailed: true } : {},
         depth: 0,
       })
       const kids = children.get(current.summary.sessionId)

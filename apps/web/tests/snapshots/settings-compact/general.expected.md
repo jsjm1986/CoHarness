@@ -13,6 +13,9 @@
     - button "Agent 预设":
       - img
       - text: Agent 预设
+    - button "跨对话通信":
+      - img
+      - text: 跨对话通信
     - button "已归档会话":
       - img
       - text: 已归档会话
@@ -82,4 +85,9 @@
   - button "详细":
     - text: 详细
     - img
-  - text: "当前版本：{{version}}"
+  - text: "当前版本：{{version}} 桌面与移动应用 在 macOS、Windows、Linux 桌面端或 Android 上使用，连接任意 CoHarness 服务器。"
+  - link "前往下载":
+    - /url: https://github.com/jsjm1986/CoHarness/releases?q=desktop&expanded=true
+  - button "导出设置 (.json)":
+    - img
+    - text: 导出设置 (.json)

@@ -86,6 +86,8 @@ Loader entry 保留原始导入结果。HMR 为每个 entry 名称与配置树 b
 
 </details>
 
+检查缓存包的导出时，HMR 仅读取正在求值或已成功求值的模块命名空间。若依赖失败使一个模块只完成链接而未执行，该模块不能提供插件。
+
 <a id="model-experience"></a>
 ## 模型体验
 

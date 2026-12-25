@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/api/remotes/README.md
 document:
-  en: 54705ec6234662298bbf1642a790e446a75d66c6
-  zh: ef42774ee98efa574f61ae4c541d863ebe20b3a0
+  en: 5a7680b558cb79f6309addbec8b5f748ab285088
+  zh: 1781f5917c69e97ecaf9034b3ef17a434ea9c343
 /:
   en: f1ab04d31454027d
   zh: 61495d48365178df
 /deepseek-ai-dsh-api-remotes:
-  en: 9264b1f19ed82820
-  zh: fda1e2f1d3a44eac
+  en: 8b54bed22a683d52
+  zh: 69d544d726b9262f
 /deepseek-ai-dsh-api-remotes/summary:
   en: 3c54c157bb823fd0
   zh: 0db6778e94ae671c

@@ -40,7 +40,9 @@ function registerUi(ctx: Context): void {
       recordings.add(recording)
       return recording
     },
-    transcribe: async (request, signal) => await ctx.remote.speech.transcribe(request, signal),
+    authorize: (request, signal) => ctx.remote.speech.authorize(request, signal),
+    transcribe: async (request, signal) => 'grant' in request
+      ? await ctx.remote.speech.transcribeCloud(request, signal) : await ctx.remote.speech.transcribe(request, signal),
     configure: async (patch) => { const result = await ctx.remote.speech.configure(patch); if (!result.ok) throw result.error },
     prepare: async (providerId, options) => {
       const result = await ctx.remote.speech.prepare(providerId, options); if (!result.ok) throw result.error

@@ -1,6 +1,26 @@
 /** Fixture-owned Gateway state; production defaults remain covered by config.spec.ts. */
+import { createServer } from 'node:net'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { loadConfig, type GatewayConfig } from '../src/config.ts'
+import { INSTANCE_PORT_MAX } from '../src/postgres/port-allocation.ts'
+
+/**
+ * Ask the OS for a loopback port and release it before the fixture starts.
+ * @param span - Number of consecutive port numbers the allocator needs room for.
+ * @returns A free starting port. The Runtime still checks each assigned port before launch.
+ */
+export async function freePort(span: 1 | 2 = 1): Promise<number> {
+  for (;;) {
+    await using server = createServer()
+    await new Promise<void>((ready, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', ready)
+    })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Expected a loopback TCP listener')
+    if (address.port + span - 1 <= INSTANCE_PORT_MAX) return address.port
+  }
+}
 
 /**
  * Build an explicit environment whose writable locations belong to one fixture.

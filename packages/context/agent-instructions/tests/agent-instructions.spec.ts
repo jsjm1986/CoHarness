@@ -1354,7 +1354,10 @@ describe('workspace context request injection', () => {
         isError: false,
         value: null,
       })
-    }).toThrow('agent-instructions requires the turnBoundary session projection')
+    }).toThrow(expect.objectContaining({
+      name: 'AggregateError',
+      errors: [expect.objectContaining({ message: 'agent-instructions requires the turnBoundary session projection' })],
+    }))
   })
 
   it('does not inject baseline context when no filesystem provider is present', async () => {
@@ -5370,7 +5373,7 @@ describe('dynamic nested workspace context injection', () => {
             name: 'read',
             arguments: { file_path: join('pkg', 'deep', 'file.txt') },
             ...exec.agent === undefined ? {} : { agent: exec.agent },
-            parent: exec.token,
+            parent: Object.freeze({ token: exec.token, host: exec.host }),
             signal: exec.signal,
           })
           const outcome = prepared.kind === 'dispatch'
@@ -5428,7 +5431,7 @@ describe('dynamic nested workspace context injection', () => {
 
       ctx.emit('tools/result', stubToolExecution({
         token: Symbol('nested-read') as ToolExecutionToken,
-        parent: outerToken,
+        parent: { token: outerToken, host: undefined },
         signal: testToolSignal,
         callId: ToolCallId('nested-read'),
         name: 'read',
@@ -5437,7 +5440,7 @@ describe('dynamic nested workspace context injection', () => {
       }), { content: [], isError: false, value: null })
       ctx.emit('tools/result', stubToolExecution({
         token: Symbol('nested-non-file') as ToolExecutionToken,
-        parent: outerToken,
+        parent: { token: outerToken, host: undefined },
         signal: testToolSignal,
         callId: ToolCallId('nested-non-file'),
         name: 'search',
@@ -5446,7 +5449,7 @@ describe('dynamic nested workspace context injection', () => {
       }), { content: [], isError: false, value: null })
       ctx.emit('tools/result', stubToolExecution({
         token: Symbol('second-nested-read') as ToolExecutionToken,
-        parent: outerToken,
+        parent: { token: outerToken, host: undefined },
         signal: testToolSignal,
         callId: ToolCallId('second-nested-read'),
         name: 'read',
@@ -5901,13 +5904,17 @@ describe('workspace context inbox synchronization', () => {
       let closed = false
       fs.closeGate = cleanupGate.promise.then(() => { closed = true; return undefined })
       pinHarnessHome(home)
+      const pendingDelivery: Array<(exec: ToolExecution, result: ToolExecutionResult) => void> = []
+      ctx.on('internal/listener', (name, callback: (typeof pendingDelivery)[number]) => {
+        if (name === 'tools/result') pendingDelivery.push(callback)
+      })
       const fiber = await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
       const touch = stubToolExecution({
         signal: testToolSignal, callId: ToolCallId('active-file-touch'), name: 'read',
         arguments: { file_path: join('pkg', 'file.txt') }, agent,
       })
-      const pendingDelivery = ctx.events.dispatch('emit', ['tools/result', touch, acceptedResult])
+      expect(pendingDelivery).toHaveLength(1)
       ctx.emit('tools/result', touch, acceptedResult)
       await fs.started.promise
 

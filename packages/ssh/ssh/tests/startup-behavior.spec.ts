@@ -1,4 +1,5 @@
 /** SSH startup identity and request lifetimes over the actual administrative protocol. */
+import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { Duplex, PassThrough } from 'node:stream'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -67,6 +68,7 @@ const hello = {
 
 function setup(options: {
   config?: Partial<Config>
+  verification?: { verificationId: string }
   hello?: Record<string, unknown>
   holdHello?: boolean
   holdConnect?: boolean
@@ -157,7 +159,7 @@ function setup(options: {
     service = new SshConnection(pluginCtx, { ...config, ...options.config })
     await service.ready
   }) : undefined
-  if (!options.pluginOwned) service = new SshConnection(ctx, { ...config, ...options.config })
+  if (!options.pluginOwned) service = new SshConnection(ctx, { ...config, ...options.config }, options.verification)
   return {
     ctx,
     get service() {
@@ -639,6 +641,22 @@ describe.skipIf(process.platform === 'win32')('SSH connection startup', () => {
     await test.service.ready
     expect(() => test.service.ptcLaunch).toThrow('verified bootstrapPath')
     expect(await test.service.request('echo', { value: 42 }, z.object({ value: z.number() }))).toEqual({ value: 42 })
+  })
+
+  it('will not use a legacy helper to verify files without confirming the machine identity', async () => {
+    const verification = { verificationId: randomUUID() }
+    const test = setup({ verification })
+    await expect(test.service.ready).rejects.toThrow('identity')
+    expect(test.calls[0]?.params).toMatchObject(verification)
+    await expect(test.service.request('verification.describe', {}, z.unknown())).rejects.toThrow()
+    expect(test.calls.map(call => call.method)).not.toContain('verification.describe')
+  })
+
+  it('confirms a dedicated helper before publishing its readiness', async () => {
+    const verification = { verificationId: randomUUID() }
+    const test = setup({ verification, hello: verification })
+    await expect(test.service.ready).resolves.toMatchObject(verification)
+    expect(test.calls[0]?.params).toMatchObject(verification)
   })
 
   it('launches an executable directly and publishes its embedded PTC worker', async () => {

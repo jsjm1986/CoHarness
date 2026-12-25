@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cordis-api/fiber.md
 document:
-  en: 4a3e9a290c4b8c4e2d243830a61b89b04ac6c03f
-  zh: 0c9a61cb76bd81d168624253b0bc610e5eb31785
+  en: 4da60397c39a4d2ecff7d2958c3de1536213db37
+  zh: 4355fd6ffe934440ee6dd76ec790ae82cb9d35a4
 /:
   en: d2c0c5bce430d1be
   zh: 2173e2f1a2a3a13a
@@ -12,68 +12,80 @@ document:
   en: b5b3510f4b6dd13a
   zh: a0c70471b6d779b5
 /fiber/ctx-effect-execute-label-options:
-  en: 92e7e9f05a6a154b
-  zh: 4eab1f1776fd7882
+  en: 36482946001b1675
+  zh: a87627c608cc3be7
 /fiber/ctx-fiber:
-  en: a10e38bf26b4ecfe
-  zh: 7c91817984c95c99
+  en: f3f8f45b65c66bf6
+  zh: 48585882c75cc835
 /fiber/the-fiber-class:
-  en: bf5dfcc8b5f60219
-  zh: 3f786d0c808c4ad4
+  en: 83933b2f8975da41
+  zh: 0bd2ef048b4113f1
 /fiber/the-fiber-class/fiber-uid:
-  en: 92feac8616139265
-  zh: b09a52b8f50bc1b7
+  en: f3236a05fd0696b7
+  zh: 89cd39fdbae75c3a
 /fiber/the-fiber-class/fiber-ctx:
-  en: 7579827dd2e06c45
-  zh: 6772826043dad4bf
+  en: da4dacce770c0cb5
+  zh: cead0cd605b97c09
 /fiber/the-fiber-class/fiber-config:
-  en: 12c58da4a71766fc
-  zh: 65652a36ab03d2a7
+  en: cc52db0f41e96248
+  zh: 623059aa7b66d59f
 /fiber/the-fiber-class/fiber-state:
-  en: 6bcc112b7b9fbf15
-  zh: 2ed8213b55305245
+  en: 07a58f92a50b9730
+  zh: 2dd2bc5b781fd767
 /fiber/the-fiber-class/fiber-dispose:
-  en: f367cdeea7bd7686
-  zh: 9af9f4ec98352ed2
-/fiber/the-fiber-class/fiber-store:
-  en: 3cabe35bb7d27e60
-  zh: d23c823894782557
+  en: c12e94d8ef5a166b
+  zh: 4356b9ffc7804811
+/fiber/the-fiber-class/fiber-committed:
+  en: ccbf94bacb20aea5
+  zh: 44e53205430fd064
+/fiber/the-fiber-class/fiber-provisions:
+  en: 19046c7df6b655f3
+  zh: b992f742b5026d73
 /fiber/the-fiber-class/fiber-inertia:
-  en: fa26f2ecc349fdb1
-  zh: 1085701a4eb88430
+  en: ad28624d41d7d2d0
+  zh: 96229ddbe0be4174
 /fiber/the-fiber-class/fiber-name:
-  en: a0310872ad08aaf8
-  zh: af808cf558963beb
+  en: 489bad5a3d1b43ec
+  zh: 5dfb902937a95cd7
 /fiber/the-fiber-class/fiber-assertactive:
-  en: 682553f0ab07ff46
-  zh: 6ed9ca115791b0a4
+  en: b1fb90d0c0af4617
+  zh: f9b162d70d84e73a
 /fiber/the-fiber-class/fiber-effect-execute-label-options:
-  en: d81e632ea59ea88a
-  zh: cd3b63bab772b1d9
+  en: 733e4c0f68095d0a
+  zh: 4f08ea6115b870b0
 /fiber/the-fiber-class/fiber-geteffects:
-  en: e20cfd8adde10aba
-  zh: 61fbccc3769d9721
+  en: 89e29eaffb2f9e19
+  zh: 52a4b92d716c5691
+/fiber/the-fiber-class/fiber-rawconfig:
+  en: 29a2c6dfeb0b99f2
+  zh: bff996982bb48507
+/fiber/the-fiber-class/fiber-effectiveconfig:
+  en: 0c748934690d1fbe
+  zh: ce153523aaebc5f3
+/fiber/the-fiber-class/fiber-resolveconfig-config:
+  en: 4c12ec4cbca21dfe
+  zh: 4016d5a89516c2e4
 /fiber/the-fiber-class/fiber-await:
-  en: 1f165b68f1ca0497
-  zh: 1ccd7606352e8a3f
+  en: 4caa2183c32df9c5
+  zh: b7df5e9679d5aeb0
 /fiber/the-fiber-class/fiber-restart:
-  en: c745e5cbe0ec2cc6
-  zh: 2858e172daf6ac40
+  en: b68591df66ce829a
+  zh: 341c4368973dc808
 /fiber/the-fiber-class/fiber-update-config-nosave:
-  en: 164d48740ab7eda8
-  zh: 055879d58cb8334f
+  en: 16800b809dc57f7b
+  zh: 838ad0da0df2b24a
 /fiber/effect:
-  en: 007d5b214e8a8610
-  zh: d74c26fbb1b8aeb6
+  en: 4185da8ad28df0bd
+  zh: d788fc7f06e0e1b6
 /fiber/disposable:
-  en: 56e4218392fa7234
-  zh: 8fea671180cacf6f
+  en: e75b4f29d2ef773d
+  zh: 62b72b6e9ea46d32
 /fiber/effectmeta:
-  en: 849aa91b8e67809f
-  zh: 4b31d7e2acd2a008
+  en: 4325796effd50047
+  zh: d3e88c87d5a16d38
 /fiber/cordiserror:
-  en: 69f185d4e3147ba1
-  zh: 045129a957fbe191
+  en: dd96060857193948
+  zh: 7d3688e4ce0f5134
 /fiber/validationerror:
-  en: 178782124cc15210
-  zh: 2b226f43f48af555
+  en: 6a1e659ab010a13c
+  zh: 7b0ac4712ef24a16

@@ -15,6 +15,9 @@
  */
 import { DesktopConfirmationAction, type DesktopConfirmationInjected } from './DesktopConfirmationAction.tsx'
 import { desktopEn, desktopZh } from './desktop-locales.ts'
+import { saveDesktopApplication } from './desktop-target.ts'
+import { createDesktopWindowSource } from './desktop-window-source.ts'
+import { DesktopWindow, type DesktopWindowInjected } from './DesktopWindow.tsx'
 import type { ConnectionHandle, SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -64,11 +67,11 @@ function optionsOf(
       return {
         id: option.value,
         label: localizedPermissionPreset(option.value, option.name, key => t(key)),
-        ...(reason === undefined
+        ...(availability === 'shared' ? { disabled: true, detail: t('sharedLocked') } : reason === undefined
           ? option.description === undefined ? {} : { detail: option.description }
           : { disabled: true, detail: `${option.value === value.currentValue ? `${t('currentUnavailable')} ` : ''}${t(`unavailable.${reason}`)}` }),
         ...(option.value === value.currentValue ? { active: true } : {}),
-        ...(option.value === FULL_ACCESS_PRESET && reason === undefined
+        ...(option.value === FULL_ACCESS_PRESET && reason === undefined && availability !== 'shared'
           ? {
             confirmation: {
               title: t('confirm.title'),
@@ -98,6 +101,7 @@ export function apply(ctx: ClientContext): void {
     const disposers = [
       ctx.locale.register(ACCESS_NS, 'zh', {
         'currentUnavailable': accessZh['currentUnavailable'],
+        'sharedLocked': accessZh['sharedLocked'],
         'unavailable.unverified': accessZh['unavailable.unverified'],
         'unavailable.admin-required': accessZh['unavailable.admin-required'],
         'unavailable.auto-ineligible': accessZh['unavailable.auto-ineligible'],
@@ -112,6 +116,7 @@ export function apply(ctx: ClientContext): void {
       }),
       ctx.locale.register(ACCESS_NS, 'en', {
         'currentUnavailable': accessEn['currentUnavailable'],
+        'sharedLocked': accessEn['sharedLocked'],
         'unavailable.unverified': accessEn['unavailable.unverified'],
         'unavailable.admin-required': accessEn['unavailable.admin-required'],
         'unavailable.auto-ineligible': accessEn['unavailable.auto-ineligible'],
@@ -148,10 +153,40 @@ export function apply(ctx: ClientContext): void {
 
   const connection = ctx.get('connection') as ConnectionHandle
   ctx.effect(() => ctx.locale.register('permission.desktop', { zh: desktopZh, en: desktopEn }), 'permission: desktop confirmation copy')
+  const desktopActivity = (sessionId: SessionId) => (listener: (root: SessionId) => void): () => void =>
+    ctx.remote.$forTarget(sessions.runtimeTargetFor?.(sessionId)).$on('computer-use/activity', listener)
   ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
     name: 'conversation.session.header.utilities', id: 'desktop-confirmation', locale: 'permission.desktop',
-    inject: (sessionId: SessionId): DesktopConfirmationInjected => ({ connection: connection.forSession?.(sessionId) ?? connection }),
+    inject: (sessionId: SessionId): DesktopConfirmationInjected => ({ connection: connection.forSession?.(sessionId) ?? connection,
+      subscribeActivity: desktopActivity(sessionId) }),
   }, DesktopConfirmationAction))
+  const visible = {
+    getSnapshot: () => !document.hidden,
+    subscribe: (listener: () => void) => {
+      document.addEventListener('visibilitychange', listener)
+      return () => { document.removeEventListener('visibilitychange', listener) }
+    },
+  }
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'desktop-window', order: 0, locale: 'permission.desktop',
+    inject: (sessionId: SessionId): DesktopWindowInjected => {
+      const binding = sessions.binding(sessionId), transport = connection.forSession?.(sessionId) ?? connection
+      if (binding === undefined) throw new Error(`ui-permission: session "${sessionId}" is unavailable`)
+      const desktopWindow = createDesktopWindowSource({
+        sessionId, session: binding.session, visible,
+        status: (...args) => transport.api.desktop.status(...args),
+        confirm: (target, confirmed, signal) => saveDesktopApplication(transport, sessionId, target, confirmed, signal),
+        available: () => {
+          const host = transport.hostDescription.getSnapshot()
+          return transport.state.getSnapshot() === 'connected' && host?.executionAuthorityRequired === true && host.computerUseUnavailableReason === undefined
+        },
+        subscribeActivity: desktopActivity(sessionId),
+        subscribeReset: listener => transport.state.subscribe(listener),
+      })
+      return { hooks: { desktopWindow }, decide: confirmed => desktopWindow.decide(confirmed),
+        collapse: (collapsed) => { desktopWindow.collapse(collapsed) } }
+    },
+  }, DesktopWindow))
   const defaultAvailability = permissionAvailabilitySource(ctx.get('projectUiPolicy'), connection.hostDescription)
   // The row follows the shared describe mirror, whose owning plugin already
   // refreshes it on document commits and reconnects.

@@ -15,7 +15,13 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../attachment/attachment"
+    },
+    {
       "path": "../../sandbox/sandbox"
+    },
+    {
+      "path": "../../llm/llm"
     }
   ]
 }

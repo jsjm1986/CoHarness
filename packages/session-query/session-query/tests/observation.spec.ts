@@ -190,7 +190,9 @@ describe('SessionObservationReader live path', () => {
 
     expect(retained.events).toBe(observed.events)
     expect(observed.events.map(event => event.type)).toEqual(['turn/start'])
-    expect(snapshotEvents).toHaveBeenCalledOnce()
+    expect(snapshotEvents).not.toHaveBeenCalled()
+    expect(observed.data).toBe(retained.data)
+    expect(await observed.data.readEvents()).toEqual(observed.events)
     await ctx.fiber.dispose()
   })
 
@@ -206,6 +208,10 @@ describe('SessionObservationReader live path', () => {
 
     expect(observed.cursor).toBe(0)
     expect(observed.events.map(event => event.type)).toEqual(['turn/start'])
+    expect(observed.data.seq).toBe(1)
+    expect(observed.data.eventAt(SessionSeq(1))).toBeUndefined()
+    expect(observed.data.snapshotEvents(SessionLogOffset(0), SessionLogOffset(2))).toEqual(observed.events)
+    expect(() => observed.data.fork(SessionId('later'), { at: SessionSeq(1) })).toThrow(/fork boundary/)
     expect(later.cursor).toBe(1)
     expect(later.events.map(event => event.type)).toEqual(['turn/start', 'turn/end'])
     await ctx.fiber.dispose()

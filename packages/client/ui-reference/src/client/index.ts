@@ -18,7 +18,7 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
-import { abbreviateHomePath } from '@deepseek-ai/dsh-client-runtime/client'
+import { abbreviateHomePath, canShareSession, parseClientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
 import { relativeTime } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   ClientSessionContext, InputTriggerCrumb, InputTriggerServiceContract, InputTriggerSource,
@@ -49,6 +49,18 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-reference: dictionaries')
   const t = ctx.locale.bind(NS)
   const sessions = ctx.sessions
+  ctx.on('conversation/reference-session', async ({ source, target, signal }) => {
+    const retained = sessions.binding(target)
+    const valid = () => !signal.aborted && retained !== undefined && sessions.binding(target) === retained
+      && canShareSession(sessions, source, target)
+      && sessions.list.getSnapshot().byId[target]?.executionRestriction === undefined
+    if (!valid()) return
+    const id = parseClientSessionKey(source)?.sessionId ?? source
+    const result = await ctx.remote.sessionReferenceResolver.candidates(target, id, signal)
+    if (!result.ok || !valid()) return
+    const candidate = result.value.find(row => row.sessionId === id)
+    if (candidate !== undefined) return { mention: candidate.mention, label: candidate.displayTitle ?? candidate.label }
+  })
   const source: InputTriggerSource = {
     trigger: '@',
     name: 'reference',

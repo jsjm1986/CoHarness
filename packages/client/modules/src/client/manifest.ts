@@ -207,6 +207,17 @@ export function parseChunkRevisions(subject: string, value: unknown): Record<str
 }
 
 /**
+ * A declared isolation mode cannot be honored by the main-document loader.
+ * @param subject - Loader source or wire row requesting a separate environment.
+ * @param mode - An absent or null mode preserves the shared Web document.
+ */
+export function requireMainDocument(subject: string, mode: unknown): void {
+  if (mode !== undefined && mode !== null) {
+    throw new Error(`client-modules: ${subject} requests unsupported client isolation ${JSON.stringify(mode)}`)
+  }
+}
+
+/**
  * Narrow an unknown parsed JSON value to the `dsh.client` declaration. Shared
  * by the node half's Loader scan and the roster generator, so both read a
  * package's browser declaration through one validator.
@@ -331,6 +342,7 @@ export function parseBootManifest(wire: unknown): BootManifest {
     if (seenEntryIds.has(row.id)) throw new Error(`client-modules: duplicate graph entry "${row.id}"`)
     seenEntryIds.add(row.id)
     const subject = `boot manifest entry ${where}`
+    requireMainDocument(subject, row.isolation)
     const inject = optionalStringArray(subject, 'inject', row.inject)
     const external = optionalStringArray(subject, 'external', row.external)
     const chunks = row.chunks === undefined ? undefined : parseChunkRevisions(subject, row.chunks)
@@ -436,26 +448,47 @@ export function readRelease(wire: unknown): WebBootRelease | undefined {
   return decodeRelease((wire as Record<string, unknown>).release) ?? undefined
 }
 
+/** Options accepted by {@link ClientBundleRequire.async}. */
+export interface ClientAsyncRequireOptions {
+  /** Package-local chunk file names the requested chunk requires synchronously, downloaded in parallel as a prefetch hint. */
+  readonly deps?: readonly string[]
+}
+
 /** Module resolver passed into a registered Client bundle factory. */
 export interface ClientBundleRequire {
   /** Resolve a module-table dependency synchronously. */
   (specifier: string): unknown
-  /** Load and resolve a package-local dynamic chunk asynchronously. */
-  async(specifier: string): Promise<unknown>
+  /** Load and resolve a package-local dynamic chunk or graph module asynchronously. */
+  async(specifier: string, options?: ClientAsyncRequireOptions): Promise<unknown>
+  /** Resolve a package asset through the same carrier as stylesheet descriptors. */
+  asset(reference: string): string
 }
 
 /** One client bundle's factory registration submitted through `window.__ModuleLoader__.load`. */
 export interface ClientBundleRegistration {
+  /** Optional deferred resource producer, evaluated only on first materialization. */
+  meta?: () => {
+    readonly stylesheets?: Readonly<Record<string, {
+      readonly text: (context: { asset: (reference: string) => string }) => string
+    }>>
+  }
   /** Plugin id (package name) — the registration key; must match the graph row being executed. */
   id: string
   /** Package-local chunk filename; absent for the package's `client.js` entry. */
   chunk?: string
+  /** Package-local chunk filenames this registration requires synchronously; arrived before materialization. */
+  deps?: readonly string[]
   /**
    * Closure factory holding the whole bundle body: receives the module-table
    * require whose `async` operation loads generated chunks, and returns the
    * bundle's exports. The factory runs once, at materialization.
    */
   factory: (require: ClientBundleRequire) => Record<string, unknown>
+  /**
+   * Additional module ids supplied by an `immediately` package's entry registration; each is materialized on first
+   * require with this package as its owner.
+   */
+  provides?: Readonly<Record<string, (require: ClientBundleRequire) => Record<string, unknown>>>
 }
 
 /** Inputs passed by the web entry when it creates the client module system. */
@@ -464,6 +497,8 @@ export interface ClientModuleCreateOptions {
   boot: unknown
   /** Module-table seed: platform-singleton specifier → shell instance. */
   staticModules: Record<string, unknown>
+  /** Resolve a bundle asset against the carrier, preserving the original reference by default. */
+  resolveAsset?: (reference: string) => string
   /** Transport results for application batches the entry document attempted before creating the module system. */
   preloadedBundles?: ReadonlyMap<string, 'executed' | 'load-failed'>
   /** Bundle-load hook. A cancelled hook must suppress registration. Defaults to a same-origin classic script element. */
@@ -564,6 +599,8 @@ export interface ClientModuleSystemOptions {
   manifest: BootManifest
   /** Module-table seed: platform-singleton specifier → shell instance. */
   staticModules: Record<string, unknown>
+  /** Resolve a bundle asset against the carrier, preserving the original reference by default. */
+  resolveAsset?: (reference: string) => string
   /** Stable HTML-installed registration facade to switch from queue to live mode. */
   registrationTarget: ClientModuleLoaderTarget
   /** Already-materialized modules bundle consumed while creating the system. */

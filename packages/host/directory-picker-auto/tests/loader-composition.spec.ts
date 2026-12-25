@@ -434,11 +434,13 @@ describe('real Loader composition', () => {
       .find(entry => entry.options.name === 'cordis:include')?.subtree as Include | undefined
     if (include === undefined) throw new Error('expected the root Include tree')
     renameControl.failureCode = 'EIO'
-    renameControl.remainingFailures = 1
+    renameControl.remainingFailures = Number.POSITIVE_INFINITY
 
     await autoEntry.fiber!.dispose()
     await expect.poll(() => renameControl.injectedFailures).toBe(1)
     await expect(include.stop()).rejects.toMatchObject({ code: 'EIO' })
+    renameControl.remainingFailures = 0
+    await expect(include.flush()).resolves.toBeUndefined()
     await expect(ctx.fiber.dispose()).resolves.not.toThrow()
     context = undefined
   })

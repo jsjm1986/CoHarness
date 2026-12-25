@@ -6,8 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, matchesGlob } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import * as yaml from 'js-yaml'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import { readPluginMeta } from '@deepseek-ai/dsh-app-boot'
 import { codePointLength } from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 import { renderSkillContent } from '@deepseek-ai/dsh-skill'
@@ -72,7 +71,7 @@ describe('the shipped creator skills', () => {
     for (const name of readdirSync(templates)) {
       const dir = join(templates, name)
       const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { dsh: { bundle: { patch: string } } }
-      const patch = yaml.load(readFileSync(join(dir, manifest.dsh.bundle.patch), 'utf8'), { schema: entryListSchema })
+      const patch = parseEntryYaml(readFileSync(join(dir, manifest.dsh.bundle.patch), 'utf8'))
       expect(Array.isArray(patch)).toBe(true)
       for (const file of readdirSync(dir).filter(entry => entry.endsWith('.js'))) {
         execFileSync(process.execPath, ['--check', join(dir, file)])
@@ -157,7 +156,7 @@ describe('the shipped external-plugin skills', () => {
     expect(manifest.exports['./locale/*.json']).toBe('./locale/*.json')
     expect(manifest.exports['./icon']).toBe('./icon.svg')
     expect(manifest.files).toEqual(['index.js', 'cordis.patch.yml', 'README.md', 'locale/*.json', 'icon.svg'])
-    const patch = yaml.load(readFileSync(join(dir, manifest.dsh.bundle.patch), 'utf8'), { schema: entryListSchema })
+    const patch = parseEntryYaml(readFileSync(join(dir, manifest.dsh.bundle.patch), 'utf8'))
     expect(Array.isArray(patch)).toBe(true)
     for (const file of readdirSync(dir).filter(entry => entry.endsWith('.js'))) {
       execFileSync(process.execPath, ['--check', join(dir, file)])

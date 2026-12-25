@@ -2,7 +2,9 @@
 
 [English](README.md) | 中文
 
-这个目录是加载线上 Web UI 的 CoHarness Capacitor Android 壳。当前部署默认地址为 `https://harness.maycran.com/`；构建其他环境时可以用 `DSH_ANDROID_WEB_URL` 覆盖。
+这个目录是加载线上 Web UI 的 CoHarness Capacitor Android 壳。壳不内置任何部署地址：服务器在运行时通过壳内的服务器配置界面选择，一次发布的 APK 即可服务所有自托管部署。
+
+首次启动时壳会要求输入服务器地址，规范化后先探测 `/.well-known/coharness` 再接受——无法返回 CoHarness 身份文档的地址会被就地拒绝。已有活跃服务器后启动器直接进入壳；长按应用图标的 shortcut（「服务器管理」）可以回到服务器列表。移动端同时只保有一台活跃服务器，切换服务器会整体替换 WebView 存储，cookie 和站点数据绝不跨部署串味。
 
 Android 应用 id 是 `com.coharness`。在 Firebase 及各 Android 厂商推送平台注册应用时必须使用这个 id。
 
@@ -11,9 +13,9 @@ Android 应用 id 是 `com.coharness`。在 Firebase 及各 Android 厂商推送
 ```sh
 cd apps/android-shell
 pnpm install
-DSH_ANDROID_WEB_URL=https://harness.maycran.com/ pnpm run build
+pnpm run build
 pnpm run cap:add
-DSH_ANDROID_WEB_URL=https://harness.maycran.com/ pnpm run cap:sync
+pnpm run cap:sync
 ```
 
 启用 FCM 时，把 Firebase 控制台下载的 `google-services.json` 放到 `android/app/google-services.json`，不要提交服务端 Firebase service-account JSON。然后执行：

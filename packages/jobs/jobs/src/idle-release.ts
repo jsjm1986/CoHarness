@@ -7,7 +7,7 @@
  * @module @deepseek-ai/dsh-jobs
  */
 
-import { FiberState, type Context } from '@deepseek-ai/cordis'
+import { FiberState, Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { runningJobs } from './archive-admission.ts'
 import type { JobRegistry } from './index.ts'
@@ -21,12 +21,12 @@ import type { JobRegistry } from './index.ts'
  */
 export function installJobIdleVeto(ctx: Context, registry: JobRegistry): void {
   const fiber = ctx.fiber
-  const releaseRuntime = ctx.root.on('runtime/idle-release-check', () =>
+  const releaseRuntime = ctx[Context.root].on('runtime/idle-release-check', () =>
     fiber.state !== FiberState.ACTIVE || registry.list().some(job => job.status === 'running' || job.status === 'stopping')
       ? 'busy' : undefined, { global: true })
-  const releaseAgent = ctx.root.on('agent/idle-release-check', ({ agent }: { agent: Agent }) =>
+  const releaseAgent = ctx[Context.root].on('agent/idle-release-check', ({ agent }: { agent: Agent }) =>
     runningJobs(registry, agent.id).length > 0 ? 'busy' : undefined, { global: true })
-  const releaseStatus = ctx.root.on('internal/status', (changed, previous) => {
+  const releaseStatus = ctx[Context.root].on('internal/status', (changed, previous) => {
     if (changed !== fiber || previous !== FiberState.UNLOADING) return
     releaseAgent()
     releaseRuntime()

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Window control",
+    "description": "Operate explicitly allowed application windows with a verified native helper. Live preview is optional."
+  }
+}

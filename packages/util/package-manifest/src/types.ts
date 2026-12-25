@@ -18,6 +18,8 @@ export interface DshPackageManifest {
   private?: boolean
   /** Packages installed alongside this package. */
   dependencies?: Record<string, string>
+  /** Packages that may be absent when installation or platform checks skip them. */
+  optionalDependencies?: Record<string, string>
   /** Compatible versions of packages supplied by the consuming project. */
   peerDependencies?: Record<string, string>
   /** Runtime requirements; DSH compatibility is declarative until a reader enforces it. */
@@ -67,8 +69,12 @@ export interface DshEnginesManifest {
 
 /** The configuration layer exported by a bundle package. */
 export interface DshBundleManifest {
+  /** Supported Node Host platform names; omission allows every operating system. */
+  platforms?: string[]
   /** One patch file path, or an ordered list applied in sequence, each relative to the declaring package root. */
   patch: string | string[]
+  /** Show the bundle in GUI lists before the profile enables or installs it; omission means true. */
+  listedByDefault?: boolean
 }
 
 /** The bundle composition declared by a profile directory. */
@@ -81,11 +87,11 @@ export interface DshProfileManifest {
 export interface DshClientManifest {
   /** Client platform identifier; the Web consumer selects `web`. */
   platform: string
-  /** Package dependencies for factory arrival and startup classification. */
+  /** Informational package-name dependencies, not Cordis service injection. */
   inject?: string[]
-  /** Prefetch this required entry's factory before plugin activation. */
+  /** Boot phase-one registration barrier; absent means the shared application batch. */
   immediately?: boolean
-  /** Allow the browser to mount this entry after startup when the required graph does not depend on it. */
+  /** Legacy browser profiles may defer this entry when no required entry depends on it. */
   optional?: boolean
   /**
    * Exact module-table requests beyond the implicit client baseline, including

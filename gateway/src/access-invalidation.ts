@@ -13,6 +13,12 @@ export interface AccessInvalidationSubject {
   projectId?: number
   /** Directory projections or runtime ownership changed and require a fresh process. */
   restartRuntime?: boolean
+  /** Document catalog metadata changed; cancel active document transfers without disrupting unrelated sessions or the mutating request. */
+  documentCatalog?: boolean
+  /** One exact time-bounded session share grant was revoked or narrowed; cancel only connections bound to that share. */
+  shareId?: string
+  /** Organization session-sharing policy tightened; cancel active shared-session connections so policy is re-evaluated immediately. */
+  sharePolicy?: boolean
 }
 
 /** A running standard project's durable decision ledger, at its exact allocation. */
@@ -24,6 +30,7 @@ export interface ProjectQuestionAddress {
 /** The authenticated writer generation negotiated on a live execution watch. */
 export type ProjectQuestionWatch = ProjectQuestionAddress & { generation: number }
 
+const verificationChannel = 'harness_verification_changed'
 const questionChannel = 'harness_project_questions'
 function questionKey(address: ProjectQuestionAddress): string {
   return JSON.stringify([address.organizationId, address.projectId, address.runtimeId])
@@ -84,6 +91,12 @@ export interface GatewayAccessMonitor {
    * @returns disposer for this live subscription.
    */
   subscribeProjectQuestions?(address: ProjectQuestionWatch, listener: () => void): () => void
+  /**
+   * Subscribe only while verification is enabled on this node. Listener loss revokes every live watch.
+   * @param listener - withdraw outstanding verification grants on this node.
+   * @returns unsubscription or undefined when disabled.
+   */
+  subscribeVerification?(listener: () => void): (() => void) | undefined
   /** Register cancellation/projection work, awaited before its revision is acknowledged. */
   subscribe(listener: (subject: AccessInvalidationSubject) => void | Promise<void>): () => void
 }
@@ -119,6 +132,7 @@ export function scopeAccessMonitor(monitor: GatewayAccessMonitor, nodeId: Runtim
     ...(monitor.matchesRevision === undefined ? {} : { matchesRevision: (revision: bigint) => monitor.matchesRevision!(revision) }),
     ...(monitor.currentRevision === undefined ? {} : { currentRevision: () => monitor.currentRevision!() }),
     ...(monitor.ensureAtLeast === undefined ? {} : { ensureAtLeast: (revision: bigint) => monitor.ensureAtLeast!(revision) }),
+    ...(monitor.subscribeVerification && { subscribeVerification: monitor.subscribeVerification.bind(monitor) }),
     ...(monitor.subscribeProjectQuestions && { subscribeProjectQuestions: monitor.subscribeProjectQuestions.bind(monitor) }),
     subscribe: listener => monitor.subscribe(subject => subject.nodeId === undefined || subject.nodeId === nodeId ? listener(subject) : undefined),
   }
@@ -132,11 +146,17 @@ function subjects(value: unknown): AccessInvalidationSubject[] {
     for (const [key, entry] of Object.entries(row)) {
       if (key === 'nodeId' && typeof entry === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(entry)) continue
       if (key === 'restartRuntime' && typeof entry === 'boolean') continue
+      if (key === 'documentCatalog' && typeof entry === 'boolean') continue
+      if (key === 'shareId' && typeof entry === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(entry)) continue
+      if (key === 'sharePolicy' && typeof entry === 'boolean') continue
       if ((key === 'userId' || key === 'projectId') && typeof entry === 'number' && Number.isSafeInteger(entry) && entry > 0) continue
       throw new Error('invalid access invalidation subject field')
     }
     if (row.restartRuntime === true && row.userId === undefined && row.projectId === undefined) {
       throw new Error('runtime invalidation requires an owner')
+    }
+    if (row.documentCatalog === true && row.userId === undefined && row.projectId === undefined) {
+      throw new Error('document catalog invalidation requires an owner')
     }
     return row as AccessInvalidationSubject
   })
@@ -145,6 +165,7 @@ function subjects(value: unknown): AccessInvalidationSubject[] {
 /** LISTEN wakes an ordered outbox reader; disconnects cancel admitted traffic immediately. */
 export class PostgresAccessMonitor implements GatewayAccessMonitor {
   private readonly listeners = new Set<(subject: AccessInvalidationSubject) => void | Promise<void>>()
+  private readonly verificationListeners = new Set<() => void>()
   private readonly questionListeners = new Map<string, Set<() => void>>()
   private client: PoolClient | undefined
   private cursor: bigint | undefined
@@ -171,10 +192,11 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
    * @param context - database and organization owned by this Gateway
    * @param pollMs - fallback interval for reconnect attempts and unhealthy catch-up
    * @param listenerPool - reserved listener and outbox connection pool. Omission uses the injected context pool.
+   * @param verification - subscribe to dedicated machine revocations on this node.
    * @param healthyPollMs - reconciliation interval while LISTEN is live and caught up; defaults to pollMs.
    */
   constructor(private readonly context: PostgresRuntimeContext, pollMs: number,
-    private readonly listenerPool: Pool = context.pool, healthyPollMs = pollMs) {
+    private readonly listenerPool: Pool = context.pool, healthyPollMs = pollMs, private readonly verification = false) {
     if (!Number.isSafeInteger(pollMs) || pollMs < 1 || pollMs > 2_147_483_647) throw new Error('invalid access invalidation poll interval')
     if (!Number.isSafeInteger(healthyPollMs) || healthyPollMs < pollMs || healthyPollMs > 2_147_483_647) {
       throw new Error('invalid access invalidation healthy poll interval')
@@ -189,6 +211,12 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
 
   get available(): boolean {
     return this.nodeStatus === 'active' && this.caughtUp && this.client !== undefined && !this.closed && !this.cancelling && !this.unavailable
+  }
+
+  subscribeVerification(listener: () => void): (() => void) | undefined {
+    if (!this.verification) return
+    this.verificationListeners.add(listener)
+    return () => { this.verificationListeners.delete(listener) }
   }
 
   /** @param address - authenticated project allocation. @param listener - live stream hint writer. @returns its disposer. */
@@ -427,6 +455,17 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
     })
     client.on('notification', (notification) => {
       if (notification.channel === 'harness_access_invalidation' && notification.payload === this.context.organizationId) this.wake()
+      if (notification.channel === verificationChannel && this.client === client && notification.payload === this.context.nodeId) {
+        for (const deliver of [...this.verificationListeners]) {
+          try {
+            deliver()
+          } catch {
+            // A failed revocation cannot leave any subscriber with a live grant.
+            this.disconnect()
+            return
+          }
+        }
+      }
       if (notification.channel === questionChannel && notification.payload && this.client === client && this.available) {
         const subscribers = this.questionListeners.get(notification.payload)
         if (subscribers === undefined) return
@@ -441,6 +480,7 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
     })
     await client.query("SELECT set_config('application_name',$1,false)", [`hgw-access:${this.context.nodeName}`])
     await client.query(`LISTEN harness_access_invalidation; LISTEN ${questionChannel}`)
+    if (this.verification) await client.query(`LISTEN ${verificationChannel}`)
     return client
   }
 
@@ -484,7 +524,7 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
         const next = BigInt(row.revision)
         if (next !== cursor + 1n) throw new Error('access invalidation revision is not contiguous')
         for (const subject of subjects(row.subjects)) {
-          const key = `${subject.nodeId ?? '*'}:${subject.userId ?? '*'}:${subject.projectId ?? '*'}`
+          const key = `${subject.nodeId ?? '*'}:${subject.userId ?? '*'}:${subject.projectId ?? '*'}:${subject.shareId ?? '*'}:${subject.sharePolicy === true ? '1' : '0'}:${subject.documentCatalog === true ? '1' : '0'}`
           const prior = changes.get(key)
           changes.set(key, { ...subject, ...(prior?.restartRuntime === true ? { restartRuntime: true } : {}) })
         }
@@ -493,7 +533,7 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
     }
     for (const [key, subject] of changes) {
       if (subject.nodeId === undefined) continue
-      const orgWide = changes.get(`*:${subject.userId ?? '*'}:${subject.projectId ?? '*'}`)
+      const orgWide = changes.get(`*:${subject.userId ?? '*'}:${subject.projectId ?? '*'}:${subject.shareId ?? '*'}:${subject.sharePolicy === true ? '1' : '0'}:${subject.documentCatalog === true ? '1' : '0'}`)
       if (orgWide !== undefined && (orgWide.restartRuntime === true || subject.restartRuntime !== true)) {
         changes.delete(key)
       }

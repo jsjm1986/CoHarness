@@ -74,6 +74,16 @@ export interface HostConnectionHandle {
   readonly allowsRemoteAuthorities: boolean
 
   /**
+   * Evaluate Connection's Host/Origin browser-trust fence for one HTTP or
+   * upgrade request without running browser authentication. Plugins serving
+   * routes outside `/api` use this check instead of reading private trust
+   * configuration.
+   * @param request - request headers from the incoming HTTP or upgrade request.
+   * @returns true when the request's Host and Origin satisfy the active fence.
+   */
+  isTrustedRequest(request: ConnectionIndexRequest): boolean
+
+  /**
    * Apply Connection's Host/Origin fence and browser authentication to one
    * `/api` request. Registered `loopback` subtrees and endpoints keep their
    * machine-caller fence as the complete admission.
@@ -201,6 +211,17 @@ export class HostConnectionService extends Service implements HostConnectionHand
   }
 
   /**
+   * Evaluate Connection's Host/Origin browser-trust fence for one request
+   * without running browser authentication.
+   * @param request - incoming HTTP or upgrade request headers.
+   * @returns true when the request's Host and Origin satisfy the active fence.
+   */
+  isTrustedRequest(request: ConnectionIndexRequest): boolean {
+    const carrier = this.carrier
+    return isTrustedApiRequest(request, this.trustedHosts, carrier?.host, carrier?.protocol ?? 'http:')
+  }
+
+  /**
    * Authenticate an index request through the deployment provider, or the
    * process-token exchange and cookie when no provider decides.
    * @param request - incoming root or configured-index request.
@@ -211,7 +232,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
     // The fence precedes every admission: a deployment provider's admit must
     // never launder a foreign Host or cross-site Origin past the browser fence.
     const carrier = this.carrier
-    if (!isTrustedApiRequest(request, this.trustedHosts, carrier?.host, carrier?.protocol ?? 'http:')) {
+    if (!this.isTrustedRequest(request)) {
       response.writeHead(403)
       response.end('forbidden')
       return false

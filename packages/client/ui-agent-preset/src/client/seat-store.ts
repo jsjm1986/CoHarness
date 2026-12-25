@@ -61,6 +61,16 @@ interface PresetSelectionAttempt {
   queued?: { readonly sessionId: SessionId; readonly stage: StagedPreset }
 }
 
+/** Anonymous external share viewers hold no account-roster access: any read
+ * 403s, so the chip stays hidden off local emptiness instead of erroring. */
+function isExternalShareView(): boolean {
+  try {
+    return new URL(globalThis.location.href).searchParams.has('dshShare')
+  } catch (_unreadableLocation) {
+    return false
+  }
+}
+
 /** Stages the next session's preset and applies it when one appears. */
 export class AgentPresetSeatController {
   /** Chip snapshot the renderer subscribes to. */
@@ -114,6 +124,10 @@ export class AgentPresetSeatController {
    */
   async load(): Promise<void> {
     const generation = ++this.loadGeneration
+    if (isExternalShareView()) {
+      this.set({ showPicker: false, options: [], error: null })
+      return
+    }
     try {
       const response = await this.remote.agentPresets.list()
       if (generation !== this.loadGeneration) return

@@ -24,6 +24,8 @@ import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { describeError, McpLocalError } from './diagnostic.ts'
+import type { McpToolRegistrar } from './status.ts'
+import type { McpToolLoader } from './tool-loading.ts'
 import { loadMcpSdk } from './sdk.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -33,23 +35,38 @@ declare module '@deepseek-ai/cordis' {
      * Listeners for other servers delegate without changing the execution.
      * @mode waterfall
      * @param serverName - configured MCP server identity.
-     * @param invocation - immutable caller and invocation-owned transport cancellation.
+     * @param invocation - server tool name, immutable caller and invocation-owned transport cancellation.
      * @param next - dispatch the request once policy admits it.
      */
     'mcp/tool-call'(
       serverName: string,
-      invocation: { readonly execution: ToolExecution; signal: AbortSignal },
+      invocation: { readonly tool: string; readonly execution: ToolExecution; signal: AbortSignal },
       next: () => Promise<unknown>,
     ): Promise<unknown>
   }
 }
 
+/** One transport attempt, including the policy waterfall for this connection. */
+export interface ToolAttempt {
+  definition: Awaited<ReturnType<Client['listTools']>>['tools'][number]
+  send: McpToolDefinitionOptions['call']
+}
+
 /** Resolved options relevant to tool bridging. */
 export interface ToolBridgeOptions {
+  /** Publishes a catalog and a loader instead of registering all tools eagerly. */
+  loader?: McpToolLoader
+  /** Keeps the instance's live registrations available to status observers. */
+  registrar?: McpToolRegistrar
   serverName: string
   toolCallTimeoutMs: number
   /** Generation cancellation combined with each tool execution's signal. */
   signal: AbortSignal
+  /** Connection-scoped attempts, published only after a successful tool refresh. */
+  recovery?: {
+    publish: (attempts: ReadonlyMap<string, ToolAttempt>) => void
+    replacement: (error: unknown, rawName: string, signal: AbortSignal) => Promise<ToolAttempt | undefined>
+  }
   /**
    * Remove secret values from tool-call failures before they reach callers.
    * @param text - transport or protocol failure text, or MCP `isError` result text.
@@ -151,17 +168,34 @@ export async function syncTools(
 ): Promise<ToolDisposers> {
   // Phase 1: fetch and build the next generation without touching the registry.
   const definitions = new Map<string, ToolDefinition>()
+  const attempts = new Map<string, ToolAttempt>()
   const response = client.getServerCapabilities()?.tools === undefined
     ? { tools: [] }
     : await client.listTools(undefined, { cacheMode: 'refresh', signal: opts.signal })
   for (const tool of response.tools) {
     const publicName = publicToolName(opts.serverName, tool.name)
-    if (definitions.has(publicName)) {
+    if (publicName === opts.loader?.name) {
+      ctx.logger.warn(`mcp-client(${opts.serverName}): server tool "${tool.name}" is not offered because its name is the on-demand loader's`)
+      continue
+    }
+    const key = opts.loader === undefined ? publicName : tool.name
+    if (definitions.has(key)) {
       throw new Error(
         `mcp-client(${opts.serverName}): server listed tool "${tool.name}" more than once — invalid tool list`,
       )
     }
-    definitions.set(publicName, createMcpToolDefinition(ctx, {
+    const send: ToolAttempt['send'] = async (args, execution) => {
+      const invocation = { tool: tool.name, execution, signal: AbortSignal.any([execution.signal, opts.signal]) }
+      invocation.signal.throwIfAborted()
+      const result = await ctx.waterfall('mcp/tool-call', opts.serverName, invocation, () => client.callTool(
+        { name: tool.name, arguments: args },
+        { signal: invocation.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
+      )) as Awaited<ReturnType<Client['callTool']>>
+      if (result.isError !== true || opts.redact === undefined) return result
+      return { isError: true, content: [{ type: 'text', text: opts.redact(extractText(result.content as JsonValue[], tool.name, 'error')) }] }
+    }
+    attempts.set(tool.name, { definition: tool, send })
+    definitions.set(key, createMcpToolDefinition(ctx, {
       name: publicName,
       rawName: tool.name,
       description: tool.description ?? '',
@@ -169,14 +203,15 @@ export async function syncTools(
       outputSchema: tool.outputSchema,
       taskRequired: tool.execution?.taskSupport === 'required',
       call: async (args, execution) => {
-        const invocation = { execution, signal: AbortSignal.any([execution.signal, opts.signal]) }
         try {
-          const result = await ctx.waterfall('mcp/tool-call', opts.serverName, invocation, () => client.callTool(
-            { name: tool.name, arguments: args },
-            { signal: invocation.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
-          )) as Awaited<ReturnType<Client['callTool']>>
-          if (result.isError !== true || opts.redact === undefined) return result
-          return { isError: true, content: [{ type: 'text', text: opts.redact(extractText(result.content as JsonValue[], tool.name, 'error')) }] }
+          try {
+            return await send(args, execution)
+          } catch (error) {
+            execution.signal.throwIfAborted()
+            const retry = await opts.recovery?.replacement(error, tool.name, execution.signal)
+            if (retry === undefined || !isDeepStrictEqual(retry.definition, tool)) throw error
+            return await retry.send(args, execution)
+          }
         } catch (error) {
           if (opts.redact === undefined) throw error
           throw new Error(opts.redact(describeError(error)))
@@ -192,8 +227,11 @@ export async function syncTools(
   for (const dispose of previous.values()) dispose()
   const disposers: ToolDisposers = new Map()
   try {
-    for (const [publicName, definition] of definitions) {
-      disposers.set(publicName, ctx.tools.register(definition))
+    if (opts.loader !== undefined) disposers.set(opts.loader.name, opts.loader.publish(definitions))
+    else {
+      for (const [publicName, definition] of definitions) {
+        disposers.set(publicName, opts.registrar?.register(ctx, definition) ?? ctx.tools.register(definition))
+      }
     }
   } catch (error) {
     // A conflict on an `mcp__<serverName>__`-qualified name means a foreign
@@ -203,6 +241,7 @@ export async function syncTools(
     ctx.logger.error(`mcp-client(${opts.serverName}): tool registration failed, no tools registered: ${String(error)}`)
     throw new McpToolRegistrationError('MCP tool registration failed', { cause: error })
   }
+  opts.recovery?.publish(attempts)
   return disposers
 }
 

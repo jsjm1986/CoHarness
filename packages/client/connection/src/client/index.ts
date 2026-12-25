@@ -3,7 +3,6 @@
  * the shared API client, and lets the runtime object layer start the stream
  * controller with its sinks.
  */
-import { retainConnectionConsumers } from '../consumer-lifetime.ts'
 import { createBrowserIdentityFence, type BrowserIdentityFence } from './identity-fence.ts'
 import { parseDocumentIdentity, type ConnectionDocumentIdentity } from './document-identity.ts'
 
@@ -125,6 +124,8 @@ export interface ClientTransportHooks {
   createProjectModelSettingsTransport?(): ProjectModelSettingsTransport
   /** Bundle transport for hosts whose carrier owns plugin bundle bytes. */
   loadBundle?(url: string, signal?: AbortSignal): Promise<void>
+  /** Package-asset URL resolver for embedded carriers that hold package asset bytes. */
+  resolveAsset?(reference: string): string
 }
 
 interface ClientTransportGlobal {
@@ -611,7 +612,6 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
   ctx.effect(function* () {
     if (releaseIdentity !== undefined) yield releaseIdentity
     if (releaseFixture !== undefined) yield releaseFixture
-    if (releaseFixture !== undefined || releaseIdentity !== undefined) yield retainConnectionConsumers(ctx)
     yield ctx.provide('connection', handle)
   }, 'connection: browser service and transport')
 }

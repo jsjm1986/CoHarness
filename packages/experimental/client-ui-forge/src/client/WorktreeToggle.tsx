@@ -1,15 +1,21 @@
-/** New Session option: start the Session in a new worktree, from a chosen local branch. */
+/** New Session option: start the Session in a new worktree, from a chosen local or remote-tracking branch. */
 
 import { useState, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { IconBranchOutline16, IconChevronDownOutline14, Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconBranchOutline16, IconChevronDownOutline14, Input, Menu, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { ForgeBranches, ForgePanelState, ForgeWorktreeBlocker } from '../types.ts'
+import type { ForgePanelState, ForgeWorktreeBlocker } from '../types.ts'
 import type { NS } from './locales.ts'
 import type { PanelSnapshot } from './source.ts'
 import css from './WorktreeToggle.module.css'
+
+/** Base choices visible to a new Session. */
+export interface ForgeBranches {
+  readonly current: string | null
+  readonly branches: readonly string[]
+}
 
 /** Business face of the New Session option. */
 export interface WorktreeToggleInjected {
@@ -18,16 +24,17 @@ export interface WorktreeToggleInjected {
   /**
    * Request a worktree from a base branch, replacing an open request.
    * @param from - base branch, or null for HEAD.
+   * @param name - branch to create, omitted for a generated name.
    * @returns whether the Host accepted it.
    */
-  readonly request: (from: string | null) => Promise<boolean>
+  readonly request: (from: string | null, name?: string) => Promise<boolean>
   /**
    * Withdraw the open request.
    * @returns whether the Host accepted it.
    */
   readonly cancel: () => Promise<boolean>
   /**
-   * List the local branches of the Session's checkout.
+   * List the local and remote-tracking branches of the Session's checkout.
    * @returns the branches, or undefined when they could not be read.
    */
   readonly branches: () => Promise<ForgeBranches | undefined>
@@ -38,7 +45,9 @@ export type WorktreeToggleProps = InjectFace<WorktreeToggleInjected> & PropsLoca
 
 type Translate = WorktreeToggleProps['t']
 
-function BaseMenu({ base, held, branches, request, t }: {
+function BaseMenu({ base, held, current, name, branches, request, t }: {
+  readonly current: string | null
+  readonly name: string | null
   readonly base: string | null
   /** Whether the worktree is being created, which freezes the base. */
   readonly held: boolean
@@ -46,6 +55,20 @@ function BaseMenu({ base, held, branches, request, t }: {
   readonly request: WorktreeToggleInjected['request']
   readonly t: Translate
 }): ReactNode {
+  const visibleBase = base ?? current
+  const [editing, setEditing] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const save = async (): Promise<void> => {
+    if (held || saving || editing === null) return
+    setSaving(true)
+    try {
+      const branch = editing.trim()
+      if (await request(base, branch === '' ? undefined : branch)) setEditing(null)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const close = (): void => { setEditing(null) }
   const [listed, setListed] = useState<ForgeBranches | null>(null)
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -70,15 +93,18 @@ function BaseMenu({ base, held, branches, request, t }: {
         ? <span className={css.option}><span className={css.optionName}>{name}</span><span className={css.optionNote}>{t('worktree.currentBranch')}</span></span>
         : <span className={css.optionName}>{name}</span>,
     })),
+    { id: ':name', label: t('worktree.name') },
   ]
-  return (
+  return <>
     <Menu
       open={open}
       items={items}
-      selectedId={base ?? undefined}
+      selectedId={visibleBase ?? undefined}
       onSelect={(id) => {
         setOpen(false)
-        if (id !== base) void request(id)
+        if (held) return
+        if (id === ':name') setEditing(name ?? '')
+        else if (id !== visibleBase) void (name === null ? request(id) : request(id, name))
       }}
       onClose={() => { setOpen(false) }}
       side="bottom"
@@ -86,12 +112,18 @@ function BaseMenu({ base, held, branches, request, t }: {
       portal
       anchor={
         <button type="button" className={css.base} aria-haspopup="menu" aria-expanded={open} disabled={loading || held} onClick={show}>
-          <span className={css.baseLabel}>{base === null ? t('worktree.baseHead') : t('worktree.base', { branch: base })}</span>
+          <span className={css.baseLabel}>{visibleBase === null ? t('worktree.baseHead') : t('worktree.base', { branch: visibleBase })}</span>
           <IconChevronDownOutline14 size={12} className={clsx(css.chevron, open && css.chevronOpen)} />
         </button>
       }
     />
-  )
+    {!held && editing !== null && <Modal open onClose={close} title={t('worktree.name')} closeLabel={t('review.cancel')}
+      footer={<Button variant="primary" disabled={saving} onClick={() => { void save() }}>{t('settings.save')}</Button>}>
+      <Input data-modal-autofocus aria-label={t('worktree.name')} value={editing} disabled={saving}
+        placeholder={t('worktree.generated')} onChange={(event) => { setEditing(event.target.value) }}
+        onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void save() }} />
+    </Modal>}
+  </>
 }
 
 /** What the option shows for a panel state, or undefined while it stays hidden. */
@@ -138,7 +170,8 @@ export function WorktreeToggle({ usePanel, request, cancel, branches, t }: Workt
   return (
     <span className={css.root} data-forge-worktree="">
       {requested && usable ? (
-        <BaseMenu base={state.worktree.request?.from ?? option.current} held={held} branches={branches} request={request} t={t} />
+        <BaseMenu base={base} current={option.current} name={state.worktree.request?.name ?? null} held={held}
+          branches={branches} request={request} t={t} />
       ) : (
         <Tooltip label={branchTip} side="bottom" portal openOnClick>
           <button type="button" className={css.current} aria-label={branchTip}

@@ -29,7 +29,7 @@
 | `@deepseek-ai/dsh-tool-bash` | `bash` | `ctx.workingDirectory`、`ctx.tools`、`ctx.shell`、`ctx.systemPrompt`、`ctx.shellEnv`、`ctx.jobs for run_in_background and the job-backed foreground path` | `tool/call`、`tool/result` | - | bash 工具是 bash 执行器 seam 面向模型的消费方。组合中有 job 注册表时，每次调用一启动就注册到通用 `ctx.jobs` 运行时，并通过 `job_*` 工具（来自 `@deepseek-ai/dsh-tool-jobs`）收集／停止；没有注册表或 `enableRunInBackground: false` 时，工具注册不带 `run_in_background` 参数的纯前台 schema。 |
 | `@deepseek-ai/dsh-tool-present` | `present` | `ctx.workingDirectory`, `ctx.tools`, `ctx.fs`, `ctx.sessionProjections` | `tool/call`, `deliverables/presented 在成功的最终结果之后`, `tool/result` | - | 交付归调用方 Session 所有；Web ui-deliverables 提供源文件打开与卡片。 |
 | `@deepseek-ai/dsh-tool-pwsh` | `pwsh` | `ctx.workingDirectory`、`ctx.tools`、`ctx.shell`、`ctx.systemPrompt`、`ctx.shellEnv`、`ctx.jobs for run_in_background and the job-backed foreground path` | `tool/call`、`tool/result` | - | pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费方（由 `@deepseek-ai/dsh-pwsh-local` 等 PowerShell 执行器为 `ctx.shell` 提供后端）；除沙箱接口外，它逐项对应 bash 工具调用。使用 `run_in_background` 的运行会注册到通用 `ctx.jobs` 运行时，并通过 `job_*` 工具收集／停止；托管的 `DSH_*` 环境来自 `@deepseek-ai/dsh-shell-env`。每次调用都在新进程中运行，不使用持久 PTY 会话。路径采用原生 `C:\...` 形式，变量采用 `$env:NAME`。 |
-| `@deepseek-ai/dsh-tool-cordis` | `cordis_inspect_list`, `cordis_inspect_query`, `cordis_inspect_self` | `ctx.tools`, `ctx.systemPrompt`, `ctx.dynamicCordisRunner`, `ctx.cordisInspect` | `tool/call`, `tool/result`, `user/message (@pluginId context)` | - | 对既有会话持有的 Cordis Package 进行只读 Host 与 Client API 发现和检查。Creator 模式将这些工具与已授权的 Plugin Manager 操作结合，进行持久的 profile 变更。该工具集不能定义、激活、停止或移除动态 Package；历史卡片和显式 @pluginId 引用仍可读。参见[弃用决定](../.agents/notes/implemented/simplification/2026-09-22-retire-dynamic-cordis-model-tools.zh.md)。 |
+| `@deepseek-ai/dsh-tool-cordis` | `cordis_inspect`, `cordis_inspect_self` | `ctx.tools`, `ctx.systemPrompt`, `ctx.dynamicCordisRunner`, `ctx.cordisInspect` | `tool/call`, `tool/result`, `user/message (@pluginId context)` | - | 对既有会话持有的 Cordis Package 进行只读 Host 与 Client API 发现和检查。Creator 模式将这些工具与已授权的 Plugin Manager 操作结合，进行持久的 profile 变更。该工具集不能定义、激活、停止或移除动态 Package；历史卡片和显式 @pluginId 引用仍可读。参见[弃用决定](../.agents/notes/implemented/simplification/2026-09-22-retire-dynamic-cordis-model-tools.zh.md)。 |
 | `@deepseek-ai/dsh-tool-bash-persistent` | `bash` | `ctx.workingDirectory`、`ctx.tools`、`ctx.terminals`、`an owning Agent at execution time` | `tool/call`、`PTY shell state`、`tool/result` | - | 一个按所有者隔离的持久 bash 工具；部署组合提供 PTY 后端，并可覆盖面向模型的环境描述。 |
 | `@deepseek-ai/dsh-tool-pwsh-persistent` | `pwsh` | `ctx.workingDirectory`、`ctx.tools`、`ctx.terminals`、`an owning Agent at execution time` | `tool/call`、`PTY shell state`、`tool/result` | - | 一个按所有者隔离的持久 pwsh 工具，持久 bash 工具的 Windows 对应物；部署组合提供 pwsh 方言的 PTY 后端，并可覆盖面向模型的环境描述。 |
 | `@deepseek-ai/dsh-tool-str-replace-editor` | `str_replace_editor` | `ctx.tools`、`ctx.fs` | `tool/call`、`fs/observed after view presence/absence, edit absence, or successful mutation`、`tool/result` | - | 基于文件系统 seam 的独立查看／创建／唯一字面量替换／按行插入工具；可与任何 shell 或终端接口组合。 |
@@ -41,20 +41,24 @@
 | `@deepseek-ai/dsh-tool-schedule` | `schedule_create`、`schedule_delete`、`schedule_list`、`schedule_update` | `ctx.tools`、`ctx.schedule` | `tool/call`、Schedule storage domain 创建、更新或删除、`tool/result` | - | preset 或 Agent scope 挂载本包；由 preset 决定哪些 agent 获得这四个管理工具。每次调用都作用于调用方 Agent 的 Session。接受 after_seconds、显式绝对 at、有界固定速率 every_seconds、带显式 IANA 时区的每日与每周本地时间，以及作为五字段表达式的 cron。管理使用宿主 storage domain；到期消息会恢复原 Session。 |
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.workingDirectory`、`ctx.tools`、`ctx.lsp`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，因此其模型可见 schema 在更换提供方时保持稳定。运行时要求已注册提供方，例如 `@deepseek-ai/dsh-lsp-stdio`；如果没有提供方，查询会返回结构化 `LSP_UNAVAILABLE` 错误，而不会改变 schema。 |
 | `@deepseek-ai/dsh-tool-memory` | `memory_delete`、`memory_read`、`memory_save`、`memory_search` | `ctx.memory`、`ctx.tools`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`memory/changed` | - | 在项目空间（space）运行时（Gateway 托管会话）中，每个 schema 都省略 scope 参数，各工具寻址共享的 project 作用域；上面的目录展示的是 CLI 预设发布的 personal 空间变体。 |
-| `@deepseek-ai/dsh-tool-office` | `office_convert`、`office_recalculate`、`office_render` | `ctx.workingDirectory`、`ctx.tools`、`ctx.fs`、`ctx.agents`、`ctx.officeKit`、`ctx.attachments and ctx.llm for office_render` | `tool/call`、`tool/result with rendered image attachments`、`temporary converted files in the Office kit output store` | - | 自 agent 成功加载 Office skill 的下一个 step 起向其声明，并在上一个请求头已声明 Office 工具期间保持声明；获准的调用在未安装 LibreOffice Kit 时返回 Office 服务的不可用错误。 |
+| `@deepseek-ai/dsh-tool-document` | `document_convert`、`document_recalculate`、`document_render` | `ctx.workingDirectory`、`ctx.tools`、`ctx.fs`、`ctx.agents`、`ctx.officeKit`、`ctx.attachments and ctx.llm for document_render` | `tool/call`、`tool/result with rendered image attachments`、`temporary converted files in the Office kit output store` | - | 加载 office 技能后，或上一次请求头已声明文档工具或旧版 Office 工具时生效。PDF 可通过 Poppler 或 LibreOffice Kit 渲染。 |
+| `@deepseek-ai/dsh-tool-office` | `office_convert`、`office_recalculate`、`office_render` | `ctx.workingDirectory`、`ctx.tools`、`ctx.fs`、`ctx.agents`、`ctx.officeKit`、`ctx.attachments and ctx.llm for office_render` | `tool/call`、`tool/result with rendered image attachments`、`temporary converted files in the Office kit output store` | - | 旧脚本的兼容插件。一个 Agent 只需加载本插件或新版文档工具插件中的一个。 |
 | `@deepseek-ai/dsh-tool-ralph` | `ralph` | `ctx.tools`、`ctx.workflowEngine`、`ctx.subagents`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents every fresh round)` | `tool/call`、`tool/result`、`workflow and child session events during execution` | - | 固定的前台工作流会在每个 Round 启动一个全新的结构化子级；模型只能选择不可变目标和可选的 Round 上限。 |
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.workingDirectory`、`ctx.tools`、`ctx.agents`、`ctx.skills` | `tool/call`、`tool/result`、`user/message replacement catalogs via agent.inject()` | - | - |
 | `@deepseek-ai/dsh-tool-session-query` | `session_event_read`、`session_event_search`、`session_event_trace`、`session_handoff`、`session_search`、`session_trace` | `ctx.tools`、`ctx.systemPrompt`、`ctx.sessionQuery`、`a calling Agent for workspace authority` | `tool/call`、`tool/result` | - | 这 6 个只读工具会隐藏提供方游标，根据不可变的调用 agent 会话为每个结果授权，并在协作服务挂载时于工作区相等规则之上叠加项目可读性。standard 预设会挂载该包；需要强制截止时间或限制行内输出的组合还会挂载通用超时或 spill 策略。 |
 | `@deepseek-ai/dsh-tool-subagent` | `list_subagent_models`、`subagent` | `ctx.tools`、`ctx.subagents`、`ctx.systemPrompt`、`ctx.sessionProjections` | `tool/call`、`tool/result`、`child session events through the chosen provider` | `subagent`、`subagent_fork` | 注册的委派工具名称取决于加载时 `toolName` 配置（默认为 `subagent`）；上述 schema 为模型选择关闭时的默认配置；`list_subagent_models` 是 Session 启用发现时注册的固定伴随工具。Web preset 会为每个新的顶层 Session 采样 Plugins 偏好并将该决定保留给其子 Session；`subagent_fork` 保持固定路由。随产品发布的组合为每个 subagent 后端各加载一次本包，因此模型还会看到绑定到 fork 后端的 `subagent_fork`。每个实例的描述、`run_in_background` 参数和系统提示词策略遵循各自的 `backgroundMode` 与 `enableRunInBackground`，因此两份发布的 schema 并不相同：`subagent` 是 `continuable`，省略参数的调用默认后台运行并自动投递结果；`subagent_fork` 保持 `one-shot` 并默认前台运行——见 `packages/bundle/base/cordis.patch.yml` 与 `examples/acp-agent/cordis.yml`。 |
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`、`list_agents`、`send_message` | `ctx.tools`、`ctx.subagents`、`ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`、`tool/result`、`child session events through ctx.subagents` | - | 这些是控制可继续后台 subagent 的全局命名工具：绑定提供方的 `tool-subagent` 实例注册不同的委派工具；本包注册一次 `send_message` 和 `interrupt_agent`，另由 `list_agents` 通过单独加载的 `/list-agents` 插件提供，其目录行使用 sessionProjections 和实时 Agent 注册表。 |
+| `@deepseek-ai/dsh-thread-messaging` | `wait_threads` | `ctx.tools`、`ctx.apiProxy`、同一预设中的 `send_message` | `tool/call`、`tool/result` | - | Web 组合将该工具与 `send_message` 一同挂载。只有根智能体可以等待自己已投递的协作任务。 |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`、`job_list`、`job_output` | `ctx.tools`、`ctx.jobs`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`user/message via agent.inject() for background completion notices` | - | 与任务种类无关的后台任务控制器：后台 bash 命令、PTY 发送和 subagent 都通过相同的 3 个工具读取、列出和终止。加载该插件会挂接控制器，从而启用生产方的 `ctx.jobs.start()`。 |
 | `@deepseek-ai/dsh-experimental-tool-agent-team` | `team_task_create`、`team_task_get`、`team_task_list`、`team_task_update` | `ctx.tools`、`ctx.systemPrompt`、`ctx.agentTeams`、`ctx.subagents`、`an exact live Agent in a Team-enabled root tree` | `tool/call`、`team/mode`、`team/task`、`tool/result` | - | 这四个共享任务工具以 `ctx.agentTeams.isEnabled(caller)` 为条件注册，只在开启 Team 模式的根 Session 树内出现；目录生成时强制开启该模式。teammate 的创建、消息与中断仍归普通 subagent 工具。随产品发布的 dsh-base bundle 默认禁用该包；文档中的 Agent Teams profile patch 会启用它。 |
 | `@deepseek-ai/dsh-experimental-tool-subagent-oar` | `subagent_oar` | `ctx.tools`、`ctx.subagents`、`ctx.jobs at execution` | `tool/call`、`child session events through the chosen provider`、`tool/result` | `subagent_oar` | 一次性外部运行时委派：`runtime` 枚举加载时 `providers` 映射的别名——目录展示随发布的 `codex`/`claude` 对——每次调用在执行时经 `ctx.subagents` 解析具名提供方。该工具要求具独立上下文的一次性提供方与用于后台完成投递的 `ctx.jobs` 注册表；该实验包不挂载于任何随发布 bundle。 |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
-| `@deepseek-ai/dsh-experimental-tool-worktree` | `create_worktree` | `ctx.tools`、`ctx.worktrees`、`a calling Agent` | `tool/call`、`Git branch and checkout`、`working-directory/change`、`tool/result` | - | 仅限显式启用实验性组合。在既有写权限内，从钉住的本地提交创建新分支与检出，然后把 Session 目录切换过去。离开会保留分支与检出。 |
+| `@deepseek-ai/dsh-experimental-tool-verify-host` | `verify_on_host` | `ctx.tools`、`ctx.approval`、`ctx.sandboxPolicy`、`ctx.workspaceChanges`、`ctx.verificationAuthorization` | `tool/call`、`approval/asked`、`approval/answered`、`tool/result` | - | 仅供受管项目使用。管理员登记专用验证机和允许执行的任务。每次传输和前台执行前，操作人都必须核对所选改动、目录和命令。 |
+| `@deepseek-ai/dsh-experimental-tool-worktree` | `enter_worktree`、`exit_worktree` | `ctx.tools`、`ctx.worktrees`、`a calling Agent` | `tool/call`、`Git branch and checkout`、`working-directory/change`、`tool/result` | - | 仅在显式启用的实验性组合中提供。在现有写权限内进入已有工作树，或从指定的本地提交创建分支和工作树。退出时将 Session 目录恢复到原目录，保留分支和工作树。 |
 | `@deepseek-ai/dsh-tool-working-directory` | `working_directory` | `ctx.tools`、`ctx.workingDirectory` | `tool/call`、`working-directory/change`、`user context for directory changes`、`tool/result` | - | 读取或修改调用方 Session 的目录。现有 shell 与进程保留各自的目录；起始元数据和权限根保持不变。 |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`、`ctx.workflowEngine`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents the script children)` | `tool/call`、`tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-workspace-dependencies` | `load_workspace_dependencies` | `ctx.tools` | `tool/call`, `tool/result` | - | - |
+| `@deepseek-ai/dsh-tool-image-generation` | `generate_image` | `ctx.tools`、`ctx.imageGeneration`、`ctx.attachments`、`ctx.fs`、`ctx.workingDirectory` | `tool/call`、`image/generation-request`、`带有生成图片附件的 tool/result`、`设置 save_path 时新增一个文件` | - | 仅在运行时有可用生图模型的步骤中提供。每次调用只发送一次请求，从不重试。 |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
 
 <a id="deepseek-aidsh-plugin-manager"></a>
@@ -588,7 +592,7 @@ ask_user_question 默认保持原有阻塞行为；设置 `mode: timed` 后才�
 
 ### `run_code`
 
-针对可用工具执行 TypeScript 程序。接受两个必填参数：`code`——异步函数体（仅可擦除语法；支持顶层 `await` 与 `return`）；以及 `description`——该程序用途的简要说明。请根据系统提示词中的声明，以 `await tools.name(args)` 形式调用工具。只有打印或返回的内容才是程序输出——请筛选输出。含图片的子工具结果会在运行结束后附加。程序是异步 TypeScript 函数体；仅接受可擦除语法，不支持 enum 或命名空间，类型标注仅为提示。支持顶层 await 与 return。用 console.log(...) 输出或返回一个无损 JSON 值。只有打印值与返回值成为程序输出。每次调用在全新的 Node 进程中运行，Node API 通过 await import(...) 使用；相对路径基于提供的工作目录，process.env 初始为空。直接文件系统访问遵循本次执行的沙箱策略。每个程序从会话当前目录启动，运行中的程序保持其初始目录。沙箱提权仅批准这一个完整程序的一次执行。嵌套工具保留各自策略与审批。先取得拒绝证据再请求更宽权限。先前的副作用可能已经完成：显式重试前先检查。程序从不自动重放。
+针对可用工具执行 TypeScript 程序。接受两个必填参数：`code`——异步函数体（仅可擦除语法；支持顶层 `await` 与 `return`）；以及 `description`——该程序用途的简要说明。请根据系统提示词中的声明，以 `await tools.name(args)` 形式调用工具。只有打印或返回的内容才是程序输出——请筛选输出。含图片的子工具结果会在运行结束后附加。程序是异步 TypeScript 函数体；仅接受可擦除语法，不支持 enum 或命名空间，类型标注仅为提示。支持顶层 await 与 return。用 inspect(...values) 输出格式化内容。程序也会捕获控制台输出和无损 JSON 返回值。每次调用在全新的 Node 进程中运行，Node API 通过 await import(...) 使用；相对路径基于提供的工作目录，process.env 初始为空。直接文件系统访问遵循本次执行的沙箱策略。每个程序从会话当前目录启动，运行中的程序保持其初始目录。沙箱提权仅批准这一个完整程序的一次执行。嵌套工具保留各自策略与审批。先取得拒绝证据再请求更宽权限。先前的副作用可能已经完成：显式重试前先检查。程序从不自动重放。
 
 ```json
 {
@@ -793,52 +797,45 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
 
 ## `@deepseek-ai/dsh-tool-cordis`
 
-### `cordis_inspect_list`
+### `cordis_inspect`
 
-列出 Host 当前已知的所有 Cordis Inspect Provider，包括本地 Host Provider 和 Client 同步的最新清单。每项包含平台、用途、只读方法以及输入输出 schema。编写或配置插件前先调用本工具，再从结果选择 cordis_inspect_query 的 provider 和方法。不要猜测名称，也不要把 Inspect 方法当作插件代码可调用的业务 Service。
-
-```json
-{
-  "type": "object",
-  "properties": {}
-}
-```
-
-来源： [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts)
-
-### `cordis_inspect_query`
-
-执行 Inspect Provider 声明的只读查询。platform、provider 和 method 必须来自 cordis_inspect_list，input 必须符合该方法的 schema。编写插件代码前，用本工具读取准确的 Service 方法、Event 模式、插件 Config schema、Tool schema、主题 token，或实时 Slot 树与 props。Host 查询在本地运行。Client 查询等待页面首个有效响应，直到页面回应或工具取消。本工具不能调用业务 Service 方法或修改运行时。
+编写或配置插件前，用本工具检查运行时 API。省略 `query` 可列出提供方、方法和输入 schema。查询时按目录中的准确名称填写。检查工具不能调用业务服务方法或修改运行时。查询客户端需要有已连接的页面。
 
 ```json
 {
   "type": "object",
   "properties": {
-    "platform": {
-      "type": "string",
-      "description": "Runtime platform that owns the Provider.",
-      "enum": [
-        "host",
-        "client"
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "platform": {
+          "type": "string",
+          "description": "Provider platform.",
+          "enum": [
+            "host",
+            "client"
+          ]
+        },
+        "provider": {
+          "type": "string",
+          "description": "Provider ID from the directory."
+        },
+        "method": {
+          "type": "string",
+          "description": "Method name from the directory."
+        },
+        "input": {
+          "description": "Arguments matching the method's input schema."
+        }
+      },
+      "required": [
+        "platform",
+        "provider",
+        "method"
       ]
-    },
-    "provider": {
-      "type": "string",
-      "description": "Exact Provider ID returned by cordis_inspect_list."
-    },
-    "method": {
-      "type": "string",
-      "description": "Exact method name declared by the Provider manifest."
-    },
-    "input": {
-      "description": "Optional query input; it must satisfy the method input schema."
     }
-  },
-  "required": [
-    "platform",
-    "provider",
-    "method"
-  ]
+  }
 }
 ```
 
@@ -2030,6 +2027,131 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 在项目空间（space）运行时（Gateway 托管会话）中，每个 schema 都省略 scope 参数，各工具寻址共享的 project 作用域；上面的目录展示的是 CLI 预设发布的 personal 空间变体。
 
+<a id="deepseek-aidsh-tool-document"></a>
+
+## `@deepseek-ai/dsh-tool-document`
+
+### `document_convert`
+
+将文档转换为另一种格式。返回一个临时文件，用 shell 将其复制到目标位置。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "input": {
+      "type": "string",
+      "description": "Path to doc, docx, odt, xls, xlsx, ods, ppt, pptx, or odp; not modified."
+    },
+    "format": {
+      "type": "string",
+      "description": "Word: pdf, docx, odt, txt. Excel: pdf, xlsx, ods, csv. PowerPoint: pdf, pptx, odp.",
+      "enum": [
+        "pdf",
+        "docx",
+        "odt",
+        "txt",
+        "xlsx",
+        "ods",
+        "csv",
+        "pptx",
+        "odp"
+      ]
+    },
+    "sheet": {
+      "type": "string",
+      "description": "Exact worksheet name for CSV only; required when the workbook has several sheets."
+    }
+  },
+  "required": [
+    "input",
+    "format"
+  ]
+}
+```
+
+来源：[`packages/document/tool-document/src/index.ts`](../packages/document/tool-document/src/index.ts)
+
+### `document_recalculate`
+
+重算电子表格公式。返回一个临时工作簿，用 shell 将其复制到目标位置。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "input": {
+      "type": "string",
+      "description": "Path to an xls, xlsx, or ods workbook; not modified."
+    },
+    "format": {
+      "type": "string",
+      "description": "Output workbook format.",
+      "enum": [
+        "xlsx",
+        "ods"
+      ]
+    }
+  },
+  "required": [
+    "input",
+    "format"
+  ]
+}
+```
+
+来源：[`packages/document/tool-document/src/index.ts`](../packages/document/tool-document/src/index.ts)
+
+### `document_render`
+
+将文档页面、幻灯片或工作表区域渲染为你可以查看的图片。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "input": {
+      "type": "string",
+      "description": "Path to doc, docx, odt, xls, xlsx, ods, ppt, pptx, odp, or pdf; not modified."
+    },
+    "pages": {
+      "type": "array",
+      "description": "Distinct one-based pages or slides; omit for all. Spreadsheets use sheet and range instead.",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "sheet": {
+      "type": "string",
+      "description": "Exact worksheet name; omit to render every visible sheet."
+    },
+    "range": {
+      "type": "string",
+      "description": "A1 range, such as A1:H40; requires sheet. Omit for the used area."
+    },
+    "dpi": {
+      "type": "integer",
+      "description": "Resolution from 24 to 600; default 144."
+    },
+    "renderer": {
+      "type": "string",
+      "description": "Rendering backend; omit to use the first available for this file type. poppler renders pdf only.",
+      "enum": [
+        "libreoffice",
+        "poppler"
+      ]
+    }
+  },
+  "required": [
+    "input"
+  ]
+}
+```
+
+来源：[`packages/document/tool-document/src/index.ts`](../packages/document/tool-document/src/index.ts)
+
+加载 office 技能后，或上一次请求头已声明文档工具或旧版 Office 工具时生效。PDF 可通过 Poppler 或 LibreOffice Kit 渲染。
+
 <a id="deepseek-aidsh-tool-office"></a>
 
 ## `@deepseek-ai/dsh-tool-office`
@@ -2135,6 +2257,14 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
     "dpi": {
       "type": "integer",
       "description": "Resolution from 24 to 600; default 144."
+    },
+    "renderer": {
+      "type": "string",
+      "description": "Rendering backend; omit to use the first available for this file type. poppler renders pdf only.",
+      "enum": [
+        "libreoffice",
+        "poppler"
+      ]
     }
   },
   "required": [
@@ -2145,7 +2275,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 来源：[`packages/document/tool-office/src/index.ts`](../packages/document/tool-office/src/index.ts)
 
-自 agent 成功加载 Office skill 的下一个 step 起向其声明，并在上一个请求头已声明 Office 工具期间保持声明；获准的调用在未安装 LibreOffice Kit 时返回 Office 服务的不可用错误。
+旧脚本的兼容插件。一个 Agent 只需加载本插件或新版文档工具插件中的一个。
 
 <a id="deepseek-aidsh-tool-ralph"></a>
 
@@ -2584,6 +2714,53 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 这些是控制可继续后台 subagent 的全局命名工具：绑定提供方的 `tool-subagent` 实例注册不同的委派工具；本包注册一次 `send_message` 和 `interrupt_agent`，另由 `list_agents` 通过单独加载的 `/list-agents` 插件提供，其目录行使用 sessionProjections 和实时 Agent 注册表。
 
+<a id="deepseek-aidsh-thread-messaging"></a>
+
+## `@deepseek-ai/dsh-thread-messaging`
+
+### `wait_threads`
+
+等待最近联系的最多八个对话中的任一对话完成、停止或需要审批和用户输入。使用原始的 `chat:` 或 `queue:` 地址。工具仅返回状态，回信单独送达。将 `timeoutMs` 设为 0 可立即查询。再次等待时移除已完成的目标。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "description": "Original chat: or queue: address from send_message."
+          },
+          "afterCursor": {
+            "type": "string",
+            "description": "Previous status cursor for this same task."
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      }
+    },
+    "timeoutMs": {
+      "type": "integer",
+      "description": "0 for a snapshot, otherwise up to 120000 ms. Defaults to 120000."
+    }
+  },
+  "required": [
+    "targets"
+  ]
+}
+```
+
+来源：[`packages/session/thread-messaging/src/wait.ts`](../packages/session/thread-messaging/src/wait.ts)
+
+Web 组合将该工具与 `send_message` 一同挂载。只有根智能体可以等待自己已投递的协作任务。
+
 <a id="deepseek-aidsh-tool-jobs"></a>
 
 ## `@deepseek-ai/dsh-tool-jobs`
@@ -2958,13 +3135,57 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 
 读取或修改调用方 Session 的目录。现有 shell 与进程保留各自的目录；起始元数据和权限根保持不变。
 
+<a id="deepseek-aidsh-experimental-tool-verify-host"></a>
+
+## `@deepseek-ai/dsh-experimental-tool-verify-host`
+
+### `verify_on_host`
+
+在管理员登记的专用验证机上检查本会话选定的改动。按名称选择预设任务，只列出改动文件相对于工作区的路径，包括已删除的文件。用户必须确认清单、目标和命令。任务在临时副本中运行，返回有大小限制的前台输出。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "target_id": {
+      "type": "integer",
+      "description": "Positive verification host ID from the administrator."
+    },
+    "task": {
+      "type": "string",
+      "description": "Exact task name configured for that host."
+    },
+    "files": {
+      "type": "array",
+      "description": "Changed paths relative to this Session workspace.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "timeoutMs": {
+      "type": "integer",
+      "description": "Optional positive foreground deadline in milliseconds."
+    }
+  },
+  "required": [
+    "target_id",
+    "task",
+    "files"
+  ]
+}
+```
+
+来源：[`packages/experimental/tool-verify-host/src/index.ts`](../packages/experimental/tool-verify-host/src/index.ts)
+
+仅供受管项目使用。管理员登记专用验证机和允许执行的任务。每次传输和前台执行前，操作人都必须核对所选改动、目录和命令。
+
 <a id="deepseek-aidsh-experimental-tool-worktree"></a>
 
 ## `@deepseek-ai/dsh-experimental-tool-worktree`
 
-### `create_worktree`
+### `enter_worktree`
 
-从本地提交、分支或标签创建新的 Git 分支与 worktree，然后把本会话的工作目录切换过去。默认为 HEAD 与自动生成的名称。未提交的文件留在源检出中。重名会失败。要离开请对 working_directory 使用 cd；检出与分支会保留。
+把本 Session 的工作目录切换到它所在检出目录的一个 Git 工作树。名为 name 的工作树已存在时原样进入。否则从本地提交、分支或标签创建新的分支与工作树，未提交文件保留在源检出目录中。exit_worktree 返回源检出目录。
 
 ```json
 {
@@ -2972,11 +3193,11 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
   "properties": {
     "name": {
       "type": "string",
-      "description": "New branch name, also used as the checkout directory. Omit to generate a unique name."
+      "description": "Worktree to enter, also the branch name and checkout directory of a new one: a few lowercase words joined by hyphens that describe the task, such as fix-login-retry. Omit to create a worktree with a generated name."
     },
     "from": {
       "type": "string",
-      "description": "Local commit, branch, or tag to start from. Defaults to HEAD; no fetch is performed."
+      "description": "Local commit, branch, or tag a new worktree starts from. Defaults to HEAD; no fetch is performed. Fails when the worktree already exists."
     }
   }
 }
@@ -2984,7 +3205,20 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 
 来源：[`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts)
 
-仅限显式启用实验性组合。在既有写权限内，从钉住的本地提交创建新分支与检出，然后把 Session 目录切换过去。离开会保留分支与检出。
+### `exit_worktree`
+
+把本 Session 的工作目录从所在的工作树切换回进入该工作树时所在的检出目录，并报告所离开的工作树。工作树及其分支保留。
+
+```json
+{
+  "type": "object",
+  "properties": {}
+}
+```
+
+来源：[`packages/experimental/tool-worktree/src/index.ts`](../packages/experimental/tool-worktree/src/index.ts)
+
+仅在显式启用的实验性组合中提供。在现有写权限内进入已有工作树，或从指定的本地提交创建分支和工作树。退出时将 Session 目录恢复到原目录，保留分支和工作树。
 
 <a id="deepseek-aidsh-tool-workflow"></a>
 
@@ -3098,6 +3332,62 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 ```
 
 来源：[`packages/skill/tool-workspace-dependencies/src/index.ts`](../packages/skill/tool-workspace-dependencies/src/index.ts)
+
+<a id="deepseek-aidsh-tool-image-generation"></a>
+
+## `@deepseek-ai/dsh-tool-image-generation`
+
+### `generate_image`
+
+使用用户选定的生图模型，根据描述创建图片，或编辑、合并已有图片。适合照片、插画、概念图、纹理等画面。图表、示意图、简单图标和界面文字改用代码编写；图片中需要精确呈现的文字、数字和标志也用代码添加。修改图片时，把它放入 reference_images，并说明改什么、保持什么不变。每次调用生成一张图片并可能计费，因此除非结果不符合要求，否则不要重复调用；需要多个版本时，每个版本调用一次。用户会直接看到生成的图片，因此不要在回复中再次链接或嵌入。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "description": "Complete description of the wanted image: subject, setting, composition, style, lighting, and any text to show. For an edit, say what to change and what to keep."
+    },
+    "reference_images": {
+      "type": "array",
+      "description": "Up to 5 images to edit or follow, in the order the prompt mentions them. Each is an image id from this conversation (sha256:...) or an image file path.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "size": {
+      "type": "string",
+      "description": "Ratio such as 16:9, resolution tier such as 2K, both as \"16:9 2K\", or exact pixels such as 1536x1024. Prefer a ratio; models accept different pixel sizes. Omit it to use the configured size."
+    },
+    "quality": {
+      "type": "string",
+      "description": "Rendering effort, for models that have the option. Omit it unless the user asks for a draft or for the best quality.",
+      "enum": [
+        "auto",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "transparent_background": {
+      "type": "boolean",
+      "description": "Ask for a transparent background, for models that support it."
+    },
+    "save_path": {
+      "type": "string",
+      "description": "Also save the original file here when the image belongs in the project, such as an asset used by code or a document. An existing file is never replaced, and the extension follows the image format."
+    }
+  },
+  "required": [
+    "prompt"
+  ]
+}
+```
+
+来源：[`packages/image/tool-image-generation/src/index.ts`](../packages/image/tool-image-generation/src/index.ts)
+
+仅在运行时有可用生图模型的步骤中提供。每次调用只发送一次请求，从不重试。
 
 <a id="deepseek-aidsh-tool-web"></a>
 

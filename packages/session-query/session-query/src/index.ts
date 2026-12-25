@@ -94,7 +94,7 @@ declare module '@deepseek-ai/cordis' {
  * generations, and query execution on the same `ctx.sessionQuery` service.
  */
 export abstract class SessionQueryEngine extends Service {
-  static inject = ['sessions']
+  static inject = ['sessions', 'sessionData']
 
   private readonly _readWindowMax: number
   private readonly _corpus: SessionCorpus

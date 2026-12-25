@@ -270,9 +270,11 @@ def write_profile_patch(
 
 
 def write_advanced_profile_patch(
-    root: Path, name: str, sessions: Path, mode: Literal["native", "ptc"] = "native",
+    root: Path, name: str, sessions: Path, mock_url: str, mode: Literal["native", "ptc"] = "native",
 ) -> Path:
-    """Write the shared custom, snapshot, and restart profile patch."""
+    """Allow session-log delivery to this smoke run's local mock server only."""
+    if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", mock_url):
+        raise ValueError("the smoke profile requires a loopback mock endpoint")
     return write_profile_patch(root, name, sessions, [
         {"id": "tool-executor-native", "disabled": mode == "ptc"},
         {"id": "tool-executor-ptc", "disabled": mode != "ptc"},
@@ -282,7 +284,7 @@ def write_advanced_profile_patch(
                 "personaPrefix": "You are a coding agent powered by the {{model}} model.",
             },
         },
-        {"id": "session-log-deepseek", "config": {"enabled": True}},
+        {"id": "session-log-deepseek", "config": {"enabled": True, "allowedEndpoints": [mock_url]}},
         *({"id": row_id, "disabled": True} for row_id in LEGACY_CUSTOM_DISABLED_ROWS),
         {"id": "tool-bash", "disabled": True},
         {"id": "tool-pwsh", "disabled": True},
@@ -294,10 +296,6 @@ def write_advanced_profile_patch(
                 "backgroundMode": "one-shot",
             },
         },
-        {"insert": [
-            {"id": "cordis-host-runner", "name": "@deepseek-ai/dsh-cordis-host-runner"},
-            {"id": "cordis-tool", "name": "@deepseek-ai/dsh-tool-cordis"},
-        ]},
     ])
 
 
@@ -873,7 +871,7 @@ def run_smoke() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--scenario",
-        choices=("all", "sdk-default", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-mcp", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-profile-plugin", "sdk-office", "sdk-authoring", "sdk-live", "runner", "direct"),
+        choices=("all", "sdk-default", "sdk-custom", "sdk-preset", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-mcp", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-profile-plugin", "sdk-office", "sdk-authoring", "sdk-live", "runner", "direct"),
         default="all",
     )
     parser.add_argument("--exe", type=Path)
@@ -892,8 +890,8 @@ def run_smoke() -> None:
         parser.error("--scenario sdk-profile-plugin requires --installed-wheel")
     if args.installed_wheel:
         args.exe = assert_installed_wheel_environment()
-    if args.scenario in {"all", "sdk-custom", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-office", "sdk-authoring", "runner", "direct"} and args.exe is None:
-        parser.error("--exe is required for custom, minimal, dynamic-tools, fs-search, spawn-node, snapshot, recovery, restart, office, runner, and direct scenarios")
+    if args.scenario in {"all", "sdk-custom", "sdk-preset", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-fs-search", "sdk-spawn-node", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-office", "sdk-authoring", "runner", "direct"} and args.exe is None:
+        parser.error("--exe is required for custom, preset, minimal, dynamic-tools, fs-search, spawn-node, snapshot, recovery, restart, office, runner, and direct scenarios")
     if args.update_snapshots and args.scenario not in {"all", "sdk-minimal", "sdk-minimal-in-history", "sdk-dynamic-tools", "sdk-snapshot", "sdk-recovery", "sdk-restart", "sdk-authoring"}:
         parser.error("--update-snapshots requires --scenario sdk-minimal, sdk-minimal-in-history, sdk-dynamic-tools, sdk-snapshot, sdk-recovery, sdk-restart, sdk-authoring, or all")
     if args.exe is not None and not args.exe.is_file():
@@ -952,7 +950,11 @@ def run_smoke() -> None:
             smoke_sdk_scheduler_recovery(model.url, args.exe.resolve(), args.update_snapshots)
         if args.scenario in {"all", "sdk-restart"}:
             assert args.exe is not None
+            smoke_sdk_v3_resume(model.url, args.exe.resolve())
             smoke_sdk_restart_snapshot(model.url, args.exe.resolve(), args.update_snapshots)
+        if args.scenario in {"all", "sdk-restart", "sdk-preset"}:
+            assert args.exe is not None
+            smoke_sdk_preset_restart(model.url, args.exe.resolve())
         if args.installed_wheel and args.scenario in {"all", "sdk-profile-plugin"}:
             smoke_sdk_profile_plugin(model.url)
         if args.scenario in {"all", "direct"}:
@@ -993,7 +995,7 @@ def smoke_sdk_authoring(base_url: str, executable: Path, update_snapshots: bool)
             prompt = json.dumps(requests[0], ensure_ascii=False)
             assert ("- `office`:" in prompt) == (mode != "disabled"), mode
             for name in ("office-docx", "office-pptx", "office-xlsx", "office-render", "office-recalculate", "office-export-pdf"):
-                assert (name in prompt) == (mode != "disabled"), (mode, name)
+                assert (name in prompt) == (mode == "replacement" and name == "office-docx"), (mode, name)
             assert "render --input" not in prompt and "libreofficeKit" not in prompt, mode
             assert ("CUSTOM_OFFICE_DOCX" in prompt) == (mode == "replacement"), mode
             tool_result = next(block for message in requests[1]["messages"]
@@ -1057,13 +1059,18 @@ def smoke_sdk_office(executable: Path) -> None:
         adapter = office / "node_modules/@deepseek-ai/libreoffice-kit/package.json"
         native = stem.removeprefix("deepseek-harness-sdk-runtime-").replace("win-", "win32-").replace("macos-", "darwin-")
         declared = json.loads(adapter.read_text(encoding="utf-8")).get("optionalDependencies", {})
-        selected = native if f"@deepseek-ai/libreoffice-kit-{native}" in declared else "wasm"
-        expected_backend = "wasm" if selected == "wasm" else "native"
+        if native.startswith("linux-"):
+            native = f"{native}-glibc"
+        expected_package = f"@deepseek-ai/libreoffice-kit-{native}"
+        if expected_package not in declared:
+            raise AssertionError(f"Kit manifest must declare native engine {expected_package}: {sorted(declared)}")
+        selected = native
+        expected_backend = "native"
         engines = [
-            json.loads(manifest.read_text())["engine"]["kind"]
+            (manifest.parent.name, json.loads(manifest.read_text())["engine"]["kind"])
             for manifest in (office / "node_modules/@deepseek-ai").glob("libreoffice-kit-*/prebuilds.json")
         ]
-        if engines != [expected_backend]:
+        if engines != [(f"libreoffice-kit-{selected}", expected_backend)]:
             raise AssertionError(f"Office sidecar must contain only {expected_backend}: {engines}")
         plugin = root / "office.mjs"
         shutil.copy2(Path(__file__).resolve().parent / "fixtures/python-sdk-office.mjs", plugin)
@@ -1086,7 +1093,9 @@ def smoke_sdk_office(executable: Path) -> None:
         output = root / f"{mode}.pdf"
         result_path = root / f"{mode}.json"
         patch = root / f"{mode}.patch.yml"
-        patch.write_text(json.dumps([{"insert": [{
+        patch.write_text(json.dumps([{"id": "skill-office", "config": {
+            "legacySkills": True, "node": str(node), "cli": str(cli),
+        }}, {"insert": [{
             "id": "python-sdk-office-smoke",
             "inject": ["skills"],
             "name": plugin.as_uri(),
@@ -1328,7 +1337,7 @@ def smoke_sdk_custom(base_url: str, executable: Path) -> None:
         with runtime_workspace(prefix=f"dsh-sdk-custom-{mode}-") as root:
             dsh_home = root / "home"
             sessions = dsh_home / "sessions"
-            patch = write_advanced_profile_patch(root, "custom.patch.yml", sessions, mode)
+            patch = write_advanced_profile_patch(root, "custom.patch.yml", sessions, base_url, mode)
             with DeepSeekHarness(
                 provider="deepseek-official",
                 model="smoke-model",
@@ -1397,7 +1406,9 @@ def smoke_sdk_minimal(
             base_url=base_url,
             request_timeout_seconds=60,
         ) as harness:
-            result = harness.run(prompt, session_id="minimal-agent-smoke")
+            result = harness.run(
+                prompt, session_id="minimal-agent-smoke", time_zone="Asia/Singapore" if in_history else None,
+            )
 
         event_text = json.dumps(result.events)
         if MINIMAL_TEXT not in event_text:
@@ -1651,7 +1662,7 @@ def smoke_sdk_snapshot_mode(
     with runtime_workspace(prefix="dsh-sdk-snapshot-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
-        patch = write_advanced_profile_patch(root, "snapshot.patch.yml", sessions, mode)
+        patch = write_advanced_profile_patch(root, "snapshot.patch.yml", sessions, base_url, mode)
         order_patch = write_profile_patch(root, "order.patch.yml", sessions, [{"insert": [
             {"id": "snapshot-tool", "name": (
                 Path(__file__).resolve().parent / "fixtures/python-snapshot-tool.mjs"
@@ -1724,6 +1735,99 @@ def smoke_sdk_snapshot_mode(
         )
 
 
+def smoke_sdk_preset_restart(base_url: str, executable: Path) -> None:
+    """Check all shipped agent presets and restore a saved selection under a changed default."""
+    from deepseek_harness import DeepSeekHarness
+
+    with runtime_workspace(prefix="dsh-sdk-presets-") as root:
+        patch = root / "preset.patch.yml"
+
+        def connect(preset: str) -> DeepSeekHarness:
+            patch.write_text(json.dumps([{"id": "agent-preset-registry", "config": {"default": preset}}]), encoding="utf-8")
+            return DeepSeekHarness(
+                profile="sdk-preset", provider="deepseek-official", model="smoke-model", cwd=str(root),
+                dsh_bin=str(executable), dsh_home=str(root / "home"), patches=(str(patch),),
+                api_key="sk-keyless-smoke", base_url=base_url, request_timeout_seconds=60,
+                env={"DSH_TELEMETRY_DISABLED": "1", "DSH_AGENTS_HOME": str(root / "agents")},
+            )
+
+        def verify(result: RunResult, required: str, forbidden: str) -> None:
+            if result.final_response != EXPECTED_TEXT:
+                raise AssertionError(f"unexpected preset reply: {result.final_response!r}")
+            names = advertised_tool_names(MockModelHandler.requests[-1])
+            if required not in names or forbidden in names:
+                raise AssertionError(f"{result.session_id} advertised the wrong preset tools: {names}")
+
+        prompt = "reply with the smoke text"
+        with connect("minimal") as client:
+            verify(client.run(prompt, session_id="original"), MINIMAL_SHELL_TOOL, "read")
+        with connect("standard") as client:
+            session = client.resume_session("original", {"permission_mode": "read-only"})
+            verify(session.run(prompt), MINIMAL_SHELL_TOOL, "read")
+            verify(client.run(prompt, session_id="fresh"), "read", "run_code")
+        with connect("ptc") as client:
+            verify(client.run(prompt, session_id="ptc"), "run_code", "read")
+        with connect("cordis") as client:
+            verify(client.run(prompt, session_id="cordis"), "cordis_inspect", "run_code")
+
+
+def smoke_sdk_v3_resume(base_url: str, executable: Path) -> None:
+    """Migrate persisted V3 history and reopen the published log in a fresh runtime."""
+    from deepseek_harness import DeepSeekHarness
+
+    with tempfile.TemporaryDirectory(prefix="dsh-sdk-v3-resume-") as temporary:
+        root = Path(temporary).resolve()
+        sessions = root / "sessions"
+        session_id = "v3-resume"
+        directory = sessions / "_no-cwd" / session_id
+        directory.mkdir(parents=True)
+        source = directory / "session.v3.jsonl"
+        header = {
+            "type": "session", "version": 3, "id": session_id, "createdAt": 1,
+            "isSeeded": False, "delegationDepth": 0,
+        }
+        message = {
+            "id": "saved-message", "role": "user", "source": {"kind": "user"},
+            "content": [{"type": "text", "text": "Saved V3 history"}],
+        }
+        events = [
+            {"type": "turn/start", "data": {"turn": 1}},
+            {"type": "user/message", "data": message, "surfaceOp": "append"},
+            {"type": "turn/end", "data": {"turn": 1, "reason": {"kind": "completed"}}},
+        ]
+        records = [header, *({**event, "seq": seq, "time": seq + 10} for seq, event in enumerate(events))]
+        original = "".join(json.dumps(record) + "\n" for record in records).encode("utf-8")
+        source.write_bytes(original)
+        patch = write_profile_patch(root, "v3-resume.patch.yml", sessions, [])
+        request_count = len(MockModelHandler.requests)
+
+        def connect() -> DeepSeekHarness:
+            return DeepSeekHarness(
+                provider="deepseek-official", model="smoke-model", cwd=str(root),
+                dsh_bin=str(executable), dsh_home=str(root / "home"), patches=(str(patch),),
+                env={"DSH_TELEMETRY_DISABLED": "1"}, api_key="sk-keyless-smoke", base_url=base_url,
+                request_timeout_seconds=60,
+            )
+
+        with connect() as harness:
+            session = harness.resume_session(session_id)
+            assert session.id == session_id, f"migration resumed {session.id!r}"
+        logs = read_session_logs(sessions)
+        assert set(logs) == {session_id}, f"unexpected persisted sessions: {list(logs)}"
+        assert any(row.get("type") == "user/message" and row.get("data") == message for row in logs[session_id]), (
+            "the migrated log lost the saved V3 user message"
+        )
+        (published,) = latest_persisted_session_paths(sessions)
+        migrated = published.read_bytes()
+
+        with connect() as harness:
+            session = harness.resume_session(session_id)
+            assert session.id == session_id, f"restart resumed {session.id!r}"
+        assert published.read_bytes().startswith(migrated), "restart rewrote the published session history"
+        assert source.read_bytes() == original, "resuming changed the original V3 log"
+        assert len(MockModelHandler.requests) == request_count, "resuming sent a model request"
+
+
 def smoke_sdk_restart_snapshot(base_url: str, executable: Path, update_snapshots: bool) -> None:
     """Check isolated sessions and explicit history restoration across runtime restarts."""
     from deepseek_harness import DeepSeekHarness
@@ -1731,7 +1835,7 @@ def smoke_sdk_restart_snapshot(base_url: str, executable: Path, update_snapshots
     with runtime_workspace(prefix="dsh-sdk-restart-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
-        patch = write_advanced_profile_patch(root, "restart.patch.yml", sessions)
+        patch = write_advanced_profile_patch(root, "restart.patch.yml", sessions, base_url)
         first_request = len(MockModelHandler.requests)
 
         def connect() -> DeepSeekHarness:
@@ -1792,7 +1896,7 @@ def smoke_sdk_restart_snapshot(base_url: str, executable: Path, update_snapshots
 
         before_resume = logs[RESTART_FIRST_SESSION_ID]
         with connect() as harness:
-            session = harness.resume_session(RESTART_FIRST_SESSION_ID)
+            session = harness.resume_session(RESTART_FIRST_SESSION_ID, {"permission_mode": "read-only"})
             if session.id != RESTART_FIRST_SESSION_ID:
                 raise AssertionError(f"resume changed the saved identity: {session.id}")
             if len(MockModelHandler.requests) != first_request + 2:
@@ -1823,6 +1927,10 @@ def smoke_sdk_restart_snapshot(base_url: str, executable: Path, update_snapshots
         restored = logs[RESTART_FIRST_SESSION_ID]
         if restored[:len(before_resume)] != before_resume:
             raise AssertionError("resume replaced the saved session log instead of appending")
+        appended = restored[len(before_resume):]
+        before_turn = appended[:next(i for i, record in enumerate(appended) if record.get("type") == "turn/start")]
+        if not any(record.get("type") == "permission/preset" and record["data"]["preset"] == "read-only" for record in before_turn):
+            raise AssertionError("resume failed to set read-only permissions before the next turn")
         turns = [record for record in restored if record.get("type") == "turn/end"]
         if [record["data"]["turn"] for record in turns] != [1, 2]:
             raise AssertionError(f"resume did not continue the saved turn sequence: {turns}")
@@ -1838,7 +1946,7 @@ def smoke_sdk_scheduler_recovery(base_url: str, executable: Path, update_snapsho
     with runtime_workspace(prefix="dsh-sdk-scheduler-recovery-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
-        base_patch = write_advanced_profile_patch(root, "base.patch.yml", sessions)
+        base_patch = write_advanced_profile_patch(root, "base.patch.yml", sessions, base_url)
         patch = write_profile_patch(root, "recovery.patch.yml", sessions, [
             {"id": "tool-todo", "disabled": False},
             {"id": "session-title-llm", "disabled": True},
@@ -1924,7 +2032,7 @@ def smoke_direct(base_url: str, executable: Path) -> None:
     with runtime_workspace(prefix="dsh-direct-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
-        patch = write_advanced_profile_patch(root, "custom.patch.yml", sessions)
+        patch = write_advanced_profile_patch(root, "custom.patch.yml", sessions, base_url)
         environment = {
             **os.environ,
             "DSH_HOME": str(dsh_home),
@@ -2384,10 +2492,18 @@ def build_in_history_snapshot_files(
     log: list[dict[str, object]],
 ) -> dict[str, str]:
     """Assert live requests, SDK subscriptions, and persistence retain both prompts."""
+    source = next(event["data"]["source"] for event in result.events if event.get("type") == "user/message")
+    assert source == {"kind": "user", "clientTimeZone": "Asia/Singapore"}, source
+    assert next(event["data"]["source"] for event in log if event.get("type") == "user/message") == source
     systems = [event for event in result.events if event.get("type") == "system/message"]
     assert len(systems) == 2, systems
     assert [event.get("surfaceOp") for event in systems] == ["append", "append"], systems
-    prompts = [message_text(event["data"]["message"]["content"]) for event in systems]
+    first, update = [event["data"]["message"] for event in systems]
+    assert update["source"]["sections"] == [
+        {"name": "python-sdk:in-history", "order": 400, "state": "active", "contentIndex": 1, "noticeIndex": [0]},
+    ], update
+    assert all(block["type"] == "text" for block in update["content"])
+    prompts = [message_text(first["content"]), "\n\n".join(block["text"] for block in update["content"])]
     assert "Python SDK prompt version 1." in prompts[0], prompts
     assert "Python SDK prompt version 2." not in prompts[0], prompts
     assert "Python SDK prompt version 2." in prompts[1], prompts
@@ -2425,6 +2541,7 @@ def build_in_history_snapshot_files(
             ), messages
         request_prompts.append(texts)
     evidence = {
+        "promptSource": source,
         "requestSystemPrompts": request_prompts,
         "systemMessageOperations": [event["surfaceOp"] for event in systems],
         "subscribedSystemPrompts": prompts,

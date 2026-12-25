@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DeepSeek 云端识别",
+    "description": "使用 DeepSeek 语音接口识别已确认的单次录音。"
+  }
+}

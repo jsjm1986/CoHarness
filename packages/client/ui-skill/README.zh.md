@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+技能建议使用共享文本索引在可用目录内按名称匹配度排序，并在描述中查找子串。
+
 [Web 应用 bundle](../../bundle/web-app/README.zh.md) 在其浏览器组合中包含此插件。本包没有专属配置字段。
 
 选择 `/` 建议或直接输入技能名称。仅限用户调用的技能会在菜单中显示本地化标记。在命令位置，同名的 Host 命令优先。

@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for 2026-12-16-coharness-message-sources.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-16-coharness-message-sources.md
+document:
+  en: 781eb7dcc2231f9d27941fed18b2883c2abe440f
+  zh: ab3170609ade99a9364b8421bf9e85cffd6fc3bd
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-16-coharness-message-sources:
+  en: 5fc63e99615571b9
+  zh: 57ce2ef4b56a32fb
+/2026-12-16-coharness-message-sources/summary:
+  en: d7b269fbc4351546
+  zh: e74cfeee45e58a8e
+/2026-12-16-coharness-message-sources/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-16-coharness-message-sources/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-16-coharness-message-sources/compatibility:
+  en: 00b09c14c24a7cad
+  zh: 0a7e06fc8cf9238b
+/2026-12-16-coharness-message-sources/verification:
+  en: cf57f308c340d3d9
+  zh: 68164c9643b70320
+/2026-12-16-coharness-message-sources/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

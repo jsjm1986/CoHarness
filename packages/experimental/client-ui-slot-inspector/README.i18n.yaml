@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/client-ui-slot-inspector/README.md
+document:
+  en: a70a8fa01801ebb99884f265335db62c13bc0d05
+  zh: 570534c27b1e5cb4a92dc56d3871ca541dbbbc8e
+/:
+  en: bedc4fbdfd37de7e
+  zh: e846f2f7c93ef9c3
+/deepseek-ai-dsh-experimental-client-ui-slot-inspector:
+  en: fb6c90678de01dfe
+  zh: bafdd830de4cddc0
+/deepseek-ai-dsh-experimental-client-ui-slot-inspector/summary:
+  en: a38432c77df58816
+  zh: ab4444578aca1d10
+/deepseek-ai-dsh-experimental-client-ui-slot-inspector/table-of-contents:
+  en: 46ca978457bc4fa8
+  zh: be7cd2774626cb26
+/deepseek-ai-dsh-experimental-client-ui-slot-inspector/use-this-package:
+  en: 3bce4452d7c48e7a
+  zh: 30998a2f232d233f
+/deepseek-ai-dsh-experimental-client-ui-slot-inspector/understand-the-implementation:
+  en: b084178bcff2fac5
+  zh: 3ca1edc6063e32b1
+/deepseek-ai-dsh-experimental-client-ui-slot-inspector/model-experience:
+  en: a6fa0ae3dd21905a
+  zh: b7633b8f70964c8c
+/deepseek-ai-dsh-experimental-client-ui-slot-inspector/model-experience/kv-cache-effect:
+  en: 494e763a680c96f9
+  zh: 5a4a2586c97af939
+/deepseek-ai-dsh-experimental-client-ui-slot-inspector/known-limitations-and-deferred-work:
+  en: 37182d58f6ef408a
+  zh: c6a7367e0abffd77
+/deepseek-ai-dsh-experimental-client-ui-slot-inspector/known-limitations-and-deferred-work/dev-note:
+  en: b836f01bd0bceb4a
+  zh: 7aeea62eda52b83b

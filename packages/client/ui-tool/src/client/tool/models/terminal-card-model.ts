@@ -9,11 +9,13 @@
  * @module
  */
 import { resolveWorkspacePath } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ToolResultNode } from '@deepseek-ai/dsh-client-runtime/client'
 import { hasSpillNotice } from '@deepseek-ai/dsh-spill-policy/notice'
 import type { TerminalBlockLabels, TerminalBlockProps } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallBlock } from './tool-call-model.ts'
 import { parsedToolCall, singleResultText, validEscalationFields } from './raw-tool-call.ts'
+import { recordedAbsolutePath } from './recorded-path.ts'
 
 /**
  * Build the TerminalBlock display copy from the conversation locale seat —
@@ -133,7 +135,7 @@ function normalizeSegments(path: string): string {
   const drive = /^[A-Za-z]:/.exec(path)?.[0] ?? ''
   const body = collapse(path.slice(drive.length), rooted || drive !== '', separator)
   const leading = rooted ? separator : ''
-  return drive === '' ? `${leading}${body}` : `${drive}${rooted ? leading : separator}${body}`
+  return drive === '' ? `${leading}${body}` : `${drive}${separator}${body}`
 }
 
 /**
@@ -160,31 +162,34 @@ function collapse(body: string, rooted: boolean, separator = '/'): string {
 }
 
 interface ShellCall {
-  command: string
+  cwd: string | undefined
   persistent: boolean
   background: boolean
 }
 
 /**
- * Read the shell identity of a call's parsed arguments. Standard bash/pwsh
- * schemas require `description`; persistent shell providers omit it, so an
- * absent description marks the persistent family whose result carries resets
- * and partial output without one process exit status.
- * @param name - tool name from the call head.
- * @param args - parsed open-root Tool arguments.
- * @returns the shell-call facts used by the generic-path guards, or null.
+ * A command without a description can belong to a persistent shell. Only the
+ * one-shot Bash and PowerShell tools record the absolute execution directory
+ * on the result.
+ * @param block - running or settled Tool block.
+ * @returns the shell presentation facts, or null for other or malformed calls.
  */
-function shellCall(name: string, args: Record<string, unknown>): ShellCall | null {
+function shellCall(block: ToolCallBlock): ShellCall | null {
+  const parsed = parsedToolCall(block)
+  if (parsed === null) return null
+  const { name, args } = parsed
   if (name !== 'bash' && name !== 'pwsh') return null
   const { command, description, timeoutMs, workdir, run_in_background: background } = args
   if (typeof command !== 'string' || command.trim() === '') return null
+  if (description !== undefined && (typeof description !== 'string' || description.trim() === '')) return null
   if (timeoutMs !== undefined && (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0)) return null
   if (workdir !== undefined && typeof workdir !== 'string') return null
   if (background !== undefined && typeof background !== 'boolean') return null
   if (!validEscalationFields(args)) return null
+  const cwd = 'kind' in block ? recordedAbsolutePath(block.meta, 'cwd') : undefined
   return {
-    command,
-    persistent: description === undefined,
+    cwd,
+    persistent: description === undefined && cwd === undefined,
     background: background === true,
   }
 }
@@ -195,8 +200,7 @@ function shellCall(name: string, args: Record<string, unknown>): ShellCall | nul
  * @returns whether the call requests a background shell job.
  */
 export function isBackgroundShellCall(block: ToolCallBlock): boolean {
-  const parsed = parsedToolCall(block)
-  return parsed !== null && shellCall(parsed.name, parsed.args)?.background === true
+  return shellCall(block)?.background === true
 }
 
 /**
@@ -208,26 +212,50 @@ export function isBackgroundShellCall(block: ToolCallBlock): boolean {
  */
 export function isSettledPersistentShellCall(block: ToolCallBlock): boolean {
   if (!('kind' in block) || block.parentCallId !== undefined) return false
-  const parsed = parsedToolCall(block)
-  if (parsed === null) return false
-  return shellCall(parsed.name, parsed.args)?.persistent === true
+  return shellCall(block)?.persistent === true
 }
 
 /**
- * Identify a settled foreground shell preview whose spill footer can hide the
- * exit marker; the result presentation cannot tell that footer from an exit
- * status, so the output must remain generic without an inferred exit code.
+ * The marker line a `bash` or `pwsh` result carries when a foreground command outlives its timeout
+ * and continues as a background job, and the job hand-off guidance the Host renderers append after
+ * it. Both literals are owned by those tools' Host renderers; the upstream bare form without
+ * guidance stays accepted so results recorded by other producers keep the same guard.
+ */
+const PROMOTED_MARKER_LINE = /(?:^|\n)\[still running after [^;\n]+ms; moved to background job [^\]\n]+\]/
+const PROMOTED_JOB_GUIDANCE =
+  '\nThe command keeps running in the background. You will be notified when it finishes; '
+  + 'read newer output with job_output, stop it with job_kill.'
+
+/**
+ * Whether the output ends with the background-job marker, bare or followed by its hand-off guidance:
+ * the command was still running when the call returned, so the text carries no exit status. Output
+ * continuing past the marker in any other shape is ordinary output that merely quotes it.
+ * @param output - settled result text.
+ * @returns whether the promoted marker owns the result tail.
+ */
+function endsWithPromotedMarker(output: string): boolean {
+  const match = PROMOTED_MARKER_LINE.exec(output)
+  if (match === null) return false
+  const rest = output.slice(match.index + match[0].length)
+  return rest === '' || rest === PROMOTED_JOB_GUIDANCE
+}
+
+/**
+ * Identify a settled foreground shell result whose text cannot establish an exit status: a preview
+ * whose spill footer can hide the exit marker, or the output so far of a command that continues as
+ * a background job after its timeout.
  * @param block - running or settled Tool block.
  * @returns whether the shell output must remain generic without an inferred exit status.
  */
-export function isSpilledShellCall(block: ToolCallBlock): boolean {
+export function isStatuslessShellCall(block: ToolCallBlock): boolean {
   if (!('kind' in block)) return false
-  const parsed = parsedToolCall(block)
-  if (parsed === null) return false
-  const call = shellCall(parsed.name, parsed.args)
-  if (call === null || call.background) return false
+  const call = shellCall(block)
+  return call !== null && !call.background && statuslessOutput(block)
+}
+
+function statuslessOutput(block: ToolResultNode): boolean {
   const output = singleResultText(block)
-  return output !== undefined && hasSpillNotice(output)
+  return output !== undefined && (hasSpillNotice(output) || endsWithPromotedMarker(output))
 }
 
 /**
@@ -235,8 +263,8 @@ export function isSpilledShellCall(block: ToolCallBlock): boolean {
  * not a terminal card and belongs on the generic path.
  *
  * The call side supplies the command and its working directory; the result
- * side supplies the captured output and exit status. Three cases produce
- * null, all of them the documented generic-card default:
+ * side supplies the captured output and exit status. The generic card handles
+ * persistent results, job acknowledgements, spill previews, commands moved to a background job after their timeout, and these cases:
  *
  * - Neither side declares `card:'terminal'` — including a `card` value this
  *   UI version does not know, which arrives over the wire and therefore
@@ -272,10 +300,10 @@ export function terminalCardModel(block: ToolCallBlock, sessionCwd?: string): Te
       },
     }
   }
-  // A spilled foreground result ends in the persisted spill notice, which the
-  // result presentation parses as a clean exit; keep it generic so its full
-  // recorded text — not an inferred status pill — is what expands.
-  if (isSpilledShellCall(block)) return null
+  // A replayed presenter can see the command without knowing which shell
+  // produced it. These results cannot establish one process exit status.
+  const shell = shellCall(block)
+  if (shell !== null && (shell.persistent || shell.background || statuslessOutput(block))) return null
   const result = block.resultView?.card === 'terminal' ? block.resultView : null
   if (result === null) return null
   return {
@@ -285,12 +313,8 @@ export function terminalCardModel(block: ToolCallBlock, sessionCwd?: string): Te
       // (the presentation contract's replacement-title rule); the call title is
       // what a result without one keeps.
       command: result.title ?? call?.title ?? '',
-      // Only a PRESENT call view can mean "omitted the cwd, so use the
-      // workspace". When the window dropped the call head there is no cwd
-      // anywhere — the result view carries none — and the original call may
-      // well have used an explicit workdir, so the prompt draws a bare `$`
-      // rather than naming a directory this card cannot know.
-      cwd: call === null ? undefined : resolveTerminalCwd(call.cwd, sessionCwd),
+      // Older results need a call view to resolve an authored workdir.
+      cwd: shell?.cwd ?? (call === null ? undefined : resolveTerminalCwd(call.cwd, sessionCwd)),
       output: result.output,
       exitCode: result.exitCode,
       signal: result.signal,

@@ -5,6 +5,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - button "System prompt":
@@ -17,7 +19,7 @@
   - img
 - status: Stopped
 - button "Stopped" [disabled] [expanded]
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Context injection runtime-context":
   - img
   - img
@@ -27,7 +29,7 @@
   - img
   - text: Thinking The user wants me to begin with "Reading the workspace now." and call bash with "echo alpha" in the same message. Then after the tool result, reply with the single word DONE and stop.
 - paragraph: Reading the workspace now.
-- button "Ran commands"
+- button "Ran commands" [expanded]
 - button "Bash Print alpha to stdout":
   - img
   - img
@@ -35,6 +37,10 @@
 - paragraph: partial
 - text: Stopped
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

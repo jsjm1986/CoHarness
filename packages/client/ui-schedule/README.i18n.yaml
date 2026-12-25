@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-schedule/README.md
 document:
-  en: 4d3d5444dd891bdcffb39018c6b9a79c71922c66
-  zh: 97ca9cb1f370a6753eddae903199be5da310335c
+  en: a55843c345aee39203246ee9e459591ba9a179bc
+  zh: b88aebd6ee90cb560789732b37f558c214b5b200
 /:
   en: 265778d19fe0dd76
   zh: 78b0a191a4bd4e4e
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 405b30feaf48c087
 /deepseek-ai-dsh-client-ui-schedule/use-this-package:
-  en: a647e108b198b775
-  zh: c0193b46a26d4f82
+  en: a2eed1aa51257d75
+  zh: ba97e891c6e41367
 /deepseek-ai-dsh-client-ui-schedule/use-this-package/time-zone-data-source:
   en: 6bd6882dbbbefcb0
   zh: 03aa15f1a65d13dc

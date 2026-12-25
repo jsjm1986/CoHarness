@@ -52,6 +52,8 @@ interface GatewayPrincipalClaims {
   asset?: { method: 'GET' | 'HEAD'; path: string }
   /** Request step for an empty draft in the selected personal Runtime. */
   personalDraft?: 'prepare' | 'admit-input'
+  /** Single-session containment grant for time-bounded external sharing. */
+  share?: GatewayShareGrantClaims
 }
 ```
 
@@ -193,6 +195,8 @@ interface CollaborationParticipant {
       readonly mode: 'ro' | 'rw'
       readonly canManage?: boolean
     }
+  /** Present only for external time-bounded shared-session traffic. */
+  readonly share?: CollaborationShareGrant
 }
 ```
 
@@ -410,6 +414,16 @@ Source: [`packages/context/collaboration/src/index.ts`](../../packages/context/c
 Host `ctx.connection` shape consumed by transport-independent adapters.
 
 ```ts cordis-catalog
+/**
+ * Evaluate Connection's Host/Origin browser-trust fence for one HTTP or
+ * upgrade request without running browser authentication. Plugins serving
+ * routes outside `/api` use this check instead of reading private trust
+ * configuration.
+ * @param request - request headers from the incoming HTTP or upgrade request.
+ * @returns true when the request's Host and Origin satisfy the active fence.
+ */
+isTrustedRequest(request: ConnectionIndexRequest): boolean
+
 /**
  * Apply Connection's Host/Origin fence and browser authentication to one
  * `/api` request. Registered `loopback` subtrees and endpoints keep their

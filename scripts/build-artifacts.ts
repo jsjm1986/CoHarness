@@ -187,6 +187,33 @@ function sameCheckoutRoot(declared: string, given: string): boolean {
   return realpathSync.native(declared).toLowerCase() === realpathSync.native(given).toLowerCase()
 }
 
+/** Assert the compiler graph's declared outputs are exactly the emitted files on disk.
+ * Incremental TypeScript builders trust their buildinfo and never re-emit an output deleted
+ * behind their back, so a workspace can silently lose emitted files; a release staged from
+ * that workspace passes byte-for-byte verification of the same defective inventory. This
+ * check derives expected outputs from the project references alone and fails closed.
+ * @param root - checkout whose completed build inventory is under test.
+ * @throws If any declared compiler output is missing or a stale output survives in an output directory.
+ */
+export function assertCompleteCompilerOutputs(root: string): void {
+  root = realpathSync(root)
+  const outputs = compilerOutputs(root)
+  const tracked = new Set(git(root, ['ls-files', '-z']).split('\0'))
+  const inventory = new Set<string>()
+  for (const output of outputs.roots) {
+    for (const file of generatedFiles(root, output, tracked)) inventory.add(file)
+  }
+  for (const [directory, expected] of outputs.emitted) {
+    const actual = [...inventory].filter(path => path.startsWith(directory + '/') && !outputs.buildInfo.has(path))
+    const missing = [...expected].filter(path => !inventory.has(path))
+    const stale = actual.filter(path => !expected.has(path))
+    if (missing.length > 0 || stale.length > 0) {
+      const offenders = [...missing.map(path => `missing: ${path}`), ...stale.map(path => `stale: ${path}`)]
+      throw new Error(`build artifacts: missing or stale compiler outputs in ${directory}; clean and rebuild\n${offenders.join('\n')}`)
+    }
+  }
+}
+
 /** Capture a complete build's identities and bytes; this does not assert that tests passed.
  * @param root - clean committed checkout with a completed build of the requested product profile.
  * @param profile - product profile required by the caller, never selected by a transferred report.
@@ -225,12 +252,7 @@ export function createBuildArtifactManifest(root: string, profile: ClientBuildPr
   for (const output of outputs.buildInfo) {
     for (const file of generatedFiles(root, output, tracked)) inventory.add(file)
   }
-  for (const [directory, expected] of outputs.emitted) {
-    const actual = [...inventory].filter(path => path.startsWith(directory + '/') && !outputs.buildInfo.has(path))
-    if (actual.some(path => !expected.has(path)) || [...expected].some(path => !inventory.has(path))) {
-      throw new Error(`build artifacts: missing or stale compiler outputs in ${directory}; clean and rebuild`)
-    }
-  }
+  assertCompleteCompilerOutputs(root)
   if (!inventory.has('apps/web/dist/index.html')) throw new Error('build artifacts: Web entry index.html is missing')
   for (const output of nativeOutputs(root, libc, tracked)) inventory.add(output)
   for (const output of generatedFiles(root, CLIENT_BUILD_RECORD_PATH, tracked)) inventory.add(output)

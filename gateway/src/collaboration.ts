@@ -61,6 +61,8 @@ export interface ConversationCollaborationView {
 export interface ConversationAccess {
   sessionId: string
   rootSessionId: string
+  /** True when the Session is a delegated subagent child rather than a root or forked peer conversation. */
+  isSubagent?: boolean
   projectId: number
   visibility: 'project' | 'private'
   creatorUserId: number

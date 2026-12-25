@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/worktree/README.md
 document:
-  en: 14a28aad848073e645182f0413b5ebbe3fb59efc
-  zh: 7c50686755f77903539b85f1e2ed6a2f17fda934
+  en: d9501c1d2ad1191009f014b66abea8443fad7b01
+  zh: 63e83b9547952cfd850cd80f083c49e8216f60a3
 /:
   en: abb4e123de7c0434
   zh: 40f28bb7301d3d0a
@@ -12,17 +12,17 @@ document:
   en: 0fbe7569a8801a86
   zh: 794c1773e8825da5
 /deepseek-ai-dsh-experimental-worktree/summary:
-  en: 954278bb62827f55
-  zh: cb96870bfb05ec23
+  en: ab9c443fd51f9440
+  zh: f0485db99736f9b3
 /deepseek-ai-dsh-experimental-worktree/table-of-contents:
   en: d152484eb41ac6b4
   zh: 2f8a621b991260a1
 /deepseek-ai-dsh-experimental-worktree/use-this-package:
-  en: b03739a31401dd0c
-  zh: ce80534374a815ed
+  en: 5207184185246cd7
+  zh: eb639b566af09e57
 /deepseek-ai-dsh-experimental-worktree/understand-the-implementation:
-  en: c08183c918cad24f
-  zh: 73fb8392f8ee67f7
+  en: 2c418df1015f050e
+  zh: 1fa4b7fb50457041
 /deepseek-ai-dsh-experimental-worktree/further-exploration:
   en: 5bcd45f0bba56207
   zh: fd6342fd6bac5179
@@ -33,8 +33,8 @@ document:
   en: 6826dfaadb24f3da
   zh: 2e2ee715247fc015
 /deepseek-ai-dsh-experimental-worktree/known-limitations-and-deferred-work:
-  en: 0adcf97622e86f3b
-  zh: 8bcdc336011cd7e1
+  en: d39bc93720b7e2d7
+  zh: f1dfc7bcbbf88c84
 /deepseek-ai-dsh-experimental-worktree/known-limitations-and-deferred-work/dev-note:
   en: ad12746a6cc96d8a
   zh: 66275f30a35c88e4

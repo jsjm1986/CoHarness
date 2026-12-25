@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-settings/README.md
 document:
-  en: 9a80d5f975123a3180fb65aa5ec7459bc522a374
-  zh: 081cbb70d50d1d18a5a3300bb9c0a7d60dc30b66
+  en: cc113062c66b0d73d2a7263dc036c340f0f0da38
+  zh: 800ce4d7eba8aa38d62282d37f22b3706238b566
 /:
   en: 1f8aa72ce2df332d
   zh: 61495d48365178df
 /deepseek-ai-dsh-client-ui-settings:
-  en: d1406143dbf7d45f
-  zh: a35d98a4314fee07
+  en: 421e9cb7c92cbb24
+  zh: 5962126449c88ba9
 /deepseek-ai-dsh-client-ui-settings/summary:
-  en: c4c130225a974c64
-  zh: c0ac709451ee64ff
+  en: a4fd5e1033a4d2bc
+  zh: d74ad3defed196c3
 /deepseek-ai-dsh-client-ui-settings/table-of-contents:
   en: 7fd74362dc0e04f5
   zh: 3d657cc36e769c29
 /deepseek-ai-dsh-client-ui-settings/write-authority:
-  en: 7297f30e06e0b696
-  zh: 35120d9879c61e9e
+  en: 65a1eaf1f18dffc2
+  zh: 128d57b4df92f2bd
 /deepseek-ai-dsh-client-ui-settings/model-experience:
   en: 3120df665299c634
   zh: 1d9f365d091d0d2a

@@ -15,6 +15,8 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
  */
 export interface WebSearchRequest {
   readonly query: string
+  /** Model route of the request that initiated the search, when present. */
+  readonly llmProvider?: string
   /**
    * Upper bound on returned sources; the seam truncates to it. Omitted = no
    * bound. `dsh-tool-web` always sets it. A provider whose API supports a

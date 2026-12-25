@@ -315,6 +315,7 @@ describe('web e2e: opt-in panel interactions', () => {
 
   it('creates a real worktree after showing branch selection, stopped progress and retryable Git failure', async () => {
     const base = 'mobile-review-base-with-a-long-readable-branch-name'
+    const baseRef = `refs/heads/${base}`
     await run('git', ['branch', base], { cwd: scaffold.workspaceCwd })
     const sourceContent = await readFile(join(scaffold.workspaceCwd, 'responsive-preview.txt'), 'utf8')
     const createdText = 'The new worktree is ready for its first message.'
@@ -345,10 +346,10 @@ describe('web e2e: opt-in panel interactions', () => {
       const branch = page.locator('[data-forge-worktree] button[aria-haspopup="menu"]')
       await branch.click()
       const menu = page.getByRole('menu')
-      await menu.getByRole('menuitem', { name: base, exact: true }).waitFor()
+      await menu.getByRole('menuitem', { name: baseRef, exact: true }).waitFor()
       if (inspectMenu) await auditWorkflowState(page, 'worktree', 'base-branch-menu', menu)
-      await menu.getByRole('menuitem', { name: base, exact: true }).click()
-      await expect.poll(() => branch.innerText()).toBe(`From ${base}`)
+      await menu.getByRole('menuitem', { name: baseRef, exact: true }).click()
+      await expect.poll(() => branch.innerText()).toBe(`From ${baseRef}`)
     }
     try {
       await scaffold.ctx.agentDefaultModel.saveSelection({ provider: 'responsive-worktree', model: 'acceptance' })

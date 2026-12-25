@@ -630,6 +630,36 @@
   padding: 6px;
 }
 
+.keyDisplay {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.keyDisplay > button {
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.keyDisplay > button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.modelOrder {
+  display: flex;
+  align-items: center;
+}
+
+.modelOrder[draggable="true"] { cursor: grab; }
+
+.modelRow:has(> .modelOrder) {
+  grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 1fr) auto auto;
+}
+
 .modelRow {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto auto;
@@ -971,8 +1001,24 @@ select.input {
   cursor: pointer;
 }
 
-.candidateId {
+.candidateBody {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.candidateFacts {
+  display: flex;
+  flex-direction: column;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.candidateId {
   font-family: var(--ds-font-family-code);
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
@@ -1023,7 +1069,7 @@ select.input {
     margin-left: 0;
   }
 
-  .modelRow {
+  .modelRow, .modelRow:has(> .modelOrder) {
     grid-template-columns: minmax(0, 1fr);
   }
 

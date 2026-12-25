@@ -134,6 +134,20 @@ describe('ui-plan browser apply', () => {
     expect(review).toBeDefined()
     expect(preview).toBeDefined()
     expect(title).toBeDefined()
+
+    // When ctx.userDocSave is mounted, PlanPreview receives savePlanToDocuments wired to userDocSave.open.
+    const openSave = vi.fn()
+    b.ctx.provide('userDocSave', { open: openSave })
+    const previewInjected = (preview?.inject as never as (id: SessionId) => {
+      savePlanToDocuments?: (plan: { title: string; markdown: string }) => void
+    })(SID)
+    previewInjected.savePlanToDocuments?.({ title: 'Sprint Plan', markdown: '# Sprint\n' })
+    expect(openSave).toHaveBeenCalledWith({
+      kind: 'text',
+      fileName: 'Sprint Plan.md',
+      mediaType: 'text/markdown; charset=utf-8',
+      text: '# Sprint\n',
+    })
     await fiber.dispose()
   })
 

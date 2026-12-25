@@ -103,7 +103,7 @@ declare class SshConnection extends Service {
   static Config: schema<Config>;
   /** Verified remote helper coordinates; callers must await this before launch. */
   readonly ready: Promise<Hello>;
-  constructor(ctx: Context, config: Config);
+  constructor(ctx: Context, config: Config, verification?: { readonly verificationId: string });
   /** Hold plugin readiness until the remote identity and helper digest are verified. */
   async [Service.init](): Promise<void>;
   /**

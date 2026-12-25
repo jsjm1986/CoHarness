@@ -11,6 +11,7 @@ import { commandDefinition } from '../src/client/conversation-nodes/command.ts'
 import { compactionDefinition } from '../src/client/conversation-nodes/compaction.ts'
 import { unknownFallbackDefinition } from '../src/client/conversation-nodes/fallback.ts'
 import { nextStepInboxDefinition, nextTurnInboxDefinition } from '../src/client/conversation-nodes/inbox.ts'
+import { inheritedHistoryDefinition } from '../src/client/conversation-nodes/inherited-history.ts'
 import { developerMessageDefinition, messageDefinition } from '../src/client/conversation-nodes/message.ts'
 import { retryDefinition } from '../src/client/conversation-nodes/retry.ts'
 import { systemPromptDefinition } from '../src/client/conversation-nodes/system-prompt.ts'
@@ -27,6 +28,7 @@ const DEFINITIONS: readonly ConversationNodeDefinition[] = [
   nextStepInboxDefinition,
   nextTurnInboxDefinition,
   messageDefinition,
+  inheritedHistoryDefinition,
   developerMessageDefinition,
   assistantDefinition,
   toolDefinition,
@@ -712,6 +714,22 @@ describe('built-in conversation node Definitions', () => {
     expect((withSecondChild?.data as ToolChatData).root.subCalls[0]).toBe(firstChild)
   })
 
+  it('anchors one inherited history separator at the most recent inherited seed, including after paging', () => {
+    const value = assembler([
+      at(6, 'session/end-seed', { inherited: true }),
+      at(7, 'session/end-seed', {}),
+      at(8, 'user/message', textMessage('own', 'own question'), { surfaceOp: 'append' }),
+    ], true)
+    value.prepend([
+      at(1, 'user/message', textMessage('inherited', 'inherited question'), { surfaceOp: 'append' }),
+      at(2, 'session/end-seed', { inherited: true }),
+    ], false)
+    value.flush()
+    const { nodes, order } = snapshot(value)
+    const separators = order.map(key => nodes.get(key)).filter(n => n?.kind === 'inherited-history')
+    expect(separators.map(n => n?.anchorSeq)).toEqual([6])
+  })
+
   it('prepends an older turn without replacing already materialized nodes', () => {
     const value = assembler([
       at(20, 'turn/start', { turn: 2 }),
@@ -1311,6 +1329,61 @@ describe('built-in conversation node Definitions', () => {
       shadowedItemCount: 3,
       shadowedTokenCount: 42,
     })
+  })
+
+  it('shows an automatic compaction while it runs, then only its checkpoint', () => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'compaction/start', { compactionId: 'auto', turn: 1 }),
+    ])
+    expect(node(snapshot(value), 'compaction-activity')).toMatchObject({ anchorSeq: 2, data: { status: 'running' } })
+
+    for (const event of [
+      at(3, 'compaction/summary', {
+        compactionId: 'auto', summary: [{ type: 'text', text: 'facts' }], shadowedSeqs: [0], shadowedTokenCount: 9,
+      }),
+      at(4, 'user/message', {
+        ...textMessage('auto-checkpoint', 'checkpoint'), source: { kind: 'compact-checkpoint', compactionId: 'auto' },
+      }, { surfaceOp: { op: 'replace', startSeq: 0, endSeq: 0 } }),
+      at(5, 'compaction/end', { compactionId: 'auto', turn: 1 }),
+    ]) value.append(event)
+    value.flush()
+    expect(node(snapshot(value), 'compaction-activity')).toBeUndefined()
+    expect(node(snapshot(value), 'compaction')?.data).toMatchObject({ summary: 'facts' })
+  })
+
+  it.each([
+    { outcome: 'retry', status: 'failed', kind: 'compaction-activity' },
+    { outcome: 'paused', status: 'paused', kind: 'compaction-paused' },
+    { outcome: undefined, status: 'failed', kind: 'compaction-activity' },
+  ])('keeps a failed automatic compaction after its turn as $kind ($outcome)', ({ outcome, status, kind }) => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'compaction/start', { compactionId: 'auto', turn: 1 }),
+      at(3, 'compaction/end', { compactionId: 'auto', turn: 1, error: '429 rate limited', outcome }),
+      at(4, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ])
+    expect(node(snapshot(value), kind)?.data).toEqual({ status, error: '429 rate limited' })
+  })
+
+  it.each([
+    { name: 'cancelled with its turn', events: [
+      at(3, 'compaction/end', { compactionId: 'auto', turn: 1, error: 'stopped', outcome: 'cancelled' }),
+    ] },
+    { name: 'closed without a checkpoint or an error', events: [at(3, 'compaction/end', { compactionId: 'auto', turn: 1 })] },
+    { name: 'left open by a stopped process', events: [at(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } })] },
+  ])('shows nothing for a compaction $name', ({ events }) => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }), at(2, 'compaction/start', { compactionId: 'auto', turn: 1 }), ...events,
+    ])
+    expect(node(snapshot(value), 'compaction-activity')).toBeUndefined()
+  })
+
+  it('does not report activity from a window that starts inside the transaction', () => {
+    const value = assembler([
+      at(3, 'compaction/end', { compactionId: 'auto', turn: 1, error: '429 rate limited', outcome: 'retry' }),
+    ], true)
+    expect(node(snapshot(value), 'compaction-activity')).toBeUndefined()
   })
 
   it('ignores legacy compaction transactions without correlation ids', () => {

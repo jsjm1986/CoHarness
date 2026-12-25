@@ -35,11 +35,29 @@ import {
   writeLocalShellSnapshot, type LocalHydrationScope,
 } from './local-hydration.ts'
 import { MAX_WARM_TAIL_ENTRIES } from './sessions/warm-tail.ts'
+import type { UserDocSaveService } from './userdoc-save.ts'
 
 export { isAppendSurfaceEvent, isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
 
-export { clientSessionKey, parseClientSessionKey, runtimeTargetKey, addressRuntimeUrl, supportsDesktopDocument } from '@deepseek-ai/dsh-host-apiproxy/api'
-export type { ClientSessionAddress, ClientSessionKey } from '@deepseek-ai/dsh-host-apiproxy/api'
+export { canShareSession } from './sessions/transfer.ts'
+export { threadMessageKind, clientSessionKey, parseClientSessionKey, runtimeTargetKey, addressRuntimeUrl, supportsDesktopDocument } from '@deepseek-ai/dsh-host-apiproxy/api'
+export type { ClientSessionAddress, ClientSessionKey, WorkspaceFileUploadResult } from '@deepseek-ai/dsh-host-apiproxy/api'
+export {
+  canOpenNativeWorkspacePath,
+  downloadBlob,
+  downloadTextFile,
+  downloadWorkspaceFile,
+  safeDownloadFilename,
+  triggerBrowserDownload,
+  uploadWorkspaceFile,
+  workspaceFileDownloadUrl,
+  workspaceFileUploadUrl,
+  type NativeOpenHostDescription,
+  type WorkspaceFileDownloadOutcome,
+  type WorkspaceTransferConnection,
+  type WorkspaceTransferTarget,
+} from './workspace-file-transfer.ts'
+export { observeUserDocSave, type SaveToDocumentsSource, type UserDocSaveService } from './userdoc-save.ts'
 export type { ClientRuntimeTarget } from '@deepseek-ai/dsh-host-apiproxy/api'
 export type { RuntimeEnvironment,RuntimeEnvironments } from './runtime-environments.ts'
 
@@ -141,7 +159,7 @@ export type {
   DirectoryEntry, DirectoryListing, WorkspaceId, WorkspaceView,
 } from '@deepseek-ai/dsh-client-connection/client'
 // Runtime owns the snapshot store; ui-renderer only binds it to React.
-export { createSnapshotStore, defineStore, shallowEqual } from './contract/store.ts'
+export { createSnapshotStore, defineStore, notifySubscribers, shallowEqual } from './contract/store.ts'
 export type {
   EngineStoreHandle, EngineStoreInstance, ObservableSnapshot, SnapshotStore,
 } from './contract/store.ts'
@@ -303,6 +321,31 @@ declare module '@deepseek-ai/cordis' {
      * @returns true when a Browser consumer accepts the link; absent handlers retain external navigation.
      */
     'web/browser-open'(request: { sessionId: import('@deepseek-ai/dsh-session/types').SessionId; url: string }): true | undefined
+    /**
+     * Claim a Session row dragged in this document. Never trust an external transfer.
+     * @mode bail
+     * @param id - value carried by the private drag type.
+     * @returns visible source once for this active gesture.
+     */
+    'workspace/take-session'(id: string): SessionId | undefined
+    /**
+     * Open an authorized ordinary Session beside the selected one.
+     * @mode bail
+     * @param sessionId - qualified source Session.
+     * @returns true when the right sidebar admitted the request.
+     */
+    'workspace/open-session-aside'(sessionId: SessionId): true | undefined
+    /**
+     * Resolve a Session mention through the destination's authorized candidate list.
+     * @mode bail
+     * @param request - source, editable destination and composer lifetime.
+     * @returns canonical mention and label while both Sessions remain visible.
+     */
+    'conversation/reference-session'(request: {
+      source: SessionId
+      target: SessionId
+      signal: AbortSignal
+    }): Promise<{ mention: string; label: string } | undefined> | undefined
     /** Resolve saved input before augmenting an existing conversation.
      * @mode bail
      * @param sessionId - exact authorized Session.
@@ -362,6 +405,8 @@ declare module '@deepseek-ai/cordis' {
     runtimeEnvironments: import('@deepseek-ai/dsh-client-ui-slots').HostObservable<import('./runtime-environments.ts').RuntimeEnvironments>
     /** Metadata-only Workspace resource registry; providers bind one runtime target. */
     workspaceResources: WorkspaceResourceRegistry
+    /** Optional global "Save to My Documents" dialog service provided by `ui-documents`. */
+    userDocSave: UserDocSaveService
     /** Optional provider for the multi-session conversation viewport. */
     conversationViewport?: import('./contract/conversation-viewport.ts').ConversationViewport
   }

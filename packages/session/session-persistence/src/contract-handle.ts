@@ -40,6 +40,7 @@ export class ContractSessionHandle implements SessionHandle {
 
   constructor(
     private readonly owner: SessionPersistence,
+    private readonly ownerLifetime: AbortSignal,
     readonly id: SessionId,
     readonly header: SessionHeader,
     readonly inheritedEventCount: SessionLogOffset,
@@ -71,6 +72,7 @@ export class ContractSessionHandle implements SessionHandle {
       const events = await readPrefix(length, options?.signal)
       if (events !== undefined) return { eventState: 'shared-frozen', events }
     }
+    this.assertOpen()
     const suffix = await this.owner.readFrom(this.id, toLogOffset(offset), options?.signal)
     return {
       eventState: 'detached' as SessionSeedEventState,
@@ -101,7 +103,7 @@ export class ContractSessionHandle implements SessionHandle {
     this.closed = true
     this.readPrefix = undefined
     try {
-      if (this.access === 'write' && this.owner.isPending(this.id)) {
+      if (!this.ownerLifetime.aborted && this.access === 'write' && this.owner.isPending(this.id)) {
         await this.owner.discardDetached(this.id)
       }
     } finally {
@@ -114,6 +116,6 @@ export class ContractSessionHandle implements SessionHandle {
   }
 
   private assertOpen(): void {
-    if (this.closed) throw new SessionHandleClosedError(this.id, 'operation')
+    if (this.closed || this.ownerLifetime.aborted) throw new SessionHandleClosedError(this.id, 'operation')
   }
 }

@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-16-coharness-upstream-030-rc3.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/process/2026-12-16-coharness-upstream-030-rc3.md
+document:
+  en: 929d5ba05b1538fb2b1b42d4dc8a901fe064a80d
+  zh: 6072284b7cce9021b006d6f390245a389fdd2b96
+/agent-note-coharness-alignment-with-dsh-0-3-0-rc-3:
+  en: a53b8890b183d05d
+  zh: 0d60701ad66b3878
+/agent-note-coharness-alignment-with-dsh-0-3-0-rc-3/problem:
+  en: 16846d91569ff79d
+  zh: 0060847bbf3cf2f1
+/agent-note-coharness-alignment-with-dsh-0-3-0-rc-3/proposal:
+  en: bd360bf61e7e1228
+  zh: 8dc0729df4d49fc9
+/agent-note-coharness-alignment-with-dsh-0-3-0-rc-3/alternatives-considered:
+  en: d97eaeb585ce69b1
+  zh: c8f40f31a75f615f
+/agent-note-coharness-alignment-with-dsh-0-3-0-rc-3/acceptance-criteria:
+  en: 7ce6e8450240f8e2
+  zh: 41e8ab3c00b0e8c3
+/agent-note-coharness-alignment-with-dsh-0-3-0-rc-3/risks:
+  en: afba51bb4792dc8a
+  zh: 24b8adf69eeed638

@@ -632,7 +632,7 @@ describe('agent scope lifecycle', () => {
     await expect(ctx.agents.create({
       sessionId: SessionId('factory-scope-throw-s'),
       agentOptions: { provider: 'mock', model: 'mock' },
-    })).rejects.toThrow('scope preparation failed')
+    })).rejects.toMatchObject({ name: 'AggregateError', errors: [{ message: 'scope preparation failed' }] })
     await loopFiber.dispose()
     expect(ctx.agents.get(SessionId('factory-scope-throw-s'))).toBeUndefined()
     expect(ctx.sessions.get(SessionId('factory-scope-throw-s'))).toBeUndefined()
@@ -657,9 +657,7 @@ describe('agent scope lifecycle', () => {
     // The consumer handle shares the provider's completed quiescence boundary.
     await handle.dispose()
 
-    await expect(loop.createAgent(ctx, {
-      sessionId: SessionId('factory-inactive-s'),
-    })).rejects.toThrow(/agent loop is not active|inactive context/)
+    await expect(loop.create(SessionId('factory-inactive-s'))).rejects.toThrow(/no agent factory registered|inactive context/)
     await ctx.fiber.dispose()
   })
 

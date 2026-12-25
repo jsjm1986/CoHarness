@@ -1,5 +1,5 @@
 /** Publish Workspace directories and personal conversation summaries without transporting Session bodies. @module */
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { GatewayRuntime } from './index.ts'
@@ -15,10 +15,10 @@ declare module '@deepseek-ai/cordis' {
 
 /** A root keeps one sequence while individual publication scopes stop and restart. */
 function publicationRevision(ctx: Context): { value: number } {
-  const existing = ctx.root.get('gatewayWorkspaceCatalogRevision')
+  const existing = ctx[Context.root].get('gatewayWorkspaceCatalogRevision')
   if (existing !== undefined) return existing
   const revision = { value: 0 }
-  ctx.root.effect(() => ctx.root.provide('gatewayWorkspaceCatalogRevision', revision),
+  ctx[Context.root].effect(() => ctx[Context.root].provide('gatewayWorkspaceCatalogRevision', revision),
     'gateway-runtime: Workspace catalog revision')
   return revision
 }

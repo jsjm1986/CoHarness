@@ -39,6 +39,7 @@ async function loadComposition(): Promise<Context> {
   await writeFile(join(dist, 'app.js'), 'export {}')
   await mkdir(join(dist, 'assets'))
   await writeFile(join(dist, 'assets', 'app-12345678.js'), 'export const hashed = true')
+  await writeFile(join(dist, 'assets', 'app-192-abcd1234.png'), 'TILE')
   await writeFile(join(dist, 'blob.bin'), 'BLOB')
   await writeFile(join(dist, 'manifest.webmanifest'), '{}')
   await mkdir(join(dist, 'empty'))
@@ -159,6 +160,11 @@ describe('real Loader composition', () => {
     expect(gzip.headers.get('content-encoding')).toBe('gzip')
     expect(await gzip.text()).toBe('export const hashed = true')
     expect(await request(port, '/app.js')).toMatchObject({ status: 200, type: 'text/javascript; charset=utf-8', body: 'export {}' })
+    const icon = await fetch(`http://127.0.0.1:${String(port)}/assets/app-192-abcd1234.png`, { headers: { 'accept-encoding': 'br' } })
+    expect(icon.status).toBe(200)
+    expect(icon.headers.get('content-type')).toBe('image/png')
+    expect(icon.headers.get('content-encoding')).toBeNull()
+    expect(await icon.text()).toBe('TILE')
     expect(await request(port, '/manifest.webmanifest')).toMatchObject({
       status: 200,
       type: 'application/manifest+json',

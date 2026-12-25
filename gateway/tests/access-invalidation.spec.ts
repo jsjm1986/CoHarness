@@ -456,13 +456,74 @@ describePg('cross-Gateway access invalidation', () => {
       await pool.query(statement, [f.organizationId])
       await gateway.monitor.synchronize()
     }
-    expect(observed).toEqual(Array.from({ length: 3 }, () => ({ projectId: f.project.id })))
+    expect(observed).toEqual([
+      { projectId: f.project.id },
+      { projectId: f.project.id },
+      { projectId: f.project.id, documentCatalog: true },
+    ])
     expect(gateway.stop).not.toHaveBeenCalled()
     await pool.query("UPDATE harness.project_mounts SET status='missing' WHERE organization_id=$1", [f.organizationId])
     await gateway.monitor.synchronize()
     expect(gateway.stop).toHaveBeenCalledWith({ kind: 'user', id: f.alice.id }, 'access-change')
     expect(gateway.stop).toHaveBeenCalledWith({ kind: 'user', id: f.bob.id }, 'access-change')
     expect(gateway.stop).toHaveBeenCalledWith({ kind: 'project', id: f.project.id }, 'access-change')
+  })
+
+  it('cancels active document downloads on catalog state change without self-cancelling trash or killing sockets', async () => {
+    let downloadRes!: ServerResponse
+    const downloadClosed = barrier()
+    let docRowId!: string
+    const f = await fixture({ runtime(req, res) {
+      const pathname = new URL(req.url ?? '/', 'http://runtime').pathname
+      if (pathname === '/api/documents/content') {
+        downloadRes = res
+        res.once('close', downloadClosed.resolve)
+        res.write('doc-prefix')
+        return true
+      }
+      if (pathname === '/api/documents/trash') {
+        void pool.query(
+          "UPDATE harness.document_catalog SET state='trash',trash_action_id=gen_random_uuid(),trashed_at=now(),purge_after=now()+interval '30 days' WHERE id=$1",
+          [docRowId],
+        ).then(() => f.gateways[1]!.monitor.synchronize()).then(() => {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ version: 1, ok: true }))
+        }, () => { res.writeHead(500); res.end() })
+        return true
+      }
+      return false
+    } })
+    const gateway = f.gateways[1]!
+    const inserted = await pool.query<{ id: string }>(
+      `INSERT INTO harness.document_catalog(organization_id,scope_kind,scope_user_id,runtime_doc_id,name,bytes,media_type,modified_at_ms,owner_user_id,node_id)
+       VALUES($1,'personal',$2,$3,'owned.txt',10,'text/plain',1,$2,$4) RETURNING id`,
+      [f.organizationId, f.aliceId, randomUUID(), f.gateways[0]!.owner.nodeId],
+    )
+    docRowId = inserted.rows[0]!.id
+    const ws = await f.socket(gateway, f.aliceCookie, '')
+    const download = await fetch(`${gateway.base}/api/documents/content?id=owned.txt`, { headers: { cookie: f.aliceCookie } })
+    const reader = download.body!.getReader()
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe('doc-prefix')
+    const downloadTail = reader.read().then(
+      result => { expect(result.done).toBe(true) },
+      (error: unknown) => { expect(error).toBeInstanceOf(Error) },
+    )
+    try {
+      const trash = await fetch(`${gateway.base}/api/documents/trash?id=owned.txt`, {
+        method: 'POST', headers: { cookie: f.aliceCookie, origin: gateway.base },
+      })
+      expect(trash.status).toBe(200)
+      expect(await trash.json()).toEqual({ version: 1, ok: true })
+      await downloadClosed.promise
+      expect(downloadRes.destroyed).toBe(true)
+      await downloadTail
+      const pong = once(ws, 'message', { signal: AbortSignal.timeout(5_000) })
+      ws.send('socket-survived-trash')
+      expect(String((await pong)[0])).toBe('socket-survived-trash')
+    } finally {
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
   })
 
   it('invalidates active tokens and disabled organizations without waiting for principal expiry', async () => {

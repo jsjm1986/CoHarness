@@ -31,6 +31,9 @@ describe('parseInstallSpec', () => {
   it('reads git hosts and tarball URLs, naming the host the spec itself is fetched from', () => {
     const hosts: Record<string, string> = {
       'github:someone/dsh-plugin': 'github.com', 'gitlab:a/b#main': 'gitlab.com', 'bitbucket:a/b': 'bitbucket.org', 'gist:0123abcd': 'gist.github.com',
+      'https://code.example.org:8443/org/group/private.git#v2': 'code.example.org:8443',
+      'git+ssh://git@code.example.org:2222/org/group/private.git#v2': 'code.example.org:2222',
+      'git@code.example.org:org/group/private.git': 'code.example.org',
       'git+ssh://git@github.com/a/b.git': 'github.com', 'git://host/a/b': 'host', 'git@github.com:a/b.git': 'github.com',
       'https://github.com/a/b': 'github.com', 'https://github.com/a/b.git#v1': 'github.com', 'git+https://Git.Example.com:8443/a/b.git': 'git.example.com:8443',
     }
@@ -38,6 +41,12 @@ describe('parseInstallSpec', () => {
       expect(parseInstallSpec(spec)).toEqual({ kind: 'git', spec, host })
     }
     expect(parseInstallSpec('https://cdn.example.com/x/y/z/dsh-x-1.0.0.tgz')).toEqual({ kind: 'tarball', spec: 'https://cdn.example.com/x/y/z/dsh-x-1.0.0.tgz', host: 'cdn.example.com' })
+  })
+
+  it.each(['org/repo', 'org/group/private'])('can inspect a saved Git query and revision for %s', (path) => {
+    const url = `https://code.example.org/${path}.git?ref=v1#rev`
+    const source = dependencySpec('dsh-plugin', url, '/profile')
+    expect(parseInstallSpec(source)).toEqual({ kind: 'git', spec: url, host: 'code.example.org' })
   })
 
   it('refuses what neither the registry nor pnpm would take, naming why', () => {
@@ -59,6 +68,7 @@ describe('parseInstallSpec', () => {
     expect(refusal('./dsh-x')).toBe('a local path must be absolute')
     expect(refusal('../dsh-x')).toBe('a local path must be absolute')
     expect(refusal('file:./dsh-x')).toBe('a local path must be absolute')
+    expect(refusal('https://example.com/group/project/issues/1')).toBe('a URL must point at a git repository or a tarball')
     expect(refusal('https://example.com/not-a-package')).toBe('a URL must point at a git repository or a tarball')
     expect(refusal('Dsh-Upper')).toBe('not a package name the registry accepts')
     expect(refusal('.hidden')).toBe('not a package name the registry accepts')

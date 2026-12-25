@@ -64,12 +64,12 @@ function waterfallRaw(
   args: readonly unknown[],
   next: () => Promise<unknown>,
 ): Promise<unknown> {
-  const waterfall = ctx.waterfall.bind(ctx) as (
+  const invoke: (
     receiver: object,
     name: string,
     ...values: readonly unknown[]
-  ) => Promise<unknown>
-  return waterfall(target, event, ...args, next)
+  ) => Promise<unknown> = ctx.waterfall.bind(ctx)
+  return invoke(target, event, ...args, next)
 }
 
 function invocationOf(value: unknown): TypertRemoteEventInvocation {
@@ -165,6 +165,7 @@ describe('Remote event Host source', () => {
     const stream = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
     const cases: readonly (readonly [string, readonly unknown[], string])[] = [
       ['agent-preset/selected', ['s-selected', 'preset-1'], 's-selected'],
+      ['computer-use/activity', ['s-desktop'], 's-desktop'],
       ['goal/activation-changed', [{ sessionId: 's-goal', goal: {} }], 's-goal'],
       ['cordis/request-run', [{ agentId: 's-run' }], 's-run'],
       ['cordis/inspect-query', [{ agentId: 's-query' }], 's-query'],
@@ -195,7 +196,10 @@ describe('Remote event Host source', () => {
 
     expect(() => {
       emitRaw(ctx, 'settings/document-updated', ['ui-theme', 1n])
-    }).toThrow('argument 1 is not lossless JSON data')
+    }).toThrow(expect.objectContaining({
+      name: 'AggregateError',
+      errors: [expect.objectContaining({ message: 'forwarded host event "settings/document-updated" argument 1 is not lossless JSON data' })],
+    }))
     emitRaw(ctx, 'settings/document-updated', ['ui-theme', 2])
     await expect(pending).resolves.toEqual({
       done: false,

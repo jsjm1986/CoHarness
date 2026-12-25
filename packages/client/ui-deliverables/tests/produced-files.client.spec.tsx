@@ -650,10 +650,13 @@ describe('plugin registration', () => {
     const entries = ctx.slots.entries('conversation.chat.turnTail')
     const entry = entries.find(item => item.options.id === '@deepseek-ai/dsh-client-ui-deliverables/produced-files')
     expect(entry).toBeDefined()
-    expect(entry?.inject?.()).toEqual({
+    const injected = entry?.inject?.()
+    expect(injected).toMatchObject({
       isLoopback: false,
       hooks: { hostDescription, showCodeDiff: ctx.settingsScope.developerTools.enabled },
     })
+    expect(Object.keys(injected ?? {}).sort()).toEqual(['hooks', 'isLoopback', 'openWorkspaceFiles'])
+    expect(injected !== undefined && 'openWorkspaceFiles' in injected && typeof injected.openWorkspaceFiles).toBe('function')
     // List-seat gating lives inside the component: the produced row appears
     // only when the turn produced files AND no delivery/changes card claimed
     // the tail.

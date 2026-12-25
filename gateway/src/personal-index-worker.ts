@@ -19,6 +19,9 @@ if (version === 0) sqliteOperation(db,true,() => {
   db.exec('PRAGMA user_version=1')
 })()
 
+// Peer checks start from a few Session IDs. Existing v1 databases use the opposite key order for workspace listings.
+db.exec('CREATE INDEX IF NOT EXISTS members_by_session ON members(owner,session,workspace)')
+
 const ownerId = (owner: PersonalIndexOwner) => JSON.stringify([owner.organizationId,owner.nodeId,owner.runtimeId,owner.userId])
 const putWorkspace = db.prepare(`INSERT INTO workspaces VALUES(?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET
   search_text=excluded.search_text,value=excluded.value WHERE workspaces.value<>excluded.value`)
@@ -98,5 +101,11 @@ const page = sqliteOperation(db,false,(request: Extract<PersonalIndexRequest,{op
 })
 
   return (input:Exclude<PersonalIndexRequest,{op:'close'}>)=>(input.op==='publish'||input.op==='patch')?publish(input):input.op==='page'?page(input):
+    input.op==='memberships'?db.prepare(`WITH ids AS (SELECT value AS id FROM json_each(?)),
+      grouped AS MATERIALIZED (SELECT session,MIN(workspace) workspace,COUNT(*) n FROM members
+        WHERE owner=? AND session IN (SELECT id FROM ids) GROUP BY session)
+      SELECT c.id session,g.workspace,json_extract(c.value,'$.cwd') cwd,json_extract(c.value,'$.sshTarget') sshTarget FROM conversations c LEFT JOIN grouped g ON g.session=c.id
+      WHERE c.owner=? AND c.id IN (SELECT id FROM ids) AND COALESCE(g.n,0)<=1`)
+      .all(JSON.stringify(input.ids),ownerId(input.owner),ownerId(input.owner)):
     !!db.prepare(`SELECT 1 FROM conversations c JOIN publications p ON p.owner=c.owner WHERE c.owner=? AND c.id=? AND p.has_conversations=1`).get(ownerId(input.owner),input.sessionId)
 }

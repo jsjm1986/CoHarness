@@ -16,7 +16,8 @@ import type { GatewayConfig } from './config.ts'
 import type { EffectiveGrant } from './projects.ts'
 import { gateCopy, gateLanguage, stoppedPage, TOP_LEVEL_FRAME_POLICY, waitingPage, type GatePageLanguage } from './html.ts'
 import { RuntimeLeaseUnavailableError, RuntimeStartBlockedError, runtimeTargetOf, type ProjectRuntime, type RuntimeTarget, type RuntimePreparationId } from './instances.ts'
-import { PRINCIPAL_HEADER, type GatewayPrincipalClaims, type GatewayPrincipalSigner, type PrincipalScope } from './principal.ts'
+import { PRINCIPAL_HEADER, type GatewayPrincipalClaims, type GatewayPrincipalSigner, type GatewayShareGrantClaims, type PrincipalScope } from './principal.ts'
+import { SHARE_COOKIE } from './session-shares.ts'
 import { isExplicitSessionRequest, isPreparedSessionRequest, isReadyRuntimeRead, isRuntimeAssetRequest, runtimeRequestPath } from './runtime-request-path.ts'
 import { runtimeDirectoryGrants } from './runtime-directory-grants.ts'
 import { StreamPrincipalLeases } from './stream-principal-leases.ts'
@@ -79,6 +80,14 @@ function isDocumentUploadDataPath(method: string | undefined, pathname: string):
     || (method === 'GET' && /^\/api\/documents\/transfer\/uploads\/[^/]+$/u.test(pathname))
 }
 
+/** Identify proxied document byte-transfer requests cancelled when catalog ownership or state changes. */
+function isDocumentContentTransferPath(pathname: string): boolean {
+  return pathname === '/api/documents/content'
+    || pathname === '/api/documents/uploads'
+    || pathname.startsWith('/api/documents/uploads/')
+    || pathname.startsWith('/api/documents/transfer/')
+}
+
 /** Remove browser and proxy credentials before a request enters a runtime. */
 function scrubRuntimeHeaders(req: IncomingMessage): void {
   for (const name of [
@@ -96,6 +105,93 @@ function scrubRuntimeHeaders(req: IncomingMessage): void {
 
 /** Response media types whose streams may legitimately idle past the upstream timeout. */
 const STREAMING_MEDIA_TYPES = new Set(['text/event-stream', 'application/x-ndjson'])
+
+const SHARE_ALLOWED_GET_EXACT = new Set([
+  '/',
+  '/favicon.ico',
+  '/favicon.svg',
+  '/api/events.mux',
+  '/api/events.host',
+  '/api/workspaceFiles.download',
+  '/api/file',
+  '/api/session.export',
+])
+
+const SHARE_ALLOWED_POST_READ = new Set([
+  '/api/host.describe',
+  '/api/session.list',
+  '/api/session.history',
+  '/api/prepare/v1/session.history',
+  '/api/session.historyIndex',
+  '/api/session.attachment',
+  '/api/session.models',
+  '/api/session.promptStatus',
+  '/api/admit/v1/session.status',
+  '/api/session.activate',
+  '/api/subagent.history',
+  '/api/workspace.list',
+  '/api/workspaceFiles.list',
+  '/api/workspaceFiles.stat',
+  '/api/workspaceFiles.read',
+  '/api/workspaceFiles.readBytes',
+  '/api/workspaceFiles.renderOffice',
+  '/api/workspaceChanges.summary',
+  '/api/workspaceChanges.diff',
+  '/api/jobs.output',
+  '/api/llm.providers',
+  '/api/llm.models',
+  '/api/skill.list',
+  '/api/skill.get',
+  '/api/subagents/list',
+  '/api/subagents/listChildren',
+  '/api/subagents/history',
+  '/api/commands/list',
+  '/api/permissionPresets/catalog',
+  '/api/plan/get',
+  '/api/plan/read',
+  '/api/deliverables/list',
+  '/api/deliverables/read',
+  '/api/deliverables/diff',
+  '/api/todo/list',
+  '/api/todo/get',
+])
+
+const SHARE_ALLOWED_POST_WRITE = new Set([
+  '/api/session.prompt',
+  '/api/admit/v1/session.prompt',
+  '/api/session.cancel',
+  '/api/session.updateQueue',
+  '/api/respond',
+  '/api/jobs.kill',
+  '/api/workspaceFiles.upload',
+  '/api/commands/execute',
+  '/api/subagents/prompt',
+  '/api/subagents/interruptByParent',
+])
+
+/**
+ * Fail-closed Runtime HTTP/WS path allowlist for external time-bounded session shares.
+ * Denies every other endpoint (other sessions, settings, plugins, terminal, VNC, documents, etc.)
+ * before traffic ever enters the Runtime process.
+ * @param method - HTTP request method.
+ * @param pathname - parsed request pathname.
+ * @param mode - effective share permission tier ('ro' or 'rw').
+ * @returns whether this Runtime route is permitted under the share grant.
+ */
+export function isShareAllowedRuntimeRequest(method: string | undefined, pathname: string, mode: 'ro' | 'rw'): boolean {
+  const upper = (method ?? 'GET').toUpperCase()
+  if (upper === 'GET' || upper === 'HEAD') {
+    if (SHARE_ALLOWED_GET_EXACT.has(pathname)) return true
+    if (pathname.startsWith('/assets/') || pathname.startsWith('/plugins/') || pathname === '/combo' || pathname.startsWith('/combo/')) return true
+    return false
+  }
+  if (upper === 'POST') {
+    if (SHARE_ALLOWED_POST_READ.has(pathname)) return true
+    if (mode === 'rw' && SHARE_ALLOWED_POST_WRITE.has(pathname)) return true
+    return false
+  }
+  return false
+}
 
 /**
  * Own Runtime HTTP and upgraded connections and their authority revocation.
@@ -140,8 +236,50 @@ export function createProxyHandlers(
     }
     resOrSocket.destroy()
   })
-  const active = new Set<{ userId: number; projectId?: number; cancel(): void }>()
-  const qualifyStream = async (token: string, context: GatewayRequestContext, renewal = false): Promise<(StreamSessionQualification & { scope: PrincipalScope }) | null> => {
+  const active = new Set<{ userId: number; projectId?: number; shareId?: string; documentContent?: boolean; cancel(): void }>()
+  const qualifyShare = async (
+    context: GatewayRequestContext,
+    credential: { guestCookie?: string; loginToken?: string },
+  ): Promise<(StreamSessionQualification & { scope: PrincipalScope; share: GatewayShareGrantClaims }) | null> => {
+    const share = context.share
+    if (share === undefined || deps.sessionShares === undefined) return null
+    let loggedInUser: UserRow | undefined
+    let loginExpiresAt = Number.MAX_SAFE_INTEGER
+    if (share.audience === 'user') {
+      if (credential.loginToken === undefined || credential.loginToken === '') return null
+      const userQualification = await deps.auth.qualifyForStream(credential.loginToken)
+      if (userQualification === null || userQualification.user.mustChangePassword || userQualification.expiresAt <= Date.now()) return null
+      loggedInUser = userQualification.user
+      loginExpiresAt = userQualification.expiresAt
+    }
+    const authenticated = await deps.sessionShares.authenticateShare({
+      shareId: share.shareId,
+      ...(credential.guestCookie === undefined ? {} : { guestCookie: credential.guestCookie }),
+      ...(loggedInUser === undefined ? {} : { loggedInUser }),
+    })
+    if (authenticated === null || authenticated.sharer.id !== context.user.id || authenticated.sessionId !== share.sessionId
+      || authenticated.mode !== share.mode || authenticated.expiresAt <= Date.now()) return null
+    return {
+      user: authenticated.sharer,
+      scope: authenticated.scope,
+      expiresAt: Math.min(authenticated.expiresAt, loginExpiresAt),
+      share: {
+        shareId: authenticated.shareId,
+        sessionId: authenticated.sessionId,
+        mode: authenticated.mode,
+        expiresAt: authenticated.expiresAt,
+        audience: authenticated.audience,
+        actorDisplayName: authenticated.actorDisplayName,
+        ...(authenticated.actorUserId === undefined ? {} : { actorUserId: authenticated.actorUserId }),
+      },
+    }
+  }
+  const qualifyStream = async (token: string, context: GatewayRequestContext, renewal = false): Promise<(StreamSessionQualification & { scope: PrincipalScope; share?: GatewayShareGrantClaims }) | null> => {
+    if (context.share !== undefined) {
+      return qualifyShare(context, context.share.audience === 'guest'
+        ? { guestCookie: token }
+        : { loginToken: token })
+    }
     const authority = renewal ? deps.streamPrincipalAuthority : undefined
     const current = authority !== undefined
       ? await authority.qualifyForStream(token)
@@ -180,6 +318,15 @@ export function createProxyHandlers(
   const invalidateAccess: GatewayAccessInvalidation = (subject) => {
     if (subject.nodeId !== undefined && deps.nodeServiceIdentity !== undefined && subject.nodeId !== deps.nodeServiceIdentity.nodeId) return
     for (const operation of [...active]) {
+      if (subject.shareId !== undefined) {
+        if (operation.shareId === subject.shareId) operation.cancel()
+        continue
+      }
+      if (subject.sharePolicy === true) {
+        if (operation.shareId !== undefined) operation.cancel()
+        continue
+      }
+      if (subject.documentCatalog === true && operation.documentContent !== true) continue
       if (subject.userId !== undefined && subject.userId !== operation.userId) continue
       if (subject.projectId !== undefined && subject.projectId !== operation.projectId) continue
       operation.cancel()
@@ -202,7 +349,19 @@ export function createProxyHandlers(
     if (subject.projectId !== undefined) await stopOwned({ kind: 'project', id: subject.projectId })
   })
 
-  async function revalidate(token: string | undefined, context: GatewayRequestContext): Promise<boolean> {
+  async function revalidate(token: string | undefined, context: GatewayRequestContext, guestCookie?: string): Promise<boolean> {
+    if (context.share !== undefined) {
+      const qualified = await qualifyShare(context, {
+        ...(guestCookie === undefined ? {} : { guestCookie }),
+        ...(token === undefined ? {} : { loginToken: token }),
+      })
+      if (qualified === null) return false
+      context.user = qualified.user
+      context.scope = qualified.scope
+      context.share = qualified.share
+      await deps.accessMonitor?.synchronize()
+      return qualified.expiresAt > Date.now()
+    }
     if (token === undefined) return false
     const user = deps.revalidateOnComputer ? await deps.revalidateOnComputer(token) : await deps.auth.validate(token)
     if (user === null || user.id !== context.user.id || user.mustChangePassword) return false
@@ -463,7 +622,24 @@ export function createProxyHandlers(
 
   const proxyRequest: ProxyHandler = async (req, res, context) => {
     const originalUrl = req.url
-    const token = parseCookies(req.headers.cookie).get(SESSION_COOKIE)
+    const cookies = parseCookies(req.headers.cookie)
+    const token = context.shareCredential?.loginToken ?? cookies.get(SESSION_COOKIE)
+    const guestCookie = context.shareCredential?.guestCookie ?? cookies.get(SHARE_COOKIE)
+    const pathname = new URL(req.url ?? '/', 'http://gateway').pathname
+    if (context.share !== undefined) {
+      if (!isShareAllowedRuntimeRequest(req.method, pathname, context.share.mode)) {
+        req.resume()
+        res.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+        res.end(JSON.stringify({ error: 'share-action-forbidden' }))
+        return
+      }
+      if (context.share.expiresAt <= Date.now()) {
+        req.resume()
+        res.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+        res.end(JSON.stringify({ error: 'share-expired' }))
+        return
+      }
+    }
     const lang = gateLanguage(req.headers.cookie)
     const ip = clientIp(req)
     delete req.headers[PRINCIPAL_HEADER]
@@ -527,15 +703,25 @@ export function createProxyHandlers(
       }
     }
     try {
-      if (!await timeOperation('admit',()=>revalidate(token, context))) {
+      if (!await timeOperation('admit',()=>revalidate(token, context, guestCookie))) {
         if (!res.destroyed) {
           res.writeHead(403, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ error: 'access-revoked' }))
+          res.end(JSON.stringify({ error: context.share !== undefined ? 'share-expired' : 'access-revoked' }))
         }
         return
       }
       if (res.destroyed) return
-      await forwardRuntime(req, res, context, ready, ip)
+      const shareDeadline = context.share?.expiresAt
+      let shareExpiryTimer: NodeJS.Timeout | undefined
+      if (shareDeadline !== undefined) {
+        shareExpiryTimer = setTimeout(() => { if (!res.writableFinished) res.destroy() }, Math.min(2_147_483_647, Math.max(0, shareDeadline - Date.now())))
+        shareExpiryTimer.unref()
+      }
+      try {
+        await forwardRuntime(req, res, context, ready, ip, shareDeadline)
+      } finally {
+        if (shareExpiryTimer !== undefined) clearTimeout(shareExpiryTimer)
+      }
     } finally {
       req.url = originalUrl
       if (operationLease) {
@@ -550,7 +736,7 @@ export function createProxyHandlers(
   }
 
   async function forwardRuntime(req: IncomingMessage, res: ServerResponse,
-    context: Pick<GatewayRequestContext, 'user' | 'scope' | 'environment'>,
+    context: Pick<GatewayRequestContext, 'user' | 'scope' | 'environment' | 'share'>,
     ready: { port: number; generation: number; target: RuntimeTarget }, ip: string, deadline?: number,
     personalDraft?: GatewayPrincipalClaims['personalDraft']): Promise<void> {
     const now = Date.now()
@@ -561,6 +747,7 @@ export function createProxyHandlers(
       scope: context.scope,
       runtime: { ...ready.target, generation: ready.generation },
       ...(personalDraft === undefined ? {} : { personalDraft }),
+      ...(context.share === undefined ? {} : { share: context.share }),
     }, deadline)
     const url = new URL(req.url ?? '/', 'http://x')
     const { pathname } = url
@@ -735,7 +922,12 @@ export function createProxyHandlers(
 
   const forwardUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer, context: GatewayRequestContext,
     ready: { port: number; generation: number; target: RuntimeTarget }, event: boolean, token?: string, expiresAt?: number): void => {
-    const input = { user: context.user, scope: context.scope, runtime: { ...ready.target, generation: ready.generation } }
+    const input = {
+      user: context.user,
+      scope: context.scope,
+      runtime: { ...ready.target, generation: ready.generation },
+      ...(context.share === undefined ? {} : { share: context.share }),
+    }
     const principal = event ? principalSigner?.issueStream(input, expiresAt) : principalSigner?.issue(input, expiresAt)
     if (event && principal !== undefined && token !== undefined && streamPrincipals !== undefined) {
       const lifetime = new AbortController()
@@ -788,13 +980,22 @@ export function createProxyHandlers(
   }
 
   const upgradeRequest: UpgradeHandler = async (req, socket, head, context) => {
-    const token = parseCookies(req.headers.cookie).get(SESSION_COOKIE)
+    const cookies = parseCookies(req.headers.cookie)
+    const token = context.share !== undefined
+      ? (context.share.audience === 'guest'
+        ? (context.shareCredential?.guestCookie ?? cookies.get(SHARE_COOKIE))
+        : (context.shareCredential?.loginToken ?? cookies.get(SESSION_COOKIE)))
+      : cookies.get(SESSION_COOKIE)
     const lang = gateLanguage(req.headers.cookie)
     delete req.headers[PRINCIPAL_HEADER]
     scrubRuntimeHeaders(req)
     const pathname = new URL(req.url ?? '/', 'http://gateway.invalid').pathname
     const eventConnection = ['/api/events.mux', '/api/events.host'].includes(pathname)
     const terminalInputConnection = pathname === '/api/terminal/input'
+    if (context.share !== undefined && (!eventConnection || context.share.expiresAt <= Date.now())) {
+      socket.destroy()
+      return
+    }
     let ready: { port: number; generation: number; target: RuntimeTarget }
     try {
       await synchronizeAccess(context.forwardedAccessRevision)
@@ -845,7 +1046,10 @@ export function createProxyHandlers(
         }
         let qualified: Awaited<ReturnType<typeof qualifyStream>>
         let computerAllowed: boolean
-        if (deps.qualifyStreamOnComputer !== undefined) {
+        if (context.share !== undefined) {
+          qualified = await qualifyStream(token, context)
+          computerAllowed = qualified !== null
+        } else if (deps.qualifyStreamOnComputer !== undefined) {
           qualified = await qualifyStream(token, context)
           computerAllowed = qualified !== null
         } else {
@@ -875,12 +1079,13 @@ export function createProxyHandlers(
         }
         context.user = streamLogin.user
         context.scope = streamLogin.scope
-      } else if (!await revalidate(token, context) || socket.destroyed) {
+        if (streamLogin.share !== undefined) context.share = streamLogin.share
+      } else if (!await revalidate(token, context, cookies.get(SHARE_COOKIE)) || socket.destroyed) {
         releaseWebSocketLease()
         socket.destroy()
         return
       }
-      if (terminalInputConnection && streamLogin !== undefined && streamLogin !== null) {
+      if ((terminalInputConnection || context.share !== undefined) && streamLogin !== undefined && streamLogin !== null) {
         const expiry = setTimeout(() => { socket.destroy() }, Math.min(2_147_483_647, Math.max(0, streamLogin.expiresAt - Date.now())))
         expiry.unref()
         socket.once('close', () => { clearTimeout(expiry) })
@@ -894,13 +1099,19 @@ export function createProxyHandlers(
 
   const proxy: ProxyHandler = async (req, res, context) => {
     await deps.computerAccess?.authorize(context.user.id)
-    const operation = { userId: context.user.id, projectId: context.scope.kind === 'project' ? context.scope.projectId : undefined,
-      cancel: (): void => { res.destroy() } }
+    const pathname = new URL(req.url ?? '/', 'http://gateway').pathname
+    const operation = {
+      userId: context.user.id,
+      projectId: context.scope.kind === 'project' ? context.scope.projectId : undefined,
+      ...(context.share === undefined ? {} : { shareId: context.share.shareId }),
+      documentContent: isDocumentContentTransferPath(pathname),
+      cancel: (): void => { res.destroy() },
+    }
     active.add(operation)
     try { await proxyRequest(req, res, context) } finally { active.delete(operation) }
   }
-  function retainUpgrade(socket: Duplex, userId: number, projectId?: number): () => void {
-    const operation = { userId, projectId, cancel: (): void => { socket.destroy() } }
+  function retainUpgrade(socket: Duplex, userId: number, projectId?: number, shareId?: string): () => void {
+    const operation = { userId, projectId, ...(shareId === undefined ? {} : { shareId }), cancel: (): void => { socket.destroy() } }
     active.add(operation)
     const release = (): void => {
       socket.removeListener('close', release)
@@ -912,7 +1123,12 @@ export function createProxyHandlers(
 
   const upgrade: UpgradeHandler = async (req, socket, head, context) => {
     await deps.computerAccess?.authorize(context.user.id)
-    const release = retainUpgrade(socket, context.user.id, context.scope.kind === 'project' ? context.scope.projectId : undefined)
+    const release = retainUpgrade(
+      socket,
+      context.user.id,
+      context.scope.kind === 'project' ? context.scope.projectId : undefined,
+      context.share?.shareId,
+    )
     try { await upgradeRequest(req, socket, head, context) } catch (error: unknown) {
       release()
       socket.destroy()

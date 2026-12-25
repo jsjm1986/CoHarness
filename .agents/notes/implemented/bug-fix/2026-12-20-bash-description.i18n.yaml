@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-20-bash-description.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-20-bash-description.md
+document:
+  en: ec31b4d6670182832202445e68a02a0a06d35b4e
+  zh: a1f275ba660b21064dc185d3afa0a588e69ac195
+/agent-note-accept-bash-commands-without-a-display-description:
+  en: 4af2447900e399fa
+  zh: 80acb083e76e62ee
+/agent-note-accept-bash-commands-without-a-display-description/problem:
+  en: df7be74deed4ea51
+  zh: 756f8a4635f02d87
+/agent-note-accept-bash-commands-without-a-display-description/decision:
+  en: 45c2adf1a15524e9
+  zh: 7653d265b014df67
+/agent-note-accept-bash-commands-without-a-display-description/alternatives-considered:
+  en: 69a589ba9117c081
+  zh: 95a7ce0b381aca46
+/agent-note-accept-bash-commands-without-a-display-description/consequences:
+  en: 6b1efc8a83aedc13
+  zh: 8cf357dfa2886b44
+/agent-note-accept-bash-commands-without-a-display-description/verification:
+  en: dc41498de21c8c5e
+  zh: b85bd208b18d5f40

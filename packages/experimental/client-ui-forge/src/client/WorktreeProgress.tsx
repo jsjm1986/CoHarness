@@ -23,7 +23,7 @@ export interface WorktreeProgressInjected {
   /** Stop the running attempt a message waits for; the message keeps waiting. */
   readonly stop: () => void
   /** Make another attempt at the worktree a message waits for. */
-  readonly retry: () => void
+  readonly retry: (fetch?: boolean) => void
   /** Withdraw the worktree request, so the waiting message goes on without a worktree. */
   readonly withdraw: () => void
   /**
@@ -42,7 +42,7 @@ type Translate = WorktreeProgressProps['t']
 
 type StepState = 'done' | 'running' | 'waiting' | 'failed'
 
-type Phase = 'prepare' | 'checkout'
+type Phase = 'fetch' | 'prepare' | 'checkout'
 
 type StepList = readonly { readonly phase: Phase; readonly label: ForgePanelKey }[]
 
@@ -56,12 +56,13 @@ const RESTORATION_STEPS: StepList = [
   { phase: 'checkout', label: 'creation.checkout' },
 ]
 
-function stepState(current: 'prepare' | 'checkout', failed: boolean, phase: 'prepare' | 'checkout'): StepState {
+function stepState(current: 'fetch' | 'prepare' | 'checkout', failed: boolean, phase: 'fetch' | 'prepare' | 'checkout'): StepState {
   if (phase === current) return failed ? 'failed' : 'running'
-  return phase === 'prepare' ? 'done' : 'waiting'
+  return phase === 'fetch' || (phase === 'prepare' && current === 'checkout') ? 'done' : 'waiting'
 }
 
-function Steps({ steps, phase, failed, t }: {
+function Steps({ steps, phase, failed, t, branch }: {
+  readonly branch?: string
   readonly steps: StepList
   readonly phase: Phase
   readonly failed: boolean
@@ -73,7 +74,7 @@ function Steps({ steps, phase, failed, t }: {
         <li key={step.phase} className={css.step} data-state={stepState(phase, failed, step.phase)}
           aria-current={step.phase === phase && !failed ? 'step' : undefined}>
           <StepIcon state={stepState(phase, failed, step.phase)} />
-          <span>{t(step.label)}</span>
+          <span>{t(step.label, { branch: branch ?? '' })}</span>
         </li>
       ))}
     </ul>
@@ -93,8 +94,9 @@ function StepIcon({ state }: { readonly state: StepState }): ReactNode {
 
 /** One creation as the card shows it: the running attempt, or the failed or stopped one a message waits after. */
 interface CreationView {
+  readonly fetch: boolean
   readonly state: 'running' | 'failed' | 'stopped'
-  readonly phase: 'prepare' | 'checkout'
+  readonly phase: 'fetch' | 'prepare' | 'checkout'
   readonly branch: string | null
   readonly from: string | null
   /** Failure text, or null unless the attempt failed. */
@@ -110,7 +112,7 @@ function creationOf(worktree: ForgePanelWorktree): CreationView | undefined {
   if (creation !== null) return { ...creation, state: 'running', message: null }
   if (waiting !== 'creation') return undefined
   if (failure !== null) return { ...failure, state: 'failed', held: false }
-  return { state: 'stopped', phase: 'prepare', branch: null, from: request.from, message: null, held: false }
+  return { state: 'stopped', fetch: false, phase: 'prepare', branch: null, from: request.from, message: null, held: false }
 }
 
 function Details({ creation, t }: { readonly creation: CreationView; readonly t: Translate }): ReactNode {
@@ -154,7 +156,7 @@ function CreationCard({ creation, stop, retry, withdraw, t }: {
   return (
     <div className={css.dock} data-forge-creation={running ? creation.phase : creation.state}>
       <span role="status" className={css.progressStatus}>
-        {creation.state === 'stopped' ? title : `${title} · ${t(creation.phase === 'prepare' ? 'creation.prepare' : 'creation.checkout')}`}
+        {creation.state === 'stopped' ? title : `${title} · ${creation.phase === 'fetch' ? t('creation.fetch', { branch: creation.from ?? '' }) : t(creation.phase === 'prepare' ? 'creation.prepare' : 'creation.checkout')}`}
       </span>
       <section className={css.card} aria-label={title} aria-busy={running}>
         <div className={css.header}>
@@ -162,7 +164,7 @@ function CreationCard({ creation, stop, retry, withdraw, t }: {
           <span className={css.title}>{title}</span>
           {creation.branch !== null && <span className={css.branch}>{creation.branch}</span>}
         </div>
-        {creation.state !== 'stopped' && <Steps steps={CREATION_STEPS} phase={creation.phase} failed={failed} t={t} />}
+        {creation.state !== 'stopped' && <Steps branch={creation.from ?? ''} steps={creation.fetch ? [{ phase: 'fetch', label: 'creation.fetch' }, ...CREATION_STEPS] : CREATION_STEPS} phase={creation.phase} failed={failed} t={t} />}
         {(open || failed) && <Details creation={creation} t={t} />}
         {!running && <p className={css.note}>{t('creation.waiting')}</p>}
         <div className={css.footer}>
@@ -174,7 +176,8 @@ function CreationCard({ creation, stop, retry, withdraw, t }: {
           )}
           {!running && (
             <span className={css.actions}>
-              <Button size="sm" variant="primary" onClick={retry}>{t('creation.retry')}</Button>
+              <Button size="sm" variant="primary" onClick={() => { retry() }}>{t('creation.retry')}</Button>
+              {failed && creation.phase === 'fetch' && <Button size="sm" variant="outline" onClick={() => { retry(false) }}>{t('creation.localBase')}</Button>}
               <Button size="sm" variant="ghost" onClick={withdraw}>{t('creation.skip')}</Button>
             </span>
           )}

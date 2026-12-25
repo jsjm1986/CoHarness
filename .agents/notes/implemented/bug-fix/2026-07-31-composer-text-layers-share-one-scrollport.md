@@ -20,6 +20,8 @@ No listener can close that gap, because the gap is the definition of a listener:
 
 One scrolling box, holding both layers.
 
+The textarea paints its native selection above the backdrop. An opaque highlight hides the selected glyphs, while painting the text again in the textarea would draw raw reference markers over their icons. The layered composer uses a translucent tint of the caret color so the backdrop remains the only source of visible text.
+
 `[data-input-scroll]` is the composer's only scrollport and carries the 14-line cap. Inside it, the auto-grow stack is as tall as the **whole** draft — the hidden mirror div is in normal flow and no longer capped, so it sizes the stack to the full text — and the backdrop and textarea ride that height absolutely. The textarea is `overflow: hidden` with no scrollable overflow of its own; it can no longer hold an offset at all.
 
 The browser then applies one offset to both layers, in the same frame, on the same compositor. The caret is bound to its glyphs by construction rather than by upkeep: there is no code to run, no event to wait for, and no state that can be one frame stale. The wheel-chaining handler stays, retargeted from the textarea to the scrollport, and remains the only listener on the box.

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/extensions/cordis-host-runner/README.md
 document:
-  en: 84a3aefed25e2b2fc7123242f6493ca070d44908
-  zh: 75b565002ba839b1679033da98683efd1f1b25e5
+  en: 8555f8fe828962defa1ca7af46e06c23ea0bbae2
+  zh: cff8ab06b0569064b75f3f13a1c3be54f404dc1b
 /:
   en: b0ce54498070976a
   zh: 61495d48365178df
@@ -30,8 +30,8 @@ document:
   en: ef715dd40328014c
   zh: df8669e270f64466
 /deepseek-ai-dsh-cordis-host-runner/config/client-inspection:
-  en: 240a2aa16e0dd969
-  zh: a5788f06d9b21db1
+  en: 26cff667eab6c0b4
+  zh: a662168f34e6e92f
 /deepseek-ai-dsh-cordis-host-runner/export-shape:
   en: 938ebe6ad314c94d
   zh: 64f1523967a85f77

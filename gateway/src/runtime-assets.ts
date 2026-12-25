@@ -76,6 +76,8 @@ interface RemoteAssetOwner {
 interface CachedRemoteAsset extends RemoteAssetOwner {
   readonly contentType: string
   readonly etag?: string
+  readonly contentSecurityPolicy?: string
+  readonly xContentTypeOptions?: string
   readonly freshUntil: number
   readonly releaseVerified?: boolean
   readonly variants: Partial<Record<StoredCoding, Buffer>>
@@ -127,6 +129,7 @@ export class RuntimeAssets {
   }
 
   private invalidate(subject: AccessInvalidationSubject): void {
+    if (subject.documentCatalog === true) return
     for (const [key, entry] of this.remoteCache) {
       if (subject.nodeId !== undefined && subject.nodeId !== entry.nodeId) continue
       if (subject.userId !== undefined && subject.userId !== entry.userId) continue
@@ -145,6 +148,8 @@ export class RuntimeAssets {
   private storeRemoteVariant(key: string, owner: RemoteAssetOwner, captured: {
     readonly contentType: string
     readonly etag?: string
+    readonly contentSecurityPolicy?: string
+    readonly xContentTypeOptions?: string
     readonly freshUntil: number
     readonly contentEncoding?: string
     readonly releaseVerified?: boolean
@@ -158,7 +163,9 @@ export class RuntimeAssets {
     if (coding === undefined) return
     const existing = this.remoteCache.get(key)
     if (existing !== undefined && existing.freshUntil > Date.now() && existing.etag === captured.etag
-      && existing.contentType === captured.contentType && existing.releaseVerified === captured.releaseVerified) {
+      && existing.contentType === captured.contentType && existing.releaseVerified === captured.releaseVerified
+      && existing.contentSecurityPolicy === captured.contentSecurityPolicy
+      && existing.xContentTypeOptions === captured.xContentTypeOptions) {
       const prev = existing.variants[coding]
       const delta = captured.body.byteLength - (prev?.byteLength ?? 0)
       if (existing.bytes + delta > REMOTE_CACHE_MAX_ENTRY_BYTES) return
@@ -177,6 +184,8 @@ export class RuntimeAssets {
         contentType: captured.contentType,
         freshUntil: captured.freshUntil,
         ...(captured.etag === undefined ? {} : { etag: captured.etag }),
+        ...(captured.contentSecurityPolicy === undefined ? {} : { contentSecurityPolicy: captured.contentSecurityPolicy }),
+        ...(captured.xContentTypeOptions === undefined ? {} : { xContentTypeOptions: captured.xContentTypeOptions }),
         ...(captured.releaseVerified === true ? { releaseVerified: true } : {}),
         variants: { [coding]: captured.body },
         bytes: captured.body.byteLength,
@@ -360,6 +369,8 @@ export class RuntimeAssets {
       'cache-control': entry.releaseVerified === true ? BROWSER_RELEASE_ASSET_CACHE_CONTROL : BROWSER_RUNTIME_ASSET_CACHE_CONTROL,
       ...(encoding === undefined ? {} : { 'content-encoding': encoding }),
       ...(responseEtag === undefined ? {} : { etag: responseEtag }),
+      ...(entry.contentSecurityPolicy === undefined ? {} : { 'content-security-policy': entry.contentSecurityPolicy }),
+      ...(entry.xContentTypeOptions === undefined ? {} : { 'x-content-type-options': entry.xContentTypeOptions }),
     })
     if (req.method === 'HEAD') res.end()
     else res.end(body)

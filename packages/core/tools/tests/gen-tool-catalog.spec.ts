@@ -26,9 +26,9 @@ describe('gen-tool-catalog collectToolCatalog', () => {
     const catalog = await collectToolCatalog()
     const names = catalog.flatMap(entry => entry.schemas.map(s => s.name)).sort()
     expect(names).toEqual([
-      'ask_user_question', 'bash', 'bash', 'cordis_inspect_list',
-      'cordis_inspect_query', 'cordis_inspect_self',
-      'create_goal', 'create_worktree', 'edit', 'exit_plan_mode', 'get_goal', 'glob', 'grep',
+      'ask_user_question', 'bash', 'bash', 'cordis_inspect', 'cordis_inspect_self',
+      'create_goal', 'document_convert', 'document_recalculate', 'document_render', 'edit', 'enter_worktree',
+      'exit_plan_mode', 'exit_worktree', 'generate_image', 'get_goal', 'glob', 'grep',
       'interrupt_agent', 'job_kill', 'job_list', 'job_output',
       'list_agents', 'list_mcp_resource_templates', 'list_mcp_resources',
       'list_subagent_models', 'load_workspace_dependencies', 'lsp', 'memory_delete', 'memory_read',
@@ -41,7 +41,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
       'str_replace_editor', 'subagent', 'subagent_oar', 'team_task_create',
       'team_task_get', 'team_task_list', 'team_task_update', 'terminal_close', 'terminal_list',
       'terminal_open', 'terminal_read', 'terminal_send', 'terminal_signal', 'todo_write',
-      'update_goal', 'userdoc_list', 'userdoc_read', 'web_fetch', 'web_search', 'workflow',
+      'update_goal', 'userdoc_list', 'userdoc_read', 'verify_on_host', 'wait_threads', 'web_fetch', 'web_search', 'workflow',
       'working_directory', 'write',
     ])
     // Every tool carries a JSON-Schema `parameters` object (what the model sees).

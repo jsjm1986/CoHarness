@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
-import type { ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import type { ToolCallParent, ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -125,7 +125,7 @@ const META = { name: 'audit', description: 'd' }
 function execute(ctx: Context, args: unknown, extra?: {
   agent?: Agent
   signal?: AbortSignal
-  parent?: ToolExecutionToken
+  parent?: ToolCallParent
 }): Promise<ToolExecutionResult> {
   return executeToolFixture(ctx, {
     signal: testToolSignal,
@@ -301,7 +301,7 @@ describe('dsh-tool-workflow', () => {
     try {
       engine.disposeError = new Error('initial cleanup unconfirmed')
       pending = execute(ctx, { script: SCRIPT, meta: META }, {
-        agent: parent, ...kind === 'nested' ? { parent: Symbol('outer') as ToolExecutionToken } : {},
+        agent: parent, ...kind === 'nested' ? { parent: { token: Symbol('outer') as ToolExecutionToken, host: undefined } } : {},
       })
       await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
       engine.settle({ value: null, stopReason: 'completed', agentsStarted: 0 })
@@ -436,7 +436,7 @@ describe('dsh-tool-workflow', () => {
     const { ctx, engine, parent, session } = await setup()
     const pending = execute(ctx, { script: SCRIPT, meta: META }, {
       agent: parent,
-      parent: Symbol('outer') as ToolExecutionToken,
+      parent: { token: Symbol('outer') as ToolExecutionToken, host: undefined },
     })
     await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
     engine.settleRun(WorkflowRunId('run-1'), { value: null, stopReason: 'completed', agentsStarted: 0 })
@@ -942,7 +942,7 @@ describe('dsh-tool-workflow', () => {
       const result = await execute(
         ctx,
         { script: SCRIPT, meta: META, run_in_background: true },
-        { agent: parent, parent: {} as ToolExecutionToken },
+        { agent: parent, parent: { token: {} as ToolExecutionToken, host: undefined } },
       )
       if (result.isError) throw new Error('expected background acceptance')
       const jobId = (result.value as { jobId: JobId }).jobId

@@ -25,6 +25,8 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+A section name identifies one instruction source. The nearest scope wins, then its most recently registered owner. Disposal restores the previous owner. `replacement` supplies the notice for a changed source, with blank text suppressing it. `retirement` supplies a nonempty notice when the final live owner leaves.
+
 Mount `dsh-system-prompt` wherever agents run: it provides `ctx.systemPrompt`, the registry every prompt contribution lands in. Contributions are scoped — registering through `agent.ctx` affects that agent alone and shadows a same-named global.
 
 <a id="configure-the-prompt"></a>
@@ -149,7 +151,7 @@ Identity is a fixed per-request cost when enabled. Persona prefixes, suffixes, a
 
 #### KV Cache effect
 
-Prefix-stable while identity, persona, variables, section text, and order render identically: an unchanged rendering leaves the system nodes untouched unless an incapable route or a new request series must consolidate retained in-history prompts. Without `systemPromptUpdate`, non-empty prompt text is consolidated at the first system node through logged per-node replacements, so a head rewrite loses prefix reuse from its first changed token; when the prepared call declares `systemPromptUpdate: 'in-history'`, the agent loop appends a non-empty changed prompt after the cached history inside a continuing request series, so the prefix through that history stays reusable ([decision rule](../agent-loop/README.md)). With the same model, persona prefix, tools, and preceding instructions, different source paths, local Web URLs, or persona suffix values leave the reusable first-party prefix unchanged. Persona prefix changes can alter the early prefix. Any change may invalidate reuse from the first changed token; provider cache sharing and measured hit rates are not guaranteed.
+A continuing `in-history` route can append only the changed sources. Each `source.sections` record identifies instruction text by `contentIndex` and any notices by `noticeIndex`. A `retired` record has no instruction text. Replay retains earlier system messages until a reset. A route requiring one leading prompt, a broken request series or an incomplete legacy history can cause [consolidation](../agent-loop/README.md), limiting prefix reuse.
 
 ### Tool schemas
 

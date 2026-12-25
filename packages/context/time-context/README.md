@@ -42,7 +42,7 @@ When the open turn contains one Host-validated browser zone, that request-local 
 <a id="request-zone-ownership"></a>
 ## Request-zone ownership
 
-The browser samples `Intl.DateTimeFormat().resolvedOptions().timeZone` for each prompt. The Host validates and canonicalizes that value before binding it to the exact durable `user-rpc` message source. Time-context examines only those sources in the open turn: one unique zone resolves the request, multiple zones are `mixed`, and none are `unavailable`. It does not read or mutate Session headers, connection state, or Schedule records.
+The open-turn projection combines committed user zones with the proposed messages. Each `user` source may carry a canonical `clientTimeZone` with or without an RPC id. One unique value resolves the zone. Multiple values yield `mixed` and none yield `unavailable`. The logged message wraps the reading in `<system-reminder>` tags and preserves the plain reading in its snapshot section.
 
 The resolved instruction tells the model to interpret otherwise-unqualified dates and times in that browser zone. Mixed or unavailable zone records tell the model to ask the user to clarify. This is natural-language context, not an input default at another package boundary: a tool that accepts local calendar fields still owns its explicit zone requirement.
 

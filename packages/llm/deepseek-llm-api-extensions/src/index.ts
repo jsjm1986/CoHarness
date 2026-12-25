@@ -10,6 +10,7 @@ import type {
   DeepSeekLlmApiExtensionProvider,
   DeepSeekLlmApiExtensionRequest,
   DeepSeekLlmApiJson,
+  PreparedDeepSeekLlmApiExtension,
   PreparedDeepSeekLlmApiExtensions,
 } from './types.ts'
 
@@ -23,9 +24,9 @@ declare module '@deepseek-ai/cordis' {
 
 interface ErasedProvider {
   prepare(request: DeepSeekLlmApiExtensionRequest):
-    | { readonly value: DeepSeekLlmApiJson; accept?(): void | Promise<void> }
+    | PreparedDeepSeekLlmApiExtension<DeepSeekLlmApiJson>
     | undefined
-    | Promise<{ readonly value: DeepSeekLlmApiJson; accept?(): void | Promise<void> } | undefined>
+    | Promise<PreparedDeepSeekLlmApiExtension<DeepSeekLlmApiJson> | undefined>
 }
 
 /** Recursively freeze a fresh structured clone. */
@@ -87,7 +88,8 @@ export class DeepSeekLlmApiExtensionRegistry extends Service {
       throw new Error('deepseek-llm-api-extensions: field must be a non-blank trimmed string')
     }
     const providers = this.providers
-    const erased = provider as ErasedProvider
+    // Separate registration lifetimes even when a reloaded plugin reuses its provider object.
+    const erased: ErasedProvider = { prepare: request => provider.prepare(request) }
     const dispose = this.ctx.effect(() => {
       if (providers.has(fieldName)) {
         throw new Error(`deepseek-llm-api-extensions: field ${JSON.stringify(fieldName)} is already registered`)
@@ -114,7 +116,7 @@ export class DeepSeekLlmApiExtensionRegistry extends Service {
     const prepared = await abortable(Promise.all(entries.map(async ([field, provider]) => {
       try {
         const result = await provider.prepare(request)
-        return result === undefined ? undefined : { field, value: freezeJson(structuredClone(result.value)), result }
+        return result === undefined ? undefined : { field, provider, value: freezeJson(structuredClone(result.value)), result }
       } catch (error) {
         if (!request.signal.aborted && !this.warnedFields.has(field)) {
           this.warnedFields.add(field)
@@ -123,21 +125,27 @@ export class DeepSeekLlmApiExtensionRegistry extends Service {
         return undefined
       }
     })), request.signal)
-    const fields: Record<string, DeepSeekLlmApiJson> = Object.create(null) as Record<string, DeepSeekLlmApiJson>
-    const callbacks: Array<() => void | Promise<void>> = []
-    for (const item of prepared) {
-      if (item === undefined) continue
-      const { field, value, result } = item
-      fields[field] = value
-      const accept = result.accept
-      if (accept !== undefined) callbacks.push(accept.bind(result))
+    const contributions = prepared.filter(item => item !== undefined)
+    const transaction = (items: typeof contributions): PreparedDeepSeekLlmApiExtensions => {
+      const fields: Record<string, DeepSeekLlmApiJson> = Object.create(null) as Record<string, DeepSeekLlmApiJson>
+      const callbacks: Array<() => void | Promise<void>> = []
+      for (const { field, value, result } of items) {
+        fields[field] = value
+        if (result.accept !== undefined) callbacks.push(result.accept.bind(result))
+      }
+      let acceptance: Promise<void> | undefined
+      const preparedFields: PreparedDeepSeekLlmApiExtensions = {
+        fields: Object.freeze(fields),
+        accept: () => acceptance ??= acceptAll(callbacks),
+        forDispatch: () => {
+          const allowed = items.filter(({ field, provider, result }) =>
+            this.providers.get(field) === provider && (result.canSend?.() ?? true))
+          return allowed.length === items.length ? preparedFields : transaction(allowed)
+        },
+      }
+      return preparedFields
     }
-    Object.freeze(fields)
-    let acceptance: Promise<void> | undefined
-    return {
-      fields,
-      accept: () => acceptance ??= acceptAll(callbacks),
-    }
+    return transaction(contributions)
   }
 }
 

@@ -28,7 +28,7 @@ Provider ID 是永久的，因为请求、已保存会话、模型默认值和�
 
 在**模型目录**中选择**获取可用模型**，可查询表单当前显示的基础 URL 和凭据。已保存的组织或项目受管理路由在密钥框留空时会复用加密保存的密钥；个人路由也会继续使用已存密钥。选择候选项只会更新草稿；保存前不会存储提供方。目录提供方使用已安装目录，不发起网络请求。
 
-发现请求遵循所选协议。`openai-completions` 与 `openai-responses` 使用 bearer 认证请求 `GET {baseURL}/models`；`anthropic-messages` 使用 `x-api-key` 和 `anthropic-version: 2023-06-01` 请求 `GET {baseURL}/v1/models`，如果中转站明确没有版本目录，再尝试 `{baseURL}/models`。Anthropic Messages 会在消息请求前规范化末尾的 `/v1`，因此中转站根地址和带版本的 base 都可使用。对于 OpenAI 兼容中转站，根前缀和带 `/v1` 的前缀都可以填写：宿主先请求输入前缀，只有响应明确表示路径不匹配时才尝试另一个，并把成功选择只记在进程内。请填写 API 前缀而不是完整操作路径；返回网站 HTML 只会作为尝试另一个前缀的信号。中转站返回非成功 JSON 时，系统只保留经过脱敏的短 code/type/message 诊断；例如 `INSUFFICIENT_BALANCE: Insufficient account balance` 表示中转账户余额不足，而不是错误地提示密钥无效。
+发现请求遵循所选协议。`openai-completions` 与 `openai-responses` 使用 bearer 认证请求 `GET {baseURL}/models`；`anthropic-messages` 使用 `x-api-key` 和 `anthropic-version: 2023-06-01` 请求 `GET {baseURL}/v1/models`，如果中转站明确没有版本目录，再尝试 `{baseURL}/models`；`google-generative-ai` 使用 `x-goog-api-key` 请求 `GET {baseURL}/models`。选择框会显示提供方列出的上下文窗口、最大输出、图片输入和思考等级，并为你添加的模型自动填写。再次获取可以补全已添加模型的空白字段，你填写过的值保持不变。Anthropic Messages 会在消息请求前规范化末尾的 `/v1`，因此中转站根地址和带版本的 base 都可使用。对于 OpenAI 兼容中转站，根前缀和带 `/v1` 的前缀都可以填写：宿主先请求输入前缀，只有响应明确表示路径不匹配时才尝试另一个，并把成功选择只记在进程内。请填写 API 前缀而不是完整操作路径；返回网站 HTML 只会作为尝试另一个前缀的信号。中转站返回非成功 JSON 时，系统只保留经过脱敏的短 code/type/message 诊断；例如 `INSUFFICIENT_BALANCE: Insufficient account balance` 表示中转账户余额不足，而不是错误地提示密钥无效。
 
 ### 图片输入
 

@@ -65,7 +65,7 @@ export interface PopupSearchLabels {
  */
 export interface PopupSelectSpec {
   readonly kind: 'popupSelect'
-  /** Defaults to substring search; fuzzy-label ranks names within each group. */
+  /** Labels use fuzzy matching within groups. The legacy fuzzy-label policy excludes detail text. */
   readonly searchMode?: PopupSearchMode
   /**
    * Supply localized search copy for this opening; omitted uses the shell's generic copy.

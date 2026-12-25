@@ -38,6 +38,7 @@ import NodePtcRuntime from '@deepseek-ai/dsh-ptc-runtime-node'
 import Approval from '@deepseek-ai/dsh-user-approval'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import GatewayExecution from '../src/index.ts'
+import { DesktopApplicationRequiredError } from '../src/desktop.ts'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import PlanMode from '@deepseek-ai/dsh-plan-mode'
 import * as CommandCompact from '@deepseek-ai/dsh-command-compact'
@@ -1439,7 +1440,9 @@ describe.skipIf(process.env.HGW_TEST_DATABASE_URL === undefined)('Gateway execut
     await consent(true)
     await expect(authorize()).resolves.toMatchObject({ actors: [{ userId: server.member }], unverifiedHistory: false })
     await consent(false)
-    await expect(authorize()).rejects.toThrow('Gateway refused')
+    // Withdrawal deletes the application row, so the refusal is the actionable
+    // application-required error rather than a generic authorization denial.
+    await expect(authorize()).rejects.toThrow(DesktopApplicationRequiredError)
     expect(calls.mock.calls.map(([path]) => path)).toEqual([
       '/internal/runtime/execution/desktop-confirm', '/internal/runtime/execution/desktop-authorize',
       '/internal/runtime/execution/desktop-confirm', '/internal/runtime/execution/desktop-authorize',

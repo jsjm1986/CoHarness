@@ -58,7 +58,7 @@ async function bench() {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ scope: { kind: 'personal' } }), {
     headers: { 'content-type': 'application/json' },
   })))
-  ctx.provide('locale', { register: () => () => {} })
+  ctx.provide('locale', { register: () => () => {}, bind: () => t })
   ctx.provide('sessions', {
     list: { getSnapshot: () => ({ current }), subscribe: () => () => {} },
     runtimeIdentityFor,

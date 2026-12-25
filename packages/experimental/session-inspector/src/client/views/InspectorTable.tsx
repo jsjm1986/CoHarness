@@ -42,6 +42,7 @@ export type InspectorTableProps = Pick<ConvViewProps, 'useSession'> & InjectFace
     }
     readonly pickedRow?: { readonly key: string } | undefined
     readonly notice?: string | undefined
+    readonly onSaveToDocuments?: ((text: string) => void) | undefined
   }
 
 interface RowProps extends Pick<InspectorTableProps, 'useRecord' | 't' | 'flash' | 'showTime'> {
@@ -112,7 +113,7 @@ const DataRow = memo(function DataRow({ row, rowIndex, selected, branch, collaps
  * @returns Virtual table and selected raw data.
  */
 export function InspectorTable({ title, flash, showTime, modeSelector, objects, navigation, pickedRow, notice,
-  useRows, useRecord, useSession, loadOlder, typeOf, t }: InspectorTableProps) {
+  useRows, useRecord, useSession, loadOlder, typeOf, onSaveToDocuments, t }: InspectorTableProps) {
   const allRows = useRows(value => value)
   const hasMore = useSession(value => value.hasMore)
   const loading = useSession(value => value.loadingOlder)
@@ -342,21 +343,34 @@ export function InspectorTable({ title, flash, showTime, modeSelector, objects, 
       </table>
       {rows.length === 0 && <p className={css.empty}>{t('table.empty')}</p>}
     </div>
-    {selected !== null && <InspectorDetails text={removed ? t('table.removed') : ''}
-      close={() => { setSelected(null); setObjectHistory(null) }} t={t}>
-      {objects !== undefined && (record !== undefined || objectTarget !== undefined) ? <>
-        <nav className={css.objectBreadcrumbs} aria-label={t('object.navigation')}><ol>
-          {breadcrumbs.map((label, index) => <li key={index}>
-            {index > 0 && <span aria-hidden="true">›</span>}
-            <button type="button" title={label} disabled={index === breadcrumbs.length - 1}
-              aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined}
-              onClick={() => { backToObject(index) }}>{label}</button>
-          </li>)}
-        </ol></nav>
-        {removed ? <p>{t('table.removed')}</p>
-          : <InspectorObjectTree key={objectTarget?.id ?? selected} value={detailValue} objects={objects} navigate={navigate} t={t} />}
-      </> : record === undefined ? undefined
-        : <InspectorJsonTree key={selected} value={record.value} revision={record} t={t} />}
-    </InspectorDetails>}
+    {selected !== null && (() => {
+      let exported: string | undefined
+      if (!removed && record !== undefined) {
+        try { exported = `${JSON.stringify(record.value, null, 2)}\n` } catch { /* circular object value stays non-exportable */ }
+      }
+      return (
+        <InspectorDetails
+          text={removed ? t('table.removed') : ''}
+          exportText={exported}
+          onSaveToDocuments={onSaveToDocuments}
+          close={() => { setSelected(null); setObjectHistory(null) }}
+          t={t}
+        >
+          {objects !== undefined && (record !== undefined || objectTarget !== undefined) ? <>
+            <nav className={css.objectBreadcrumbs} aria-label={t('object.navigation')}><ol>
+              {breadcrumbs.map((label, index) => <li key={index}>
+                {index > 0 && <span aria-hidden="true">›</span>}
+                <button type="button" title={label} disabled={index === breadcrumbs.length - 1}
+                  aria-current={index === breadcrumbs.length - 1 ? 'page' : undefined}
+                  onClick={() => { backToObject(index) }}>{label}</button>
+              </li>)}
+            </ol></nav>
+            {removed ? <p>{t('table.removed')}</p>
+              : <InspectorObjectTree key={objectTarget?.id ?? selected} value={detailValue} objects={objects} navigate={navigate} t={t} />}
+          </> : record === undefined ? undefined
+            : <InspectorJsonTree key={selected} value={record.value} revision={record} t={t} />}
+        </InspectorDetails>
+      )
+    })()}
   </section>
 }

@@ -275,11 +275,6 @@ interface LoggedRequestHeader {
   data?: { header?: { tools?: LoggedTool[] } }
 }
 
-interface LoggedSystemMessage {
-  type?: string
-  data?: { message?: { content?: Array<{ type?: string; text?: unknown }> } }
-}
-
 interface LoggedTool {
   readonly name: string
   readonly description?: unknown
@@ -306,13 +301,10 @@ function assembledToolDescriptions(log: PersistedLog): Record<string, string> {
   }))
 }
 
-/** The rendered system prompt of the root request: the text of the first `system/message` (surface node 0). */
-function assembledSystem(log: PersistedLog): string {
-  const event = log.content.trimEnd().split('\n')
-    .map(line => JSON.parse(line) as LoggedSystemMessage)
-    .find(candidate => candidate.type === 'system/message')
-  const system = event?.data?.message?.content?.[0]?.text
-  if (typeof system !== 'string') throw new Error('session log has no system/message text')
+/** Render every text block of the first system message with the same separators as the model adapter. */
+function assembledSystem(log: PersistedLog, context: NormalizeContext): string {
+  const [system] = normalizedSystemPrompts(log.content, context)
+  if (system === undefined) throw new Error('session log has no system/message text')
   return system
 }
 
@@ -411,6 +403,7 @@ interface JsonObject {
 interface TurnAction {
   readonly turn: number
   readonly content?: JsonObject[]
+  readonly timeZone?: string
 }
 
 function records(log: string): JsonObject[] {
@@ -446,7 +439,10 @@ function turnActions(log: string): TurnAction[] {
       const data = record.data as JsonObject | undefined
       const source = data?.source as JsonObject | undefined
       if (source?.kind === 'user' && Array.isArray(data?.content)) {
-        current = { turn: current.turn, content: data.content as JsonObject[] }
+        current = {
+          turn: current.turn, content: data.content as JsonObject[],
+          ...typeof source.clientTimeZone === 'string' ? { timeZone: source.clientTimeZone } : {},
+        }
       }
       continue
     }
@@ -680,10 +676,11 @@ async function runScenario(scenario: CorpusScenario): Promise<{
           await harness.start()
           subscription = harness.client.subscribeSessionTree(sessionId)
           await expect(harness.resumeSession('missing-session')).rejects.toThrow()
-          session = await harness.resumeSession(sessionId)
+          session = await harness.resumeSession(sessionId, { permissionMode: 'read-only' })
           expect(session.id).toBe(sessionId)
         }
         const result = await session.run(materializeInput(action.content, scenario, cwd, liveSessions), {
+          ...action.timeZone === undefined ? {} : { timeZone: action.timeZone },
           onNotification: (notification) => {
             notifications.push(notification)
             observe(notification)
@@ -1109,12 +1106,15 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
           const event = notificationEvent(notification)
           return event === undefined ? [] : [event]
         })
+        expect(events.find(event => event.type === 'user/message')).toMatchObject({
+          data: { source: { kind: 'user', clientTimeZone: 'Asia/Singapore' } },
+        })
         const systems = events.filter(event => event.type === 'system/message')
         expect(systems).toHaveLength(2)
         expect(systems.map(event => event.surfaceOp)).toEqual(['append', 'append'])
         const prompts = systems.map(event => (event.data as {
           message: { content: Array<{ text: string }> }
-        }).message.content[0]!.text)
+        }).message.content.map(block => block.text).join('\n\n'))
         expect(prompts[0]).not.toContain('Snapshot guidance added after the first read')
         expect(prompts[1]).toContain('Snapshot guidance added after the first read')
         expect(prompts[1]).not.toBe(prompts[0])
@@ -1141,7 +1141,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       if (assertions.expectedSystem !== undefined) {
         const parent = ordered[0]
         if (parent === undefined) throw new Error(`${scenario.name} has no parent session log`)
-        expect(assembledSystem(parent)).toBe(assertions.expectedSystem)
+        expect(assembledSystem(parent, actualContext)).toBe(assertions.expectedSystem)
       }
       if (assertions.expectedToolDescriptions !== undefined) {
         const parent = ordered[0]
@@ -1159,7 +1159,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
           const context = contexts[0] as string
           for (const clause of assertions.runtimeContext.includes) expect(context).toContain(clause)
           for (const clause of assertions.runtimeContext.excludes) expect(context).not.toContain(clause)
-          const system = assembledSystem(parent)
+          const system = assembledSystem(parent, actualContext)
           for (const clause of assertions.runtimeContext.includes) expect(system).not.toContain(clause)
         }
       }

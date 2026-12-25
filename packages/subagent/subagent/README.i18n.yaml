@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subagent/subagent/README.md
 document:
-  en: 08bee848b2ab615469d8d5da78132b959ed67ede
-  zh: 542d3207333802bacfa7dd92a48dbf2aeb8287a2
+  en: 7069962de5fe4f601ac409678c84274c133acedf
+  zh: 68d1d6cfa62d633e75c42b15d9eaf785e33adef1
 /:
   en: 935b897e90e232e9
   zh: 61495d48365178df
@@ -18,8 +18,8 @@ document:
   en: 63b83908db599167
   zh: ca49124795b5973c
 /deepseek-ai-dsh-subagent/service-api:
-  en: e4de11a616d04788
-  zh: 11d57a501844054d
+  en: ae7f2d5ddeb9424f
+  zh: 43865fd844d8169d
 /deepseek-ai-dsh-subagent/configuration:
   en: c27cd0107a68a195
   zh: d26e5d3e6b583f93
@@ -27,8 +27,8 @@ document:
   en: 2f808f204e434606
   zh: a985f0bc1140f6ed
 /deepseek-ai-dsh-subagent/child-presets:
-  en: 660727a1acc1d233
-  zh: c418c86e2b92839b
+  en: 89960f4b1d833a43
+  zh: 9f61622595844e96
 /deepseek-ai-dsh-subagent/the-durable-descriptor:
   en: 33d68eba183a20ed
   zh: b8d3e4397381a046
@@ -48,8 +48,8 @@ document:
   en: 0df70e9d4cf2acb9
   zh: 324126c0a930599b
 /deepseek-ai-dsh-subagent/continuable-children-and-activations/external-runtime-members:
-  en: ad9e9a8880cafc01
-  zh: 658dfd8b4352498b
+  en: dc43a2df9abb3ca2
+  zh: 2ba75530017dabc9
 /deepseek-ai-dsh-subagent/continuable-children-and-activations/settlement-delivery:
   en: dfeec9d098e19c26
   zh: ed0f8aba24294a3d
@@ -57,8 +57,8 @@ document:
   en: 1b55fda11861bc9d
   zh: d71f4391a7816c37
 /deepseek-ai-dsh-subagent/agent-names:
-  en: de5877e116e6458b
-  zh: ed457f6b7c59fe44
+  en: 8feb55aa03efdb43
+  zh: 706fa5c62958bb96
 /deepseek-ai-dsh-subagent/lifecycle-events:
   en: a3e69c973171fcc6
   zh: 28d9cbf4fe336461
@@ -96,8 +96,8 @@ document:
   en: 59e848fca82a46fb
   zh: e5ba3f584bd0987f
 /deepseek-ai-dsh-subagent/known-limitations-and-deferred-work:
-  en: 09a55d8a46c34788
-  zh: 60170aab94fd01c6
+  en: 058aca4e7abab2e8
+  zh: a86320e99e1abf80
 /deepseek-ai-dsh-subagent/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

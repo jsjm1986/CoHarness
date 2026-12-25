@@ -13,6 +13,7 @@ import type { Browser, Page } from 'playwright'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { deriveReplayScript, parseSessionLog, type ReplayEntry } from '@deepseek-ai/dsh-llm-replay'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-user-questions'
 import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
@@ -22,6 +23,7 @@ import { connectFreshWorkspace, expectTooltipOnTop, newEnglishPage, saveFailureS
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/queue-actions', import.meta.url))
 const FIXTURE = fileURLToPath(new URL('./snapshots/live-interactions/session.jsonl', import.meta.url))
 const COLLAPSED_EXPECTED = join(SNAPSHOT_DIR, 'collapsed.expected.md')
+const RECOVERED_EXPECTED = join(SNAPSHOT_DIR, 'recovered-draft.expected.md')
 const EDITING_EXPECTED = join(SNAPSHOT_DIR, 'editing.expected.md')
 const LAYOUT_EXPECTED = join(SNAPSHOT_DIR, 'layout.expected.md')
 const PRESERVED_EXPECTED = join(SNAPSHOT_DIR, 'preserved.expected.md')
@@ -246,8 +248,9 @@ describe('web e2e: queue row actions', () => {
     expect(tripwire.warnings).toEqual([])
   }, 120_000)
 
-  it.skipIf(MODE === 'record')('orders Todo before Goal and Queue on one responsive card column', async () => {
-    overrideDir = await mkdtemp(join(tmpdir(), 'dsh-web-context-layout-'))
+  /** Hold the active model call until the user stops it, so the queue stays editable. */
+  async function beginParkedTurn(prompt: string, shot: string) {
+    overrideDir = await mkdtemp(join(tmpdir(), 'dsh-web-parked-turn-'))
     const readyFile = join(overrideDir, '.hang-ready')
     const overridePath = join(overrideDir, 'replay.override.json')
     await writeFile(overridePath, JSON.stringify([{ kind: 'hang', readyFile } satisfies ReplayEntry]))
@@ -261,16 +264,84 @@ describe('web e2e: queue row actions', () => {
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
     await connectFreshWorkspace(page, scaffold.workspaceCwd)
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-context-layout'))
+    onTestFailed(() => saveFailureShot(page, shot))
 
     const input = page.locator('textarea').first()
     const settled = scaffold.whenTurnSettled()
-    await input.fill('/goal Keep the composer context panels aligned')
+    await input.fill(prompt)
     await input.press('Enter')
     await expect.poll(() => existsSync(readyFile), { timeout: 15_000 }).toBe(true)
+    return { host: scaffold, sessionEvents, input, settled, tripwire }
+  }
+
+  it.skipIf(MODE === 'record')('recovers unsent queue edits and withdrawn answers without submitting them', async () => {
+    const { host, sessionEvents, input, settled, tripwire } = await beginParkedTurn(ACTIVE_PROMPT, 'web-e2e-queue-recovery')
+    await input.fill(EDIT)
+    await input.press('Enter')
+    const edit = page.getByRole('button', { name: 'Edit queued message' })
+    await edit.waitFor()
+    await expect.poll(() => input.inputValue()).toBe('')
+    const draft = 'Keep this draft.'
+    const unfinished = 'Unsent changes to the queued message.'
+    await input.fill(draft)
+    await edit.click()
+    const editor = page.getByRole('textbox', { name: 'Edit queued message' })
+    await editor.fill(unfinished)
+
+    // The Host retires the exact occurrence while the browser is still editing.
+    const agents = host.ctx.agents.roots()
+    expect(agents).toHaveLength(1)
+    const inbox = agents[0]!.inbox
+    expect(inbox.nextTurn).toHaveLength(1)
+    expect(inbox.remove(inbox.nextTurn[0]!.id)).toBe(true)
+    await expect.poll(() => page.locator('[data-queue-dock]').count()).toBe(0)
+    const composer = '[data-composer-card] textarea'
+    const recovered = [draft, unfinished].join('\n\n')
+    await expect.poll(() => page.locator(composer).inputValue()).toBe(recovered)
+    const afterRemoval = await captureStableAria(page, composer, host.workspaceCwd)
+
+    const request = new AbortController()
+    const question = host.ctx.userQuestions.ask({
+      agent: agents[0]!,
+      questions: [{ id: 'notes', question: 'Anything else?' }],
+      signal: request.signal,
+    })
+    const card = page.locator('[data-question-key]')
+    const answer = 'Add a short summary.'
+    try {
+      await card.getByRole('textbox').fill(answer)
+    } finally {
+      request.abort()
+      await expect(question).rejects.toMatchObject({ code: 'ASK_ABORTED' })
+    }
+    await expect.poll(() => card.count()).toBe(0)
+    const completeDraft = [recovered, 'Anything else?\nAnswer: ' + answer].join('\n\n')
+    await expect.poll(() => page.locator(composer).inputValue()).toBe(completeDraft)
+
+    // A nonempty composer offers Send. End the parked turn on the Host and
+    // retain any pending input so an accidental submission remains observable.
+    agents[0]!.cancel({ kind: 'hook', reason: 'Finish the parked turn' }, { keepInbox: true })
+    await settled
+    const afterWithdrawal = await captureStableAria(page, composer, host.workspaceCwd)
+    await compareOrRefreshGolden(RECOVERED_EXPECTED, [afterRemoval, afterWithdrawal].join('\n'), MODE)
+    expect(await page.locator(composer).inputValue()).toBe(completeDraft)
+    expect(inbox.nextTurn).toHaveLength(0)
+    expect(inbox.nextStep).toHaveLength(0)
+    expect(turnEndReasons(sessionEvents)).toEqual(['aborted'])
+    expect(sessionEvents.flatMap(event => event.type === 'user/message' && event.data.source.kind === 'user'
+      ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])
+      : [])).toEqual([ACTIVE_PROMPT])
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  }, 120_000)
+
+  it.skipIf(MODE === 'record')('orders Todo before Goal and Queue on one responsive card column', async () => {
+    const { host, sessionEvents, input, settled, tripwire } = await beginParkedTurn(
+      '/goal Keep the composer context panels aligned', 'web-e2e-context-layout',
+    )
     await page.locator('[data-goal-bar]').waitFor({ timeout: 10_000 })
 
-    const sessions = scaffold.ctx.sessions.list()
+    const sessions = host.ctx.sessions.list()
     expect(sessions).toHaveLength(1)
     sessions[0]!.append('todo/write', {
       todos: [
@@ -292,7 +363,7 @@ describe('web e2e: queue row actions', () => {
     const layoutSnapshot = await captureStableAria(
       page,
       '[data-composer-seat]',
-      scaffold.workspaceCwd,
+      host.workspaceCwd,
     )
     await compareOrRefreshGolden(LAYOUT_EXPECTED, layoutSnapshot, MODE)
 
@@ -334,7 +405,10 @@ describe('web e2e: queue row actions', () => {
   it.skipIf(MODE === 'record')('keeps its snapshot inventory closed', async () => {
     await assertFixtureInventory(
       SNAPSHOT_DIR,
-      ['collapsed.expected.md', 'editing.expected.md', 'layout.expected.md', 'policy-paused.expected.md', 'preserved.expected.md', 'ui.expected.md'],
+      [
+        'collapsed.expected.md', 'editing.expected.md', 'layout.expected.md', 'policy-paused.expected.md',
+        'preserved.expected.md', 'recovered-draft.expected.md', 'ui.expected.md',
+      ],
     )
   })
 })

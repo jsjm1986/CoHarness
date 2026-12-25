@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/index.md
 document:
-  en: 6b7f3f2e3f5a2cc0233ee4785d5495bf6369f025
-  zh: 350185cc98d1cafdac26f48dc377384884eec284
+  en: b9c0151f16292b98be04a95607a8df614655af1d
+  zh: e9455aa1cd3491c0618e1e887ddbd6c146ece01b
 /:
   en: dc6b778eb6f830d6
   zh: dc6b778eb6f830d6
-/deepseek-harness:
-  en: 3a39bd0977f30953
-  zh: f8f5b9b5006bbe01
+/coharness:
+  en: cb315894009d3d51
+  zh: ac66427e9a3a2db0

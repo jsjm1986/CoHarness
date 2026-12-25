@@ -64,6 +64,12 @@ describe('filterOptions', () => {
     { id: 'a-prefix', label: 'Flash Lite', group: alpha, active: true },
   ]
 
+  it('matches full-width shortcuts and description terms without changing group priority', () => {
+    const rows = [...grouped, { id: 'a', label: 'Résumé', group: alpha, detail: 'Personal notes' }]
+    expect(filterOptions(rows, 'ＲＳＭ notes')).toEqual([rows[3]])
+    expect(filterOptions(rows, 'rsme nts')).toEqual([])
+  })
+
   it('keeps provider order while ranking fuzzy label matches within each group', () => {
     expect(filterOptions(grouped, '')).toEqual([grouped[0], grouped[2], grouped[1]])
     expect(filterOptions(grouped, ' FLASH ', 'fuzzy-label')).toEqual([grouped[2], grouped[0], grouped[1]])

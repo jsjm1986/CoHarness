@@ -15,6 +15,17 @@ interface RuntimeCordisSource {
   readonly actions: CordisPanelActions
 }
 
+/** Anonymous external share viewers may not enumerate Runtime Plugins; the
+ * panel is hidden from them, so the read answers empty locally instead of
+ * 403ing on every refresh. */
+function isExternalShareView(): boolean {
+  try {
+    return new URL(globalThis.location.href).searchParams.has('dshShare')
+  } catch (_unreadableLocation) {
+    return false
+  }
+}
+
 /**
  * Capture one Runtime per inventory; discovery never prepares a Runtime.
  * @param ctx - plugin lifetime, exact transports, Sessions and Plugin runners.
@@ -45,6 +56,7 @@ export function createRuntimeCordisInventories(ctx: ClientContext): {
         return result.value.ok ? { ok: true } : { ok: false, message: result.value.message }
       },
       inventory: async () => {
+        if (isExternalShareView()) return []
         if (target !== undefined && transport.state.getSnapshot() !== 'connected') {
           throw new Error('Dynamic Plugin Runtime is not connected')
         }

@@ -46,6 +46,16 @@ export class LlmError extends HarnessError {
   readonly failure: LlmFailure
 
   /**
+   * Restore the exception for a failure already classified by the adapter.
+   * @param failure - serializable provider and request details.
+   * @param options - optional original error cause.
+   * @returns an error retaining the failure code and metadata.
+   */
+  static fromFailure(failure: LlmFailure, options?: ErrorOptions): LlmError {
+    return new LlmError(failure.message, failure.code, { ...failure, ...options })
+  }
+
+  /**
    * @param message - non-empty human-readable failure summary.
    * @param code - non-empty stable provider-neutral machine code.
    * @param options - optional cause and validated serializable provider facts.

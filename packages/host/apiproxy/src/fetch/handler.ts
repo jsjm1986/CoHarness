@@ -12,7 +12,7 @@ import { workspaceChangesSummaryRequestSchema, workspaceChangesDiffRequestSchema
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import type { ApiProxy, MuxFrame, HostFrame } from '../api/index.ts'
-import { sessionLogQuerySchema } from '../api/downloads.schema.ts'
+import { sessionLogQuerySchema, workspaceFileDownloadQuerySchema, workspaceFileUploadQuerySchema } from '../api/downloads.schema.ts'
 import type { RequestPayload, ResponseValue, RpcMethodMap } from '../api/rpc-map.ts'
 import type { ClientRequest, RpcError, RpcRequest, RpcResponse, ServerResponse } from '../api/rpc.ts'
 import { RpcId, serverRequestJson } from '../api/rpc.ts'
@@ -510,6 +510,49 @@ export function toFetchHandler(
           return new Response(null, { status: response.status, headers: response.headers })
         } catch {
           return new Response(req.method === 'HEAD' ? null : 'Session export failed.', { status: req.signal.aborted ? 499 : 500 })
+        }
+      }
+      if (path === '/api/workspaceFiles.download' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const parsed = workspaceFileDownloadQuerySchema.safeParse(Object.fromEntries(url.searchParams))
+        if (!parsed.success) {
+          return new Response('missing or invalid sessionId or path query parameter', { status: 400 })
+        }
+        if (api.downloads.workspaceFile === undefined) {
+          return new Response('workspace file download is unavailable', { status: 501 })
+        }
+        try {
+          req.signal.throwIfAborted()
+          return await api.downloads.workspaceFile({ ...parsed.data, head: req.method === 'HEAD' }, req.signal)
+        } catch {
+          return new Response(req.method === 'HEAD' ? null : 'Workspace file download failed.', { status: req.signal.aborted ? 499 : 500 })
+        }
+      }
+      if (path === '/api/workspaceFiles.upload' && req.method === 'POST') {
+        const uploadMediaType = req.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+        if (uploadMediaType !== 'application/octet-stream') {
+          return new Response('content type must be application/octet-stream', { status: 415 })
+        }
+        const parsed = workspaceFileUploadQuerySchema.safeParse(Object.fromEntries(url.searchParams))
+        if (!parsed.success) {
+          return new Response('missing or invalid sessionId, directory, or name query parameter', { status: 400 })
+        }
+        if (api.downloads.workspaceFileUpload === undefined) {
+          return new Response('workspace file upload is unavailable', { status: 501 })
+        }
+        const declared = req.headers.get('content-length')
+        const contentLength = declared === null ? undefined : Number(declared)
+        if (contentLength !== undefined && (!Number.isSafeInteger(contentLength) || contentLength < 0)) {
+          return new Response('invalid content-length header', { status: 400 })
+        }
+        try {
+          req.signal.throwIfAborted()
+          return await api.downloads.workspaceFileUpload({
+            ...parsed.data,
+            body: req.body,
+            ...(contentLength === undefined ? {} : { contentLength }),
+          }, req.signal)
+        } catch {
+          return new Response('Workspace file upload failed.', { status: req.signal.aborted ? 499 : 500 })
         }
       }
 

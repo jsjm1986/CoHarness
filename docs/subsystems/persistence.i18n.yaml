@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/persistence.md
 document:
-  en: 8647ec6e2c0a448c0ecd45af117c784566ba74cc
-  zh: 02754762a18901a402a98ef385b036b179d4e40b
+  en: 21950d41e64fb910883af85c217e6d27987cba0f
+  zh: 781baf338f0660d2c3997d79ccd8b3873dc7799b
 /session-persistence:
   en: 41bb07bee6956883
   zh: 57918168715e6d12
@@ -33,8 +33,8 @@ document:
   en: 4e4ce94ec461d8a1
   zh: 53f3173c329c3f02
 /session-persistence/preparation-and-restoration-ownership:
-  en: db2a071b7d6d55bd
-  zh: 8530bc359bb39bf5
+  en: 4e6908c3c9426590
+  zh: 96ea6b781104cf7f
 /session-persistence/detached-stored-log-suffixes:
   en: 50107d1358764441
   zh: bfc6a5fc4ef8e5a8

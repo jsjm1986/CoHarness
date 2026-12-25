@@ -14,7 +14,10 @@ export type WorkspacePreviewChromeState = Pick<
  * @param props - request/resource identity, read state, mapped failure text, and labels.
  * @returns the labeled section with close/reload actions, notices, body, and loading placeholder.
  */
-export function WorkspacePreviewChrome({ request, resource, state, className, message, hasContent, close, labels, children }: {
+export function WorkspacePreviewChrome({
+  request, resource, state, className, message, hasContent, close,
+  onDownload, onSaveToDocuments, toolbarActions, labels, children,
+}: {
   request: WorkspaceResourceOpenRequest
   resource: WorkspacePreviewResource
   state: WorkspacePreviewChromeState
@@ -25,6 +28,9 @@ export function WorkspacePreviewChrome({ request, resource, state, className, me
   /** Whether the body already holds content; controls the loading placeholder. */
   hasContent: boolean
   close: () => void
+  onDownload?: (() => Promise<boolean>) | undefined
+  onSaveToDocuments?: (() => void) | undefined
+  toolbarActions?: ReactNode
   /** Localized action and notice labels. */
   labels: WorkspacePreviewActionLabels & { changed: string; loading: string }
   children: ReactNode
@@ -32,8 +38,11 @@ export function WorkspacePreviewChrome({ request, resource, state, className, me
   const metadata = resource.metadata
   return <section aria-label={request.path} className={className}>
     <WorkspacePreviewActions close={close} reload={state.reload}
+      onDownload={onDownload} onSaveToDocuments={onSaveToDocuments}
       disabled={state.pending || state.denied || state.reloading || metadata.status === 'loading'}
-      denied={state.denied} hasContent={hasContent} failure={state.error ?? metadata.error} message={message} labels={labels} />
+      denied={state.denied} hasContent={hasContent} failure={state.error ?? metadata.error} message={message} labels={labels}>
+      {toolbarActions}
+    </WorkspacePreviewActions>
     {!state.denied && (state.changed || metadata.value?.changed === true) && <p role="status">{labels.changed}</p>}
     {children}
     {!state.denied && !hasContent && (state.pending || metadata.status === 'loading') &&

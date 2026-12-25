@@ -12,6 +12,9 @@
       "path": "../../attachment/attachment"
     },
     {
+      "path": "../../boot/app-boot"
+    },
+    {
       "path": "../../credentials/authorization"
     },
     {
@@ -42,19 +45,25 @@
       "path": "../../util/values"
     },
     {
-      "path": "../../../vendor/cordis"
-    },
-    {
-      "path": "../../../vendor/cosmokit"
-    },
-    {
-      "path": "../../../vendor/schemastery"
+      "path": "../../image/image-generation"
     },
     {
       "path": "../../web/web-search-deepseek"
     },
     {
       "path": "../../web/web-search-perplexity"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/loader"
+    },
+    {
+      "path": "../../../vendor/schemastery"
     }
   ]
 }

@@ -7,7 +7,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isAbsolute, posix, win32 } from 'node:path'
-import type { Context, Fiber } from '@deepseek-ai/cordis'
+import { Context, type Fiber } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { FsError, type FileSystem } from '@deepseek-ai/dsh-fs'
@@ -146,8 +146,8 @@ export function registerMediaReferences(ctx: Context): Fiber & PromiseLike<Fiber
     const maxBytes = routeCtx.attachments.imageLimits.maxImageBytes
     let managed = false
     const observe = (): void => {
-      managed ||= routeCtx.root.get('executionAuthorityRequired') === true || routeCtx.get('executionAuthority') !== undefined
-        || routeCtx.root.get('collaborationRequired') === true || routeCtx.get('collaboration') !== undefined
+      managed ||= routeCtx[Context.root].get('executionAuthorityRequired') === true || routeCtx.get('executionAuthority') !== undefined
+        || routeCtx[Context.root].get('collaborationRequired') === true || routeCtx.get('collaboration') !== undefined
     }
     observe()
     routeCtx.on('internal/service', observe)

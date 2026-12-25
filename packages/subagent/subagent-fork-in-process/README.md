@@ -27,6 +27,8 @@ The fork provider creates an in-process child seeded with the parent's completed
 <a id="seed-boundary"></a>
 ## Seed boundary
 
+The manager passes the parent id and exclusive end offset alongside the inherited events. Persistence verifies that exact prefix before publishing the child.
+
 The parent's current tool-calling turn is still open when a subagent starts: its log contains the assistant tool call but not the matching tool result or `turn/end`. Copying that raw log would give the child an invalid, unbalanced session.
 
 Fork therefore computes the contiguous prefix ending at the last `turn/end`. The child sees all completed parent turns and none of the in-flight turn. If the parent has not completed a turn yet, the seed is empty and the child behaves like a fresh spawn.

@@ -735,7 +735,7 @@ describe('tool execution', () => {
     }
   })
 
-  it.each(['value', 'renderer'] as const)('keeps a dispatch %s replacement instead of prepared images', async (replacement) => {
+  it.each(['value', 'renderer'] as const)('admits a dispatch value update and rejects a different tool generation (%s)', async (replacement) => {
     const rich = await mountRichRegistry()
     try {
       const client = createMockClient(
@@ -761,9 +761,14 @@ describe('tool execution', () => {
         signal: testToolSignal, callId: ToolCallId(`dispatch-${replacement}`), name: 'mcp__srv__img',
         arguments: {}, agent: agentOn() as never,
       })
-      expect(result.isError).toBe(false)
       expect(rich.attachments.saved).toHaveLength(1)
-      expect(result.content).toEqual([{ type: 'text', text: 'dispatch replacement' }])
+      if (replacement === 'renderer') {
+        expect(result).toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
+        expect(result.content).toEqual([{ type: 'text', text: 'Error: unknown tool "mcp__srv__img"' }])
+      } else {
+        expect(result.isError).toBe(false)
+        expect(result.content).toEqual([{ type: 'text', text: 'dispatch replacement' }])
+      }
     } finally {
       await rich.ctx.fiber.dispose()
     }

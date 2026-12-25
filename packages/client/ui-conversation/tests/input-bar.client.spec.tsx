@@ -5,14 +5,16 @@
 // decoration backdrop, error banners, status strips, and the focus-keeping mousedown.
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { RpcId } from '@deepseek-ai/dsh-client-connection/client'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import {
-  createSnapshotStore, EMPTY_CHAT_SNAPSHOT, EMPTY_CONVERSATION_VIEWS,
+  createSnapshotStore, EMPTY_CHAT_SNAPSHOT, EMPTY_CONVERSATION_VIEWS, MutableSessionEventSource,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { ClientContext, ConversationSnapshot, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
+import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { SubmitOutcome } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { SessionInputShell } from '../src/client/input/facade.ts'
 import type {
@@ -56,6 +58,9 @@ function snapshotOf(overrides: Partial<ConversationSnapshot> = {}): Conversation
 }
 
 interface BenchOptions {
+  placeholderEntry?: React.ReactNode
+  dropSession?: InputBarProps['dropSession']
+  events?: MutableSessionEventSource
   planEntry?: React.ReactNode
   /** The `plan` projection value the standard-kit useProjection serves. */
   plan?: { active: boolean; pending: boolean }
@@ -143,6 +148,7 @@ function bench(over?: BenchOptions) {
   type ShellDeps = ConstructorParameters<typeof SessionInputShell>[0]
   const shell = new SessionInputShell({
     actx: SCTX,
+    events: over?.events,
     defaultSink: sink,
     commandImages: { serialize: () => Promise.resolve([]), release: () => {}, unsupportedNotice: (token: string) => `${token.trim()} images-unsupported` },
     queue: {
@@ -210,6 +216,7 @@ function bench(over?: BenchOptions) {
     }),
     useBusyEnter: bindSnapshotSelector(busyEnter),
     useStopShortcut: bindSnapshotSelector(createSnapshotStore<readonly string[]>([])),
+    ...(over?.dropSession === undefined ? {} : { dropSession: over.dropSession }),
     toggleCommandMenu: over?.toggleCommandMenu ?? vi.fn(),
     useNotices: bindSnapshotSelector(shell.notices),
     useLexicon: bindSnapshotSelector(shell.lexicon),
@@ -227,6 +234,8 @@ function bench(over?: BenchOptions) {
     // Mirrors the real lookup chain (conversation namespace, then common).
     t: over?.t ?? makeTranslate(zh, commonZh),
     renderSlot,
+    renderSlotChain: key => key === 'conversation.input.placeholder'
+      ? over?.placeholderEntry ?? null : null,
     variant: over?.variant ?? 'composer',
     ...(over?.inert === true ? { disabled: true } : {}),
     ...(over?.blocked !== undefined ? { blocked: over.blocked } : {}),
@@ -607,6 +616,93 @@ describe('document draft rail', () => {
     await act(async () => { attachment.resolve({ kind: 'success' }) })
     expect(shell.snapshot.documentIds).toEqual([])
     expect(textarea.value).toBe('下一条草稿')
+  })
+})
+
+describe('draft navigation', () => {
+  function prompts(): MutableSessionEventSource {
+    const source = new MutableSessionEventSource()
+    for (const [seq, value] of ['first', 'second', 'second', ' ', 'generated'].entries()) {
+      source.append({ type: 'event', event: {
+        type: 'user/message', seq: seq as SessionEvent['seq'], time: 0, surfaceOp: 'append', data: {
+          role: 'user', id: String(seq) as SessionEvent<'user/message'>['data']['id'], source: value === 'generated' ? { kind: 'fixture' } : { kind: 'user' },
+          content: [{ type: 'text', text: value }],
+        },
+      } })
+    }
+    return source
+  }
+
+  it('renders a Session hint only while the editor is empty and available', () => {
+    const { textarea } = bench({ placeholderEntry: <span>Ask about <kbd>/</kbd></span> })
+    expect(screen.getByRole('textbox', { name: 'Ask about /' })).toBe(textarea)
+    fireEvent.change(textarea, { target: { value: 'typing' } })
+    expect(screen.queryByText('/')).toBeNull()
+  })
+
+  it('hands a Session drop to the focused composer and cancels the lookup on unmount', () => {
+    const dropSession = vi.fn<NonNullable<InputBarProps['dropSession']>>(() => Promise.resolve())
+    const { view, textarea, sink } = bench({ draft: 'before after', dropSession })
+    textarea.focus()
+    textarea.setSelectionRange(6, 6)
+    const dataTransfer = { types: ['application/x-dsh-session'], getData: () => 'source' }
+    fireEvent.drop(textarea, { dataTransfer })
+    expect(dropSession).toHaveBeenCalledWith('source', 6, expect.any(AbortSignal))
+    expect(sink).not.toHaveBeenCalled()
+    view.unmount()
+    expect(dropSession.mock.calls[0]?.[2].aborted).toBe(true)
+  })
+
+  it('steps through loaded human prompts only, folding adjacent repeats and never sending', () => {
+    const { textarea, shell, sink } = bench({ events: prompts() })
+    for (const [key, draft] of [['ArrowUp', 'second'], ['ArrowUp', 'first'], ['ArrowDown', 'second'], ['ArrowDown', '']] as const) {
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length)
+      expect(fireEvent.keyDown(textarea, { key })).toBe(false)
+      expect(shell.snapshot.draft).toBe(draft)
+    }
+    expect(fireEvent.keyDown(textarea, { key: 'ArrowDown' })).toBe(true)
+    expect(sink).not.toHaveBeenCalled()
+  })
+
+  it.each(['MESSAGE', 'NEW_TASK'])('skips cross-chat %s deliveries when recalling a human prompt', (kind) => {
+    const events = prompts()
+    events.append({ type: 'event', event: {
+      type: 'user/message', seq: 5 as SessionEvent['seq'], time: 0, surfaceOp: 'append', data: {
+        role: 'user', id: 'delivery' as SessionEvent<'user/message'>['data']['id'],
+        source: { kind: 'user', rpcId: RpcId(`thread-message-${kind}-delivery`) },
+        content: [{ type: 'text', text: '【来自其他对话】Message' }, { type: 'text', text: 'Check the build' }],
+      },
+    } })
+    const { textarea, sink } = bench({ events })
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' })
+    expect(textarea.value).toBe('second')
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' })
+    expect(textarea.value).toBe('')
+    expect(sink).not.toHaveBeenCalled()
+  })
+
+  it('keeps composition, selections and edits outside the recall cursor', () => {
+    const { textarea } = bench({ events: prompts() })
+    expect(fireEvent.keyDown(textarea, { key: 'ArrowUp', keyCode: 229 })).toBe(true)
+    expect(fireEvent.keyDown(textarea, { key: 'ArrowUp', shiftKey: true })).toBe(true)
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' })
+    textarea.setSelectionRange(0, textarea.value.length)
+    expect(fireEvent.keyDown(textarea, { key: 'ArrowUp' })).toBe(true)
+    fireEvent.change(textarea, { target: { value: 'edited' } })
+    expect(fireEvent.keyDown(textarea, { key: 'ArrowUp' })).toBe(true)
+    expect(textarea.value).toBe('edited')
+  })
+
+  it('moves and extends to Mac line boundaries without scrolling the document', () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    onTestFinished(() => { platform.mockRestore() })
+    const { textarea } = bench({ draft: 'first\nsecond\nlast' })
+    textarea.setSelectionRange(8, 8)
+    expect(fireEvent.keyDown(textarea, { key: 'Home' })).toBe(false)
+    expect(textarea.selectionStart).toBe(6)
+    expect(fireEvent.keyDown(textarea, { key: 'End', shiftKey: true })).toBe(false)
+    expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([6, 12])
+    expect(fireEvent.keyDown(textarea, { key: 'Home', metaKey: true })).toBe(true)
   })
 })
 

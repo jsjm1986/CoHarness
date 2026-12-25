@@ -740,12 +740,12 @@ describe('codex member plugin', () => {
     await ctx.plugin(codex, { stateDir: dir, ...remote ? { model: 'chosen-codex' } : {}, memberCwd: dir })
 
     const provider = ctx.subagents.getProvider('codex')!
-    await expect(provider.prepareContinuable!(withExecutionContext(ctx, {
+    await expect(provider.prepareMember!(withExecutionContext(ctx, {
       cwd: dir,
       sessionId: SessionId('continuable-child'),
       parent: { session: { header: { cwd: dir } } } as unknown as Agent,
       signal,
-    }))).resolves.toEqual({})
+    }))).resolves.toBeUndefined()
 
     await ctx.plugin(SessionStore)
     await ctx.plugin(AgentRegistry)
@@ -776,7 +776,7 @@ describe('codex member plugin', () => {
     }
   })
 
-  it('prepareContinuable resolves the request cwd when memberCwd is unset', async () => {
+  it('prepareMember resolves the request cwd when memberCwd is unset', async () => {
     const dir = root()
     const ctx = new Context()
     contexts.push(ctx)
@@ -792,12 +792,12 @@ describe('codex member plugin', () => {
     await ctx.plugin(AgentRegistry)
     const parentSession = ctx.sessions.create(SessionId('continuable-parent'), { meta: { cwd: dir } })
     const parent = { id: parentSession.id, session: parentSession, ctx, status: 'idle' } as Agent
-    await expect(provider.prepareContinuable!(withExecutionContext(ctx, {
+    await expect(provider.prepareMember!(withExecutionContext(ctx, {
       cwd: dir,
       sessionId: SessionId('continuable-child'),
       parent,
       signal,
-    }))).resolves.toEqual({})
+    }))).resolves.toBeUndefined()
     expect(resolution.mock.calls[0]![2]).toBe(dir)
     expect(resolution.mock.calls[0]![3]).toBe(signal)
   })

@@ -30,6 +30,8 @@ kind: "package-reference"
 <a id="service-api-ctxsessionpersistence"></a>
 ## 服务 API（`ctx.sessionPersistence`）
 
+当 `create` 收到 `parentSource` 时，会先刷新存活的父会话，按声明的已存储前缀核对传入的子会话 `seed`，再为子会话预留写入器。继承的合成修复事件不参与这次核对。前缀不一致会报 `SESSION_FORK_PREFIX_NOT_PERSISTED`。调用方在初始化成功后写入子会话批次。提供方卸载后旧读写句柄失效，仍可重复关闭。
+
 `create`/`open` 返回每会话的 `SessionHandle`——规范通道：带 `read`/`write` 访问级、offset/length 读取、append、按 handle 的 `flush`，以及幂等的 `close`/`AsyncDisposable`。写 handle 声明单写者所有权；第二个写者以 `SESSION_ALREADY_OWNED` 拒绝，读 handle 的 `append`/`flush` 以 `SESSION_READ_ONLY` 拒绝。`create` 是延迟实体化：会话在创建后即可被本进程的 `stat`/`list`/`open` 观察到，但直到第一次 `append` 或 `flush` 才产生持久工件；关闭仍为 pending 的写 handle 会撤销预留。`createHandle`/`openHandleAsync`/`openHandle` 作为旧所有权 seam 保留，直到 Provider 与 Consumer 完成迁移。
 
 | 方法 | 约定 |

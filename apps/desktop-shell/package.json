@@ -1,0 +1,37 @@
+{
+  "name": "@coharness/desktop-shell",
+  "version": "0.1.1",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "lib/main/index.js",
+  "description": "CoHarness desktop shell: a multi-server Electron client for self-hosted CoHarness gateways",
+  "scripts": {
+    "build": "tsc -b && node scripts/build-preload.mjs",
+    "typecheck": "tsc -b --noEmit false --pretty",
+    "test": "vitest run",
+    "dev": "npm run build && electron . --dev",
+    "start": "electron .",
+    "icons": "node scripts/render-icons.mjs",
+    "pack": "npm run build && electron-builder --dir",
+    "dist": "npm run build && electron-builder",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:linux": "npm run build && electron-builder --linux"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "@types/node": "^24.0.0",
+    "electron": "44.12.2",
+    "electron-builder": "26.18.0",
+    "png-to-ico": "3.0.2",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "author": "CoHarness contributors",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jsjm1986/CoHarness.git",
+    "directory": "apps/desktop-shell"
+  }
+}

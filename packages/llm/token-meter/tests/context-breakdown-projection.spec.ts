@@ -121,6 +121,9 @@ describe('contextBreakdown session projection', () => {
 
     const changed: string[] = []
     ctx.sessionProjections.onChanged((_session, key) => { changed.push(key) })
+    session.append('todo/write', { todos: [] })
+    expect(changed).toContain('contextBreakdown')
+    changed.length = 0
     session.append('request/header', {
       header: { config: CONFIG, tools: TOOLS },
       reason: 'change',

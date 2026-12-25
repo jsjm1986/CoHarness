@@ -7,11 +7,11 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { assertNever, deepFreeze, snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
-import { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, ToolNotFoundError, ToolOutputError } from './contracts.ts'
+import { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, ToolCompositionError, ToolNotFoundError, ToolOutputError } from './contracts.ts'
 import { APPROVAL_CANCELLED, APPROVAL_ERROR_NAME, APPROVAL_REJECTED, APPROVAL_UNAVAILABLE, type ApprovalErrorCode } from './error-codes.ts'
 import { validateJsonSchemaValue } from './json-schema.ts'
 import type { ToolsService } from './index.ts'
-import type { ResolvedToolSet, ToolDefinition, ToolExecutionInput, ToolExecutionMode, ToolExecution, ToolRunContext, ToolExecutionResult, ToolExecutionSuccess, ToolErrorInfo, ToolExecutionToken, PreToolDecision, PostToolDecision } from './contracts.ts'
+import type { ToolHostId, ResolvedToolSet, ToolDefinition, ToolExecutionInput, ToolExecutionMode, ToolExecution, ToolRunContext, ToolExecutionResult, ToolExecutionSuccess, ToolErrorInfo, ToolExecutionToken, PreToolDecision, PostToolDecision } from './contracts.ts'
 
 /** Executor-owned lookup and restrictions applied before extensible execution policy. */
 export interface ToolExecutionSource {
@@ -20,7 +20,7 @@ export interface ToolExecutionSource {
    * retained registry's executable lookup, which applies the call's step admission.
    */
   get?(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined
-  /** Reject an otherwise visible invocation before policy; omitted permits it. */
+  /** Reject an invocation before policy; omitted permits it. */
   reject?(name: string, nested: boolean): Error | undefined
 }
 
@@ -81,6 +81,29 @@ export class ToolExecutionPipeline {
     return tool !== undefined && this.source.reject?.(name, nested) === undefined ? tool : undefined
   }
 
+  private lookupFailure(call: Pick<ToolExecutionInput, 'agent' | 'callId' | 'name'>, error: unknown): unknown {
+    if (!(error instanceof ToolCompositionError)) return error
+    const caller = call.agent === undefined ? '' : ` from Agent ${call.agent.id}`
+    this.ctx.logger.warn(`tool "${call.name}" (call ${call.callId}${caller}) cannot run: ${error.message}`)
+    return new ToolCompositionError(
+      `tool "${call.name}" cannot run because it is misconfigured in this environment. Use another tool or tell the user.`,
+    )
+  }
+
+  /** A replacement registered under the same name cannot inherit the original call's approval. */
+  private capturedDefinition(exec: ToolExecution): ToolDefinition {
+    const definition = exec.definition
+    if (definition === undefined) throw new ToolNotFoundError(exec.name)
+    let current: ToolDefinition | undefined
+    try {
+      current = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
+    } catch (error: unknown) {
+      throw this.lookupFailure(exec, error)
+    }
+    if (current !== definition) throw new ToolNotFoundError(exec.name)
+    return definition
+  }
+
   /** Context deferred by a running tool body, keyed by its scheduler-owned execution. */
   private deferredContexts = new WeakMap<ToolRunContext, UserMessage[]>()
 
@@ -104,9 +127,9 @@ export class ToolExecutionPipeline {
    * @returns the fail-closed scheduling mode.
    */
   executionMode(exec: ToolExecutionInput): ToolExecutionMode {
-    const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
-    if (!tool?.isConcurrencySafe) return { kind: 'exclusive' }
     try {
+      const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
+      if (!tool?.isConcurrencySafe) return { kind: 'exclusive' }
       const concurrencySafe: unknown = tool.isConcurrencySafe(exec.arguments)
       return concurrencySafe === true ? { kind: 'parallel' } : { kind: 'exclusive' }
     } catch {
@@ -122,11 +145,22 @@ export class ToolExecutionPipeline {
     const name = exec.name
     const agent = exec.agent
     const parent = exec.parent
+    const session = agent?.session
+    const header = session?.header
+    const host = parent !== undefined ? parent.host : header?.sshTarget === undefined ? undefined
+      : Object.freeze({ id: String(header.sshTarget) as ToolHostId, ...header.cwd === undefined ? {} : { cwd: header.cwd } })
     const signal = exec.signal
     // Executor refusals precede extensible policy; unknown tools retain dispatch-stage handling.
-    const visible = this.get(name, agent, exec.toolSet)
-    const rejection = visible === undefined ? undefined : this.source.reject?.(name, parent !== undefined)
-    const rejected = rejection !== undefined
+    let visible: ToolDefinition | undefined
+    let refusal: { error: unknown } | undefined
+    try {
+      visible = this.get(name, agent, exec.toolSet)
+      const rejection = this.source.reject?.(name, parent !== undefined)
+      if (rejection !== undefined) refusal = { error: rejection }
+    } catch (error: unknown) {
+      refusal = { error: this.lookupFailure({ name, callId, ...agent === undefined ? {} : { agent } }, error) }
+    }
+    const rejected = refusal !== undefined
     const concludingExecutions = this.concludingExecutions
     const base = {
       token,
@@ -137,6 +171,8 @@ export class ToolExecutionPipeline {
       ...agent !== undefined ? { agent } : {},
       ...exec.toolSet !== undefined ? { toolSet: exec.toolSet } : {},
       ...parent !== undefined ? { parent } : {},
+      ...host !== undefined ? { host } : {},
+      ...visible !== undefined && !rejected ? { definition: visible } : {},
       ...exec.schema !== undefined ? { schema: exec.schema } : {},
       deferContext(context: UserMessage): void {
         deferredContexts.push(context)
@@ -163,7 +199,7 @@ export class ToolExecutionPipeline {
         callerSignal: signal,
         bodyInvoked: false,
       })
-      if (rejected) {
+      if (refusal !== undefined) {
         // Cancellation takes precedence over an executor refusal.
         if (signal.aborted) {
           return { kind: 'final-result', exec: execution, result: toolAbortedBeforeDispatchResult() }
@@ -171,7 +207,7 @@ export class ToolExecutionPipeline {
         return {
           kind: 'final-result',
           exec: execution,
-          result: toolErrorResult(rejection),
+          result: toolErrorResult(refusal.error),
         }
       }
       return { kind: 'ready', exec: execution }
@@ -274,8 +310,7 @@ export class ToolExecutionPipeline {
     }
     exec.signal = signal
     try {
-      const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
-      if (!tool) throw new ToolNotFoundError(exec.name)
+      const tool = this.capturedDefinition(exec)
       state.bodyInvoked = true
       const returned = await tool.execute(exec.arguments, exec)
       const result = this.createSuccessResult(exec, tool, returned)
@@ -517,8 +552,7 @@ export class ToolExecutionPipeline {
       if (result.isError) {
         throw new TypeError('tools/post-execute cannot replace the value of a failed result')
       }
-      const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
-      if (tool === undefined) throw new ToolNotFoundError(exec.name)
+      const tool = this.capturedDefinition(exec)
       const replaced = this.createSuccessResult(exec, tool, decision.value)
       return this.markCanonical(exec, {
         ...replaced,
@@ -586,8 +620,7 @@ export class ToolExecutionPipeline {
         ...result.additionalContexts !== undefined ? { additionalContexts: result.additionalContexts } : {},
       })
     }
-    const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, exec.toolSet)
-    if (tool === undefined) throw new ToolNotFoundError(exec.name)
+    const tool = this.capturedDefinition(exec)
     const normalized = this.createSuccessResult(exec, tool, result.value)
     return this.markCanonical(exec, {
       ...normalized,

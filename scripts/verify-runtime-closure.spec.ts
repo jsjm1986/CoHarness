@@ -20,8 +20,8 @@ function fixture(files: Record<string, string | Record<string, unknown>>): strin
 const platforms = {
   'linux-x64': { tag: 'manylinux_2_28_x86_64', executable: 'runtime-linux-x64' },
   'linux-arm64': { tag: 'manylinux_2_28_aarch64', executable: 'runtime-linux-arm64' },
-  'macos-arm64': { tag: 'macosx_14_0_arm64', executable: 'runtime-macos-arm64' },
-  'macos-x64': { tag: 'macosx_14_0_x86_64', executable: 'runtime-macos-x64' },
+  'macos-arm64': { tag: 'macosx_15_0_arm64', executable: 'runtime-macos-arm64' },
+  'macos-x64': { tag: 'macosx_15_0_x86_64', executable: 'runtime-macos-x64' },
   'win-x64': { tag: 'win_amd64', executable: 'runtime-win-x64.exe' },
 }
 

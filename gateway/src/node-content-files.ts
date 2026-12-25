@@ -25,6 +25,20 @@ export interface NodePluginProofInput {
 }
 export type NodePluginProof = (input: NodePluginProofInput) => Promise<readonly string[]>
 export type NodePluginProofs = Pick<ReadonlyMap<string,NodePluginProof>,'get'>
+/**
+ * Launch-stamp-injected Runtime plugins inventoried sight-unseen: they enter the
+ * project profile through generated patches (never through the scanned managed
+ * patch files), so roster scanning cannot observe them. Keep in sync with every
+ * `name:` insertion in launch-stamp.ts — the cross-check lives in
+ * node-content-roster-coverage.spec.ts.
+ */
+export const LAUNCH_INJECTED_INVENTORY_EXTRAS: readonly string[] = [
+  '@deepseek-ai/dsh-schedule', '@deepseek-ai/dsh-tool-schedule', '@deepseek-ai/dsh-collaboration-gateway',
+  '@deepseek-ai/dsh-collaboration-context', '@deepseek-ai/dsh-session-persistence-gateway', '@deepseek-ai/dsh-gateway-execution/desktop-availability',
+  '@deepseek-ai/dsh-project-questions-gateway',
+  '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-cua-window', '@deepseek-ai/dsh-experimental-tool-verify-host',
+  '@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp',
+]
 function within(root:string,path:string):boolean {
   const rest=relative(root,path)
   return rest==='' || !isAbsolute(rest) && rest!=='..' && !rest.startsWith('..'+sep)
@@ -94,9 +108,7 @@ export class NodeProjectFiles {
       unavailable('The installed project storage provider requires its own locality proof.')
     }
     for (const row of roster) { inventory.add(row.id); if (row.name) inventory.add(row.name) }
-    for (const name of ['@deepseek-ai/dsh-schedule', '@deepseek-ai/dsh-tool-schedule', '@deepseek-ai/dsh-collaboration-gateway',
-      '@deepseek-ai/dsh-collaboration-context', '@deepseek-ai/dsh-session-persistence-gateway', '@deepseek-ai/dsh-gateway-execution/desktop-availability',
-      '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp']) inventory.add(name)
+    for (const name of LAUNCH_INJECTED_INVENTORY_EXTRAS) inventory.add(name)
     this.releaseRosterCache = { signature, inventory, bundleNames }
     return { inventory, bundleNames }
   }

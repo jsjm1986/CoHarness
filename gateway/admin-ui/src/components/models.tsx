@@ -3,6 +3,7 @@ import { Sparkles } from 'lucide-react'
 import { useMemo } from 'react'
 import type { ModelGovernanceRow } from '../api.ts'
 import { adminLanguage, translateCopy } from '../language.ts'
+import { StatusBadge } from './ui.tsx'
 import { en as modelsEn, zh as modelsZh } from './models.copy.ts'
 
 export function modelKey(row: { provider: string; model: string }): string {
@@ -10,10 +11,12 @@ export function modelKey(row: { provider: string; model: string }): string {
 }
 
 export function ModelIdentity({ row }: { row: ModelGovernanceRow }) {
+  const t = useMemo(() => translateCopy(adminLanguage(), { zh: modelsZh, en: modelsEn }), [])
   return (
     <div className="modelIdentity">
       <span className="itemIcon"><Sparkles aria-hidden="true" /></span>
       <span className="modelIdentityText"><strong>{row.displayName}</strong><span className="codeText">{row.provider}/{row.model}</span></span>
+      {row.kind === 'image-generation' && <StatusBadge tone="info">{t('kindImage')}</StatusBadge>}
     </div>
   )
 }

@@ -5,5 +5,8 @@
   - button "1 background job running":
     - text: 1 background job running
     - img
+  - button "Session status · 1 active or pending":
+    - img
+    - text: "1"
   - button "Open right sidebar":
     - img

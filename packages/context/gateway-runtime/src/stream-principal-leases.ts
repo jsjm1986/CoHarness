@@ -21,7 +21,7 @@ interface Lease {
 }
 
 function identity(claims: GatewayPrincipalClaims): string {
-  return JSON.stringify([claims.organization, claims.user, claims.scope, claims.runtime, claims.purpose ?? null])
+  return JSON.stringify([claims.organization, claims.user, claims.scope, claims.runtime, claims.purpose ?? null, claims.share ?? null])
 }
 
 /** Cancel the wait even if a transport adapter settles after its owned deadline. */

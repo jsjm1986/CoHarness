@@ -30,6 +30,14 @@ export const sourcePlaneAliases = [
     find: /^@deepseek-ai\/dsh-experimental-client-ui-forge\/remote$/,
     replacement: fileURLToPath(new URL('./packages/experimental/client-ui-forge/tests/remote-standin.ts', import.meta.url)),
   },
+  {
+    find: /^@deepseek-ai\/dsh-experimental-read-aloud\/remote$/,
+    replacement: fileURLToPath(new URL('./packages/experimental/read-aloud/tests/remote-standin.ts', import.meta.url)),
+  },
+  {
+    find: /^@deepseek-ai\/dsh-experimental-session-auto-resume\/remote$/,
+    replacement: fileURLToPath(new URL('./packages/experimental/session-auto-resume/tests/remote-standin.ts', import.meta.url)),
+  },
 ]
 
 /**

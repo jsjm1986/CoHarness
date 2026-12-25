@@ -7,6 +7,7 @@
  * host/contribution name collision fails loud. Every execute addresses the
  * session's agent by sessionId — sessions are always agent-backed.
  */
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 // Type-only: pulls the ctx.remote merge and the forwarded-event key face
@@ -22,7 +23,6 @@ import type {
 import type { CommandContribution, CommandDecoration, CommandUiContract } from './contract.ts'
 import type { CommandDescriptor } from './directory.ts'
 import { CommandDirectory } from './directory.ts'
-import { rankByName } from '@deepseek-ai/dsh-client-ui-primitives'
 import { PopupSelectController } from './popup.ts'
 import { builtinRowFace, sectionRows } from './presentation.ts'
 import { claimToken } from './resolution.ts'
@@ -241,7 +241,7 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
       })
     }
     const visible = rows.filter(c => req.position === 'leading' || c.hint === undefined)
-    return req.query === '' ? sectionRows(visible, this.t) : rankByName(visible, req.query)
+    return req.query === '' ? sectionRows(visible, this.t) : new TextSearchIndex(visible, item => ({ fuzzy: [item.name, item.label] })).search(req.query)
   }
 
   /** Decision table, menu column: contribution/decorated-host → popup; host input → claim; host bare → detached execute. */
@@ -387,6 +387,9 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
   ): Promise<SubmitOutcome> {
     const attachments = images.map(image => ({ type: 'image' as const, ...image }))
     const result = await this.ctx.remote.commands.execute(session.sessionId, line, attachments)
+    if (!result.ok && result.error.code === 'collaboration-forbidden') {
+      throw new Error(this.t('notice.forbidden', { command: submittedCommandName(line) }))
+    }
     if (!result.ok) throw new Error(`command.execute failed: ${result.error.code}: ${result.error.message}`)
     if (result.value === undefined) return { kind: 'error', text: `unknown or malformed command: ${line}` }
     this.notifyExecuted(session.sessionId, submittedCommandName(line), result.value.result)

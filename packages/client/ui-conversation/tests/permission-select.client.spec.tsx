@@ -20,6 +20,7 @@ const t: ComposerBarProps['t'] = (key, params) => {
     'access.confirm.enable': '启用 Full access',
     'access.unavailableLabel': 'Unavailable',
     'access.currentUnavailable': '{name} is selected but unavailable for this account. Choose a standard mode.',
+    'access.sharedLocked': 'The sharer controls permissions.',
     'access.unavailable.unverified': 'Account eligibility is unconfirmed. Reconnect and try again.',
     'access.unavailable.admin-required': 'Full access is available to administrators only.',
     'access.unavailable.auto-ineligible': 'This account is not eligible for Auto. Choose a standard mode.',
@@ -56,6 +57,20 @@ describe('PermissionSelect mobile presentation', () => {
     render(<PermissionSelect availability="local" value={{ currentValue: 'constructor' }} catalog={custom}
       locked={false} command={vi.fn()} t={t} presentation="section" />)
     expect(screen.getByRole('menuitemradio', { name: /^Custom policy/u }).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('shows a share recipient the current mode without letting them switch it', () => {
+    const command = vi.fn(() => Promise.resolve(true))
+    const props = { availability: 'shared', value: { currentValue: 'danger-full-access' }, catalog, locked: false, command, t } as const
+    const section = render(<PermissionSelect {...props} presentation="section" />)
+    for (const option of screen.getAllByRole('menuitemradio')) expect(option.hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('status').textContent).toBe('The sharer controls permissions.')
+    section.unmount()
+    render(<PermissionSelect {...props} />)
+    const trigger = screen.getByRole('button', { name: '访问模式，当前：Full access' })
+    expect(trigger.hasAttribute('disabled')).toBe(true)
+    expect(trigger.getAttribute('title')).toBe('The sharer controls permissions.')
+    expect(command).not.toHaveBeenCalled()
   })
 
   it('returns focus after cancelling confirmation and blocks duplicate commands while submitting', async () => {

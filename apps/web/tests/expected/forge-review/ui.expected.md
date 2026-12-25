@@ -16,6 +16,10 @@
 - button "Review threads, 2 in total": Threads 2
 - progressbar "Viewed files": 0 / 1 viewed
 - text: +2 −1
+- button "Download patch (.patch)":
+  - img
+- button "Save patch to My Documents":
+  - img
 - button "Refresh changes":
   - img
 - button "Collapse all files":
@@ -50,9 +54,9 @@
     - paragraph: The forty-four-pixel action remains reachable on touch screens.
     - button "Reply…"
     - button "Add to input"
-    - button "View on GitHub":
+    - button "View on Review":
       - img
-      - text: View on GitHub
+      - text: View on Review
     - button "Resolve thread"
   - button "Select line R3": "3"
   - text: export const description = "Keep every action reachable on a phone and a keyboard"

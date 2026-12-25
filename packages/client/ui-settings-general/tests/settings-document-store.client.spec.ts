@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { RpcResponse } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ConnectionHandle, RpcResponse } from '@deepseek-ai/dsh-api-remotes/client'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { SettingsDescribeMirror } from '@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts'
 import { SettingsDocumentStore } from '../src/client/settings-document-store.ts'
 
@@ -128,5 +129,47 @@ describe('SettingsDocumentStore', () => {
     expect(caught.store.getSnapshot()).toMatchObject({ status: 'unavailable', error: 'offline' })
     await mirror.load()
     expect(caught.store.getSnapshot()).toMatchObject({ status: 'ready', error: null })
+  })
+
+  it('waits for hostDescription and withholds native opening on managed or non-openable hosts', async () => {
+    type HostSnapshot = ReturnType<ConnectionHandle['hostDescription']['getSnapshot']>
+    const hostDescription = createSnapshotStore<HostSnapshot>(undefined)
+    const openDocument = vi.fn(() => Promise.resolve(opened()))
+    const wire = {
+      settings: {
+        describe: vi.fn(() => Promise.resolve(response(true))),
+        openDocument,
+      },
+    } as never
+    const mirror = new SettingsDescribeMirror(wire)
+    const controller = new SettingsDocumentStore(wire, mirror, hostDescription)
+
+    await controller.load()
+    expect(controller.store.getSnapshot().status).toBe('loading')
+
+    hostDescription.set({
+      version: '1.0.0', cwd: '/', home: '/', attachedSessions: 0,
+      canOpenPath: true, executionAuthorityRequired: true,
+    })
+    expect(controller.store.getSnapshot().status).toBe('unavailable')
+
+    hostDescription.set({
+      version: '1.0.0', cwd: '/', home: '/', attachedSessions: 0,
+      canOpenPath: false, executionAuthorityRequired: false,
+    })
+    expect(controller.store.getSnapshot().status).toBe('unavailable')
+
+    hostDescription.set({
+      version: '1.0.0', cwd: '/', home: '/', attachedSessions: 0,
+      canOpenPath: true, executionAuthorityRequired: false,
+    })
+    expect(controller.store.getSnapshot().status).toBe('ready')
+
+    controller.dispose()
+    hostDescription.set({
+      version: '1.0.0', cwd: '/', home: '/', attachedSessions: 0,
+      canOpenPath: false, executionAuthorityRequired: true,
+    })
+    expect(controller.store.getSnapshot().status).toBe('ready')
   })
 })

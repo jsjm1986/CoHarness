@@ -67,6 +67,25 @@ async function fixture(limits: { coldSummaryCacheMaxEntries?: number; coldSummar
   return { ctx, api, records, readFrom, listSnapshots, first, add, list, provider, root }
 }
 
+it('keeps tagged model output out of persisted navigation previews without reopening the log', async () => {
+  const { api, provider, first, readFrom } = await fixture()
+  const indexed = {
+    revision: 'r1', asOfSeq: 11, totalTurns: 3, truncated: false,
+    items: [
+      { turn: 1, startSeq: 0, endSeq: 3, prompt: 'Question', response: '  <thinking>unfinished' },
+      { turn: 2, startSeq: 4, endSeq: 7, response: 'Answer' },
+      { turn: 3, startSeq: 8, endSeq: 11 },
+    ],
+  }
+  Object.assign(provider, { readHistoryIndex: async () => indexed })
+  const { result } = await api.sessions.historyIndex({ rpcId: RpcId('navigation'), payload: { sessionId: first } })
+  expect(result).toMatchObject({ ok: true, value: {
+    items: [{ turn: 1, prompt: 'Question' }, { turn: 2, response: 'Answer' }, { turn: 3 }],
+  } })
+  expect(JSON.stringify(result)).not.toContain('thinking')
+  expect(readFrom).not.toHaveBeenCalled()
+})
+
 it('reuses a verified summary for an unchanged revision and returns independent rows', async () => {
   const f = await fixture()
   const first = await f.list()

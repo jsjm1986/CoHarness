@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-20-regression-fixture-inputs.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-20-regression-fixture-inputs.md
+document:
+  en: 4699574ec4e2804da2e50222e18ed120b8c53205
+  zh: d0377009846913f140b67ff92dffd5b2c5322e1b
+/agent-note-file-modes-compiler-libraries-and-git-worktrees-in-isolated-tests:
+  en: 5ac031e3696af802
+  zh: 27c401eceb910f7d
+/agent-note-file-modes-compiler-libraries-and-git-worktrees-in-isolated-tests/problem:
+  en: 82e02304d8eba622
+  zh: 084eaee324b4be93
+/agent-note-file-modes-compiler-libraries-and-git-worktrees-in-isolated-tests/decision:
+  en: d10f494517eceb1a
+  zh: 022709b9d0890483
+/agent-note-file-modes-compiler-libraries-and-git-worktrees-in-isolated-tests/alternatives-considered:
+  en: cdc63d7101b68a49
+  zh: 088ac40bd06b1a78
+/agent-note-file-modes-compiler-libraries-and-git-worktrees-in-isolated-tests/consequences:
+  en: 45cc6f45d3997f1a
+  zh: b95a84de0e56bf4f

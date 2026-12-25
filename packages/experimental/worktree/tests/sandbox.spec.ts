@@ -74,6 +74,29 @@ describe.skipIf(!sandboxUsable)('worktree standing sandbox policy', () => {
     expect(confine.mock.calls.every(call => call[1].mode === 'workspace-write' && call[1].workspaceRoot === root)).toBe(true)
   })
 
+  it('restores a removed checkout under the recorded workspace and honors revocation of a separate Git grant', async () => {
+    root = await repository(process.cwd())
+    const linked = join(root, 'linked')
+    await git(root, 'worktree', 'add', '-b', 'linked', linked)
+    ctx = await harness(linked, {}, 'workspace-write')
+    const agent = testAgent(ctx, linked)
+    const common = join(root, '.git')
+    const revoke = ctx.sandboxPolicy.registerWritableRoot(agent.session, common)
+    const confine = vi.spyOn(ctx.sandbox, 'confine')
+    const created = await ctx.worktrees.create(agent, { name: 'allowed-admin' })
+    expect(ctx.workingDirectory.get(agent.session)).toBe(created.path)
+    expect(agent.session.header.cwd).toBe(linked)
+    await git(linked, 'worktree', 'remove', created.path)
+    expect(await ctx.worktrees.restore(agent, created)).toEqual({ path: created.path, branchRecreated: false })
+    expect(confine.mock.calls.every(([, policy]) =>
+      policy.workspaceRoot === linked && policy.additionalWritableRoots?.[0] === common)).toBe(true)
+    await git(linked, 'worktree', 'remove', created.path)
+    revoke()
+    await expect(ctx.worktrees.restore(agent, created)).rejects.toThrow('require existing write grants')
+    await expect(access(created.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(ctx.sandboxPolicy.resolve({ session: agent.session }).additionalWritableRoots).toBeUndefined()
+  })
+
   it('does not widen a linked-checkout grant to the shared Git administration directory', async () => {
     root = await repository(process.cwd())
     const linked = join(root, 'linked')

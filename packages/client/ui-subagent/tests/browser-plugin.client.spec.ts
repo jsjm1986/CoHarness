@@ -28,10 +28,13 @@ function summary(partial: Partial<SessionSummary> & { id: SessionId }): SessionS
 const sid = (id: string) => id as SessionId
 
 /** Fake root sessions face for catalog actions. */
-function sessionsWith(sessions: SessionSummary[]) {
+function sessionsWith(sessions: SessionSummary[], current?: SessionId) {
   const byId: Record<string, SessionSummary> = {}
   for (const s of sessions) byId[s.id] = s
-  const snapshot = { ids: sessions.map(s => s.id), byId, current: undefined } as unknown as SessionListState
+  const snapshot: SessionListState = {
+    ids: sessions.map(s => s.id), byId, current, archivedById: {}, currentAddress: undefined,
+    state: 'idle', phase: 'ready', error: null, jobsBySession: {}, observedJobs: {}, subagentsByParent: {},
+  }
   const actionCalls: { method: string; args: unknown[] }[] = []
   return {
     list: {
@@ -64,9 +67,9 @@ async function provideSlotFaces(ctx: Context): Promise<void> {
 }
 
 /** Boot the plugin over fake sessions, slot faces, and Sidebar faces. */
-async function fullBench(sessions: SessionSummary[]) {
+async function fullBench(sessions: SessionSummary[], current?: SessionId) {
   const ctx = new Context()
-  const face = sessionsWith(sessions)
+  const face = sessionsWith(sessions, current)
   const sidebarRightCalls: { method: string; args: unknown[] }[] = []
   ctx.provide('sessions', face)
   ctx.provide('connection', { api: { settings: {} }, isLoopback: false } as never)
@@ -93,6 +96,28 @@ const FAMILY: SessionSummary[] = [
 ]
 
 describe('apply', () => {
+  it('opens a dragged ordinary session beside a compatible current session only', async (test) => {
+    const host = sid('host')
+    const other = sid('other')
+    const foreign = sid('foreign')
+    const rows = [
+      summary({ id: host, projectId: 7 }), summary({ id: other, projectId: 7 }), summary({ id: foreign, projectId: 8 }),
+    ]
+    const idle = await fullBench(rows)
+    test.onTestFinished(async () => { await idle.ctx.fiber.dispose() })
+    expect(idle.ctx.bail('workspace/open-session-aside', other)).toBeUndefined()
+    expect(idle.sidebarRightCalls).toEqual([])
+    const { ctx, sidebarRightCalls } = await fullBench(rows, host)
+    test.onTestFinished(async () => { await ctx.fiber.dispose() })
+    expect(ctx.bail('workspace/open-session-aside', foreign)).toBeUndefined()
+    expect(ctx.bail('workspace/open-session-aside', host)).toBeUndefined()
+    expect(ctx.bail('workspace/open-session-aside', other)).toBe(true)
+    expect(sidebarRightCalls).toEqual([{
+      method: 'openResource',
+      args: ['dsh-resource://subagentchat/session/other?mode=ordinary&host=host', { kind: 'subagentchat', preferNewPane: true }],
+    }])
+  })
+
   it('declares the services it binds', () => {
     expect(inject).toEqual(['sessions', 'slots', 'locale', 'sidebarRight', 'sidebarRightTabs'])
   })

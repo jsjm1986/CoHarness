@@ -779,3 +779,20 @@ it('rejects remote or absent Host headers and permits loopback IPv6 spelling', a
     expect(response.split('\r\n')[0]).toContain(status)
   }
 })
+
+it.each(['executionAuthorityRequired', 'collaboration', 'collaborationRequired', 'gatewayRuntime'] as const)(
+  'refuses all routes with 403 on a loopback Host when %s marks a managed deployment',
+  async (signal) => {
+    const run = vi.fn<NativeCommandRunner>()
+    catalog.options = { platform: 'darwin', run, resolveExecutable: pathTable() }
+    const base = await boot()
+    if (signal === 'executionAuthorityRequired') context!.provide('executionAuthorityRequired', true)
+    else if (signal === 'collaborationRequired') context!.provide('collaborationRequired', true)
+    else if (signal === 'collaboration') context!.provide('collaboration', {} as never)
+    else context!.provide('gatewayRuntime', { identity: { kind: 'personal', id: 'u1' } } as never)
+    expect((await fetch(`${base}/open-in-app/apps`)).status).toBe(403)
+    expect((await fetch(`${base}/open-in-app/icon/finder`)).status).toBe(403)
+    expect((await fetch(`${base}/open-in-app/open`, { method: 'POST' })).status).toBe(403)
+    expect(run).not.toHaveBeenCalled()
+  },
+)

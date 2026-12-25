@@ -65,4 +65,22 @@ describe('unavailable task transports',()=>{
     try{expect(()=>createRuntimeTaskCatalogs(ctx).forTarget({ kind:'project',projectId:7 })).toThrow('connection is unavailable')}
     finally{await ctx.fiber.dispose()}
   })
+
+  it('returns inert catalogs and no-op subscriptions after fiber disposal',async()=>{
+    const ctx=new Context()
+    const on=vi.fn(()=>()=>{})
+    const forTargetSpy=vi.fn(()=>remote)
+    const remote={ schedule:{ catalog:vi.fn(async()=>({ ok:true as const,value:[] })),delete:vi.fn() },$on:on,$forTarget:forTargetSpy }
+    ctx.provide('remote',remote as never)
+    ctx.provide('sessions', { runtimeTargetFor: () => undefined } as never)
+    const catalogs=createRuntimeTaskCatalogs(ctx)
+    expect(forTargetSpy).toHaveBeenCalledTimes(1)
+    await ctx.fiber.dispose()
+    const resolved=catalogs.forSession('s1' as SessionId)
+    expect(resolved).toBe(catalogs.base)
+    expect(forTargetSpy).toHaveBeenCalledTimes(1)
+    const stop=resolved.source.hooks.catalog.subscribe(()=>{})
+    stop()
+    expect(on).not.toHaveBeenCalled()
+  })
 })

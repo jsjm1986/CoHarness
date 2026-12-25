@@ -29,9 +29,12 @@ The browser side of the dsh web GUI: shell boot, browser-host communication, sha
 | [`ui-brand-official/`](ui-brand-official/README.md) | Fills the generic browser-brand slots with the official name and marks. |
 | [`ui-workspace/`](ui-workspace/README.md) | Provides workspace selection and creation surfaces. |
 | [`ui-conversation/`](ui-conversation/README.md) | Presents the active conversation and its input surface. |
+| [`ui-thread-messaging/`](ui-thread-messaging/README.md) | Controls account permissions for collaboration between chats. |
 | [`ui-tool/`](ui-tool/README.md) | Composes Tool call trees and keyed per-Tool views. |
 | [`ui-workflow-run/`](ui-workflow-run/README.md) | Replays durable workflow runs as nested Chat disclosures with live-only child navigation. |
+| [`ui-compaction-threshold/`](ui-compaction-threshold/README.md) | Adds the automatic-compaction slider to the context panel. |
 | [`ui-goal/`](ui-goal/README.md) | Presents and manages the current goal. |
+| [`ui-image-generation/`](ui-image-generation/README.md) | Shows generated images in the conversation and edits the image-model choice. |
 | [`ui-trajectory/`](ui-trajectory/README.md) | Presents alternate views of agent activity. |
 | [`ui-commands/`](ui-commands/README.md) | Provides session-aware command discovery and dispatch. |
 | [`ui-input-trigger/`](ui-input-trigger/README.md) | Coordinates inline command and reference suggestions. |

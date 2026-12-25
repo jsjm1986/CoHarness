@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DeepSeek 云端合成",
+    "description": "通过 DeepSeek 语音接口逐段合成音频。"
+  }
+}

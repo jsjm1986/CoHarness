@@ -79,6 +79,14 @@ function trustedLocalRequest(req: IncomingMessage): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
 }
 
+/** Managed or Gateway-backed runtimes serve remote browsers even when proxied via loopback Host headers. */
+function isManagedHostDeployment(ctx: Context): boolean {
+  return ctx.get('executionAuthorityRequired') === true
+    || ctx.get('collaboration', false) !== undefined
+    || ctx.get('collaborationRequired') === true
+    || ctx.get('gatewayRuntime', false) !== undefined
+}
+
 interface ConnectionFence {
   requestRejection: (request: { readonly headers: IncomingMessage['headers'] }) => 401 | 403 | undefined
 }
@@ -215,7 +223,7 @@ export function apply(ctx: Context, config: Config): void {
       res.end()
       return true
     }
-    if (trustedLocalRequest(req)) return false
+    if (!isManagedHostDeployment(ctx) && trustedLocalRequest(req)) return false
     res.statusCode = 403
     res.end('forbidden')
     return true

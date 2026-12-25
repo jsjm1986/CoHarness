@@ -70,6 +70,11 @@ describe('web e2e: responsive Session export', () => {
       await preparing.waitFor()
       await expectViewportFit(page, preparing, [preparing.getByRole('button', { name: 'Close', exact: true }).last()])
       await page.setViewportSize({ width: height, height: width })
+      // The old dialog can stay visible until the new header owns the export.
+      // Its trigger is inert while the modal is open.
+      const trigger = height < 768 ? 'Export Session log' : 'Session log'
+      await page.getByRole('button', { name: trigger, exact: true, includeHidden: true }).waitFor({ state: 'visible' })
+      await preparing.getByRole('button', { name: 'Close', exact: true }).last().waitFor({ state: 'visible' })
       await expectViewportFit(page, preparing, [preparing.getByRole('button', { name: 'Close', exact: true }).last()])
       release.resolve(undefined)
       const outcome = await downloaded

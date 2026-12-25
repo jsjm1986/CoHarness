@@ -1,0 +1,9 @@
+version: 1
+scenario: voice-cloud
+profile: web
+composition: web-default
+recording: authored
+header:
+  class: web-default
+session:
+  source: ../seeded-history/session.v7.jsonl

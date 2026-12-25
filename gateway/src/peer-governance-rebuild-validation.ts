@@ -37,13 +37,14 @@ async function privateMember(directory:string,name:string,maxBytes:number){
  * @param raw - one decoded payload row.
  * @param organizationId - organization sealed by the package.
  * @param version - source schema version whose exact fields were reviewed.
+ * @param checksum - final SQL checksum for a sealed backup, omitted for canonical records.
  * @returns the known table and its explicitly retained values.
  */
-export function parseGovernanceRebuildRecord(raw:unknown,organizationId:string,version=GOVERNANCE_REBUILD_SCHEMA_VERSION):GovernanceRebuildRecord{
+export function parseGovernanceRebuildRecord(raw:unknown,organizationId:string,version=GOVERNANCE_REBUILD_SCHEMA_VERSION,checksum?:string):GovernanceRebuildRecord{
   const parsed=record.safeParse(raw)
-  const inventory=governanceRebuildInventory(version)
+  const inventory=governanceRebuildInventory(version,checksum)
   if(!parsed.success||!inventory||!Object.hasOwn(inventory.tables,parsed.data.table))invalid()
-  const table=parsed.data.table as GovernanceRebuildTable,row=parsed.data.row,allowed=governanceRebuildSafeColumns(table,version)
+  const table=parsed.data.table as GovernanceRebuildTable,row=parsed.data.row,allowed=governanceRebuildSafeColumns(table,version,checksum)
   if(!allowed.length||Object.keys(row).length!==allowed.length||allowed.some(key=>!Object.hasOwn(row,key)))invalid()
   if(allowed.includes('organization_id')&&row.organization_id!==organizationId||table==='organizations'&&row.id!==organizationId)invalid()
   if(table==='desktop_resources'&&(typeof row.resource_key!=='string'||!row.resource_key.startsWith(organizationId+'/')))invalid()
@@ -108,7 +109,8 @@ async function* records(directory:string,manifest:GovernanceRebuildManifest,limi
       for(let at=pending.indexOf(10);at!==-1;at=pending.indexOf(10)){
         if(at>Math.min(8<<20,limits.maxBytes)||++count>limits.maxRows)invalid()
         const line=pending.subarray(0,at);pending=pending.subarray(at+1)
-        yield parseGovernanceRebuildRecord(json(line.toString('utf8')),manifest.organizationId,manifest.schemaMigrations.at(-1)!.version)
+        const source=manifest.schemaMigrations.at(-1)!
+        yield parseGovernanceRebuildRecord(json(line.toString('utf8')),manifest.organizationId,source.version,source.checksum)
       }
       if(pending.length>Math.min(8<<20,limits.maxBytes))invalid()
     }
@@ -143,7 +145,8 @@ export async function readGovernanceRebuildPackage(directory:string,limits:Gover
   const parsed=governanceRebuildManifestSchema.safeParse(json(await readFile(file.file,'utf8')))
   if(!parsed.success)invalid()
   const manifest=parsed.data
-  const inventory=governanceRebuildInventory(manifest.schemaMigrations.at(-1)!.version)
+  const source=manifest.schemaMigrations.at(-1)!
+  const inventory=governanceRebuildInventory(source.version,source.checksum)
   if(!inventory||manifest.schemaDigest!==inventory.digest||JSON.stringify(manifest.dispositions)!==JSON.stringify(inventory.dispositions)||
     JSON.stringify(manifest.unrestoredDomains)!==JSON.stringify(governanceRebuildUnrestoredDomains)||
     manifest.schemaMigrations.some((row,index)=>index>0&&row.version<=manifest.schemaMigrations[index-1]!.version)||

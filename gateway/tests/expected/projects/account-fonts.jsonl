@@ -6,4 +6,5 @@
 {"scenario":"account-field","field":"codeFontFamily","value":"Account Code","secondComputer":true,"otherAccountIsolated":true,"accountRoute":true}
 {"scenario":"account-field","field":"terminalFontFamily","value":"Account Terminal","secondComputer":true,"otherAccountIsolated":true,"accountRoute":true}
 {"scenario":"reset-retained","fontSize":14,"revision":8,"accountRoute":true}
+{"scenario":"coding-view","secondComputer":false,"otherAccount":true,"firstComputer":true}
 {"scenario":"revoked-account","denied":true,"otherAccountFontSize":14}

@@ -55,5 +55,7 @@ pre-merge-commit:
 
 pre-push:
   jobs:
+    - name: private-values
+      run: node scripts/check-private-values.mjs
     - name: typecheck
       run: pnpm run typecheck

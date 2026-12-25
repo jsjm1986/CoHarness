@@ -31,11 +31,11 @@ it('keeps selected column labels as ordinary writable data fields', () => {
   }
 })
 
-it('agrees on separator and acronym spelling at runtime and in string literal types', () => {
-  const camel: camelize<'two_parts-and_X'> = 'twoPartsAnd_X'
-  const hyphen: hyphenate<'HTTPServer__RequestID'> = 'http-server-request-id'
-  expect(camelize('two_parts-and_X')).toBe(camel)
-  expect(hyphenate('HTTPServer__RequestID')).toBe(hyphen)
+it('agrees on dash-separated camelCase and camelCase hyphenate at runtime and in string literal types', () => {
+  const camel: camelize<'two-parts-and'> = 'twoPartsAnd'
+  const hyphen: hyphenate<'httpServerRequest'> = 'http-server-request'
+  expect(camelize('two-parts-and')).toBe(camel)
+  expect(hyphenate('httpServerRequest')).toBe(hyphen)
 })
 
 it('removes one NaN sample while retaining the first-match rules for zero and object identity', () => {
@@ -84,9 +84,10 @@ it('decodes a binary configuration into the same ArrayBuffer with and without No
   }
   for (const data of [node, ...withoutBuffer()]) {
     expect(data).toBeInstanceOf(ArrayBuffer)
-    expect(data.byteLength).toBe(4)
-    expect(new DataView(data).getUint16(0)).toBe(0x01fe)
-    expect(Binary.toBase64(data)).toBe(encoded)
+    const buffer = data as ArrayBuffer
+    expect(buffer.byteLength).toBe(4)
+    expect(new DataView(buffer).getUint16(0)).toBe(0x01fe)
+    expect(Binary.toBase64(buffer)).toBe(encoded)
   }
 })
 

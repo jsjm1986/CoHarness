@@ -49,6 +49,8 @@ An action consumes only the still-current trigger token and keeps attached image
 <a id="popup-availability"></a>
 ## Popup availability
 
+Popup search ranks fuzzy name matches and checks detailed text for substrings. The `fuzzy-label` mode restricts matching to names. Existing command providers can keep their `searchMode` and `rankByName` options.
+
 Popup options can be disabled with an explanation; pointer and keyboard selection both refuse them. A business spec may subscribe to invalidation of its captured options. That subscription exists only while its popup is open and dismisses only that popup; close, replacement, successful selection, and scope disposal release it. Reopening obtains fresh options without another directory cache.
 
 <a id="model-experience"></a>

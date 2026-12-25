@@ -13,7 +13,7 @@
  * metadata the surface offers for adoption. `settings.yaml` remains the only
  * thing that decides what a route serves.
  *
- * OpenAI-compatible and Anthropic Messages protocols are interrogated through
+ * OpenAI-compatible, Anthropic Messages, and Gemini protocols are interrogated through
  * their documented model-list endpoints and authentication headers. Every
  * other protocol reports that it cannot be interrogated so the surface falls
  * back to hand-entry rather than guessing a response format.
@@ -24,6 +24,7 @@
 import { discoverModelsAtEndpoint, LlmError, supportsModelListing } from '@deepseek-ai/dsh-llm'
 import type { LlmDiscoveredModel, LlmEndpointResolutionCache, LlmModelDiscoveryOperation } from '@deepseek-ai/dsh-llm'
 import { catalogModels } from './catalog.ts'
+import { getSupportedThinkingLevels } from './models.ts'
 
 /** Host-owned profile inputs that a configuration draft deliberately omits. */
 export interface StoredModelDiscoveryProfile {
@@ -73,13 +74,20 @@ export async function discoverModels(
   if (request.provider !== undefined) {
     const installed = catalogModels(request.provider)
     if (installed.size > 0) {
-      return [...installed.values()].map(model => ({
-        id: model.id,
-        name: model.name,
-        contextWindow: model.contextWindow,
-        maxTokens: model.maxTokens,
-        inputModalities: [...model.input],
-      }))
+      return [...installed.values()].map((model) => {
+        const levels = getSupportedThinkingLevels(model).filter(level => level !== 'off')
+        return {
+          id: model.id,
+          name: model.name,
+          contextWindow: model.contextWindow,
+          maxTokens: model.maxTokens,
+          inputModalities: [...model.input],
+          reasoning: model.reasoning,
+          ...levels.length === 0 ? {} : {
+            reasoningEfforts: Object.fromEntries(levels.map(level => [level, model.thinkingLevelMap?.[level] ?? level])),
+          },
+        }
+      })
     }
   }
   if (request.baseURL === undefined || request.baseURL.length === 0) {

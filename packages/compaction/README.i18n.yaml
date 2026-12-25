@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/compaction/README.md
 document:
-  en: 0fcfd4a33d6a2e51de76470e93cea5597b0956bb
-  zh: 48fd6a7d4bf09116fa5fb35149a2cf08e5c7aea9
+  en: b55a9d9ca58352f621790e27af4b9177bea56593
+  zh: f7e6ee359b19496859d1cbb8f5884d8f1fc702b0
 /:
   en: 4fe8f6f7b09339c1
   zh: d138739147e506ef
@@ -18,8 +18,8 @@ document:
   en: 1eb35b015a6c423f
   zh: a8a3dceee2c9e943
 /compaction-compaction-capability-family/packages:
-  en: ff30478097349347
-  zh: ec5c73197eaf1718
+  en: 76f07d1efdc3aaa7
+  zh: 0a886ef60c7d5a12
 /compaction-compaction-capability-family/related-documentation:
   en: 0020d0c72ba568db
   zh: 11c676c264d4ea5e

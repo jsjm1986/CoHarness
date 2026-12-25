@@ -28,13 +28,23 @@
   background: var(--dsw-specific-input-major);
   border: 0;
   box-shadow: var(--dsw-shadow-lv3);
+  transform-origin: center center;
+  transition: transform var(--dsw-motion-duration-micro, 0.14s) ease;
 }
 
-.close {
+.toolbar {
   position: fixed;
-  top: 20px;
+  top: max(20px, var(--dsh-frame-top-clearance, 0px));
   right: 20px;
   z-index: 1;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: var(--dsw-space-2);
+}
+
+.close,
+.toolButton {
   display: grid;
   place-items: center;
   width: 36px;
@@ -47,15 +57,81 @@
   cursor: pointer;
 }
 
-.close:focus-visible {
+.zoomGroup {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 var(--dsw-space-1);
+  border: 0.5px solid var(--dsw-alias-border-l2-darkmode-thin);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-specific-input-major);
+  color: var(--dsw-alias-label-primary);
+}
+
+.zoomButton,
+.zoomReset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.zoomButton {
+  width: 28px;
+}
+
+.zoomReset {
+  min-width: 44px;
+  padding: 0 var(--dsw-space-1);
+}
+
+.zoomButton:disabled,
+.zoomReset:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .close:hover,
+  .toolButton:hover,
+  .zoomButton:hover:not(:disabled),
+  .zoomReset:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.close:focus-visible,
+.toolButton:focus-visible,
+.zoomButton:focus-visible,
+.zoomReset:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 3px;
 }
 
 @media (pointer: coarse) {
-  .close {
+  .close,
+  .toolButton {
     width: var(--dsw-touch-target);
     height: var(--dsw-touch-target);
+  }
+
+  .zoomGroup {
+    height: var(--dsw-touch-target);
+  }
+
+  .zoomButton {
+    width: 36px;
+    height: 36px;
   }
 }
 
@@ -70,9 +146,13 @@
     max-height: calc(var(--dsw-viewport-height, 100vh) - 96px);
   }
 
-  .close {
+  .toolbar {
     top: calc(var(--dsw-safe-top) + var(--dsw-space-3));
     right: calc(var(--dsw-safe-right) + var(--dsw-space-3));
+  }
+
+  .close,
+  .toolButton {
     width: var(--dsw-touch-target);
     height: var(--dsw-touch-target);
   }

@@ -677,6 +677,9 @@ describe('terminal-bash plugin shape', () => {
     expect(() => { setSandboxMode(session, 'read-only') }).not.toThrow()
   })
 
+  const occupiedTerminalMessage = 'cannot change sandbox mode from "danger-full-access" to "read-only" '
+    + 'while persistent terminal sessions are open or being created; wait for creation to settle and close them first'
+
   it('keeps the owner-lifetime sandbox fence after the local provider unloads', async () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
@@ -712,15 +715,18 @@ describe('terminal-bash plugin shape', () => {
     expect(() => { setSandboxMode(session, 'danger-full-access') }).not.toThrow()
     await providerFiber.dispose()
     expect(ctx.terminals.listBackends()).toEqual([])
-    expect(() => { setSandboxMode(session, 'read-only') }).toThrow(
-      'cannot change sandbox mode from "danger-full-access" to "read-only" while persistent terminal sessions are open or being created; wait for creation to settle and close them first',
-    )
+    expect(() => { setSandboxMode(session, 'read-only') }).toThrow(expect.objectContaining({
+      name: 'AggregateError',
+      errors: [expect.objectContaining({ message: occupiedTerminalMessage })],
+    }))
     expect(session.snapshotEvents().filter(event => event.type === 'sandbox/mode')).toHaveLength(1)
 
     const replacementFiber = await registerStubLocalBackend(ctx, () => stubLocalSession())
     const second = await ctx.terminals.spawn(owner, { type: 'stub' })
     await replacementFiber.dispose()
-    expect(() => { setSandboxMode(session, 'read-only') }).toThrow('open or being created')
+    expect(() => { setSandboxMode(session, 'read-only') }).toThrow(expect.objectContaining({
+      name: 'AggregateError', errors: [expect.objectContaining({ message: occupiedTerminalMessage })],
+    }))
 
     await ctx.terminals.kill(owner, created.sessionId)
     await ctx.terminals.kill(owner, second.sessionId)
@@ -756,7 +762,9 @@ describe('terminal-bash plugin shape', () => {
     const spawning = ctx.terminals.spawn(owner, { type: 'stub' })
 
     expect(ctx.terminals.hasOwnerActivity(owner)).toBe(true)
-    expect(() => { setSandboxMode(session, 'read-only') }).toThrow('open or being created')
+    expect(() => { setSandboxMode(session, 'read-only') }).toThrow(expect.objectContaining({
+      name: 'AggregateError', errors: [expect.objectContaining({ message: occupiedTerminalMessage })],
+    }))
     gate.resolve(undefined)
     const created = await spawning
     await ctx.terminals.kill(owner, created.sessionId)

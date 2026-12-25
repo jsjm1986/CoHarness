@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/computer-use-cua-driver-native/README.md
 document:
-  en: ebbd9d51dc07862a9dcc381a5f6767000b515388
-  zh: 6fcfa1a1bfad915814c34c45698f9042a532bb60
+  en: 8205798cb0449ce2efb64bed1291b8eb92f1a317
+  zh: bb6ccd34c209a95883a0e3c31226c162c0b3750f
 /:
   en: 7210ebd8c364c9af
   zh: 3ea0e8c44830de0e
@@ -30,8 +30,8 @@ document:
   en: 991199e3fb46ce96
   zh: 2d9284c8135b4b94
 /deepseek-ai-dsh-experimental-computer-use-cua-driver-native/understand-the-implementation:
-  en: b397becc466ba383
-  zh: 758a149cf002bd11
+  en: 5b7bcc6e37b1e871
+  zh: a35f252282df10be
 /deepseek-ai-dsh-experimental-computer-use-cua-driver-native/further-exploration:
   en: d24023319ead888c
   zh: ab28be480aced0a9

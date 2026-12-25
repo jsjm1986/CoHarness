@@ -29,6 +29,8 @@ Compose this service with [`fs-ssh`](../fs-ssh/README.md), [`subprocess-ssh`](..
 
 ### Deployment prerequisites
 
+Deploy a helper that supports `fs.writeBytes` before enabling binary consumers. It validates base64, applies remote policy and guards, and rejects writes larger than 8 MiB after decoding.
+
 The execution target runs Linux or macOS. A Linux or macOS Harness host needs OpenSSH multiplexing and server-side Unix-socket forwarding. A Windows host discovers OpenSSH in the Git for Windows installation on `PATH`. Set `sshExecutable` to use a compatible OpenSSH executable with binary stdin/stdout. Windows uses key authentication and needs local TCP forwarding on the server for destinations on `127.0.0.1`. A TCP-only `PermitOpen` list also blocks Unix-socket forwarding for Linux and macOS clients using the same SSH account.
 
 Configure the alias, authentication and pinned host key before startup. The service requires strict host-key checking and disables agent forwarding. Interactive authentication is unavailable. Consumers forwarding a Host service to remote loopback on Linux or macOS also need server-side TCP remote forwarding with the requested loopback bind (`GatewayPorts no` or `clientspecified`).
@@ -53,6 +55,16 @@ Windows readiness requires a helper that negotiates loopback TCP streams. Deploy
 | `leaseMs` | `30000` | Helper heartbeat lease, from 3000 to 600000 ms |
 
 Pass the verified `ctx.ssh.ptcLaunch` as the `launch` configuration of [`NodePtcRuntime`](../../ptc-runtime/ptc-runtime-node/README.md). Executable deployments include their worker. Script deployments require both bootstrap fields for PTC. Filesystem and Bash use may omit them. The getter refuses an unconfigured script bootstrap. The client rejects mismatched protocol versions, runtime kinds and helper digests before readiness. Follow the [SSH protocol 4 migration](../../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/ssh-path-metadata-protocol/guide.md) for a pinned helper.
+
+### Dedicated verification hosts
+
+`ctx.verificationAuthorization.resolveForTool()` checks a separate administrator grant for this project, caller, tool call, target and task list. Its revocable result carries the registered machine UUID and fixed command arguments. The ordinary `ctx.sshAuthorization` service cannot grant verification access, and verification never redirects the Session's SSH target.
+
+A dedicated verification host requires Linux with bubblewrap or fully enforcing Landlock, an updated helper, the registered repository at its canonical path, Git on `PATH` and full [local sandbox](../../sandbox/sandbox-local/README.md) enforcement. Install its registered UUID as the only line of `/etc/coharness/verification-id`. Both file and directory must be root-owned, readable or traversable by the helper, free of symlinks and unwritable by group and others. The file must have one link. Use a separate unprivileged SSH account with read access to that repository and write access to its private temporary tree. Keep credentials and unrelated data off the host and restrict network access at deployment. The filesystem sandbox alone cannot isolate network access or all reads.
+
+An unmarked host keeps the ordinary SSH protocol and existing client configuration. A marked helper refuses an ordinary handshake through any alias. Dedicated connections require the matching UUID back from the helper before sending data. Older helpers cannot accept verification. Replace any legacy helper entry points before dedicating a host.
+
+The helper checks sandbox availability and describes the prepared Git commit before the transfer prompt and rechecks it before copying objects. It uses Git plumbing with hooks and fetching disabled, omits the index, dirty files and untracked files, and applies the selected text changes inside a fresh private directory. The dedicated RPC permits one fully confined command there, with no arbitrary filesystem, shell or terminal access. Closing the workspace removes the copy. A disconnected transport or expired lease also stops managed processes and removes the private tree. A host crash or failed cleanup may require an administrator to remove an abandoned directory. Tree entries must name supported Git blobs with a decimal byte count and a safe relative path. The helper rejects malformed batch replies and preserves the executable bit of a replaced file.
 
 -----
 

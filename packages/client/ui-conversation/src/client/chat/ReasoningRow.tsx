@@ -54,7 +54,7 @@ export function ReasoningRow({ text, running, settledReasoningPreview = true, us
   }, [running, scheduleSummaryScroll, summary])
 
   return (
-    <div className={css.root} data-variant="think" data-state={running ? 'running' : 'ok'}
+    <div className={css.root} data-variant="think" data-quote-exclude="" data-state={running ? 'running' : 'ok'}
       data-expanded={expanded || undefined}>
       {running && <span className={a11yCss.visuallyHidden}>{t('row.running')}</span>}
       <DisclosureRow

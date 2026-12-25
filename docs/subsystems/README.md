@@ -11,6 +11,7 @@ One page per subsystem of the DeepSeek Harness: what it is, the data structures 
 | [token-meter.md](token-meter.md) | immutable scalar and positional replay measurements with consumed-log revisions |
 | [scope.md](scope.md) | scoped registration identity, dispatch carriers, and the owned `Scope` context |
 | [typert.md](typert.md) | Remote invocation descriptors, lookup/Context declarations, Typert registries, and the Host Gateway/Client API boundaries |
+| [image-generation.md](image-generation.md) | image-model choice, request formats, the generated image, and the `ctx.imageGeneration` service |
 | [goal.md](goal.md) | persisted goal identity, lifecycle snapshots, activation, change records, and round attribution |
 | [memory.md](memory.md) | scope kinds, entry/revision/attribution types, writer union, write refusals, and the `ctx.memory` durable record service |
 | [schedule.md](schedule.md) | Host-owned reminder records, wall-clock rules, timing edits, delivery records, and Session follow-up delivery |
@@ -45,6 +46,7 @@ One page per subsystem of the DeepSeek Harness: what it is, the data structures 
 | [compaction.md](compaction.md) | the compaction seam: the `compaction/*` session events, `CompactionResult`, the `CompactionEngine` interface |
 | [subagent.md](subagent.md) | the subagent seam: the named-provider registry, `SubagentStartRequest`/`Result`/`Run`, the start-time-vs-runtime capability split |
 | [voice-input.md](voice-input.md) | experimental named recognizers, transient audio and revision-guarded draft insertion |
+| [read-aloud.md](read-aloud.md) | separate cloud reading approval, playback of completed replies and fixed voice previews |
 | [translation.md](translation.md) | experimental anonymous text translation and explicit provider requests |
 | [agent-team.md](agent-team.md) | Agent Teams: implicit Lead identity, named continuable teammates, durable peer mailbox, and shared task DAG |
 | [claude-code-mods.md](claude-code-mods.md) | Claude Code mods through the experimental bridge: every event, `$` member, chain rule, drawing feature, and example mod that differs from Claude Code |

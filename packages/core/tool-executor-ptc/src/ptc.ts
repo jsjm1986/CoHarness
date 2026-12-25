@@ -248,7 +248,7 @@ function renderValue(value: JsonValue): string {
 }
 
 /** Canonical value returned by the outer PTC mode transport. */
-type RunCodeOutput = { logs: string[]; result?: JsonValue; sandbox?: PtcRunSandbox }
+type RunCodeOutput = { logs: string[]; outputTruncated?: boolean; result?: JsonValue; sandbox?: PtcRunSandbox }
 
 /** Unowned programs do not require Session directory state. */
 async function resolveWorkingDirectory(ctx: Context, exec: ToolRunContext): Promise<string | undefined> {
@@ -330,6 +330,7 @@ export function createRunCodeTool(
         properties: {
           logs: { type: 'array', required: true, items: { type: 'string' } },
           result: { type: 'json' },
+          outputTruncated: { type: 'boolean' },
           sandbox: {
             type: 'object',
             additionalProperties: false,
@@ -344,6 +345,7 @@ export function createRunCodeTool(
       render: (_args, value) => {
         const rendered = value.result === undefined ? '' : renderValue(value.result)
         const parts = [value.logs.join('\n'), rendered].filter(part => part.length > 0)
+        if (value.outputTruncated) parts.push('Program completed. Output was truncated. Check current state before repeating an action.')
         if (value.sandbox?.enforcement === 'partial') parts.push('File sandbox enforcement is partial on this host.')
         if (value.sandbox?.denied) parts.push(`The ${value.sandbox.mode} file sandbox denied an operation.${escalationGuidance(ctx.get('ptcRuntime')?.sandboxMode)}`)
         return [{ type: 'text', text: parts.length > 0 ? parts.join('\n') : '(run_code completed with no output)' }]
@@ -529,7 +531,7 @@ export function createRunCodeTool(
         // would be narrowed away by control flow analysis.
         const runOver = (): boolean => runController.signal.aborted
 
-        const binding = (schema: ToolSchema): PtcBindingFunction => async (rawArgs: unknown): Promise<JsonValue> => {
+        const executeBinding = (schema: ToolSchema): PtcBindingFunction => async (rawArgs: unknown): Promise<JsonValue> => {
           const { name } = schema
           if (runOver()) {
             throw new Error(`run_code run is over (${String(runController.signal.reason)}); ${name} not dispatched`)
@@ -551,7 +553,7 @@ export function createRunCodeTool(
             arguments: normalized.dispatched,
             ...exec.agent ? { agent: exec.agent } : {},
             ...exec.toolSet !== undefined ? { toolSet: exec.toolSet } : {},
-            parent: exec.token,
+            parent: Object.freeze({ token: exec.token, host: exec.host }),
             signal: runController.signal,
           }
           type DispatchOutcome = { isError: true; message: string } | { isError: false; value: JsonValue }
@@ -682,6 +684,17 @@ export function createRunCodeTool(
           return outcome.value
         }
 
+        const binding = (schema: ToolSchema): PtcBindingFunction => {
+          const execute = executeBinding(schema)
+          return (rawArgs, signal) => {
+            if (signal === undefined) return execute(rawArgs)
+            const stop = (): void => { runController.abort(signal.reason) }
+            if (signal.aborted) stop()
+            else signal.addEventListener('abort', stop, { once: true })
+            return execute(rawArgs).finally(() => { signal.removeEventListener('abort', stop) })
+          }
+        }
+
         // Null-prototype + defineProperty, mirroring the worker-side namespace
         // build: a registered tool named `__proto__` must become an ordinary
         // own key (a plain-object assignment would hit the prototype setter,
@@ -744,28 +757,37 @@ export function createRunCodeTool(
             await drainDispatches()
           }
 
+          const truncation = result.outputTruncated ? { outputTruncated: true } : {}
           if (stopped.value !== undefined && runController.signal.reason === CONCLUDING_BINDING
             && (result.error === undefined || result.error.kind === 'abort')) {
             callSignal.throwIfAborted()
-            return { result: stopped.value, logs: result.logs, ...(result.sandbox === undefined ? {} : { sandbox: result.sandbox }) }
+            return {
+              ...truncation,
+              result: stopped.value,
+              logs: result.logs,
+              ...(result.sandbox === undefined ? {} : { sandbox: result.sandbox }),
+            }
           }
           if (result.error) {
             const limitError = runController.signal.reason instanceof ToolCallLimitExceededError
               ? runController.signal.reason : undefined
             if (result.error.kind === 'abort' && exec.signal.aborted && limitError === undefined) {
-              const message = runtime.retainsState ? `tool call aborted: ${result.error.message}` : 'tool call aborted'
+              const message = (runtime.retainsState ? `tool call aborted: ${result.error.message}` : 'tool call aborted')
+                + (result.outputTruncated ? '\nOutput was truncated.' : '')
               const error = new HarnessError(message, TOOL_ABORTED)
               error.name = 'AbortError'
               throw error
             }
             const logsText = result.logs.length > 0 ? `\nCaptured output:\n${result.logs.join('\n')}` : ''
+            const truncatedText = result.outputTruncated ? '\nOutput was truncated.' : ''
             const sandboxText = result.sandbox === undefined ? ''
               : `\nFile sandbox: ${result.sandbox.mode}${result.sandbox.enforcement === undefined ? '' : `; enforcement: ${result.sandbox.enforcement}`}${result.sandbox.denied ? '; operation denied' : ''}.`
             const failureText = limitError === undefined || limitError.message === result.error.message
               ? result.error.message : `${limitError.message}\n${result.error.message}`
-            throw new CodeRunFailedError(`code run failed (${result.error.kind}): ${failureText}${logsText}${sandboxText}${result.sandbox?.denied ? escalationGuidance(runtime.sandboxMode) : ''}`)
+            throw new CodeRunFailedError(`code run failed (${result.error.kind}): ${failureText}${logsText}${truncatedText}${sandboxText}${result.sandbox?.denied ? escalationGuidance(runtime.sandboxMode) : ''}`)
           }
           return {
+            ...truncation,
             logs: result.logs,
             ...result.sandbox === undefined ? {} : { sandbox: result.sandbox },
             ...result.value !== undefined ? { result: result.value } : {},

@@ -22,6 +22,7 @@ import { ArchiveSessionMenuItem, ArchiveSessionRowButton, SessionArchiveConfirmD
 import { ForkSessionMenuItem } from '../src/client/session-actions/ForkSession.tsx'
 import { PinSessionMenuItem, PinSessionRowButton } from '../src/client/session-actions/PinSession.tsx'
 import { RenameSessionMenuItem, SessionRenameDialog } from '../src/client/session-actions/RenameSession.tsx'
+import { SessionDropZone } from '../src/client/SessionDropZone.tsx'
 import { RowActionToast } from '../src/client/session-actions/RowActionToast.tsx'
 import { SessionIdMenuItem } from '../src/client/session-actions/SessionId.tsx'
 import { WorkspacePicker } from '../src/client/WorkspacePicker.tsx'
@@ -261,6 +262,18 @@ describe('ui-workspace apply', () => {
     } finally { await b.ctx.fiber.dispose() }
   })
 
+  it('initializes an unsent task draft after directly opening the selected Runtime session', async () => {
+    const b = await bench()
+    const draft = vi.fn()
+    b.ctx.on('conversation/draft-initialize', draft)
+    try {
+      await b.ctx.plugin({ inject: [...inject], apply }).await()
+      const target = { kind: 'personal' as const, runtimeId: 'computer-b' as never }
+      await b.ctx.uiWorkspace.startRuntimeSession(target, undefined, undefined, 'Weekly summary')
+      expect(draft).toHaveBeenCalledExactlyOnceWith({ sessionId: 'computer-conversation', prompt: 'Weekly summary' })
+    } finally { await b.ctx.fiber.dispose() }
+  })
+
   it('computer creation finishes when its conversation opens without waiting for directory metadata', async () => {
     const b = await bench()
     declare(b.slots, 'sidebar.workspaces')
@@ -295,8 +308,9 @@ describe('ui-workspace apply', () => {
       const target = { kind: 'personal' as const, runtimeId: 'computer-b' as never }
       const caller = source.startsWith('caller') ? new AbortController() : undefined
       const settled = vi.fn()
-      const running = b.ctx.uiWorkspace.startRuntimeSession(target, undefined, caller?.signal).finally(settled)
+      const running = b.ctx.uiWorkspace.startRuntimeSession(target, undefined, caller?.signal, 'initial text').finally(settled)
       const editor = intents.snapshot.getSnapshot().active!
+      expect(editor.text).toBe('initial text')
       intents.edit(editor.id, 'pending draft')
       await vi.waitFor(() => { expect(b.createRuntimeSession).toHaveBeenCalledOnce() })
       const active = b.createRuntimeSession.mock.calls[0]![2]
@@ -412,7 +426,7 @@ describe('ui-workspace apply', () => {
     // The row actions follow the browser's own declaration, whenever it lands.
     expect(after.slots.entries(MENU_ITEM)).toHaveLength(5)
     expect(after.slots.entries(ROW_ACTION)).toHaveLength(2)
-    expect(after.slots.entries('shell.overlay')).toHaveLength(3)
+    expect(after.slots.entries('shell.overlay')).toHaveLength(4)
   })
 
   it('declares the two Session row lists and registers the shipped actions and overlay surfaces into them', async () => {
@@ -442,6 +456,7 @@ describe('ui-workspace apply', () => {
     expect(rows('shell.overlay')).toEqual([
       ['workspace.session-rename', undefined, SessionRenameDialog, 'workspace'],
       ['workspace.session-archive', undefined, SessionArchiveConfirmDialog, 'workspace'],
+      ['workspace.session-drop', undefined, SessionDropZone, 'workspace'],
       ['workspace.row-toast', undefined, RowActionToast, 'workspace'],
     ])
     // The browser and the row toast declare the same viewing-store handle,
@@ -462,6 +477,24 @@ describe('ui-workspace apply', () => {
       expect(faceOf(entry(b.slots, MENU_ITEM, id))).not.toHaveProperty('notify')
       expect(faceOf(entry(b.slots, ROW_ACTION, id))).not.toHaveProperty('notify')
     }
+  })
+
+  it('admits only a visible in-document Session drag once and suppresses a stale reorder', async () => {
+    const b = await bench()
+    b.setWorkspaces(workspaceState([workspace('here', ['source'])], [], []))
+    b.setSessions(sessionState([summary('source', 1)], []))
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const { trackDrag } = faceOf(b.slots.entries('sidebar.workspaces')[0]!) as WorkspaceBrowserInjected
+    expect(b.ctx.bail('workspace/take-session', 'source')).toBeUndefined()
+    trackDrag?.(sid('source'))
+    expect(b.ctx.bail('workspace/take-session', 'wrong')).toBeUndefined()
+    expect(b.ctx.bail('workspace/take-session', 'source')).toBe(sid('source'))
+    expect(b.ctx.bail('workspace/take-session', 'source')).toBeUndefined()
+    expect(trackDrag?.(undefined)).toBe(true)
+    trackDrag?.(sid('source'))
+    b.setSessions(sessionState([], []))
+    expect(b.ctx.bail('workspace/take-session', 'source')).toBeUndefined()
   })
 
   it('derives the pinned Set from the Workspace snapshot and the archived Set from the Session list', async () => {
@@ -1132,7 +1165,7 @@ describe('ui-workspace apply', () => {
     await fiber.await()
     expect(b.slots.entries(MENU_ITEM)).toHaveLength(5)
     expect(b.slots.entries(ROW_ACTION)).toHaveLength(2)
-    expect(b.slots.entries('shell.overlay')).toHaveLength(3)
+    expect(b.slots.entries('shell.overlay')).toHaveLength(4)
     await fiber.dispose()
     expect(b.slots.entries('sidebar.workspaces')).toHaveLength(0)
     expect(b.slots.entries('conversation.hero.workspace')).toHaveLength(0)

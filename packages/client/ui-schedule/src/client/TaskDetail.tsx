@@ -1,4 +1,5 @@
 /** One retained task's rule, saved deliveries, run-time edits, deletion, and original-Session link. */
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
@@ -942,6 +943,7 @@ export function TaskDetail({
       </div>}
     >
       {confirming && <p className={css.confirmTitle}>{task.title}</p>}
+      {confirming && task.prompt !== task.title && <p className={css.confirmPrompt}>{task.prompt}</p>}
     </Modal>
   </>
 }
@@ -1590,11 +1592,11 @@ function RuleCard({
     return entries.map(item => counts.get(item.label) === 1 ? item
       : { ...item, label: `${item.label} · ${item.id}` })
   }, [disabled, shown.draft.timeZone, systemZone, t, zoneOpen])
-  const zoneLocale = t('time.locale')
-  const normalizedZoneQuery = zoneQuery.trim().toLocaleLowerCase(zoneLocale)
-  const zoneItems = zoneCatalog.filter(item => `${item.id} ${item.label}`
-    .toLocaleLowerCase(zoneLocale).includes(normalizedZoneQuery))
-  const recentItems = normalizedZoneQuery === '' ? recentZones.flatMap(zone =>
+  const zoneIndex = useMemo(() => new TextSearchIndex(zoneCatalog, item => ({ fuzzy: [item.id, item.label] })), [zoneCatalog])
+  const zoneIds = useMemo(() => new TextSearchIndex(zoneCatalog, item => ({ substring: [item.id] })), [zoneCatalog])
+  // A slash selects an IANA path. Localized labels can name a different region that shares the offset.
+  const zoneItems = (zoneQuery.normalize('NFKC').includes('/') ? zoneIds : zoneIndex).search(zoneQuery)
+  const recentItems = zoneQuery.trim() === '' ? recentZones.flatMap(zone =>
     zoneCatalog.find(item => item.id === zone) ?? []) : []
   const recentIds = new Set(recentItems.map(item => item.id))
   const availableZoneItems = zoneItems.filter(item => !recentIds.has(item.id))

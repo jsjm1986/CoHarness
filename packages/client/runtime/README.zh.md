@@ -9,6 +9,8 @@ kind: "package-reference"
 
 客户端 cordis 启动与不依赖 React 的对象服务：SlotRegistry 包装 SlotCore 并提供 renderer 数据源；SessionRuntime 拥有 Session 对象、列表与 scope 状态，以及供已注册 conversation view target 共用的事件窗口与历史分页。WorkspaceRuntime 依赖 SessionRuntime，拥有 Workspace 对象、列表／操作、默认目标派生、历史优先的 Workspace 入口（`openWorkspace`）、Workspace 重连入口（`connectWorkspace`），以及不带草稿选项的 New Session 全新 Session+Agent 铸造（`startSession`）。运行时把共享 Host 流分发给 Session 与 Workspace 所有者，并把每个通用 `host/remote-event` 帧交给 `ctx.remote.$dispatch`；各领域包通过 `ctx.remote.$on` 订阅自身 owner 事件，并自行决定使哪些缓存或会话行失效。客户端会话由 Host 创建；目录成员关系本身不分配浏览器 scope。首个显式引用创建本地代次，最后一个引用释放后销毁 scope 和历史窗口，但不终止 Host Agent。每个 `Session` 持有一个通用的 `ProjectionValueStore`，由历史记录尾部的 `projections` 块播种，并经 `session/projection` 帧按 seq 高者胜更新；领域键（含 `todos`）经 `projections.faceOf`／`useProjection` 读取，不经 `ConversationSnapshot`。该 store 还会通过 `SessionSummary.projectionValues` 发布一份引用稳定的完整值映射，使全局列表消费方无需为每个会话创建订阅，即可复用同一组投影。
 
+阅读提醒按已验证的账号、Runtime 和项目记录完成状态与手动未读标记。这些状态只保存在浏览器中。身份缺失或存储不可用时仅在内存中保留。首次加载列表不会把已有历史标为新消息。恢复提醒时先比较可见内容的序号，缺少序号时才比较修改时间。打开会话会清除待查看的完成和失败提示。
+
 受管多电脑入口分别读取已授权的 Runtime 列表和会话、工作区分页。展开电脑只读取对应 Runtime 的目录，此操作无需启动 Host。打开或新建对话时，客户端固定目标 Runtime，核验原生回执，并合并此次确认的工作区成员。用户重试同一次新建操作时，沿用原会话和预留标识。 经验证的新建回执可以直接用所属电脑的实际历史尾页初始化该会话。较早的 Host 或过大的尾页会对同一会话单独发起授权读取。首次连接时用事件流的订阅水位核对该尾页，出现缺口或后续重新连接时补读。
 
 可继续的子会话丢失发送回执时，已打开的 Session 会为相同草稿和投递模式的重试保留请求 ID。收到确认后，再次发送会使用新 ID。
@@ -29,7 +31,9 @@ kind: "package-reference"
 
 `SlotRegistry.bindStore(handle, sessionId?)` 解析已注册 handle 对应的框架实例。服务消费方与渲染入口共享该实例，并通过已声明的 actions 写入；未注册的 handle 或缺失的 Session 作用域会抛错。
 
-`Session.readCallHistory(callId, signal)` 通过已注册的 Conversation 定义组装独立聊天快照。它使用该 Session 的普通传输或带父地址的子会话传输，不改变可见历史，并随读取者或 Session 生命周期取消。调用者持有读取结果，不另建 Session 或持久缓存。
+`Session.readCallHistory(callId, signal)` 通过已注册的 Conversation 定义组装独立聊天快照。它使用该 Session 的普通传输或带父地址的子会话传输，详情与可见历史分开，并随读取者或 Session 生命周期取消。调用者持有读取结果，不另建 Session 或持久缓存。
+
+当前窗口的任一历史读取返回 `session-not-found`、`collaboration-forbidden`、`subagent-not-found` 或 `subagent-unauthorized` 时，运行时清除可见历史、摘录、队列、投影和尾页缓存。重新打开前，运行时忽略迟到的历史帧。临时错误和旧窗口的迟到响应保留当前对话。
 
 池化浏览器 Session 键编码所属 runtime 与原始 Host ID。列表、作用域 store、Workbench 窗格、保留的 binding、文件观察及已声明的 Remote 事件地址使用该键；runtime 保留原始 wire ID 和持久事件。多个 runtime 共有的裸 ID 会被拒绝，不会任意选择归属。`host.describe.runtimeTarget` 在打开历史前固定引导连接身份。已保留的 generation 不能改标为另一个 runtime。同一页面只在浏览器 Session 键、Runtime 和电脑均相符时才复用被中断的打开草稿。每个新建请求保留独立标识。即使编辑器复用了已保存的草稿，调用方仍能获知本次选择触发的准备操作何时结束。
 
@@ -92,6 +96,8 @@ Session 权限目录要求存在当前所有者。撤下 runtime 时，先移除
 订阅与 pin 共用元数据读取，最后一个持有者释放时取消未完成读取。文件变化由现有 Host 流交付，打开更多文件不会增加流。重连取消旧代次请求并复核活跃元数据；空闲资源若保留连接不可用的失败，在连接恢复后再次被订阅或 pin 时复核。版本不同则标记 changed，直到显式重新加载。临时失败保留元数据，权限拒绝、provider 移除或 runtime 移除会清除它。权限失败使用稳定错误代码，包括 HTTP 401/403 对应的 `access-revoked`；未收到 HTTP 响应的请求不能授权另一次读取。预览内容只保存在视图中，通过有界且带版本保护的 RPC 读取。
 
 `source(request)` 暴露原生 `getSnapshot`/`subscribe` 快照协议，消费方通过渲染器的 `keyedHooks` 机制绑定它，而不直接持有 registry。
+
+浏览器文件传输辅助函数（`downloadWorkspaceFile`、`uploadWorkspaceFile`、`downloadBlob`、`downloadTextFile`、`safeDownloadFilename`）经由目标运行时的认证 API 代理路由流式下载和上传工作区文件，并生成安全的单段下载文件名。可选的 `SaveToDocumentsService`（`ctx.userDocSave`）与 `observeUserDocSave(ctx)` 允许各插件在不硬依赖 `@deepseek-ai/dsh-client-ui-documents` 的前提下提供「保存到我的文档」能力。
 
 <a id="slot-declaration-injection"></a>
 ## Slot 声明注入
@@ -203,11 +209,19 @@ Sessions Pool 保存当前账号下已连接且已核验的 Runtime 和电脑组
 <a id="conversation-assembly"></a>
 ## Conversation 组装
 
+会话在视图切换期间保留 Host 采样时间与本地接收时钟。预取时在收到响应的那一刻记录样本，重新打开缓存页不会将时钟拨回。重新订阅或读取历史时，即使事件序号没变也能校时，无需重新发布投影。
+
 会话重放与[模型流](../../llm/llm/README.zh.md)一致，保留使用完整自定义元素名的普通 XML 示例。
 
 `resourceFailure(code)` 为已知的资源错误选择本地化提示，并标明能否恢复草稿。未知错误码沿用常规错误展示。
 
-每个 `Session` 都把连续事件窗口交给 `ConversationNodeAssembler`。`open()` 与 `loadOlder()` 在该会话尚未补全时请求 `detail: 'conversation'`；`ensureHistoryDetail()` 拉取 `detail: 'full'` 并按 seq 合并。窗口的 `baseSeq` 与尾部包含 `omittedSpans`，因此 conversation 档空洞不是 mux 缺口（[两档会话历史传输](../../../.agents/notes/implemented/architecture/2026-08-18-conversation-history-tier.zh.md)）。处于舞台的会话从 `historyWindowMode: 'tail'` 开始；接受 prompt 或观察到 `running` 后在后台最多补齐 `LIVE_HISTORY_RETAINED_PAGES` 页更早页面（[有界活动窗口](../../../.agents/notes/implemented/bug-fix/2026-09-03-bounded-live-window-and-incremental-reconnect.zh.md)），空闲且处于舞台的阅读器接近顶部时会自动请求一页更早历史。较早历史控件在自动分页失败或触及上限时保留为无障碍重试入口。释放最后一个引用会销毁浏览器窗口；再次获取引用时重新读取尾页。模型请求和实时事件流不等待补齐。普通会话在第一页完成后还会异步请求有界的 `session.historyIndex`；索引只包含轮次范围和简短预览，尚未驻留的标记会先读取所需的更早页面再跳转。插件注册业务 Definition，把单个事件映射为稳定的 `{kind, id}`，在唯一 start 事件处创建 State，折叠有关联的 update，再为已注册的视图目标构造最终节点。Assembler 负责 Context 索引、只读前序 Context 查询，以及引用稳定的 Turn/Step Location 索引。实时 append 只对每个 Definition 求值一次，并且只更新命中的 Context；加载更早分页时保留已有 Context 与节点身份，只匹配新 prepend 的事件，并重放前序依赖或 Location 事实发生变化的 Context。恢复尾页的序号与已打开窗口相接时，重连会将尾页合并进窗口。两者不相接时，处于舞台的会话最多向前读取三页，只有这些页连续接上已加载窗口才一起合并。读取的页面无法在上限内接上窗口，或会话不在舞台上时，恢复会安装已读到的尾页。补载明细只填充请求时的窗口。对话与事件视图保留实时回答片段，等待流结束帧发布暂存消息。
+每个 `Session` 都把连续事件窗口交给 `ConversationNodeAssembler`。`open()` 与 `loadOlder()` 在该会话尚未补全时请求 `detail: 'conversation'`；`ensureHistoryDetail()` 拉取 `detail: 'full'` 并按 seq 合并。窗口的 `baseSeq` 与尾部包含 `omittedSpans`，因此 conversation 档空洞不是 mux 缺口（[两档会话历史传输](../../../.agents/notes/implemented/architecture/2026-08-18-conversation-history-tier.zh.md)）。
+
+进入会话时先打开尾页。运行期间，浏览器检查是否已有本轮和上一轮的起点。找到两者、向前补满三页、已接收的 Fetch 响应达到 512 KiB 或经过四秒时停止自动补页。已有本轮问题和上轮回答的预览时，字节预算降为三分之一。最后一个响应可能超过字节阈值。`historyCoverage` 独立于详情档位，区分未加载、部分加载和完整窗口。重叠补页保留早先的行，按序号合并缺失区间。流式读取复用当前快照，追加普通文本时跳过已解析的前缀。首张连续的补页到达后即可阅读，无需等待后续请求。实时缺口修复可取消自动补页。切回时可复用已验证的内存尾页及其进度，总计最多保留 600 个事件，额外响应最多 768 KiB。手动加载的页面不会扩大该缓存。补齐详情后，原字节计数无法涵盖的额外前缀不再进入缓存。切回过期尾页时只发起一次刷新，修复缺口时复用已获取的连续页面。
+
+辅助导航索引 `session.historyIndex` 独立加载。切回时，同轮连续的工具和步骤事件可以在本地更新末条标记。遇到缺口、新问题或新回答时重新读取索引。仅有部分内容的轮次仍可通过导航标记请求轮首。运行期间每次跳转最多向前补六页，响应达到 1 MiB 时停止，之后可从已加载的最早连续页继续。空闲时启动的长距离跳转若遇到新一轮开始，会在当前页后停止。只有空闲时滚到顶部附近才会自动请求一页。详见[运行中历史恢复](../../../.agents/notes/implemented/bug-fix/2026-12-21-running-history-reentry.zh.md)。
+
+插件注册业务 Definition，把单个事件映射为稳定的 `{kind, id}`，在唯一 start 事件处创建 State，折叠有关联的 update，再为已注册的视图目标构造最终节点。Assembler 负责 Context 索引、只读前序 Context 查询，以及引用稳定的 Turn/Step Location 索引。实时 append 只对每个 Definition 求值一次，并且只更新命中的 Context；加载更早分页时保留已有 Context 与节点身份，只匹配新 prepend 的事件，并重放前序依赖或 Location 事实发生变化的 Context。恢复尾页的序号与已打开窗口相接时，重连会将尾页合并进窗口。两者不相接时，处于舞台的会话最多向前读取三页，只有这些页连续接上已加载窗口才一起合并。读取的页面无法在上限内接上窗口，或会话不在舞台上时，恢复会安装已读到的尾页。补载明细只填充请求时的窗口。对话与事件视图保留实时回答片段，等待流结束帧发布暂存消息。
 
 `IncrementalAssistantBlocks` 用追加的 chunk 片段维护助手输出。文本、推理和工具参数前缀只在消费方请求快照时拼接并清理，因此长流不会在每个 chunk 上复制完整前缀。
 
@@ -238,7 +252,7 @@ Trajectory Definition 组装出一条按时间顺序排列、以用途为判别�
 <a id="session-title-projection"></a>
 ## Session 标题投影
 
-`SessionManager` 独立于列表和 Session 实例到达情况，保留最近一次通过验证的 `session/title` 控制快照。seq 更高的事件会替换旧快照，标题时间戳计入列表新近程度；订阅基线会先丢弃 seq 超过其 `lastSeq` 的任何已保留标题，再接收可选的折叠标题。显式移除 Session 也会清除已保留标题。因此，面向客户端的 `SessionSummary.title` 只包含实际的持久化标题；`displayTitle` 始终存在，并依次回退到 cwd basename 和 Session id。冷态持久化会话会保持该回退值，直到打开或恢复会话，促使主机折叠并投影由日志支撑的标题。`ISession.rename` 用 unary 响应中的 `{title, seq}` 直接结算 `title` 投影格，遵循同一 seq 高者胜规则——列表行和所有 `useProjection('title')` 读者在推送帧到达前即更新；推送帧随后重放同一 seq 时为无操作。完整历史投影快照确认截至该序号缺失的键。同序号或更早的帧及列表局部更新无法恢复这些键。订阅回退到快照之前时，该缺失记录失效。
+`SessionManager` 独立于列表和 Session 实例到达情况，保留最近一次通过验证的 `session/title` 控制快照。seq 更高的事件会替换旧快照，标题时间戳计入列表新近程度；订阅基线会先丢弃 seq 超过其 `lastSeq` 的任何已保留标题，再接收可选的折叠标题。显式移除 Session 也会清除已保留标题。因此，面向客户端的 `SessionSummary.title` 只包含实际的持久化标题；`displayTitle` 始终存在，并依次回退到 cwd basename 和 Session id。冷态持久化会话会保持该回退值，直到打开或恢复会话，促使主机折叠并投影由日志支撑的标题。`ISession.rename` 用 unary 响应中的 `{title, seq}` 直接结算 `title` 投影格，遵循同一 seq 高者胜规则——列表行和所有 `useProjection('title')` 读者在推送帧到达前即更新；推送帧随后重放同一 seq 时为无操作。完整历史投影快照确认截至该序号缺失的键。同序号或更早的帧及列表局部更新无法恢复这些键。订阅回退到快照之前，或宿主插件热更新发出 `host/projections-changed` 帧时，该缺失记录失效，以便新的尾页基线在不重置待处理交互的前提下补充新增键或移除已撤回键。
 
 <a id="model-retry-projection"></a>
 ## 模型重试投影
@@ -250,7 +264,9 @@ reason 为 `max-tokens` 的 `turn/end` 会在该轮位置投影出一个 `turn-m
 <a id="session-forking"></a>
 ## 会话 fork
 
-`ISessions.fork({sessionId, atSeq?, increaseTitle?, onRenameFailure?})` 只在子会话摘要已能在本地寻址后才完成；该摘要携带源会话的谱系和 cwd，且 `blank: false`，由调用方决定是否打开。`increaseTitle: true` 会在 client 端根据源会话的持久化标题重命名子会话：尾部 `(N)` 或 `（N）` 递增并保留括号样式，其余标题追加 ` (1)`；源会话没有持久化标题时跳过改名。改名失败时保留子会话。若传入 `onRenameFailure`，它会收到拟用标题，调用方仍能取得子会话 ID。未传入时 promise 拒绝。这些选项仅在客户端使用。即使响应为 `workspace-attach-failed`，其中仍会标识 Host 已发布的子会话，因此 `SessionManager` 会先将这一部分成功对账，再让 `SessionForkError` 到达调用方，避免重试创建重复的子会话。客户端在后续改名时请求 `preserveForkNumber`，由 Host 为完整编号预留空间。
+将 `forkPurpose` 设为 `sidechat` 可请求可选的[侧边对话](../../experimental/client-ui-sidechat/README.zh.md)初始化函数。请求沿用现有运行环境和项目路由。调用方在侧栏打开返回的子会话之前必须确认源会话仍处于选中状态。
+
+`ISessions.fork({sessionId, forkPurpose?, atSeq?, increaseTitle?, onRenameFailure?})` 只在子会话摘要已能在本地寻址后才完成；该摘要携带源会话的谱系、cwd、`visibility`／`projectId` 以及响应自带的列表级 `projections`，且 `blank: false`，由调用方决定是否打开。`increaseTitle: true` 会在 client 端根据源会话的持久化标题重命名子会话：尾部 `(N)` 或 `（N）` 递增并保留括号样式，其余标题追加 ` (1)`；源会话没有持久化标题时跳过改名。改名失败时保留子会话。若传入 `onRenameFailure`，它会收到拟用标题，调用方仍能取得子会话 ID。未传入时 promise 拒绝。这些选项仅在客户端使用。即使响应为 `workspace-attach-failed`，其中仍会标识 Host 已发布的子会话，因此 `SessionManager` 会先将这一部分成功对账，再让 `SessionForkError` 到达调用方，避免重试创建重复的子会话。客户端在后续改名时请求 `preserveForkNumber`，由 Host 为完整编号预留空间。
 
 <a id="session-model-selection"></a>
 ## 会话模型选择

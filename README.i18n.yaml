@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 document:
-  en: 9344f38a1186c327debb32bb144387b7b1a0a7d3
-  zh: 587c39c2e7ac2cb629a9f32c32eef4bb4bee9ec1
+  en: 4758c97e2ccd3def35cc96c43183ac003c94d19e
+  zh: 69425071e575fde4e1295f33fc62a11205de8fcf
 /:
   en: 634fb8e1b79aea56
   zh: 634fb8e1b79aea56
 /coharness:
-  en: 5753383becee4ac8
-  zh: 010aa102c1522b92
+  en: b8a8227a39895b85
+  zh: 4049186fc52cdb4a
 /coharness/contents:
-  en: 145bca15c42fd695
-  zh: fbce628f955fa4ea
+  en: 221471e259742222
+  zh: 4b1782294eaf3022
 /coharness/who-it-is-for:
   en: 8e3d000d780efe78
   zh: 0f8fb1cc21e9126a
@@ -45,17 +45,17 @@ document:
   en: 2eaeb77b2e632f4b
   zh: f074c83eddce2171
 /coharness/repository-map:
-  en: 872bc3851c1b68ce
-  zh: 296c9690693122a4
+  en: 6cfe58a67edf2d3d
+  zh: 0a262747c0bb0cc9
 /coharness/development-and-verification:
   en: f188de375e83b18a
   zh: 911a22b58835c151
 /coharness/status-and-compatibility:
-  en: 40436209a43e5a13
-  zh: 87fe8e35a87dff86
+  en: a4ae584660695a88
+  zh: 26b355c2a3d867ff
 /coharness/contributing-and-support:
-  en: c2a718a234745eeb
-  zh: 9511ac58726f82a3
-/coharness/license-and-attribution:
-  en: 3dc994514d12696a
-  zh: cdeeb983a30c8ba9
+  en: ac72f50538f24381
+  zh: e291d427e7555d9b
+/coharness/license:
+  en: f6ed714a3511b816
+  zh: d0c740c883d85cfb

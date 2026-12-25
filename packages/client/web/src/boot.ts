@@ -24,7 +24,10 @@ import './abort-signal.ts'
 import './base.css'
 
 /** Module transport hook replaced by jsdom tests. */
-export type BootSeams = Pick<ClientModuleCreateOptions, 'loadBundle'>
+export type BootSeams = Pick<ClientModuleCreateOptions, 'loadBundle' | 'resolveAsset'> & {
+  /** React modules supplied by a trusted carrier before the first plugin materializes. */
+  readonly reactRuntime?: import('./seed.ts').ReactRuntime
+}
 
 /** Target description handed to an in-process SPA runtime switch. */
 export interface SoftRuntimeSwitchRequest {
@@ -185,22 +188,23 @@ export class AppWebEntry {
       if (moduleLoader === undefined) {
         throw new Error('web boot: window.__ModuleLoader__ bootstrap facade is missing')
       }
-      // A pre-injected transport (the worker preview page) owns bundle bytes;
-      // its loadBundle is the default and explicit seams still win. The global
-      // is `ClientTransportHooks`, owned by @deepseek-ai/dsh-client-connection;
-      // this structural slice reads one optional member without adding a
-      // package edge.
+      // A pre-injected transport (the worker preview page) owns bundle and asset
+      // bytes; its loadBundle and resolveAsset are the defaults and explicit
+      // seams still win. The global is `ClientTransportHooks`, owned by
+      // @deepseek-ai/dsh-client-connection; this structural slice reads its
+      // optional members without adding a package edge.
       const transport = (globalThis as {
-        __DSH_TRANSPORT__?: { loadBundle?: ClientModuleCreateOptions['loadBundle'] }
+        __DSH_TRANSPORT__?: Pick<ClientModuleCreateOptions, 'loadBundle' | 'resolveAsset'>
       }).__DSH_TRANSPORT__
       const { getStaticModules } = await platform
       if (this.lifetime.signal.aborted) return
       markBootStage('seed-ready')
       this.modules = moduleLoader.create({
         boot: win.__DSH_BOOT__,
-        staticModules: getStaticModules(),
+        staticModules: getStaticModules(this.seams?.reactRuntime),
         ...remoteIndex === undefined ? {} : { preloadedBundles: remoteIndex.preloadedBundles },
         ...transport?.loadBundle === undefined ? {} : { loadBundle: transport.loadBundle },
+        ...transport?.resolveAsset === undefined ? {} : { resolveAsset: transport.resolveAsset },
         ...this.seams,
       })
       const modules = this.modules

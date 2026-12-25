@@ -8,6 +8,7 @@
 
 import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
 import type {} from '@deepseek-ai/dsh-commands/types'
+import type {} from '@deepseek-ai/dsh-computer-use/types'
 import type {} from '@deepseek-ai/dsh-cordis-host-runner/types'
 import type {} from '@deepseek-ai/dsh-credentials/types'
 import type {} from '@deepseek-ai/dsh-goal/types'
@@ -35,6 +36,7 @@ export const API_REMOTE_FORWARDED_EVENTS = [
   { event: 'agent-preset/selected', mode: 'emit', resources: { session: (sessionId): SessionId => sessionId } },
   { event: 'approval/request', mode: 'waterfall' },
   { event: 'commands/change', mode: 'emit' },
+  { event: 'computer-use/activity', mode: 'emit', resources: { session: (sessionId): SessionId => sessionId } },
   { event: 'credentials/record-updated', mode: 'emit' },
   { event: 'credentials/reference-updated', mode: 'emit' },
   { event: 'cordis/request-run', mode: 'emit', resources: { session: (request): SessionId => request.agentId } },

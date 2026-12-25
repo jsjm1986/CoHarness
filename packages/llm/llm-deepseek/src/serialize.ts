@@ -106,7 +106,7 @@ export function serialize(
     if (message.role === 'system') {
       const texts = message.content.filter(block => block.type === 'text')
       if (texts.length !== message.content.length) return unsupported('non-text system message')
-      const text = texts.map(block => block.text).join('')
+      const text = texts.map(block => block.text).join(message.source.sections === undefined ? '' : '\n\n')
       if (inHistory && messages.length > 0) {
         if (text.length === 0) return unsupported('empty in-history system update')
         systemUpdates.push({ role: 'system', content: [{ type: 'text', text }] })

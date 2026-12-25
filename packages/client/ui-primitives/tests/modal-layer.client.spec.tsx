@@ -37,7 +37,7 @@ it('isolates background controls and preserves the original opener when a lower 
   expect(document.activeElement).toBe(opener)
 })
 
-it('isolates ancestor siblings for a dialog portaled inside the application and skips hidden tab stops', () => {
+it('isolates ancestor siblings and cycles past hidden, disabled and programmatic-only controls', () => {
   const app = document.createElement('div')
   const outside = document.createElement('button')
   const portal = document.createElement('div')
@@ -48,7 +48,10 @@ it('isolates ancestor siblings for a dialog portaled inside the application and 
     const dialog = useRef<HTMLDivElement>(null)
     useModalLayer(dialog, true, vi.fn())
     return createPortal(<div ref={dialog} role="dialog" aria-modal="true" tabIndex={-1}>
-      <button type="button">First</button><button type="button" style={{ display: 'none' }}>Hidden</button><button type="button">Last</button>
+      <button type="button" style={{ display: 'none' }}>Hidden</button>
+      <button type="button">First</button><button type="button">Last</button>
+      <button type="button" tabIndex={0} disabled>Saving</button>
+      <button type="button" tabIndex={-1}>Inactive model</button>
     </div>, portal)
   }
   const view = render(<Inner />)

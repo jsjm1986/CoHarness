@@ -46,6 +46,7 @@ describe('shared Schedule management', () => {
     const sessionId = SessionId('cold-timer-owner')
     const record = await service.create(sessionId, { prompt: 'Later', after_seconds: 3600, title: 'Later' })
     expect(ctx.agents.get(sessionId)).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(0)
     expect(ctx.bail('runtime/idle-release-check')).toBe('busy')
     expect(await service.delete({ id: record.id, sessionId })).toEqual({ id: record.id, deleted: true })
     await vi.advanceTimersByTimeAsync(0)
@@ -335,6 +336,37 @@ describe('shared Schedule management', () => {
     expect(await service.list({ sessionId })).toEqual([record])
   })
 
+  it('arms the committed timer even when a listener failure cannot be formatted', async () => {
+    const { service, ctx } = await setup()
+    const toString = vi.fn(() => { throw new Error('unprintable') })
+    ctx.on('schedule/changed', () => { throw Object.assign(new Error('listener'), { toString }) })
+    const sessionId = SessionId('unprintable-listener')
+    const record = await service.create(sessionId, { prompt: 'Stored', after_seconds: 60, title: 'Stored' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(toString).toHaveBeenCalledOnce()
+    expect(await service.list({ sessionId })).toEqual([record])
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it('preserves the committed task when dispatch itself fails before listener aggregation', async () => {
+    const test = await harness({ direct: true })
+    tests.push(test)
+    const { ctx, service } = test
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    const dispatch = ctx.emit.bind(ctx)
+    const emit = vi.spyOn(ctx, 'emit').mockImplementation((...args: unknown[]) => {
+      if (args[0] === 'schedule/changed') throw new Error('dispatch unavailable')
+      Reflect.apply(dispatch, ctx, args)
+    })
+    const sessionId = SessionId('dispatch-failure')
+    try {
+      const record = await service.create(sessionId, { prompt: 'Stored', after_seconds: 60, title: 'Stored' })
+      expect(emit).toHaveBeenCalledWith('schedule/changed')
+      expect(warn).toHaveBeenCalledWith('schedule: schedule/changed listener failed: Error: dispatch unavailable')
+      expect(await service.list({ sessionId })).toEqual([record])
+    } finally { emit.mockRestore(); warn.mockRestore() }
+  })
+
   it('contains a throwing change listener but still persists the task and arms the timer', async () => {
     const { service, ctx, pool } = await setup()
     const warn = vi.spyOn(ctx.logger, 'warn')
@@ -348,7 +380,10 @@ describe('shared Schedule management', () => {
     expect(pool.media.get('schedule')!.tables.get('tasks')!.get(record.id))
       .toEqual({ record, sessionId, status: 'active', deliveryHistory: { records: [], earlierRecordsUnavailable: false } })
     expect(vi.getTimerCount()).toBe(1)
-    expect(warn).toHaveBeenCalledWith('schedule: schedule/changed listener failed: Error: observer failed')
+    expect(warn).toHaveBeenCalledWith(
+      'schedule: schedule/changed listener failed: AggregateError: one or more listeners of event '
+      + '"schedule/changed" failed [Error: observer failed]',
+    )
   })
 })
 

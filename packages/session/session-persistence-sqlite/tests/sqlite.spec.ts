@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { once } from 'node:events'
-import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -544,6 +544,21 @@ describe('SessionPersistenceSqlite schema ownership', () => {
       clock.mockRestore()
     }
     expect(attempts).toBe(5)
+  })
+
+  it('leaves an upstream schema-v3 database byte-for-byte unchanged', async () => {
+    const path = await freshDbPath('dsh-upstream-sqlite-v3-')
+    const foreign = new DatabaseSync(path)
+    try {
+      // Upstream dsh-v0.3.0-rc.3 schema, Git blob b5f4e510505faa542eb688a59a59b86337bafae8.
+      foreign.exec(testSql('upstream-schema-v3'))
+      foreign.exec(testSql('upstream-segment-v3'))
+    } finally {
+      foreign.close()
+    }
+    const original = await readFile(path)
+    await expect(openDatabase(DatabaseSync, path, 'wal', DEFAULT_BUSY_TIMEOUT_MS)).rejects.toThrow(/schema version 3.*incompatible/)
+    expect(await readFile(path)).toEqual(original)
   })
 
   it('rejects unversioned, incompatible, and foreign-application databases', async () => {

@@ -1,0 +1,20 @@
+diff --git a/dev/index.js b/dev/index.js
+--- a/dev/index.js
++++ b/dev/index.js
+@@ -130,6 +130,3 @@
+     }
+-
+-    vecs.push(events.slice())
+-    events.length = 0
+-
++    // Earlier events are already in place. Append only the edited suffix.
+     let slice = vecs.pop()
+diff --git a/index.js b/index.js
+--- a/index.js
++++ b/index.js
+@@ -126,4 +126,3 @@
+     }
+-    vecs.push(events.slice());
+-    events.length = 0;
++    // Earlier events are already in place. Append only the edited suffix.
+     let slice = vecs.pop();

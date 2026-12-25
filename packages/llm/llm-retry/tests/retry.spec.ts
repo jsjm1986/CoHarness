@@ -962,7 +962,7 @@ describe('provider-routed retry policy', () => {
     })
   })
 
-  it('fails a captured callback after disposal without entering downstream policy', async () => {
+  it('continues a captured waterfall past the disposed retry listener', async () => {
     const adapter = new ScriptedAdapter([new LlmError('bad key', 'AUTH')])
     const captured = Promise.withResolvers<undefined>()
     let invokeCaptured: (() => Promise<void>) | undefined
@@ -993,7 +993,7 @@ describe('provider-routed retry policy', () => {
     await invokeCaptured()
     await idle
 
-    expect(downstreamCalls).toBe(0)
+    expect(downstreamCalls).toBe(1)
     expect(adapter.requests).toHaveLength(1)
   })
 

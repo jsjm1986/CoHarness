@@ -1,7 +1,81 @@
 import { composeError, Context } from '@deepseek-ai/cordis'
-import type { Dict } from '@deepseek-ai/cosmokit'
+import { isNonNullable, type Dict } from '@deepseek-ai/cosmokit'
+import url from 'node:url'
 import { Entry, type EntryOptions } from './entry.ts'
 import { EntryGroup } from './group.ts'
+import { EntryValidationError, validateOptions, type SourceLocation } from './utils.ts'
+import { createResolve } from '../resolve.ts'
+
+// A Windows drive-letter path, e.g. `C:\app\plugin.js` or `C:/app/plugin.js`.
+const driveLetter = /^[A-Za-z]:[\\/]/
+
+// Node names the modules only in the message:
+// `Cannot find (module|package) '<target>' imported from <parent>`
+function parseNotFound(error: any) {
+  if (error?.code !== 'ERR_MODULE_NOT_FOUND' || typeof error.message !== 'string') return
+  // later lines are hints, e.g. `Did you mean to import ...?`
+  const [first, ...hints] = error.message.split('\n') as string[]
+  const match = first.match(/^(Cannot find (?:module|package) '.*') imported from (.*)$/)
+  if (match) return { description: match[1], parent: match[2], hints }
+}
+
+function toPath(href: string) {
+  try {
+    return href.startsWith('file:') ? url.fileURLToPath(href) : href
+  } catch {
+    return href
+  }
+}
+
+/** A configured plugin module that cannot be found, as opposed to a missing module imported by that plugin. */
+export class ModuleNotFoundError extends Error {
+  name = 'ModuleNotFoundError'
+  code = 'ERR_MODULE_NOT_FOUND'
+
+  /**
+   * @param specifier - Entry `name` that failed to resolve.
+   * @param message - Node's description and hints, without its importer.
+   */
+  constructor(public specifier: string, message: string) {
+    super(message)
+  }
+}
+
+/**
+ * One tree-side mutation, reported to `EntryTree.commit()` synchronously after
+ * it has been applied to `entry.options` / `group.data`.
+ *
+ * - `options` absent: the entry was removed from `group`.
+ * - `legacy` absent: the entry was created in `group`.
+ * - both present: the entry was updated and now lives in `group`; `from` is
+ *   the group it left if the update moved it within the same tree. A move to
+ *   another tree reports a removal to the source tree and a creation to the
+ *   destination tree.
+ *
+ * `id` is local to the receiving tree; `Entry.id` prefixes it with the parent
+ * tree's path. Only `EntryTree` mutation methods and explicit Fiber saves
+ * report changes; file-driven `EntryGroup` reconciliation does not.
+ */
+export interface EntryChange {
+  id: string
+  group: EntryGroup
+  from?: EntryGroup
+  options?: EntryOptions
+  legacy?: EntryOptions
+}
+
+/** The entry and the same-tree members of its group, recursively. */
+function members(entry: Entry): Entry[] {
+  const { tree } = entry.parent
+  const result = [entry]
+  const group = entry.subgroup
+  if (group?.tree !== tree) return result
+  for (const options of group.data) {
+    const member = tree.store[options.id]
+    if (member?.parent === group) result.push(...members(member))
+  }
+  return result
+}
 
 /** Mutable tree of loader entries. Persistence is supplied by subclasses. */
 export abstract class EntryTree {
@@ -11,8 +85,6 @@ export abstract class EntryTree {
   public enableLogs?: boolean
   public root: EntryGroup
   public store: Dict<Entry> = Object.create(null)
-  /** Last admitted file or overlay update, included when a caller waits for the tree to settle. */
-  protected pendingUpdate?: Promise<void> | undefined
   private readonly pendingTasks = new Set<Promise<void>>()
 
   constructor(ctx: Context) {
@@ -49,19 +121,13 @@ export abstract class EntryTree {
     })
   }
 
-  private collectUpdates(tasks: Promise<void>[]) {
-    if (this.pendingUpdate) tasks.push(this.pendingUpdate)
-    tasks.push(...this.pendingTasks)
-  }
-
-  /** Return pending imports and fiber lifecycles. Explicit settlement includes tree updates and removed rows. */
-  getTasks(includeTreeUpdates = false) {
-    const tasks: Promise<void>[] = []
-    if (includeTreeUpdates) this.collectUpdates(tasks)
+  /** Return pending import and lifecycle tasks owned by this tree. */
+  getTasks() {
+    const tasks: Promise<void>[] = [...this.pendingTasks]
     for (const entry of this.entries()) {
       const task = entry._initTask || entry.fiber?.inertia
       if (task) tasks.push(task)
-      if (includeTreeUpdates) entry.subtree?.collectUpdates(tasks)
+      if (entry.subtree) tasks.push(...entry.subtree.pendingTasks)
     }
     return tasks
   }
@@ -69,12 +135,19 @@ export abstract class EntryTree {
   /** Wait until this tree has no pending import or lifecycle tasks. */
   async await() {
     while (true) {
-      const tasks = this.getTasks(true)
+      const tasks = this.getTasks()
       if (!tasks.length) return
       await Promise.allSettled(tasks)
     }
   }
 
+  /**
+   * Assign a random tree-local id when `options.id` is absent. Explicit ids
+   * may contain `EntryTree.sep`; `resolve()` and `resolveGroup()` cannot
+   * address such entries by nested path.
+   * @param options - Entry options; a generated id is written to `options.id`.
+   * @returns The existing or generated id.
+   */
   ensureId(options: Partial<EntryOptions>) {
     if (!options.id) {
       do {
@@ -108,62 +181,130 @@ export abstract class EntryTree {
   /** Create an entry in the root group or a nested group. */
   async create(options: Omit<EntryOptions, 'id'>, parent: string | null = null, position = Infinity) {
     const group = this.resolveGroup(parent)
+    const issues = validateOptions(options, EntryTree.sep, true)
+    if (issues.length) throw new EntryValidationError(issues)
+    const id = group.tree.ensureId(options)
     group.data.splice(position, 0, options as EntryOptions)
-    group.tree.write()
+    group.tree.commit({ id, group, options: options as EntryOptions })
     return group.create(options)
   }
 
   /** Stop and remove an entry from its parent group. */
   remove(id: string) {
     const entry = this.resolve(id)
-    entry.parent.remove(entry.options.id)
-    entry.parent.tree.write()
+    const group = entry.parent
+    const legacy = entry.options
+    group.remove(legacy.id)
+    group.tree.commit({ id: legacy.id, group, legacy })
   }
 
   /** Update an entry and optionally move it to another group. */
   async update(id: string, options: Omit<EntryOptions, 'id' | 'name'>, parent?: string | null, position?: number) {
     const entry = this.resolve(id)
     const source = entry.parent
+    const legacy = { ...entry.options }
+    const issues = validateOptions(Entry.merge({ ...legacy }, options), EntryTree.sep, true)
+    if (issues.length) throw new EntryValidationError(issues)
     if (parent !== undefined) {
       const target = this.resolveGroup(parent)
-      const localId = entry.options.id
       for (let owner = target.ctx.fiber.entry; owner; owner = owner.parent.ctx.fiber.entry) {
         if (owner === entry) throw new Error(`cannot move entry ${id} into its own subtree`)
       }
-      if (target.tree !== source.tree) {
-        if (target.tree.store[localId]) throw new Error(`destination already contains entry ${localId}`)
-        delete source.tree.store[localId]
-        target.tree.store[localId] = entry
+      const moved = target.tree === source.tree ? [] : members(entry)
+      for (const member of moved) {
+        const { id } = member.options
+        if (target.tree.store[id]) throw new Error(`entry ${id} already exists in the target tree`)
       }
       source.unlink(entry.options)
       target.data.splice(position ?? Infinity, 0, entry.options)
       entry.parent = target
-      target.tree.write()
+      // The target tree owns the moved entries from now on, so that it adopts
+      // them instead of creating new ones when it reconciles its source.
+      for (const member of moved) {
+        delete source.tree.store[member.options.id]
+        target.tree.store[member.options.id] = member
+        if (member.subgroup?.tree === source.tree) member.subgroup.tree = target.tree
+      }
     }
-    source.tree.write()
-    return entry.update(options, false, true)
+    // `Entry.update` assigns the new options before its first `await`, so the
+    // change is fully visible to `commit()` once the call returns.
+    const task = entry.update(options, false, true)
+    if (entry.parent.tree !== source.tree) {
+      // a move across trees removes the entry from the source tree and
+      // creates it in the target tree
+      source.tree.commit({ id: legacy.id, group: source, legacy })
+      entry.parent.tree.commit({ id: legacy.id, group: entry.parent, options: entry.options })
+    } else {
+      const from = entry.parent === source ? undefined : source
+      entry.parent.tree.commit({ id: legacy.id, group: entry.parent, from, options: entry.options, legacy })
+    }
+    return task
   }
 
-  /** Import a plugin module from a specifier or `cordis:` builtin. */
+  /**
+   * Import a plugin module from a specifier or `cordis:` builtin. On Windows a drive-letter path is imported as a file URL.
+   * Rejects with `ModuleNotFoundError` when the specifier itself cannot be found; other import errors propagate unchanged.
+   */
   import(name: string, getOuterStack?: () => string[]) {
     if (name.startsWith('cordis:')) {
       return this.ctx.loader.builtins[name.slice(7)]
     }
+    // On Windows, a drive-letter path is converted with `pathToFileURL`.
+    if (process.platform === 'win32' && driveLetter.test(name)) {
+      name = url.pathToFileURL(name).href
+    }
+    // to tell `name` apart from a module it imports
+    let parent: string | undefined
+    // the helper resolves `name` only
+    let unresolved: unknown
     return composeError(async (info) => {
       // ModuleJob.run
       // onImport.tracePromise.__proto__
       // internal.import
       info.offset += 3
       if (this.ctx.loader.internal) {
-        return await this.ctx.loader.internal.import(name, this.ctx.baseUrl!, {})
+        parent = this.ctx.baseUrl!
+        return await this.ctx.loader.internal.import(name, parent, {})
       } else if (name.startsWith('.')) {
+        parent = import.meta.url
         return await import(/* @vite-ignore */new URL(name, this.ctx.baseUrl).href)
       } else {
-        return await import(/* @vite-ignore */name)
+        const resolve = await createResolve(this.ctx.baseUrl)
+        let url = name
+        if (resolve) {
+          try {
+            url = resolve(name)
+          } catch (error) {
+            unresolved = error
+            throw error
+          }
+        }
+        parent = import.meta.url
+        return await import(/* @vite-ignore */ url)
       }
-    }, getOuterStack)
+    }, getOuterStack).catch((error: unknown) => {
+      const notFound = parseNotFound(error)
+      if (!notFound) throw error
+      if (error !== unresolved && (!parent || notFound.parent !== toPath(parent))) throw error
+      const result = new ModuleNotFoundError(name, [notFound.description, ...notFound.hints].join('\n'))
+      const frames = getOuterStack?.() ?? []
+      // Node's frames are those of its resolver
+      if (frames.length) result.stack = [`${result.name}: ${result.message}`, ...frames].join('\n')
+      throw result
+    })
   }
 
-  /** Persist current tree state. In-memory trees may implement this as a no-op. */
-  abstract write(): void
+  /** Report an applied mutation synchronously. In-memory trees may use a no-op. */
+  abstract commit(change: EntryChange): void
+
+  /**
+   * Where a value of the entry options is written. A path that leaves the
+   * source falls back to its deepest written ancestor.
+   * @param _id - Tree-local entry id.
+   * @param _path - Path inside the entry options.
+   * @returns The source position, or undefined for trees without a source file.
+   */
+  getLocation(_id: string, _path: PropertyKey[]): SourceLocation | undefined {
+    return undefined
+  }
 }

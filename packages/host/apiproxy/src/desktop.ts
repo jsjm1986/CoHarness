@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { CollaborationAuthority } from '@deepseek-ai/dsh-collaboration'
 import { ComputerUseUnavailableError, computerUseUnavailableReason } from '@deepseek-ai/dsh-computer-use'
-import type { DesktopApi, DesktopStatus } from './api/desktop.ts'
+import type { DesktopApi, DesktopConfirmation, DesktopStatus } from './api/desktop.ts'
 import type { RpcError, RpcRequest, RpcResponse } from './api/rpc.ts'
 
 interface Options {
@@ -67,18 +67,45 @@ export function createDesktopApi(ctx: Context, options: Options): DesktopApi {
     pending.add(work)
     try { return await work } finally { completed.abort(); pending.delete(work) }
   }
+  /** The live phase belongs to this Runtime, so the durable application record does not carry it. */
+  const withActivity = (agent: Agent, user: DesktopConfirmation): DesktopConfirmation => {
+    const activity = ctx.get('computerUseAuthorization')?.activity?.(agent, user.userId)
+    return activity === undefined ? user : { ...user, activity }
+  }
   return {
     status: (request, signal) => invoke<DesktopStatus>(request, signal, async (agent, abort) => {
       const unavailableReason = computerUseUnavailableReason(ctx)
       if (unavailableReason !== undefined) return { unavailableReason }
-      return await ctx.get('computerUseAuthorization')?.confirmation?.read(agent, abort) ?? null
+      const authorization = ctx.get('computerUseAuthorization'), policy = authorization?.confirmation
+      if (!policy) return null
+      const user = withActivity(agent, await policy.read(agent, abort))
+      const provider = ctx.get('computerUse')?.preview
+      if (!provider) return user
+      if (!user.eligible || !user.confirmed || !user.occupancy.available) {
+        provider.clear(agent, user.userId)
+        return user
+      }
+      const { capturePreview: capture = false, afterFrame } = request.payload
+      const preview = await provider.read(agent, user, capture ? afterFrame === undefined ? {} : { after: afterFrame } : undefined, abort)
+      if (!preview) return user
+      if (!capture) return { ...user, preview: preview.intervalMs === undefined ? {} : { intervalMs: preview.intervalMs } }
+      const current = withActivity(agent, await policy.read(agent, abort))
+      if (current.userId !== user.userId || current.nodeId !== user.nodeId || current.desktop !== user.desktop
+        || current.rootSessionId !== user.rootSessionId || !current.confirmed || !current.eligible
+        || !current.occupancy.available || ctx.get('computerUse')?.preview !== provider) {
+        provider.clear(agent, user.userId)
+        throw new Error('Desktop preview authorization changed.')
+      }
+      return { ...current, preview }
     }, true),
     confirm: (request, signal) => invoke(request, signal, async (agent, abort) => {
       const unavailableReason = computerUseUnavailableReason(ctx)
       if (request.payload.confirmed && unavailableReason !== undefined) throw new ComputerUseUnavailableError(unavailableReason)
       const policy = ctx.get('computerUseAuthorization')?.confirmation
       if (policy === undefined) throw new Error('Managed desktop confirmation is not configured.')
-      return policy.set(agent, request.payload, request.payload.confirmed, abort)
+      const updated = withActivity(agent, await policy.set(agent, request.payload, request.payload.confirmed, abort))
+      if (!request.payload.confirmed) ctx.get('computerUse')?.preview?.clear(agent, updated.userId)
+      return updated
     }),
   }
 }

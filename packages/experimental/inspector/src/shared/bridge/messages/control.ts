@@ -18,10 +18,28 @@ export interface InspectorWorkerConfig {
   readonly maxDisconnectedCordisTrees: number
 }
 
+/** Stall profiling limits shared by the Host heartbeat and the Worker profiler. */
+export interface InspectorStallConfig {
+  /** Heartbeat gap, in milliseconds, that counts as a stall. */
+  readonly thresholdMs: number
+  /** Host heartbeat and Worker polling interval in milliseconds; smaller than `thresholdMs`. */
+  readonly heartbeatIntervalMs: number
+  /** V8 sampling interval in microseconds; applied when a profiler starts and fixed while it runs. */
+  readonly samplingIntervalUs: number
+  /** Stall-free profile length, in milliseconds, after which the profile is discarded and restarted. */
+  readonly windowMs: number
+  /** Stall length, in milliseconds, at which the profile is captured while the stall continues. */
+  readonly maxCaptureMs: number
+  /** Captured stall profiles retained for DevTools connections. */
+  readonly maxProfiles: number
+}
+
 /** Structured-clone payload used to start the Inspector Worker. */
 export interface InspectorWorkerBoot<Port> {
   readonly config: InspectorWorkerConfig
   readonly hostSourcePort: Port
+  /** Optional, private channel for the independently enabled profiler. */
+  readonly stall?: { readonly config: InspectorStallConfig; readonly heartbeat: SharedArrayBuffer; readonly port: Port }
 }
 
 /** Host request to stop accepting traffic and close every Worker-owned resource. */

@@ -1,4 +1,5 @@
 /** Historical reviews use persisted Session references and survive independent Host lifetimes. */
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +12,7 @@ import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Changes from '../src/index.ts'
+import { ReviewStore } from '../src/review-store.ts'
 import { endTurn, git, settle, startTurn, toolCall } from './support.ts'
 
 const roots: string[] = []
@@ -104,4 +106,37 @@ it.each(['incomplete', 'legacy', 'missing-workspace'] as const)('preserves the m
   if (kind === 'incomplete') expect(summary).toMatchObject({ turn: 1, incomplete: true, cwd: root })
   else expect(summary).toBeUndefined()
   expect(await reopened.workspaceChanges.diff(id, event.seq, 0, new AbortController().signal)).toBeUndefined()
+})
+
+it('records end-of-turn hashes and deletions only while the verification consumer is active', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'verification-workspace-review-'))
+  roots.push(root)
+  const cwd = join(root, 'workspace')
+  git(root, 'init', '-q', cwd)
+  await writeFile(join(cwd, 'file.txt'), 'original\n')
+  const ctx = await boot(root)
+  const session = ctx.sessions.create(SessionId('fingerprints'), { meta: { cwd } })
+  const release = ctx.workspaceChanges.enableVerification!(), other = ctx.workspaceChanges.enableVerification!()
+  release()
+  const signal = new AbortController().signal
+  const turn = async (n: number, content?: string) => {
+    startTurn(session, n)
+    await settle(ctx, session)
+    if (content === undefined) await rm(join(cwd, 'file.txt'))
+    else await writeFile(join(cwd, 'file.txt'), content)
+    toolCall(session, n, 'bash', { command: 'edit fixture' })
+    endTurn(session, n)
+    await settle(ctx, session)
+    const event = session.snapshotEvents().filter(event => event.type === 'workspace/changes').at(-1)!
+    const position = { createdAt: session.header.createdAt, time: event.time, seq: event.seq }
+    return ctx.workspaceChanges.verification!(session.id, event.data.reviewId!, position, signal)
+  }
+  expect(await turn(1, 'new\n')).toEqual({ cwd, files: [{ path: 'file.txt', sha256: createHash('sha256').update('new\n').digest('hex') }] })
+  expect(await turn(2)).toEqual({ cwd, files: [{ path: 'file.txt', sha256: null }] })
+  const save = vi.spyOn(ReviewStore.prototype, 'saveVerification').mockRejectedValueOnce(new Error('no space'))
+  expect(await turn(3, 'local only\n')).toEqual({ cwd, files: [{ path: 'file.txt' }] })
+  expect(save).toHaveBeenCalledOnce()
+  other()
+  expect(await turn(4, 'again\n')).toEqual({ cwd, files: [{ path: 'file.txt' }] })
+  expect(save).toHaveBeenCalledOnce()
 })

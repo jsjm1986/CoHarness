@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { SERVICE_API } from '@deepseek-ai/dsh-tool-cordis/src/api-catalog.ts'
+import { SERVICE_API } from '@deepseek-ai/dsh-cordis-host-runner/src/api-catalog.ts'
 import { REMOTE_SESSION_POLICIES } from '../src/api/remote-session-routing.ts'
 import {
   ADMIN_TERMINAL_ENDPOINTS,
@@ -12,6 +12,7 @@ import {
   PROJECT_TYPERT_PROCESS_WIDE_OPERATIONS,
   PROJECT_TYPERT_PROCESS_WIDE_READS,
   PROJECT_TYPERT_REGISTRY_AUTHORIZED,
+  SHARE_TYPERT_WRITE_ENDPOINTS,
   USER_TERMINAL_ENDPOINTS,
 } from '../src/api-proxy.ts'
 import { type BoundService, remoteEndpoints } from './fixtures/remote-policy-endpoints.ts'
@@ -64,6 +65,11 @@ describe('remote endpoint policy coverage', () => {
       expect(classified.has(endpoint), `${endpoint} has no project-scope policy`).toBe(true)
     },
   )
+
+  it.each([...SHARE_TYPERT_WRITE_ENDPOINTS])('share write entry %s is a declared Session write', (endpoint) => {
+    expect(endpoints.has(endpoint), `${endpoint} names no declared endpoint`).toBe(true)
+    expect(REMOTE_SESSION_POLICIES[endpoint]?.action).toBe('write')
+  })
 
   it.each([...classified])('policy entry %s resolves to a declared endpoint', (endpoint) => {
     expect(endpoints.has(endpoint), `policy entry ${endpoint} names no declared endpoint`).toBe(true)

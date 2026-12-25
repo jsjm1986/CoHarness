@@ -35,7 +35,7 @@ export class GatewayUserTerminalAuthorization implements UserTerminalAuthorizati
     const combined = AbortSignal.any([signal, this.lifetime.signal])
     combined.throwIfAborted()
     if (!this.available() || principal === undefined || principal.claims.purpose !== undefined
-      || principal.claims.expiresAt <= Date.now()) throw denied()
+      || principal.claims.share !== undefined || principal.claims.expiresAt <= Date.now()) throw denied()
     const response = await this.runtime.request('/internal/runtime/execution/terminal-authorize', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId }), principal, signal: combined,
     })
@@ -70,7 +70,7 @@ export class GatewayUserTerminalAuthorization implements UserTerminalAuthorizati
   verifyUpgradeCreator(creator: TerminalCreatorId): boolean {
     const principal = this.runtime.current?.()
     if (!this.available() || principal === undefined || principal.claims.purpose !== undefined
-      || principal.claims.expiresAt <= Date.now()) return false
+      || principal.claims.share !== undefined || principal.claims.expiresAt <= Date.now()) return false
     const expected = JSON.stringify([
       this.runtime.organization, this.runtime.identity.kind, this.runtime.identity.id, principal.claims.user.id,
     ]) as TerminalCreatorId
