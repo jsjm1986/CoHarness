@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
  * Package subtrees whose OS, confinement, process, filesystem, or native host
  * integrations run in full on the Darwin parity lane.
  */
-export const DARWIN_PARITY_PACKAGE_PREFIXES: readonly string[] = [
+const DARWIN_PARITY_PACKAGE_PREFIXES: readonly string[] = [
   'packages/attachment/userdoc-local/',
   'packages/fs/',
   'packages/host/directory-picker-auto/',
@@ -26,7 +26,7 @@ export const DARWIN_PARITY_PACKAGE_PREFIXES: readonly string[] = [
 ]
 
 /** Source markers indicating a test file exercises Darwin-specific branches. */
-export const DARWIN_SIGNAL_PATTERN = /\bdarwin\b|sandbox-exec|seatbelt|\/private\/tmp/i
+const DARWIN_SIGNAL_PATTERN = /\bdarwin\b|sandbox-exec|seatbelt|\/private\/tmp/i
 
 const SPEC_FILE_RE = /\.spec\.tsx?$/
 
