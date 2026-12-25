@@ -53,7 +53,7 @@ describe('verify-human-attribution rules', () => {
       labels: ['kind/dependency'],
       user: { login: 'dependabot[bot]', type: 'Bot' },
       commits: [{
-        sha: '72195a2bf87ae80616e586f7307e0eca718996ce',
+        sha: '1111111111111111111111111111111111111111',
         message: 'build(deps): bump koffi from 3.1.1 to 3.3.8\n\nSigned-off-by: dependabot[bot] <support@github.com>\n',
         gitAuthor: { name: 'dependabot[bot]', email: '49699333+dependabot[bot]@users.noreply.github.com' },
         gitCommitter: { name: 'GitHub', email: 'noreply@github.com' },
