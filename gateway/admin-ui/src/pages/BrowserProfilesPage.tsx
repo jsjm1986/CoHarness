@@ -161,6 +161,7 @@ function MaintenanceViewer({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
+  const [tabs, setTabs] = useState<readonly { targetId: string; title: string; url: string; active: boolean }[]>([])
   const [urlInput, setUrlInput] = useState('https://accounts.google.com')
   const [notice, setNotice] = useState('')
   const [frameSize, setFrameSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 })
@@ -176,7 +177,7 @@ function MaintenanceViewer({
           data?: string
           width?: number
           height?: number
-          tabs?: Array<{ url: string; active: boolean }>
+          tabs?: Array<{ targetId?: string; title?: string; url: string; active: boolean }>
           message?: string
         }
         if (msg.type === 'frame' && typeof msg.data === 'string' && canvasRef.current !== null) {
@@ -196,7 +197,10 @@ function MaintenanceViewer({
           }
           img.src = `data:image/jpeg;base64,${msg.data}`
         } else if (msg.type === 'tabs' && Array.isArray(msg.tabs)) {
-          const active = msg.tabs.find(tab => tab.active)
+          const list = msg.tabs.filter((tab): tab is { targetId: string; title: string; url: string; active: boolean } =>
+            typeof tab.targetId === 'string' && typeof tab.url === 'string')
+          setTabs(list)
+          const active = list.find(tab => tab.active)
           if (active?.url) setUrlInput(active.url)
         } else if (msg.type === 'notice' && msg.message) {
           setNotice(msg.message)
@@ -236,18 +240,46 @@ function MaintenanceViewer({
   }
 
   const handleKey = (action: 'keyDown' | 'keyUp', event: KeyboardEvent<HTMLCanvasElement>) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v') {
+      return // Allow native paste handler to insert exact clipboard text (passwords / 2FA codes).
+    }
     event.preventDefault()
+    const specialVk: Readonly<Record<string, number>> = {
+      Backspace: 8, Tab: 9, Enter: 13, Escape: 27, PageUp: 33, PageDown: 34,
+      End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46,
+    }
+    const modifiers = (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0)
+    const vk = specialVk[event.key]
+    const text = action === 'keyDown'
+      ? (event.key === 'Enter' ? '\r' : (!event.ctrlKey && !event.metaKey && event.key.length === 1 ? event.key : undefined))
+      : undefined
     sendCmd({
       type: 'key',
       action,
       key: event.key,
       code: event.code,
-      ...(action === 'keyDown' && event.key.length === 1 ? { text: event.key } : {}),
+      modifiers,
+      ...(vk !== undefined ? { windowsVirtualKeyCode: vk } : {}),
+      ...(text !== undefined ? { text } : {}),
     })
   }
 
   return (
     <div className="bp-viewer-shell" data-testid="maintenance-viewer">
+      {tabs.length > 1 ? (
+        <div className="bp-viewer-toolbar" role="tablist">
+          {tabs.map(tab => (
+            <Button
+              key={tab.targetId}
+              type="button"
+              variant={tab.active ? 'primary' : 'secondary'}
+              onClick={() => sendCmd({ type: 'tab.select', targetId: tab.targetId })}
+            >
+              {(tab.title || tab.url).slice(0, 28)}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       <div className="bp-viewer-toolbar">
         <Button type="button" variant="secondary" onClick={() => sendCmd({ type: 'back' })}>←</Button>
         <Button type="button" variant="secondary" onClick={() => sendCmd({ type: 'forward' })}>→</Button>
@@ -278,17 +310,19 @@ function MaintenanceViewer({
           onMouseUp={e => handleMouse('mouseReleased', e)}
           onMouseMove={e => { if (e.buttons !== 0) handleMouse('mouseMoved', e) }}
           onWheel={e => {
-            const rect = e.currentTarget.getBoundingClientRect()
-            sendCmd({
-              type: 'wheel',
-              x: Math.max(0, Math.round(e.clientX - rect.left)),
-              y: Math.max(0, Math.round(e.clientY - rect.top)),
-              deltaX: e.deltaX,
-              deltaY: e.deltaY,
-            })
+            const { x, y } = canvasCoords(e)
+            sendCmd({ type: 'wheel', x, y, deltaX: e.deltaX, deltaY: e.deltaY })
           }}
           onKeyDown={e => handleKey('keyDown', e)}
           onKeyUp={e => handleKey('keyUp', e)}
+          onCompositionEnd={e => { if (e.data) sendCmd({ type: 'text', text: e.data }) }}
+          onPaste={e => {
+            const pasted = e.clipboardData.getData('text')
+            if (pasted) {
+              e.preventDefault()
+              sendCmd({ type: 'text', text: pasted })
+            }
+          }}
           onContextMenu={e => e.preventDefault()}
         />
       </div>

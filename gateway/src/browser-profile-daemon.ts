@@ -756,10 +756,11 @@ export class ManagedBrowserDaemon {
     title: string,
     url: string,
     waitingForDebugger: boolean,
+    focusNewTarget = false,
   ): Promise<void> {
     instance.sessionsByTarget.set(targetId, sessionId)
     instance.targetsBySession.set(sessionId, { targetId, title, url })
-    if (instance.activeTargetId === undefined) instance.activeTargetId = targetId
+    if (instance.activeTargetId === undefined || focusNewTarget) instance.activeTargetId = targetId
 
     const fp = instance.fingerprint
     const brands = [
@@ -813,6 +814,10 @@ export class ManagedBrowserDaemon {
     if (waitingForDebugger) {
       await this.sendCdp(instance, 'Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {})
     }
+    if (focusNewTarget) {
+      await this.sendCdp(instance, 'Target.activateTarget', { targetId }).catch(() => {})
+      await this.ensureScreencast(instance).catch(() => {})
+    }
     this.emitTabs(instance)
   }
 
@@ -846,6 +851,7 @@ export class ManagedBrowserDaemon {
           targetInfo.title ?? '',
           targetInfo.url ?? 'about:blank',
           params.waitingForDebugger === true,
+          true,
         )
       }
       return

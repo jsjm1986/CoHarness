@@ -39,6 +39,22 @@ interface TabInfo {
 
 type TranslateFn = PropsLocale<'sidebarBrowser'>['t']
 
+const SPECIAL_VIRTUAL_KEY_CODES: Readonly<Record<string, number>> = {
+  Backspace: 8,
+  Tab: 9,
+  Enter: 13,
+  Escape: 27,
+  PageUp: 33,
+  PageDown: 34,
+  End: 35,
+  Home: 36,
+  ArrowLeft: 37,
+  ArrowUp: 38,
+  ArrowRight: 39,
+  ArrowDown: 40,
+  Delete: 46,
+}
+
 function errorMessage(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback
 }
@@ -212,17 +228,23 @@ export function ManagedBrowserSurface({
   }
 
   const handleKey = (action: 'keyDown' | 'keyUp', event: KeyboardEvent<HTMLCanvasElement>) => {
-    if (event.metaKey || event.ctrlKey) {
-      const lower = event.key.toLowerCase()
-      if (lower === 'v') return // Allow native paste handler to dispatch exact clipboard text.
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v') {
+      return // Allow native paste handler to dispatch exact clipboard text.
     }
     event.preventDefault()
+    const modifiers = (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0)
+    const vk = SPECIAL_VIRTUAL_KEY_CODES[event.key]
+    const text = action === 'keyDown'
+      ? (event.key === 'Enter' ? '\r' : (!event.ctrlKey && !event.metaKey && event.key.length === 1 ? event.key : undefined))
+      : undefined
     sendCmd({
       type: 'key',
       action,
       key: event.key,
       code: event.code,
-      ...(action === 'keyDown' && event.key.length === 1 ? { text: event.key } : {}),
+      modifiers,
+      ...(vk !== undefined ? { windowsVirtualKeyCode: vk } : {}),
+      ...(text !== undefined ? { text } : {}),
     })
   }
 
@@ -395,14 +417,8 @@ export function ManagedBrowserSurface({
             onMouseUp={(e) => { handleMouse('mouseReleased', e) }}
             onMouseMove={(e) => { if (e.buttons !== 0) handleMouse('mouseMoved', e) }}
             onWheel={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect()
-              sendCmd({
-                type: 'wheel',
-                x: Math.max(0, Math.round(e.clientX - rect.left)),
-                y: Math.max(0, Math.round(e.clientY - rect.top)),
-                deltaX: e.deltaX,
-                deltaY: e.deltaY,
-              })
+              const { x, y } = canvasCoords(e)
+              sendCmd({ type: 'wheel', x, y, deltaX: e.deltaX, deltaY: e.deltaY })
             }}
             onKeyDown={(e) => { handleKey('keyDown', e) }}
             onKeyUp={(e) => { handleKey('keyUp', e) }}
