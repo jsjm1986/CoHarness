@@ -22,7 +22,7 @@ export async function installedStagehandExtension(endpoint: string, timeoutMs: n
     const response: unknown = await session.send('Extensions.getExtensions')
     const installed = installedExtensions.parse(response).extensions.filter(extension => extension.name === 'Stagehand Runtime')
     const enabled = installed.filter(extension => extension.enabled)
-    if (enabled.length > 1) throw new Error('Multiple enabled Stagehand extensions are installed; configure extensionId')
+    if (enabled.length > 1) throw new Error('Multiple enabled Stagehand extensions are installed. Enable only one.')
     const selected = enabled[0]
     if (selected !== undefined) return selected.id
     if (installed.length > 0) throw new Error('Stagehand extension is installed but disabled')

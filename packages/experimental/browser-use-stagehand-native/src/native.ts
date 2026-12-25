@@ -33,7 +33,7 @@ export interface NativeBrowserConfig {
   mode: 'launch' | 'attach'
   /** Existing browser's configured debugging endpoint. */
   cdpEndpoint?: string
-  /** Optional existing Stagehand extension id. */
+  /** When set, the sole enabled Stagehand extension must match this ID before connection. */
   extensionId?: string
   /** Executable selected for an owned Chromium instance. */
   executablePath?: string
@@ -91,11 +91,11 @@ export interface NativeBrowserRuntime {
 export async function openNativeBrowser(config: NativeBrowserConfig, model: ClientLLM): Promise<NativeBrowserRuntime> {
   const { Stagehand, localBrowser } = await import('@browserbasehq/stagehand')
   const endpoint = z.string().parse(config.cdpEndpoint)
-  const extensionId = config.extensionId ?? await installedStagehandExtension(endpoint, config.operationTimeoutMs)
-  const browser = await localBrowser.connect({
-    cdpUrl: endpoint,
-    ...extensionId === undefined ? {} : { extensionId },
-  })
+  const installedId = await installedStagehandExtension(endpoint, config.operationTimeoutMs)
+  if (config.extensionId !== undefined && config.extensionId !== installedId) {
+    throw new Error('Configured extensionId does not match the enabled Stagehand extension')
+  }
+  const browser = await localBrowser.connect({ cdpUrl: endpoint })
   const stagehand = await Stagehand.create({ browser, model, logging: { level: 'off' } })
   return {
     close: () => stagehand.close(),
