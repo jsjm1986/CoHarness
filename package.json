@@ -300,7 +300,7 @@
     "vite-tsconfig-paths": "^6.1.1",
     "vitest": "^4.1.12",
     "zod": "^4.4.3",
-    "vite": "8.2.4",
+    "vite": "8.3.8",
     "@deepseek-ai/dsh-llm": "workspace:*"
   }
 }
