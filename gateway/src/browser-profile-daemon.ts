@@ -199,6 +199,11 @@ export function buildChromeLaunchArgs(options: {
     `--lang=${fingerprint.locale}`,
     `--window-size=${fingerprint.viewport.width},${fingerprint.viewport.height}`,
     `--force-device-scale-factor=${fingerprint.viewport.deviceScaleFactor}`,
+    ...(headlessFallback
+      ? [
+        `--screen-info={${Math.round(fingerprint.screen.width * fingerprint.viewport.deviceScaleFactor)}x${Math.round(fingerprint.screen.height * fingerprint.viewport.deviceScaleFactor)} devicePixelRatio=${fingerprint.viewport.deviceScaleFactor}}`,
+      ]
+      : []),
     `--user-agent=${fingerprint.userAgent}`,
     ...(fingerprint.webrtcPolicy === 'disable_non_proxied_udp'
       ? ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp']
