@@ -1,0 +1,35 @@
+# Fast pull-request attribution check. Runs on every PR edit, push, and label
+# change so post-CI edits to PR titles or bodies cannot smuggle AI attribution
+# footers or Co-authored-by trailers into squash merges.
+name: Human attribution
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: pr-attribution-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  human-attribution:
+    name: Human attribution
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Verify human-only commit and PR attribution
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verify-human-attribution.ts --pr
