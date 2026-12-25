@@ -56,6 +56,8 @@ it.skipIf(mode === 'record')('opens a side conversation through the shipped pane
     await menu.getByRole('textbox').fill('Review notes')
     await menu.getByRole('button', { name: 'Save' }).click()
     await menu.getByRole('button', { name: 'Review notes' }).waitFor()
+    await expect.poll(() => menu.getByRole('button', { name: 'Rename' }).isEnabled()).toBe(true)
+    await expect.poll(() => menu.getByRole('button', { name: 'New side conversation' }).isEnabled()).toBe(true)
     const dialog = '[role="dialog"]'
     const named = await captureStableAria(page, dialog, host.workspaceCwd)
     await menu.getByRole('button', { name: 'Archive', exact: true }).click()

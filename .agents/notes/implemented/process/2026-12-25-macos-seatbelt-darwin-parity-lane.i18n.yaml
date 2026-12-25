@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-25-macos-seatbelt-darwin-parity-lane.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-25-macos-seatbelt-darwin-parity-lane.md
+document:
+  en: d1f89d70e386e243587705e1b2dba55be6f6c787
+  zh: 5809732bd4c7bd5176b989f997a43c985963e92d
+/agent-note-focused-darwin-parity-lane-and-flaky-ci-test-fixes:
+  en: 8313cb4f63b53239
+  zh: c85f1398f9307232
+/agent-note-focused-darwin-parity-lane-and-flaky-ci-test-fixes/problem:
+  en: 6adc337b6f975206
+  zh: 9aca63033bf1d9a9
+/agent-note-focused-darwin-parity-lane-and-flaky-ci-test-fixes/decision:
+  en: 414f0aba7052e6f4
+  zh: 6a4beb21b133af0a
+/agent-note-focused-darwin-parity-lane-and-flaky-ci-test-fixes/alternatives-considered:
+  en: 9efe8ce44d81c265
+  zh: fa2abf6788ccd0b7
+/agent-note-focused-darwin-parity-lane-and-flaky-ci-test-fixes/consequences:
+  en: 8ccd2bcf28e22349
+  zh: 662b43577e29901a

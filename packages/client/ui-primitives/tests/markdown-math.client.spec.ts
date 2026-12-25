@@ -487,15 +487,20 @@ describe('math among other Markdown', () => {
     expect(children.at(-1)).toMatchObject({ type: 'paragraph', children: [{ value: 'after' }] })
   })
 
+  const unclosedOpenerTestBudgetMs = Math.max(30_000, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? 0) || 0)
+
   it('bounds parsing work for repeated unclosed openers', () => {
     const openers = ['$x ', '$$x$$$ ', '$$$\n', '- $$\n  x\n\n', '> $$\n> x\n\n', 'text\n$$\nx\n\n', '\\(x ', '\\[\nx\n\n']
     openers.push('- a\n$$\nx\n\n', '- a\n\\[\nx\n\\[\n')
     openers.push('$\\frac{$ x ', '$$\\frac{$$ ', '$$\n\\frac{\n$$\n\n', '\\(\\frac{\\) ')
     for (const opener of openers) {
-      const startedAt = performance.now()
+      // Measure forked-worker CPU time rather than wall-clock time so sibling CI
+      // workers preempting this process do not trip the linear-work bound;
+      // quadratic backtracking still exceeds 3s of CPU time per opener.
+      const startedCpu = process.cpuUsage()
       expect(formulas(opener.repeat(6_400))).toEqual([])
-      expect(performance.now() - startedAt).toBeLessThan(3_000)
+      const cpu = process.cpuUsage(startedCpu)
+      expect((cpu.user + cpu.system) / 1_000, opener).toBeLessThan(3_000)
     }
-    // The bound is per opener; coverage instrumentation takes the whole loop past the default test timeout.
-  }, 30_000)
+  }, unclosedOpenerTestBudgetMs)
 })

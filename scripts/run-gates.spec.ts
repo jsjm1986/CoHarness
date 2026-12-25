@@ -189,6 +189,8 @@ describe('CI worker allocation', () => {
     // the inventory's own coverage-gate tests read as a partitioned lane.
     expect(ciWorkerEnvironment('ci-unit', {}, 3)).toEqual({})
     expect(ciWorkerEnvironment('ci-unit', {}, 16)).toEqual({})
+    expect(ciWorkerEnvironment('ci-darwin-unit', {}, 3)).toEqual({})
+    expect(ciWorkerEnvironment('ci-darwin-unit', {}, 16)).toEqual({})
   })
 
   it('preserves serial reference overrides on large hosts', () => {
@@ -572,6 +574,22 @@ describe('gate graph validation', () => {
       })
       expect(gates[2]?.env ?? {}).not.toHaveProperty('DSH_COVERAGE_TEST_TIMEOUT_MS')
     }
+  })
+
+  it('runs darwin-parity unit suites after both required builds', () => {
+    const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      scripts: Record<string, string>
+    }
+    expect(scripts['check:ci:darwin-unit']).toBe('tsx scripts/run-gates.ts ci-darwin-unit')
+    const gates = withPnpmEntrypoint(() => gatesForMode('ci-darwin-unit'))
+    expect(gates.map(gate => gate.id)).toEqual(['native-system', 'vendor-artifacts', 'darwin-unit'])
+    expect(gates[2]).toMatchObject({
+      needs: ['native-system', 'vendor-artifacts'],
+      streamOutput: true,
+    })
+    expect(gates[2]?.args.slice(0, 4)).toEqual(['/private/pnpm.cjs', 'exec', 'vitest', 'run'])
+    expect(gates[2]?.args).toContain('packages/sandbox/sandbox-local/tests/local.spec.ts')
+    expect(gates[2]?.args).not.toContain('packages/client/ui-primitives/tests/markdown-math.client.spec.ts')
   })
 
   it('selects partitioned coverage only when explicitly configured', () => {
