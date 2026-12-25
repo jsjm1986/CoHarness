@@ -77,6 +77,7 @@ export function ManagedBrowserSurface({
 }): ReactNode {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
+  const lastMoveSentRef = useRef(0)
   const onRefreshProfilesRef = useRef(onRefreshProfiles)
   onRefreshProfilesRef.current = onRefreshProfiles
   const tRef = useRef(t)
@@ -415,7 +416,13 @@ export function ManagedBrowserSurface({
             className={css.managedCanvas}
             onMouseDown={(e) => { handleMouse('mousePressed', e) }}
             onMouseUp={(e) => { handleMouse('mouseReleased', e) }}
-            onMouseMove={(e) => { if (e.buttons !== 0) handleMouse('mouseMoved', e) }}
+            onMouseMove={(e) => {
+              const now = Date.now()
+              if (e.buttons !== 0 || now - lastMoveSentRef.current >= 33) {
+                lastMoveSentRef.current = now
+                handleMouse('mouseMoved', e)
+              }
+            }}
             onWheel={(e) => {
               const { x, y } = canvasCoords(e)
               sendCmd({ type: 'wheel', x, y, deltaX: e.deltaX, deltaY: e.deltaY })

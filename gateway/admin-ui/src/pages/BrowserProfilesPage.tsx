@@ -161,6 +161,7 @@ function MaintenanceViewer({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
+  const lastMoveSentRef = useRef(0)
   const [tabs, setTabs] = useState<readonly { targetId: string; title: string; url: string; active: boolean }[]>([])
   const [urlInput, setUrlInput] = useState('https://accounts.google.com')
   const [notice, setNotice] = useState('')
@@ -308,7 +309,13 @@ function MaintenanceViewer({
           className="bp-viewer-canvas"
           onMouseDown={e => handleMouse('mousePressed', e)}
           onMouseUp={e => handleMouse('mouseReleased', e)}
-          onMouseMove={e => { if (e.buttons !== 0) handleMouse('mouseMoved', e) }}
+          onMouseMove={e => {
+            const now = Date.now()
+            if (e.buttons !== 0 || now - lastMoveSentRef.current >= 33) {
+              lastMoveSentRef.current = now
+              handleMouse('mouseMoved', e)
+            }
+          }}
           onWheel={e => {
             const { x, y } = canvasCoords(e)
             sendCmd({ type: 'wheel', x, y, deltaX: e.deltaX, deltaY: e.deltaY })

@@ -203,6 +203,7 @@ export interface BrowserProfileServiceOptions {
   readonly hostMountForbiddenRoots: readonly string[]
   readonly hostPlatform?: FingerprintPlatform
   readonly hostArch?: 'arm' | 'x86'
+  readonly hostChromeVersion?: { readonly major: string; readonly full: string }
 }
 
 /** Compute deterministic exclusive-lease holder key for one root session or admin maintenance login. */
@@ -482,6 +483,7 @@ export class BrowserProfileService {
       const fingerprint = generateUniqueFingerprint({
         ...(this.options.hostPlatform === undefined ? {} : { hostPlatform: this.options.hostPlatform }),
         ...(this.options.hostArch === undefined ? {} : { hostArch: this.options.hostArch }),
+        ...(this.options.hostChromeVersion === undefined ? {} : { hostChromeVersion: this.options.hostChromeVersion }),
         existing,
         ...(input.fingerprint === undefined ? {} : { overrides: input.fingerprint }),
       })

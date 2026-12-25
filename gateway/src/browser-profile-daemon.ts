@@ -9,7 +9,7 @@
  * @module
  */
 
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -115,6 +115,29 @@ export function detectChromeExecutable(configured?: string): string | undefined 
   return candidates.find(candidate => existsSync(candidate))
 }
 
+const chromeVersionCache = new Map<string, { readonly major: string; readonly full: string } | null>()
+
+/** Probe the real installed Chrome/Chromium version so plaintext fingerprints match the binary's TLS/JS stack. */
+export function detectChromeVersion(executablePath?: string): { readonly major: string; readonly full: string } | undefined {
+  const exe = detectChromeExecutable(executablePath)
+  if (exe === undefined) return undefined
+  const cached = chromeVersionCache.get(exe)
+  if (cached !== undefined) return cached ?? undefined
+  try {
+    const out = execFileSync(exe, ['--version'], { encoding: 'utf8', timeout: 3_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    const match = /(\d{2,3})\.(\d+\.\d+\.\d+)/u.exec(out)
+    if (match?.[1] && match[2]) {
+      const parsed = { major: match[1], full: `${match[1]}.${match[2]}` }
+      chromeVersionCache.set(exe, parsed)
+      return parsed
+    }
+  } catch {
+    // Fall back to default fingerprint Chrome version when --version cannot be queried.
+  }
+  chromeVersionCache.set(exe, null)
+  return undefined
+}
+
 /**
  * Probe whether a host Chrome `user-data-dir` is currently locked by an active
  * external Chrome process so we fail loudly instead of corrupting its SQLite store.
@@ -155,14 +178,14 @@ export function detectHostProfileLock(userDataDir: string): { readonly locked: b
   }
 }
 
-/** Build Chrome launch arguments applying the explicit plaintext fingerprint without `--enable-automation`. */
+/** Build Chrome launch arguments applying the explicit plaintext fingerprint in background New Headless mode. */
 export function buildChromeLaunchArgs(options: {
   readonly userDataDir: string
   readonly profileDirectory?: string
   readonly fingerprint: BrowserFingerprintConfig
-  readonly headlessFallback: boolean
+  readonly headlessFallback?: boolean
 }): string[] {
-  const { userDataDir, profileDirectory, fingerprint, headlessFallback } = options
+  const { userDataDir, profileDirectory, fingerprint, headlessFallback = true } = options
   const args = [
     `--user-data-dir=${userDataDir}`,
     ...(profileDirectory ? [`--profile-directory=${profileDirectory}`] : []),
@@ -172,6 +195,7 @@ export function buildChromeLaunchArgs(options: {
     '--no-default-browser-check',
     '--disable-default-apps',
     '--disable-sync-preferences',
+    '--disable-blink-features=AutomationControlled',
     `--lang=${fingerprint.locale}`,
     `--window-size=${fingerprint.viewport.width},${fingerprint.viewport.height}`,
     `--force-device-scale-factor=${fingerprint.viewport.deviceScaleFactor}`,
@@ -630,23 +654,10 @@ export class ManagedBrowserDaemon {
       }
     }
 
-    // On headless Linux without DISPLAY, start a private Xvfb display so Chrome renders in real graphical mode.
-    let xvfb: ChildProcess | undefined
+    // Run Chrome in modern `--headless=new` so remote Web-streamed browsers never pop up
+    // local desktop windows or steal OS focus on macOS/Windows/Linux.
     const childEnv: NodeJS.ProcessEnv = { ...process.env, TZ: fingerprint.timezoneId }
-    let headlessFallback = false
-    if (process.platform === 'linux' && !childEnv.DISPLAY) {
-      const xvfbBin = existsSync('/usr/bin/Xvfb') ? '/usr/bin/Xvfb' : existsSync('/usr/local/bin/Xvfb') ? '/usr/local/bin/Xvfb' : undefined
-      if (xvfbBin !== undefined) {
-        const displayNum = 100 + Math.floor(Math.random() * 800)
-        xvfb = spawn(xvfbBin, [`:${displayNum}`, '-screen', '0', `${fingerprint.screen.width}x${fingerprint.screen.height}x24`, '-nolisten', 'tcp'], {
-          stdio: 'ignore',
-        })
-        childEnv.DISPLAY = `:${displayNum}`
-        await new Promise(r => setTimeout(r, 350))
-      } else {
-        headlessFallback = true
-      }
-    }
+    const headlessFallback = true
 
     // Record (and for managed profiles, remove) any stale DevToolsActivePort left by an
     // earlier Chrome run so waitForDevToolsUrl never dials a closed port from a prior process.
@@ -690,7 +701,6 @@ export class ManagedBrowserDaemon {
         userDataDir,
         sourceKind: profile.sourceKind,
         child,
-        ...(xvfb ? { xvfb } : {}),
         rawWsUrl,
         rawPort,
         cdp,
@@ -724,7 +734,6 @@ export class ManagedBrowserDaemon {
           this.instances.delete(profile.id)
           this.revokeCdpProxyForProfile(profile.id)
         }
-        if (xvfb && xvfb.exitCode === null) try { xvfb.kill('SIGTERM') } catch {}
       })
 
       // Enable auto-attach with waitForDebuggerOnStart so fingerprint & Fetch guard apply before any page script executes.
@@ -744,7 +753,6 @@ export class ManagedBrowserDaemon {
     } catch (error) {
       try { cdp?.terminate() } catch {}
       try { child.kill('SIGTERM') } catch {}
-      if (xvfb) try { xvfb.kill('SIGTERM') } catch {}
       throw error
     }
   }
@@ -798,13 +806,6 @@ export class ManagedBrowserDaemon {
         screenHeight: fp.screen.height,
       }, sessionId),
       this.sendCdp(instance, 'Emulation.setHardwareConcurrencyOverride', { hardwareConcurrency: fp.hardwareConcurrency }, sessionId),
-      this.sendCdp(instance, 'Page.addScriptToEvaluateOnNewDocument', {
-        source: `(() => {
-          try { Object.defineProperty(navigator, 'deviceMemory', { get: () => ${fp.deviceMemory}, configurable: true }); } catch {}
-          try { Object.defineProperty(screen, 'colorDepth', { get: () => ${fp.screen.colorDepth}, configurable: true }); } catch {}
-          try { Object.defineProperty(screen, 'pixelDepth', { get: () => ${fp.screen.colorDepth}, configurable: true }); } catch {}
-        })();`,
-      }, sessionId),
       // Server-side navigation policy gate on all top-level and subframe Document requests (including HTTP redirects).
       this.sendCdp(instance, 'Fetch.enable', {
         patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
@@ -853,6 +854,10 @@ export class ManagedBrowserDaemon {
           params.waitingForDebugger === true,
           true,
         )
+      } else if (attachedSid && params.waitingForDebugger === true) {
+        // Immediately resume cross-origin iframes (OOPIFs), Web Workers, and Service Workers
+        // so embedded login/OAuth/verification widgets never stall paused at attach.
+        void this.sendCdp(instance, 'Runtime.runIfWaitingForDebugger', {}, attachedSid).catch(() => {})
       }
       return
     }

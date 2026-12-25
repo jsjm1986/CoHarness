@@ -92,7 +92,7 @@ import { PostgresBackupService } from './postgres/backup-service.ts'
 import { RemoteDesktopService, RemoteDesktopServiceError } from './remote-desktop-service.ts'
 import { GatewayDesktopBroker } from './remote-desktop-broker.ts'
 import { BrowserProfileService } from './browser-profiles.ts'
-import { ManagedBrowserDaemon } from './browser-profile-daemon.ts'
+import { detectChromeVersion, ManagedBrowserDaemon } from './browser-profile-daemon.ts'
 import { GatewayBrowserStreamBroker } from './browser-profile-broker.ts'
 import { createBrowserProfileController } from './browser-profile-api.ts'
 import { remoteDesktopAdministration } from './postgres/remote-desktop-administration.ts'
@@ -615,7 +615,9 @@ const poolUsage = (source: typeof pool) => ({
   maximum: source.options.max ?? null, admission: poolAdmissionSnapshot(source),
 })
 const releaseAssets = ReleaseAssets.forConfig(cfg)
+const hostChromeVersion = detectChromeVersion(cfg.browserProfiles.chromeExecutablePath)
 const browserProfileService = new BrowserProfileService(context, {
+  ...(hostChromeVersion === undefined ? {} : { hostChromeVersion }),
   hostMountAllowedRoots: cfg.browserProfiles.hostMountAllowedRoots,
   hostMountForbiddenRoots: [
     cfg.stateRoot,

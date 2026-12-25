@@ -317,6 +317,7 @@ export function toPlaintextFingerprintView(fp: BrowserFingerprintConfig): Browse
 export function generateUniqueFingerprint(options: {
   readonly hostPlatform?: FingerprintPlatform
   readonly hostArch?: 'arm' | 'x86'
+  readonly hostChromeVersion?: { readonly major: string; readonly full: string }
   readonly existing?: readonly BrowserFingerprintConfig[]
   readonly overrides?: BrowserFingerprintInput
   readonly now?: Date
@@ -337,7 +338,7 @@ export function generateUniqueFingerprint(options: {
       for (let hIdx = 0; hIdx < HARDWARE_POOL.length; hIdx++) {
         const g = geometries[(gIdx + (options.existing?.length ?? 0)) % geometries.length]!
         const h = HARDWARE_POOL[(hIdx + gIdx + (options.existing?.length ?? 0)) % HARDWARE_POOL.length]!
-        const ver = CHROME_VERSIONS[(gIdx + hIdx) % CHROME_VERSIONS.length]!
+        const ver = options.hostChromeVersion ?? CHROME_VERSIONS[(gIdx + hIdx) % CHROME_VERSIONS.length]!
         const major = options.overrides?.chromeMajorVersion ?? ver.major
         const full = options.overrides?.chromeFullVersion ?? (major === ver.major ? ver.full : `${major}.0.0.0`)
         const ua = buildChromeUserAgent(platform, major, arch)

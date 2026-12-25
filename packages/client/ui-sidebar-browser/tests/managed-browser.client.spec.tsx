@@ -426,6 +426,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     fireEvent.mouseDown(canvas, { button: 1, clientX: 100, clientY: 50 })
     fireEvent.mouseDown(canvas, { button: 2, clientX: 100, clientY: 50 })
     fireEvent.mouseMove(canvas, { buttons: 0, clientX: 120, clientY: 60 })
+    fireEvent.mouseMove(canvas, { buttons: 0, clientX: 122, clientY: 61 })
     fireEvent.mouseMove(canvas, { buttons: 1, clientX: 120, clientY: 60 })
     fireEvent.mouseUp(canvas, { button: 0, clientX: 120, clientY: 60 })
     // Zero-size rect fallback
