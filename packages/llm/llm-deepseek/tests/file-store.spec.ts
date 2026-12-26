@@ -1,4 +1,5 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdirSync, renameSync, unlinkSync } from 'node:fs'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { getEventListeners } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
@@ -12,6 +13,8 @@ import { DeepSeekFileStore, FILES_API_TIMEOUT, MAX_IMAGE_BYTES } from '../src/fi
 import { DeepSeekFileId } from '../src/file-id.ts'
 import { DispatchRefusal, guardDispatch } from '../src/dispatch.ts'
 import { deepSeekFileScope, DeepSeekUploadIndex } from '../src/upload-index.ts'
+import { FileResolutionFailure, RequestFiles } from '../src/request-files.ts'
+import { prepareFileIds } from '../src/images.ts'
 import { adapter, chunks, options, requestImageStore, server, user } from './helpers.ts'
 
 vi.mock('node:timers/promises', { spy: true })
@@ -76,6 +79,120 @@ function uploadFetch(now: () => number = () => NOW) {
   }) as typeof fetch
   return { fetchImpl, uploads: () => uploads }
 }
+
+describe('request image index lookups', () => {
+  const scope = deepSeekFileScope(`${CONNECTION.baseURL}/v1`, JSON.stringify(Object.entries(CONNECTION.headers)))
+  const other = deepSeekFileScope(`${CONNECTION.baseURL}/v1`, 'other')
+  const images = ['c', 'd', 'e', 'f'].map(digit => ({
+    ...VERSION,
+    attachment: { ...REF, attachmentId: AttachmentId(`sha256:${digit.repeat(64)}`) },
+    variantId: ImageVariantId(`sha256:${digit.repeat(64)}`),
+  }))
+  const versions = new Map(images.map(image => [image.attachment.attachmentId, image]))
+  const records = images.map(({ attachment, variantId }, i) => ({
+    scope, attachmentId: attachment.attachmentId, variantId, fileId: DeepSeekFileId(`file-old-${i}`),
+    bytes: 3, createdAt: NOW, expiresAt: NOW + POLICY.expiresAfterSeconds * 1_000,
+  }))
+  const encode = (rows = records) => JSON.stringify({ formatVersion: 3, records: rows })
+
+  async function fixture(text = encode(), clock = () => NOW) {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-request-index-'))
+    roots.push(dir)
+    const index = new DeepSeekUploadIndex(join(dir, 'index.json'))
+    await writeFile(index.path, text)
+    const remote = uploadFetch(clock)
+    const store = new DeepSeekFileStore({ index, fetch: remote.fetchImpl, now: clock })
+    const controller = new AbortController()
+    const request = (activity = () => {}, uploadConcurrency = 1) => new RequestFiles(
+      store, CONNECTION, { ...POLICY, uploadConcurrency }, controller.signal, activity,
+    )
+    return { index, remote, request, controller }
+  }
+
+  it('resolves only the selected credential and refreshes the named generation on retry', async () => {
+    const foreign = records.map(record => ({ ...record, scope: other, fileId: DeepSeekFileId('file-foreign') }))
+    const { index, request, remote } = await fixture(encode([...foreign, ...records]))
+    const files = request(() => {}, 3)
+    const messages = [{ ...user(), content: [...images, images[1]!].map(({ attachment }) => ({ type: 'image' as const, attachment })) }]
+    const resolve = async () => {
+      files.beginAttempt()
+      const ids = await prepareFileIds(messages, versions, files)
+      return messages[0]!.content.map(item => ids.get(item.attachment.attachmentId))
+    }
+    expect(await resolve()).toEqual(['file-old-0', 'file-old-1', 'file-old-2', 'file-old-3', 'file-old-1'])
+    expect(remote.uploads()).toBe(0)
+    expect(await files.retry('file-old-1 expired')).toBe(true)
+    expect(await resolve()).toEqual(['file-old-0', 'file-api-1', 'file-old-2', 'file-old-3', 'file-api-1'])
+    expect(await files.retry('file-api-1 not found')).toBe(false)
+    const reopened = new DeepSeekUploadIndex(index.path)
+    await expect(reopened.get(scope, images[1]!.variantId, NOW, 0)).resolves.toBeUndefined()
+    await expect(reopened.get(other, images[1]!.variantId, NOW, 0)).resolves.toEqual(foreign[1])
+    expect(remote.uploads()).toBe(1)
+  })
+
+  it('observes an equal-length atomic replacement between two queued hits', async () => {
+    const { index, remote, request } = await fixture()
+    await writeFile(`${index.path}.next`, encode().replace('file-old-1', 'file-new-1'))
+    let completed = 0
+    const files = request(() => {
+      if (++completed === 1) renameSync(`${index.path}.next`, index.path)
+    })
+    const ids = await files.resolveAll(versions)
+    expect([...ids.values()]).toEqual(['file-old-0', 'file-new-1', 'file-old-2', 'file-old-3'])
+    expect(remote.uploads()).toBe(0)
+  })
+
+  it('applies the refresh margin at the start of each queued lookup', async () => {
+    let now = records[0]!.expiresAt - POLICY.refreshMarginSeconds * 1_000 - 1
+    const { remote, request } = await fixture(encode(), () => now)
+    const ids = await request(() => { now += 1 }).resolveAll(versions)
+    expect([...ids.values()]).toEqual(['file-old-0', 'file-api-1', 'file-api-2', 'file-api-3'])
+    expect(remote.uploads()).toBe(3)
+  })
+
+  it('repopulates a corrupt batch index without trusting a matching row beside a duplicate', async () => {
+    const { remote, request } = await fixture(encode([...records, records[3]!]))
+    const ids = await request().resolveAll(versions)
+    expect([...ids.values()]).toEqual(['file-api-1', 'file-api-2', 'file-api-3', 'file-api-4'])
+    await expect(request().resolveAll(versions)).resolves.toEqual(ids)
+    expect(remote.uploads()).toBe(4)
+  })
+
+  it('reports an unreadable index after an earlier hit without uploading', async () => {
+    const { index, remote, request } = await fixture()
+    const files = request(() => {
+      unlinkSync(index.path)
+      mkdirSync(index.path)
+    })
+    await expect(files.resolveAll(versions)).rejects.toBeInstanceOf(FileResolutionFailure)
+    expect(remote.uploads()).toBe(0)
+  })
+
+  it('stops queued lookups on caller cancellation', async () => {
+    const { controller, remote, request } = await fixture()
+    const reason = new Error('stop resolving images')
+    const activity = vi.fn(() => { controller.abort(reason) })
+    await expect(request(activity).resolveAll(versions)).rejects.toBe(reason)
+    expect(activity).toHaveBeenCalledOnce()
+    expect(remote.uploads()).toBe(0)
+  })
+
+  it.each([1, 3])('parses a stable index once per resolution with %i workers', async (workers) => {
+    const text = encode()
+    const { remote, request } = await fixture(text)
+    const files = request(() => {}, workers)
+    using parse = vi.spyOn(JSON, 'parse')
+    const parses = () => parse.mock.calls.filter(([input]) => input === text).length
+    await expect(files.resolveAll(new Map())).resolves.toEqual(new Map())
+    expect(parses()).toBe(0)
+    for (const attempt of [1, 2]) {
+      const ids = await files.resolveAll(versions)
+      expect(ids).toEqual(new Map(records.map(row => [row.attachmentId, row.fileId])))
+      expect(remote.uploads()).toBe(0)
+      expect(parses()).toBe(attempt)
+    }
+  })
+})
 
 describe('DeepSeekFileStore', () => {
   it('lets a waiting caller perform its own admission after an earlier caller was refused', async () => {

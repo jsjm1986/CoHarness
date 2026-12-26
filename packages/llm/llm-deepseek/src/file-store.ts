@@ -10,7 +10,7 @@ import type { DeepSeekFileId } from './file-id.ts'
 import { messagesApiRoot } from './messages-api.ts'
 import { deepSeekFileScope, DeepSeekUploadIndex } from './upload-index.ts'
 import { serializeAuthHeaders } from './auth-headers.ts'
-import type { DeepSeekUploadRecord } from './upload-index.ts'
+import type { DeepSeekUploadRecord, UploadIndexReads } from './upload-index.ts'
 
 import { MAX_IMAGE_BYTES } from './defaults.ts'
 export { MAX_IMAGE_BYTES } from './defaults.ts'
@@ -183,6 +183,7 @@ export class DeepSeekFileStore {
    * @param policy - expiry and quota-recovery policy.
    * @param signal - cancellation of this wait; shared transport stops when no waiter remains.
    * @param request - timeout backoff decision shared by images in the same request; standalone calls count independently.
+   * @param reads - share the index within one resolution attempt. Standalone calls read independently.
    * @returns a reusable file id and whether this call published a new upload.
    * @throws During backoff the first cache miss consumes one skip for the request. Skipped uploads reject with FILES_API_SKIPPED.
    */
@@ -192,6 +193,7 @@ export class DeepSeekFileStore {
     policy: DeepSeekFilePolicy,
     signal?: AbortSignal,
     request: FileRequestBackoff = {},
+    reads?: UploadIndexReads,
   ): Promise<DeepSeekFileReference> {
     signal?.throwIfAborted()
     if (version.bytes > MAX_IMAGE_BYTES) {
@@ -200,7 +202,7 @@ export class DeepSeekFileStore {
     const scope = fileScope(connection)
     const marginMs = policy.refreshMarginSeconds * 1_000
     const startedAt = this.now()
-    const cached = await this.index.get(scope, version.variantId, startedAt, marginMs, signal)
+    const cached = await this.index.get(scope, version.variantId, startedAt, marginMs, signal, reads)
       .catch((error: unknown) => { throw uploadFailure(error) })
     signal?.throwIfAborted()
     if (cached) return { record: cached, uploaded: false }

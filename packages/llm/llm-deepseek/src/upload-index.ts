@@ -1,7 +1,8 @@
 /** Durable DeepSeek attachment-to-file-id index. @module dsh-llm-deepseek/upload-index */
 
 import { createHash } from 'node:crypto'
-import { readFile, mkdir } from 'node:fs/promises'
+import { addAbortListener } from 'node:events'
+import { mkdir, open, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
@@ -25,6 +26,11 @@ export interface DeepSeekUploadRecord {
 interface StoredIndex {
   formatVersion: 3
   records: DeepSeekUploadRecord[]
+}
+
+interface ParsedIndex {
+  records: DeepSeekUploadRecord[]
+  byKey: ReadonlyMap<string, DeepSeekUploadRecord>
 }
 
 class InvalidUploadIndexError extends Error {}
@@ -79,7 +85,11 @@ function parseRecord(value: unknown): DeepSeekUploadRecord {
   }
 }
 
-function parseIndex(text: string): StoredIndex {
+function mappingKey(scope: DeepSeekFileScopeType, variantId: ImageVariantIdType): string {
+  return `${scope}\0${variantId}`
+}
+
+function parseIndex(text: string): ParsedIndex {
   let value: unknown
   try {
     value = JSON.parse(text)
@@ -94,17 +104,45 @@ function parseIndex(text: string): StoredIndex {
     throw new InvalidUploadIndexError('llm-deepseek: unsupported upload index format')
   }
   const records = index.records.map(parseRecord)
-  const keys = new Set<string>()
+  const byKey = new Map<string, DeepSeekUploadRecord>()
   for (const record of records) {
-    const key = `${record.scope}\0${record.variantId}`
-    if (keys.has(key)) throw new InvalidUploadIndexError('llm-deepseek: upload index contains duplicate mappings')
-    keys.add(key)
+    const key = mappingKey(record.scope, record.variantId)
+    if (byKey.has(key)) throw new InvalidUploadIndexError('llm-deepseek: upload index contains duplicate mappings')
+    byKey.set(key, record)
   }
-  return { formatVersion: 3, records }
+  return { records, byKey }
 }
 
 function reusable(record: DeepSeekUploadRecord, now: number, refreshMarginMs: number): boolean {
   return record.expiresAt - now > refreshMarginMs
+}
+
+/** One multi-image resolution shares a read only while the opened index has the same revision. */
+export class UploadIndexReads {
+  private latest?: { revision: string; contents: Promise<ParsedIndex> }
+
+  /**
+   * Open for each lookup so replacement, removal and access failures remain visible to queued images.
+   * @param path - index shared by the workers in this attempt.
+   * @param signal - cancels this worker's wait and any physical read it starts.
+   * @returns all validated mappings for the opened revision.
+   */
+  async load(path: string, signal: AbortSignal): Promise<ParsedIndex> {
+    // Stat and read the same handle. A rename between separate path operations could associate bytes with the wrong revision.
+    await using file = await open(path, 'r')
+    const { dev, ino, size, mtimeNs, ctimeNs } = await file.stat({ bigint: true })
+    signal.throwIfAborted()
+    const revision = [dev, ino, size, mtimeNs, ctimeNs].join(':')
+    if (ino !== 0n && this.latest?.revision === revision) {
+      // The first worker to finish stat may have a later deadline than a waiter.
+      const cancelled = Promise.withResolvers<never>()
+      using _listener = addAbortListener(signal, () => { cancelled.reject(signal.reason) })
+      return await Promise.race([this.latest.contents, cancelled.promise])
+    }
+    const contents = readFile(file, { encoding: 'utf8', signal }).then(parseIndex)
+    this.latest = { revision, contents }
+    return await contents
+  }
 }
 
 /** Atomic local index shared by every DeepSeek session in this DSH home. */
@@ -119,12 +157,13 @@ export class DeepSeekUploadIndex {
     this.path = path
   }
 
-  private async load(signal?: AbortSignal): Promise<StoredIndex> {
+  private async load(signal?: AbortSignal, reads?: UploadIndexReads): Promise<ParsedIndex> {
     try {
+      if (reads !== undefined && signal !== undefined) return await reads.load(this.path, signal)
       return parseIndex(await readFile(this.path, { encoding: 'utf8', signal }))
     } catch (error: unknown) {
       if (absent(error) || error instanceof InvalidUploadIndexError) {
-        return { formatVersion: 3, records: [] }
+        return { records: [], byKey: new Map() }
       }
       throw error
     }
@@ -144,6 +183,7 @@ export class DeepSeekUploadIndex {
    * @param now - current Unix time in milliseconds.
    * @param refreshMarginMs - remaining lifetime below which a mapping is not reused.
    * @param signal - cancellation of the index read.
+   * @param reads - shares reads within one multi-image attempt when supplied with a signal. Otherwise reads independently.
    * @returns the mapping when it has enough lifetime remaining.
    */
   async get(
@@ -152,10 +192,9 @@ export class DeepSeekUploadIndex {
     now: number,
     refreshMarginMs: number,
     signal?: AbortSignal,
+    reads?: UploadIndexReads,
   ): Promise<DeepSeekUploadRecord | undefined> {
-    const record = (await this.load(signal)).records.find(candidate => (
-      candidate.scope === scope && candidate.variantId === variantId
-    ))
+    const record = (await this.load(signal, reads)).byKey.get(mappingKey(scope, variantId))
     return record !== undefined && reusable(record, now, refreshMarginMs) ? record : undefined
   }
 

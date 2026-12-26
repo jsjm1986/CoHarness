@@ -1,11 +1,19 @@
+import { getEventListeners } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { TimeoutReason } from '@deepseek-ai/dsh-timeout'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { AttachmentId, ImageVariantId } from '@deepseek-ai/dsh-attachment/types'
 import { DeepSeekFileScope, type DeepSeekFileId } from '../src/file-id.ts'
-import { deepSeekFileScope, DeepSeekUploadIndex } from '../src/upload-index.ts'
+import { deepSeekFileScope, DeepSeekUploadIndex, UploadIndexReads } from '../src/upload-index.ts'
+import { FILES_API_TIMEOUT } from '../src/file-store.ts'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...fs, readFile: vi.fn(fs.readFile) }
+})
 
 const ATTACHMENT = brandString<AttachmentId>(`sha256:${'a'.repeat(64)}`)
 const VARIANT = brandString<ImageVariantId>(`sha256:${'b'.repeat(64)}`)
@@ -13,6 +21,7 @@ const VARIANT = brandString<ImageVariantId>(`sha256:${'b'.repeat(64)}`)
 /** Every temp index root created by this file, removed after each test. */
 const roots: string[] = []
 afterEach(async () => {
+  vi.mocked(readFile).mockReset()
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
@@ -118,6 +127,39 @@ describe('DeepSeekUploadIndex', () => {
   const sibling = {
     ...sentinel, scope: deepSeekFileScope('https://api.deepseek.com', 'other'), fileId: brandString<DeepSeekFileId>('file-api-two'),
   }
+
+  it('lets a queued waiter reach its deadline while another worker still owns the read', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-upload-index-'))
+    roots.push(dir)
+    const index = new DeepSeekUploadIndex(join(dir, 'index.json'))
+    await writeFile(index.path, JSON.stringify({ formatVersion: 3, records: [sentinel, sibling] }))
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    const release = Promise.withResolvers<undefined>()
+    vi.mocked(readFile).mockImplementationOnce(async (input, options) => {
+      const bytes = await fs.readFile(input, options)
+      await release.promise
+      return bytes
+    })
+    const reads = new UploadIndexReads()
+    const waiter = new AbortController()
+    const owner = index.get(sentinel.scope, VARIANT, 1, 1, new AbortController().signal, reads)
+    const pending = [owner]
+    try {
+      await vi.waitFor(() => { expect(readFile).toHaveBeenCalledOnce() })
+      const second = index.get(sibling.scope, VARIANT, 1, 1, waiter.signal, reads)
+      pending.push(second)
+      await vi.waitFor(() => { expect(getEventListeners(waiter.signal, 'abort')).toHaveLength(1) })
+      const reason = new TimeoutReason(FILES_API_TIMEOUT, 20_000)
+      waiter.abort(reason)
+      await expect(second).rejects.toBe(reason)
+      expect(readFile).toHaveBeenCalledOnce()
+    } finally {
+      release.resolve(undefined)
+      await Promise.allSettled(pending)
+    }
+    await expect(owner).resolves.toEqual(sentinel)
+    expect(getEventListeners(waiter.signal, 'abort')).toHaveLength(0)
+  })
 
   it.each([
     { name: 'null', value: null },
