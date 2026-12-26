@@ -23,6 +23,20 @@ describe('public gate and workflow wiring', () => {
     } finally { vi.unstubAllEnvs() }
   })
 
+  it('checks desktop tests without emitting them before the release build', () => {
+    const release = workflow('desktop-shell-release')
+    const commands = release.jobs.verify!.steps!.map(step => step.run)
+    const typecheck = commands.indexOf('npm run typecheck --prefix apps/desktop-shell')
+    const install = commands.indexOf('npm ci --prefix apps/desktop-shell')
+    expect(install).toBeGreaterThanOrEqual(0)
+    expect(typecheck).toBeGreaterThan(install)
+    expect(commands.indexOf('npm test --prefix apps/desktop-shell')).toBeGreaterThan(typecheck)
+    const manifest = JSON.parse(readFileSync('apps/desktop-shell/package.json', 'utf8')) as { scripts: Record<string, string> }
+    expect(manifest.scripts.typecheck).toContain('tsc -p tsconfig.tests.json')
+    const tests = JSON.parse(readFileSync('apps/desktop-shell/tsconfig.tests.json', 'utf8')) as { compilerOptions: { noEmit: boolean } }
+    expect(tests.compilerOptions.noEmit).toBe(true)
+  })
+
   it('resolves each Sandbox native-build command to an existing workspace script', () => {
     const steps = workflow('sandbox').jobs['sandbox-e2e']!.steps!
     const commands = steps.flatMap(step => [...step.run?.matchAll(/pnpm --dir (\S+) run (\S+)/g) ?? []])

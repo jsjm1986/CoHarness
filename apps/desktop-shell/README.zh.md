@@ -31,12 +31,15 @@ electron/electron-builder 闭包——install 脚本、发布年龄审查、其�
 
 ```sh
 npm ci --prefix apps/desktop-shell
-npm run dev
-npm test
-npm run dist:mac
+npm run typecheck --prefix apps/desktop-shell
+npm test --prefix apps/desktop-shell
+npm run dev --prefix apps/desktop-shell
+npm run dist:mac --prefix apps/desktop-shell
 ```
 
-端到端验证：用 `npm run dev` 启动壳，输入网关地址（本地
+类型检查先编译桌面壳，再通过 `tsconfig.tests.json` 单独检查测试套件，不输出测试文件。发布工作流在运行桌面壳测试前执行这两项检查。
+
+进行端到端验证时，用 `npm run dev --prefix apps/desktop-shell` 启动壳，输入网关地址（本地
 `pnpm --dir gateway dev` 实例或生产部署均可）并登录。开发逃生开关
 `DSH_DESKTOP_SHELL_ALLOW_UNPROBED=1` 可跳过身份探测，用于早于 well-known
 端点的网关——打包产物绝不可携带它。

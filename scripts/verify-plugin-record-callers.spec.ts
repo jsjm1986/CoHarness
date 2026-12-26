@@ -42,7 +42,7 @@ function declaredRepository(source: string, extra: Record<string, string> = {}):
       compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, noEmit: true,
         paths: { '@deepseek-ai/dsh-session': ['./packages/core/session/src/index.ts'],
           '@deepseek-ai/dsh-session/types': ['./packages/core/session/src/types.ts'] } },
-      include: ['packages/**/*.ts'],
+      include: ['packages/**/*.ts', 'snapshots/**/*.snapshot.ts'],
     }),
     'packages/core/session/package.json': JSON.stringify({ name: '@deepseek-ai/dsh-session' }),
     'packages/experimental/bridge/package.json': JSON.stringify({ name: '@deepseek-ai/dsh-experimental-bridge' }),
@@ -238,6 +238,21 @@ describe('verify-plugin-record-callers', () => {
       ].join('\n'),
     })
     expect(checkDeclaredPluginRecordWrites(root, readRepositorySources(root))).toHaveLength(1)
+  })
+
+  it('keeps standalone Session replays out of the production record map', () => {
+    const root = declaredRepository([
+      "import { appendPluginRecord } from '@deepseek-ai/dsh-session'",
+      "appendPluginRecord({}, 'plugin:bridge/state', { value: 1 })",
+    ].join('\n'), {
+      'snapshots/session/standalone.snapshot.ts': [
+        'export {}',
+        "declare module '@deepseek-ai/dsh-session/types' {",
+        "  interface PluginRecordMap { 'plugin:bridge/replay': object }",
+        '}',
+      ].join('\n'),
+    })
+    expect(checkDeclaredPluginRecordWrites(root, readRepositorySources(root))).toEqual([])
   })
 
   it('accepts finite generic keys and ignores test writes and unrelated function names', () => {

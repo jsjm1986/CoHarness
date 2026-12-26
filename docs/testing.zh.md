@@ -19,6 +19,8 @@
 
 `run-gates` 保留每个子进程标准输出和标准错误合计最后 64 KiB，并报告省略的字节数。`DSH_GATE_VERBOSE=1` 可实时输出完整日志。
 
+`verify-test-honesty` 解析 TypeScript 项目引用，要求每个 spec、e2e、快照和回放语料入口都有所属项目。Host 负责录制会话和网站套件。桌面测试使用独立且不输出文件的项目。检查器也会检查通过导入加载的 `.test.ts` 辅助文件中跳过的测试，但不把这类文件计为独立套件。仅凭项目归属无法确认测试通过了编译或运行。
+
 ## spec 如何执行
 
 分叉进程与覆盖率分区并行运行。自托管运行器共享主机和卷。测试须全程管理端口、路径、外部命名空间和子进程，直至清理完毕。只能单独通过的测试必须修复。隔离、同步、超时与清理遵循 [dsh-ci-test-reliability](../.agents/skills/dsh-ci-test-reliability/SKILL.md)，偶发失败遵循其[诊断流程](../.agents/skills/dsh-ci-test-reliability/references/ci-flake-diagnosis.md)。

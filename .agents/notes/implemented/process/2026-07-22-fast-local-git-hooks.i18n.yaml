@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-07-22-fast-local-git-hooks.md
 document:
-  en: 487a501e28cc524e11ec5e025c53f749b337fa19
-  zh: 816e7cff8e6f14bbd57b6c40d0c16889542f6c46
+  en: 0dddd80b29ae3ff4b042da38a232a9e8fb66e0c3
+  zh: e899a9b17f264398b5f4b4700bb3f4d75bd51738
 /agent-note-fast-local-git-hooks:
   en: 738698be98f442c4
   zh: 88ce548a00466a8f
@@ -12,8 +12,8 @@ document:
   en: 3c13a51a10190c83
   zh: 8df1386fbb750d7e
 /agent-note-fast-local-git-hooks/decision:
-  en: c76c0fd47f9d40e2
-  zh: 3c92cea64824dd54
+  en: 92f4583b6a3aa92a
+  zh: 3ec11d2477e3b767
 /agent-note-fast-local-git-hooks/supersedes:
   en: bbb9266f3bcc5d01
   zh: 33a8347a2ea24dd9

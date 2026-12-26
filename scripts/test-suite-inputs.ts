@@ -20,5 +20,6 @@ export function affectsTestHonesty(path: string): boolean {
     || /\.(?:spec|test|e2e|snapshot)\.[cm]?tsx?$/.test(name)
     || /(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(name)
     || /(?:^|\/)vitest(?:\.[^/]+)?\.config\.ts$/.test(name)
+    || name === 'scripts/ts-project.ts'
     || name === 'scripts/test-suite-inputs.ts' || name === 'scripts/verify-test-honesty.ts'
 }

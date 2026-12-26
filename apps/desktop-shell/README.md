@@ -37,13 +37,16 @@ install. Use plain npm here. One sharp edge: the root package.json `workspaces` 
 
 ```sh
 npm ci --prefix apps/desktop-shell
-npm run dev
-npm test
-npm run dist:mac
+npm run typecheck --prefix apps/desktop-shell
+npm test --prefix apps/desktop-shell
+npm run dev --prefix apps/desktop-shell
+npm run dist:mac --prefix apps/desktop-shell
 ```
 
-End-to-end verification against a real gateway: start the shell with
-`npm run dev`, enter the gateway URL (for example a local `pnpm --dir gateway dev`
+Typecheck compiles the shell and checks its test suite separately through `tsconfig.tests.json` without emitting test files. The release workflow runs both checks before the shell tests.
+
+For end-to-end verification against a real gateway, start the shell with
+`npm run dev --prefix apps/desktop-shell`, enter the gateway URL (for example a local `pnpm --dir gateway dev`
 instance or a production deployment), and sign in. A development escape hatch
 `DSH_DESKTOP_SHELL_ALLOW_UNPROBED=1` skips the identity probe for gateways that
 predate the well-known endpoint — never ship that in a packaged build.

@@ -1,8 +1,10 @@
 import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { projectConfigs } from './ts-project.ts'
 import { affectsTestHonesty } from './test-suite-inputs.ts'
 import { inspectRepositoryTestHonesty, inspectTestHonesty } from './verify-test-honesty.ts'
 
@@ -23,12 +25,21 @@ function write(root: string, path: string, text: string): void {
 
 function seed(root: string): void {
   for (const path of families) write(root, path, 'it("runs", () => {})')
+  write(root, 'tsconfig.host.json', JSON.stringify({
+    include: ['scripts/**/*.ts', 'snapshots/**/*.snapshot.ts', 'website/tests/**/*.ts'],
+    references: [{ path: './packages/demo/leaf' }],
+  }))
+  write(root, 'packages/demo/leaf/tsconfig.json', '{"include":["tests/**/*.ts"]}')
+  write(root, 'packages/demo/leaf/tests/suite.spec.ts', 'it("leaf", fn)')
+  write(root, 'tsconfig.client.json', '{"files":["client.ts"]}')
+  write(root, 'client.ts', 'export {}')
+  write(root, 'apps/desktop-shell/tsconfig.tests.json', '{"include":["tests/**/*.spec.ts","tests/**/*.spec.tsx"]}')
 }
 
 describe('test honesty source rules', () => {
   it('selects suites and owner inputs with either path separator', () => {
     for (const path of [...families, 'tsconfig.host.json', 'apps/desktop-shell/tsconfig.tests.json',
-      'scripts/test-suite-inputs.ts', 'scripts/verify-test-honesty.ts', 'vitest.config.ts', 'vitest.snapshot.config.ts']) {
+      'scripts/test-suite-inputs.ts', 'scripts/ts-project.ts', 'scripts/verify-test-honesty.ts', 'vitest.config.ts', 'vitest.snapshot.config.ts']) {
       expect(affectsTestHonesty(path), path).toBe(true)
       expect(affectsTestHonesty(path.replaceAll('/', '\\')), path).toBe(true)
     }
@@ -41,6 +52,10 @@ describe('test honesty source rules', () => {
       const both = `(flag ? ${skip} : ${skip})("case", fn)`
       expect(inspectTestHonesty('scripts/check.spec.ts', both)).toHaveLength(2)
       expect(inspectTestHonesty('scripts/check.spec.ts', `(flag ? test : ${skip})("case", fn)`)).toEqual([])
+      const comma = `const run = a ? ${skip} : (log(${skip}), test)`
+      expect(inspectTestHonesty('scripts/check.spec.ts', comma)).toEqual([])
+      const call = `(${skip}("case", fn), 0)`
+      expect(inspectTestHonesty('scripts/check.spec.ts', `flag ? ${call} : ${call}`)).toHaveLength(2)
       const nested = `const run = a ? ${skip} : (b ? ${skip} : test)`
       expect(inspectTestHonesty('scripts/check.spec.ts', nested)).toEqual([])
       expect(inspectTestHonesty('scripts/check.spec.ts', nested.replace(': test)', `: ${skip})`))).toHaveLength(3)
@@ -49,6 +64,10 @@ describe('test honesty source rules', () => {
       const both = `const run = flag ? (${value}) : (${value})`
       expect(inspectTestHonesty('scripts/check.spec.ts', both)).toHaveLength(2)
       expect(inspectTestHonesty('scripts/check.spec.ts', `const run = flag ? test : (${value})`)).toEqual([])
+    }
+    for (const skip of ['(test.skip)', 'test.skip.each([1])']) {
+      const call = `(${skip}("case", fn), 0)`
+      expect(inspectTestHonesty('scripts/check.spec.ts', `flag ? ${call} : ${call}`)).toHaveLength(2)
     }
     const corpus = 'scripts\\session-snapshot-corpus.corpus.ts'
     expect(inspectTestHonesty(corpus, 'it.skip("case", fn)')).toHaveLength(1)
@@ -65,7 +84,9 @@ describe('test honesty source rules', () => {
       write(root, 'scripts/source.ts', 'export const ok = true')
       expect(() => inspectRepositoryTestHonesty(root)).toThrow(/empty/)
       seed(root)
-      write(root, 'snapshots/session/scenario/workspace.expected/input.ts', 'it.skip("data", fn)')
+      write(root, 'snapshots/session/scenario/workspace.expected/input.ts', '/* v8 ignore next */\r\nit.skip("data", fn)')
+      rmSync(join(root, 'packages/demo/leaf/tests/suite.spec.ts'))
+      write(root, 'packages/demo/leaf/tests/input.ts', 'export {}')
       for (const path of families) {
         rmSync(join(root, path))
         expect(() => inspectRepositoryTestHonesty(root), path).toThrow(/empty/)
@@ -80,6 +101,86 @@ describe('test honesty source rules', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  }, 30_000)
+
+  it('checks a type-only error in a desktop spec with the actual no-emit project', () => {
+    const root = mkdtempSync(join(tmpdir(), 'honesty-desktop-'))
+    try {
+      for (const name of ['tsconfig.json', 'tsconfig.tests.json']) {
+        write(root, name, readFileSync(resolve(import.meta.dirname, '../apps/desktop-shell', name), 'utf8'))
+      }
+      const spec = 'tests/probe.spec.ts'
+      const diagnostics = (expression: string): number[] => {
+        write(root, spec, `export const label: string = ${expression}`)
+        const config = projectConfigs(join(root, 'tsconfig.tests.json')).root
+        expect(config.options.noEmit).toBe(true)
+        const program = ts.createProgram(config.fileNames, config.options)
+        const source = program.getSourceFile(join(root, spec))
+        expect(source).toBeDefined()
+        return program.getSemanticDiagnostics(source).map(diagnostic => diagnostic.code)
+      }
+      expect(diagnostics('123')).toEqual([2322])
+      expect(diagnostics('"ok"')).toEqual([])
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }, 30_000)
+
+  it('assigns independent suites to their own projects and keeps the replay corpus on Host', () => {
+    const root = mkdtempSync(join(tmpdir(), 'honesty-owners-'))
+    try {
+      execFileSync('git', ['init', '--quiet', root])
+      seed(root)
+      const independent = [
+        ['gateway/tsconfig.json', 'tests/a.spec.ts'],
+        ['gateway/admin-ui/tsconfig.json', 'src/page.spec.tsx'],
+        ['gateway/admin-ui/tsconfig.http-tests.json', 'tests/http.spec.tsx'],
+        ['plugins/demo/tsconfig.json', 'tests/b.spec.ts'],
+        ['gateway/tsconfig.browser.json', '../apps/web/tests/b.e2e.ts'],
+        ['tsconfig.client.json', 'packages/client/view/tests/c.client.spec.ts'],
+      ] as const
+      for (const [config, spec] of independent) {
+        write(root, config, JSON.stringify({ files: [spec] }))
+        write(root, join(dirname(config), spec), 'it("runs", fn)')
+      }
+      const accepted = inspectRepositoryTestHonesty(root)
+      expect(accepted.issues).toEqual([])
+      for (const [config] of independent) expect(accepted.owners.get(config), config).toBe(1)
+
+      write(root, 'tsconfig.client.json', '{"include":["**/*"]}')
+      write(root, 'tsconfig.host.json', '{"include":["scripts/**/*.spec.ts","gateway/**/*","plugins/**/*"]}')
+      write(root, 'gateway/tsconfig.json', '{"files":["other.ts"]}')
+      write(root, 'plugins/demo/tsconfig.json', '{"files":["other.ts"]}')
+      write(root, 'gateway/other.ts', 'export {}')
+      write(root, 'plugins/demo/other.ts', 'export {}')
+      const rejected = inspectRepositoryTestHonesty(root)
+      expect(rejected.issues.map(issue => issue.path).sort()).toEqual([
+        'gateway/tests/a.spec.ts', 'plugins/demo/tests/b.spec.ts', 'scripts/session-snapshot-corpus.corpus.ts',
+        'snapshots/acp/acp.snapshot.ts', 'snapshots/sdk/sdk.snapshot.ts',
+        'snapshots/session/nested/probe.snapshot.ts', 'website/tests/view.spec.ts',
+      ])
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }, 30_000)
+
+  it('requires compiler roots and keeps independent desktop ownership even with a broad Host glob', () => {
+    const root = mkdtempSync(join(tmpdir(), 'honesty-projects-'))
+    try {
+      execFileSync('git', ['init', '--quiet', root])
+      seed(root)
+      write(root, 'packages/demo/leaf/tests/windows.spec.cts', 'it("windows", fn)')
+      write(root, 'scripts/other.spec.mts', 'it("esm", fn)')
+      const missing = inspectRepositoryTestHonesty(root).issues
+      expect(missing.map(issue => [issue.path, issue.rule]).sort()).toEqual([
+        ['packages/demo/leaf/tests/windows.spec.cts', 'test-owner'],
+        ['scripts/other.spec.mts', 'test-owner'],
+      ])
+      write(root, 'tsconfig.host.json', '{"include":["**/*"]}')
+      write(root, 'apps/desktop-shell/tests/other.ts', 'export {}')
+      write(root, 'apps/desktop-shell/tsconfig.tests.json', '{"files":["tests/other.ts"]}')
+      expect(inspectRepositoryTestHonesty(root).issues).toEqual([
+        expect.objectContaining({ rule: 'test-owner', path: 'apps/desktop-shell/tests/servers.spec.ts' }),
+      ])
+      rmSync(join(root, 'apps/desktop-shell/tsconfig.tests.json'))
+      expect(() => inspectRepositoryTestHonesty(root)).toThrow(/tsconfig\.tests\.json/)
+    } finally { rmSync(root, { recursive: true, force: true }) }
   }, 30_000)
 
   it('accepts inline, preceding and region explanations without inspecting strings', () => {

@@ -1,16 +1,17 @@
 /** Reject unexplained coverage suppression and unconditional test disabling. */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { matchesGlob, resolve } from 'node:path'
+import { matchesGlob, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import ts from 'typescript'
+import { projectConfigs } from './ts-project.ts'
 import { replaySuites, websiteSpecs } from './test-suite-inputs.ts'
 
 /** One source-owned verification defect. */
 export interface TestHonestyIssue {
   readonly path: string
   readonly line: number
-  readonly rule: 'coverage-ignore' | 'test-skip'
+  readonly rule: 'coverage-ignore' | 'test-skip' | 'test-owner'
   readonly message: string
 }
 
@@ -132,9 +133,17 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
       && node.expression.name.text === 'skipIf' && testRoot(node.expression.expression)
       && node.arguments[0]?.kind === ts.SyntaxKind.TrueKeyword
   }
-  const alwaysSkips = (node: ts.Node): boolean => {
-    if (ts.isConditionalExpression(node)) return alwaysSkips(node.whenTrue) && alwaysSkips(node.whenFalse)
-    return isSkip(node) || ts.forEachChild(node, alwaysSkips) === true
+  const alwaysSkips = (node: ts.Node, discarded = false): boolean => {
+    if (ts.isConditionalExpression(node)) return alwaysSkips(node.whenTrue, discarded) && alwaysSkips(node.whenFalse, discarded)
+    // A discarded reference has no effect, but invoking it still registers a skipped test.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+      return alwaysSkips(node.left, true) || alwaysSkips(node.right, discarded)
+    }
+    if (discarded && ts.isCallExpression(node)) {
+      return alwaysSkips(node.expression) || node.arguments.some(argument => alwaysSkips(argument, true))
+    }
+    if (!discarded && isSkip(node)) return true
+    return ts.forEachChild(node, child => alwaysSkips(child, discarded)) === true
   }
   const visit = (node: ts.Node): void => {
     if (isSkip(node)) {
@@ -142,14 +151,8 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
       let ancestor = node.parent
       let conditional = false
       while (!ts.isSourceFile(ancestor)) {
-        if (ts.isConditionalExpression(ancestor)) {
-          // A ternary qualifies only when a sibling branch can still run the
-          // test: `cond ? test.skip : test.skip` skips on every outcome.
-          const branch = descendant === ancestor.whenTrue || descendant === ancestor.whenFalse ? descendant : undefined
-          const sibling = branch === undefined ? undefined
-            : branch === ancestor.whenTrue ? ancestor.whenFalse : ancestor.whenTrue
-          if (sibling === undefined || !alwaysSkips(sibling)) conditional = true
-        }
+        if (ts.isConditionalExpression(ancestor)
+          && (descendant === ancestor.condition || !alwaysSkips(ancestor))) conditional = true
         if (ts.isIfStatement(ancestor)) conditional = true
         descendant = ancestor
         ancestor = ancestor.parent
@@ -165,6 +168,43 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
   return issues
 }
 
+function candidateConfigs(path: string): string[] {
+  if (path.startsWith('apps/desktop-shell/')) return ['apps/desktop-shell/tsconfig.tests.json']
+  if (path.startsWith('gateway/admin-ui/')) return ['gateway/admin-ui/tsconfig.json', 'gateway/admin-ui/tsconfig.http-tests.json']
+  if (path.startsWith('gateway/')) return ['gateway/tsconfig.json']
+  const plugin = /^plugins\/[^/]+\//.exec(path)
+  if (plugin) return [plugin[0] + 'tsconfig.json']
+  if (path === replaySuites.corpus || path.startsWith('snapshots/') || path.startsWith('website/')) return ['tsconfig.host.json']
+  const configs = ['tsconfig.host.json', 'tsconfig.client.json']
+  if (path.startsWith('apps/web/')) configs.push('gateway/tsconfig.browser.json')
+  return configs
+}
+
+function inspectOwners(root: string, suites: string[], issues: TestHonestyIssue[]): Map<string, number> {
+  const projects = new Map<string, Set<string>>()
+  const counts = new Map<string, number>()
+  for (const path of suites) {
+    const candidates = candidateConfigs(path)
+    const owner = candidates.find((config) => {
+      let files = projects.get(config)
+      if (!files) {
+        files = new Set<string>()
+        for (const project of projectConfigs(resolve(root, config)).byPath.values()) {
+          for (const file of project.fileNames) files.add(relative(root, file).replaceAll('\\', '/'))
+        }
+        projects.set(config, files)
+      }
+      return files.has(path)
+    })
+    if (owner) counts.set(owner, (counts.get(owner) ?? 0) + 1)
+    else issues.push({
+      path, line: 1, rule: 'test-owner',
+      message: `suite is missing from compiler roots in ${candidates.join(' or ')}`,
+    })
+  }
+  return counts
+}
+
 /**
  * Inspect tracked and newly added source without traversing installed artifacts.
  * @param root - repository root.
@@ -175,6 +215,7 @@ export function inspectRepositoryTestHonesty(root: string) {
     { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0')
   const issues: TestHonestyIssue[] = []
   const counts: Record<Family, number> = { ordinary: 0, corpus: 0, sdk: 0, acp: 0, session: 0, website: 0, desktop: 0 }
+  const suites: string[] = []
   let inspected = 0
   for (const path of new Set(paths)) {
     if (/(?:^|\/)(?:lib|dist|node_modules)\//.test(path) || path.endsWith('.d.ts')) continue
@@ -185,20 +226,25 @@ export function inspectRepositoryTestHonesty(root: string) {
     if (!existsSync(file)) continue
     issues.push(...inspectTestHonesty(path, readFileSync(file, 'utf8')))
     inspected++
-    if (family) counts[family]++
+    if (family) {
+      counts[family]++
+      suites.push(path)
+    }
   }
   if (inspected === 0) throw new Error('verify-test-honesty: source corpus is empty')
   for (const [family, count] of Object.entries(counts)) {
     if (count === 0) throw new Error(`verify-test-honesty: ${family} test inventory is empty`)
   }
-  return { issues, counts, inspected }
+  const owners = inspectOwners(root, suites, issues)
+  return { issues, counts, inspected, owners }
 }
 
 function main(): void {
   const { values } = parseArgs({ options: { root: { type: 'string' } }, allowPositionals: false })
-  const { issues, counts, inspected } = inspectRepositoryTestHonesty(resolve(values.root ?? resolve(import.meta.dirname, '..')))
+  const { issues, counts, inspected, owners } = inspectRepositoryTestHonesty(resolve(values.root ?? resolve(import.meta.dirname, '..')))
   const summary = Object.entries(counts).map(([name, count]) => `${name}=${count}`).join(', ')
   console.log(`verify-test-honesty: inspected ${inspected} files (${summary}).`)
+  console.log('verify-test-honesty: compiler roots', Object.fromEntries(owners))
   if (issues.length > 0) {
     for (const issue of issues) console.error(`${issue.path}:${issue.line}: ${issue.rule}: ${issue.message}`)
     process.exitCode = 1
