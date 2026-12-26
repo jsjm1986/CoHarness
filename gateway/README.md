@@ -194,6 +194,10 @@ Catalog writes triggered by reads acquire current maintenance admission independ
 
 In a browser profile, **Copy Plaintext JSON** copies the saved fingerprint. The Admin console confirms the copy only after the browser writes to the clipboard. If the clipboard is unavailable or the browser denies access, check the site's clipboard permissions and retry.
 
+**Refresh** keeps the fingerprint and policy fields you edited for the open profile and updates untouched fields. Select the grant target again after refreshing. If the details fail to refresh, the console keeps the last data visible and pauses profile actions, including maintenance controls. **Retry profile details** reads the latest state without repeating the change.
+
+New Runtime grants require both the organization user directory and the selected computer’s project directory to load. If either fails, you can still review and revoke existing grants. Retry each failed directory in **Runtime Grants**. An empty directory counts as a successful read.
+
 On narrow panels, the Admin console groups browser profiles, grants, queue entries, audit events, and session shares by record. Each field keeps its label. Management and revocation actions stay with their record. Long action labels can wrap when allocating a Runtime or saving a node configuration.
 
 Run the browser integration test with `HGW_TEST_CHROME_PATH` pointing to Chrome and `HGW_TEST_DATABASE_URL` selecting a disposable database. From `gateway/`, run `npx vitest run tests/browser-profiles-postgres.spec.ts`. This checks administrator sign-in, project collaboration and handoff on a loopback page. See the [native Linux VNC test](deploy/browser-vnc/README.md#native-linux-without-docker) for desktop sharing.

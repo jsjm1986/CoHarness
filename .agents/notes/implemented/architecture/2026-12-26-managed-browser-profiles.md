@@ -20,6 +20,12 @@ The [tools](../../../../packages/browser-use/tool-browser-profile/README.md) lis
 
 The fingerprint overview owns clipboard feedback so a delayed write cannot announce success in another profile. A retry clears the previous result. Failure messages omit the fingerprint and the browser's error text.
 
+The console accepts a detail response only for the selected profile and its latest request. Closing or reopening the same ID retires the previous read. The page keeps the target fixed while a write awaits acknowledgement. Failure of the subsequent read pauses actions because the lease may have changed hands. Neither a failed read nor closing the page releases the lease.
+
+Drafts retain field edits across reads. When a save succeeds, the editor applies only subsequent edits to the returned profile. The proxy field therefore shows the new masked address after a save, and an unchanged address stays out of the next update.
+
+The two grant directories have independent requests and retry controls. Both must load before the console accepts a new grant. The [operator guide](../../../../gateway/README.md#shared-sign-in-state) describes recovery. The Gateway still resolves target IDs and enforces grant and lease ownership.
+
 ## Alternatives considered
 
 **Mounting Chrome profile directories inside user or project Runtimes.** Rejected because any shell or filesystem tool inside the Runtime could read organization cookies and local storage directly from disk, defeating credential isolation.

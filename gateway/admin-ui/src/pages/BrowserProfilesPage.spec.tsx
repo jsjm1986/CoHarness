@@ -128,9 +128,59 @@ const sampleProfile: api.AdminBrowserProfile = {
   queueDepth: 0,
 }
 
+const maintenanceLease: api.AdminBrowserProfileLease = {
+  id: 'lease-m1',
+  fencing: 1,
+  holderKey: 'admin:1',
+  holderKind: 'admin_maintenance',
+  runtimeId: null,
+  rootSessionId: null,
+  actorUserId: '55555555-5555-4555-8555-555555555555',
+  actorPublicId: 1,
+  actorUsername: 'admin',
+  controlOwner: 'human',
+  handoffReason: null,
+  state: 'held',
+  acquiredAt: '2026-12-26T00:10:00.000Z',
+  heartbeatAt: '2026-12-26T00:10:00.000Z',
+  lastActivityAt: '2026-12-26T00:10:00.000Z',
+}
+
+const sampleGrant: api.AdminBrowserProfileGrant = {
+  id: '44444444-4444-4444-8444-444444444444',
+  profileId: sampleProfile.id,
+  targetKind: 'user_runtime',
+  targetUserId: '55555555-5555-4555-8555-555555555555',
+  targetPublicUserId: 7,
+  targetUsername: 'alice',
+  targetProjectId: null,
+  targetPublicProjectId: null,
+  targetProjectName: null,
+  allowAgentUse: true,
+  allowProjectRoMembers: false,
+  expiresAt: null,
+  createdAt: '2026-12-26T00:00:00.000Z',
+  revokedAt: null,
+}
+
+const secondProfile = { ...sampleProfile, id: '22222222-1111-4111-8111-111111111111', displayName: '第二个身份' }
+type Detail = Awaited<ReturnType<typeof api.getAdminBrowserProfileDetail>>
+
+function detail(profile: api.AdminBrowserProfile = sampleProfile): Detail {
+  return { profile, grants: [], queue: [], audit: [] }
+}
+
+function showBothProfiles() {
+  vi.mocked(api.listAdminBrowserProfiles).mockResolvedValue({
+    items: [sampleProfile, secondProfile], nodeId: sampleProfile.nodeId,
+  })
+  render(<BrowserProfilesPage />)
+  return screen.findAllByRole('button', { name: '管理详情' })
+}
+
 describe('BrowserProfilesPage', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     fakeRfbInstances.length = 0
     vi.mocked(api.getAdminBrowserProfileEngine).mockResolvedValue({
       enabled: true,
@@ -169,42 +219,10 @@ describe('BrowserProfilesPage', () => {
     ])
     vi.mocked(api.createAdminBrowserProfile).mockResolvedValue({ profile: sampleProfile })
     vi.mocked(api.createAdminBrowserProfileGrant).mockResolvedValue({
-      grant: {
-        id: '44444444-4444-4444-8444-444444444444',
-        profileId: sampleProfile.id,
-        targetKind: 'user_runtime',
-        targetUserId: '55555555-5555-4555-8555-555555555555',
-        targetPublicUserId: 7,
-        targetUsername: 'alice',
-        targetProjectId: null,
-        targetPublicProjectId: null,
-        targetProjectName: null,
-        allowAgentUse: true,
-        allowProjectRoMembers: false,
-        expiresAt: null,
-        createdAt: '2026-12-26T00:00:00.000Z',
-        revokedAt: null,
-      },
+      grant: sampleGrant,
     })
     vi.mocked(api.resetAdminBrowserProfile).mockResolvedValue({ reset: true, profile: sampleProfile })
     vi.mocked(api.updateAdminBrowserProfile).mockResolvedValue({ profile: sampleProfile })
-    const maintenanceLease: api.AdminBrowserProfileLease = {
-      id: 'lease-m1',
-      fencing: 1,
-      holderKey: 'admin:1',
-      holderKind: 'admin_maintenance',
-      runtimeId: null,
-      rootSessionId: null,
-      actorUserId: '55555555-5555-4555-8555-555555555555',
-      actorPublicId: 1,
-      actorUsername: 'admin',
-      controlOwner: 'human',
-      handoffReason: null,
-      state: 'held',
-      acquiredAt: '2026-12-26T00:10:00.000Z',
-      heartbeatAt: '2026-12-26T00:10:00.000Z',
-      lastActivityAt: '2026-12-26T00:10:00.000Z',
-    }
     vi.mocked(api.forceReleaseAdminBrowserProfile).mockResolvedValue({ releasedLeaseId: 'lease-m1', promotedLease: null })
     vi.mocked(api.checkAdminBrowserProxy).mockResolvedValue({
       check: {
@@ -223,7 +241,7 @@ describe('BrowserProfilesPage', () => {
     })
     vi.mocked(api.checkAdminBrowserProfileProxy).mockResolvedValue({
       check: {
-        proxyServer: null,
+        proxyServer: sampleProfile.fingerprint.proxyServer ?? null,
         exitIp: '51.68.172.127',
         countryCode: 'FR',
         colo: 'CDG',
@@ -235,7 +253,7 @@ describe('BrowserProfilesPage', () => {
         suggestedLocale: 'fr-FR',
         checkedAt: '2026-12-26T00:15:00.000Z',
       },
-      profile: sampleProfile,
+      profile: { ...sampleProfile, lastProxyCheckedAt: '2026-12-26T00:15:00.000Z' },
       collisions: sampleProfile.ipCollisions ?? [],
     })
     vi.mocked(api.startAdminBrowserMaintenanceSession).mockResolvedValue({
@@ -265,6 +283,405 @@ describe('BrowserProfilesPage', () => {
     cleanup()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('keeps the selected identity and grant destination when the previous profile finishes last', async () => {
+    const first = Promise.withResolvers<Detail>()
+    const read = vi.mocked(api.getAdminBrowserProfileDetail).mockReturnValueOnce(first.promise)
+      .mockResolvedValue(detail(secondProfile))
+    const choices = await showBothProfiles()
+    await userEvent.click(choices[0]!)
+    await userEvent.click(choices[1]!)
+    await screen.findByRole('heading', { name: secondProfile.displayName })
+    await act(async () => { first.resolve(detail()) })
+    expect(screen.getByRole('heading', { name: secondProfile.displayName })).toBeTruthy()
+    expect(read.mock.calls.map(([id]) => id)).toEqual([sampleProfile.id, secondProfile.id])
+    expect(read.mock.calls[0]![1]?.aborted).toBe(true)
+    await userEvent.click(screen.getByRole('tab', { name: /Runtime 授权/ }))
+    await userEvent.selectOptions(screen.getByLabelText('选择用户'), '7')
+    await userEvent.click(screen.getByRole('button', { name: '添加授权' }))
+    expect(api.createAdminBrowserProfileGrant).toHaveBeenCalledWith(secondProfile.id, expect.objectContaining({ targetPublicUserId: 7 }))
+  })
+
+  it('ignores a previous visit to the same identity and a late error from the intervening profile', async () => {
+    const first = Promise.withResolvers<Detail>()
+    const other = Promise.withResolvers<Detail>()
+    const latest = Promise.withResolvers<Detail>()
+    const read = vi.mocked(api.getAdminBrowserProfileDetail)
+      .mockReturnValueOnce(first.promise).mockReturnValueOnce(other.promise).mockReturnValueOnce(latest.promise)
+    const choices = await showBothProfiles()
+    for (const index of [0, 1, 0]) await userEvent.click(choices[index]!)
+    await act(async () => { other.reject(new Error('previous profile')) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('正在加载浏览器身份…')).toBeTruthy()
+    await act(async () => { latest.resolve(detail({ ...sampleProfile, displayName: '当前版本' })) })
+    await userEvent.click(screen.getByRole('button', { name: '编辑指纹' }))
+    const locale = screen.getByRole<HTMLInputElement>('textbox', { name: '语言 (locale)' })
+    await userEvent.clear(locale)
+    await userEvent.type(locale, 'fr-FR')
+    await act(async () => { first.resolve(detail()) })
+    expect(screen.getByRole('heading', { name: '当前版本' })).toBeTruthy()
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '语言 (locale)' }).value).toBe('fr-FR')
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it('discards a mismatched response and retries the selected profile without a second selection', async () => {
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail(secondProfile))
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    expect(screen.queryByRole('button', { name: '打开维护登录窗口' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '重试读取身份' }))
+    await screen.findByRole('heading', { name: sampleProfile.displayName })
+    expect(api.getAdminBrowserProfileDetail).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps unsaved policy and fingerprint edits across refresh and ignores a superseded read failure', async () => {
+    const stale = Promise.withResolvers<Detail>()
+    const current = Promise.withResolvers<Detail>()
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(await screen.findByRole('button', { name: '编辑指纹' }))
+    await userEvent.type(screen.getByRole<HTMLInputElement>('textbox', { name: '语言 (locale)' }), '-draft')
+    await userEvent.click(screen.getByRole('tab', { name: '安全策略' }))
+    const denied = screen.getByLabelText<HTMLTextAreaElement>('拦截 URL 规则（每行一个，支持通配符 *）')
+    await userEvent.clear(denied)
+    await userEvent.type(denied, 'draft.test')
+    const read = vi.mocked(api.getAdminBrowserProfileDetail).mockReturnValueOnce(stale.promise).mockReturnValueOnce(current.promise)
+    const refresh = screen.getByRole('button', { name: '刷新' })
+    await userEvent.click(refresh)
+    await userEvent.click(refresh)
+    expect(read).toHaveBeenCalledTimes(3)
+    await act(async () => { stale.reject(new Error('stale')) })
+    expect(screen.getByText('正在加载浏览器身份…')).toBeTruthy()
+    await act(async () => { current.resolve(detail({ ...sampleProfile, displayName: '刷新后' })) })
+    expect(screen.getByRole('heading', { name: '刷新后' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: /拦截 URL 规则/ }).value).toBe('draft.test')
+    await userEvent.click(screen.getByRole('tab', { name: '概览与明文指纹' }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '语言 (locale)' }).value).toBe('zh-CN-draft')
+  })
+
+  it('shows existing grants with a slow directory, blocks both kinds on failure and retries only the failed read', async () => {
+    const users = Promise.withResolvers<api.AdminUser[]>()
+    const retry = Promise.withResolvers<api.AdminUser[]>()
+    vi.mocked(api.listUsers).mockReturnValueOnce(users.promise).mockReturnValueOnce(retry.promise)
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce({ ...detail(), grants: [sampleGrant] })
+    vi.mocked(api.revokeAdminBrowserProfileGrant).mockResolvedValue({ revoked: true })
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('tab', { name: /Runtime 授权/ }))
+    expect(screen.getByText('alice')).toBeTruthy()
+    expect(screen.getByText('正在加载授权目录…')).toBeTruthy()
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: '添加授权' })
+    expect(add.disabled).toBe(true)
+    await act(async () => { users.reject(new Error('private directory error')) })
+    expect(screen.getByRole('alert').textContent).toContain('用户目录加载失败')
+    expect(screen.getByLabelText<HTMLSelectElement>('选择用户').disabled).toBe(true)
+    await userEvent.selectOptions(screen.getByLabelText('授权目标类型'), 'project_runtime')
+    expect(screen.getByLabelText<HTMLSelectElement>('选择项目').disabled).toBe(true)
+    await userEvent.click(add)
+    expect(api.createAdminBrowserProfileGrant).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: '撤销' }))
+    expect(api.revokeAdminBrowserProfileGrant).toHaveBeenCalledWith(sampleProfile.id, sampleGrant.id)
+    expect(screen.queryByText('alice')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '重试用户目录' }))
+    expect(add.disabled).toBe(true)
+    await act(async () => { retry.resolve([]) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(api.listUsers).toHaveBeenCalledTimes(2)
+    expect(api.listUsers).toHaveBeenCalledWith('organization', expect.any(AbortSignal))
+    expect(api.listProjects).toHaveBeenCalledExactlyOnceWith(undefined, undefined, expect.any(AbortSignal))
+    expect(api.getAdminBrowserProfileDetail).toHaveBeenCalledTimes(2)
+    await userEvent.selectOptions(screen.getByLabelText('选择项目'), '12')
+    await userEvent.click(add)
+    expect(api.createAdminBrowserProfileGrant).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, expect.objectContaining({
+      targetKind: 'project_runtime', targetPublicProjectId: 12, allowProjectRoMembers: false,
+    }))
+  })
+
+  it('keeps new grants paused until both retries succeed and distinguishes an empty directory', async () => {
+    vi.mocked(api.listUsers).mockRejectedValueOnce(new Error('users')).mockResolvedValueOnce([])
+    vi.mocked(api.listProjects).mockRejectedValueOnce(new Error('projects'))
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('tab', { name: /Runtime 授权/ }))
+    expect(screen.getAllByRole('alert')).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: '重试用户目录' }))
+    expect(screen.getByRole('alert').textContent).toContain('项目目录加载失败')
+    expect(screen.getByLabelText<HTMLSelectElement>('选择用户').disabled).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: '重试项目目录' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('暂无可选用户')).toBeTruthy()
+    expect(api.listUsers).toHaveBeenCalledTimes(2)
+    expect(api.listProjects).toHaveBeenCalledTimes(2)
+    expect(api.getAdminBrowserProfileDetail).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not reuse a selected user after refresh loses the project directory or the user disappears', async () => {
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('tab', { name: /Runtime 授权/ }))
+    await userEvent.selectOptions(screen.getByLabelText('选择用户'), '7')
+    vi.mocked(api.listUsers).mockResolvedValueOnce([])
+    vi.mocked(api.listProjects).mockRejectedValueOnce(new Error('projects'))
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: '添加授权' })
+    expect(add.disabled).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: '重试项目目录' }))
+    expect(add.disabled).toBe(true)
+    await userEvent.click(add)
+    expect(api.createAdminBrowserProfileGrant).not.toHaveBeenCalled()
+  })
+
+  it('does not publish an old directory failure or carry a target to another profile', async () => {
+    const slow = Promise.withResolvers<api.Project[]>()
+    vi.mocked(api.listProjects).mockReturnValueOnce(slow.promise)
+    const choices = await showBothProfiles()
+    await userEvent.click(choices[0]!)
+    await userEvent.click(screen.getByRole('button', { name: '返回列表' }))
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail(secondProfile))
+    await userEvent.click(screen.getAllByRole('button', { name: '管理详情' })[1]!)
+    await userEvent.click(screen.getByRole('tab', { name: /Runtime 授权/ }))
+    await userEvent.selectOptions(screen.getByLabelText('选择用户'), '7')
+    await act(async () => { slow.reject(new Error('obsolete projects')) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByLabelText<HTMLSelectElement>('选择用户').value).toBe('7')
+    await userEvent.click(screen.getByRole('button', { name: '返回列表' }))
+    await userEvent.click(screen.getAllByRole('button', { name: '管理详情' })[0]!)
+    await userEvent.click(screen.getByRole('tab', { name: /Runtime 授权/ }))
+    expect(screen.getByLabelText<HTMLSelectElement>('选择用户').value).toBe('')
+    expect(vi.mocked(api.listProjects).mock.calls[0]![2]?.aborted).toBe(true)
+  })
+
+  it('preserves edits made during a policy save and ignores its readback after a newer refresh', async () => {
+    const saved = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const readBack = Promise.withResolvers<Detail>()
+    vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(saved.promise)
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('tab', { name: '安全策略' }))
+    const denied = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /拦截 URL 规则/ })
+    await userEvent.clear(denied)
+    await userEvent.type(denied, 'first.test')
+    await userEvent.click(screen.getByRole('button', { name: '保存安全策略' }))
+    await userEvent.type(denied, '{enter}next.test')
+    const profile = { ...sampleProfile, policy: { ...sampleProfile.policy, deniedUrlPatterns: ['first.test'] } }
+    vi.mocked(api.getAdminBrowserProfileDetail).mockReturnValueOnce(readBack.promise)
+      .mockResolvedValueOnce(detail({ ...profile, displayName: '最新版本' }))
+    await act(async () => { saved.resolve({ profile }) })
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, {
+      disableDevtools: true, urlPolicyMode: 'denylist', allowedDomains: [], deniedUrlPatterns: ['first.test'], idleReleaseSeconds: 1800,
+    })
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await act(async () => { readBack.resolve(detail(profile)) })
+    expect(screen.getByRole('heading', { name: '最新版本' })).toBeTruthy()
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: /拦截 URL 规则/ }).value).toBe('first.test\nnext.test')
+    expect(api.getAdminBrowserProfileDetail).toHaveBeenCalledTimes(3)
+  })
+
+  it('rebases untouched proxy and policy fields on the latest detail while keeping edited fields', async () => {
+    const direct = { ...sampleProfile.fingerprint }
+    delete direct.proxyServer
+    const updated = {
+      ...sampleProfile, idleReleaseSeconds: 900,
+      policy: { ...sampleProfile.policy, disableDevtools: false, allowedDomains: ['current.test'] },
+    }
+    vi.mocked(api.getAdminBrowserProfileDetail)
+      .mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint: direct }))
+      .mockResolvedValue(detail(updated))
+    vi.mocked(api.updateAdminBrowserProfile).mockResolvedValue({ profile: updated })
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('button', { name: '编辑指纹' }))
+    await userEvent.type(screen.getByRole('textbox', { name: '语言 (locale)' }), '-draft')
+    await userEvent.click(screen.getByRole('tab', { name: '安全策略' }))
+    const denied = screen.getByRole('textbox', { name: /拦截 URL 规则/ })
+    await userEvent.clear(denied)
+    await userEvent.type(denied, 'draft.test')
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await userEvent.click(screen.getByRole('button', { name: '保存安全策略' }))
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledWith(sampleProfile.id, {
+      disableDevtools: false, urlPolicyMode: 'denylist', allowedDomains: ['current.test'], deniedUrlPatterns: ['draft.test'], idleReleaseSeconds: 900,
+    })
+    await userEvent.click(screen.getByRole('tab', { name: '概览与明文指纹' }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: /独立代理地址/ }).value).toBe(sampleProfile.fingerprint.proxyServer)
+    await userEvent.click(screen.getByRole('button', { name: '保存指纹' }))
+    const fingerprint = vi.mocked(api.updateAdminBrowserProfile).mock.calls[1]![1].fingerprint
+    expect(fingerprint?.locale).toBe('zh-CN-draft')
+    expect(fingerprint).not.toHaveProperty('proxyServer')
+  })
+
+  it('uses the returned proxy display after saving while retaining edits made during the save', async () => {
+    const save = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(save.promise)
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('button', { name: '编辑指纹' }))
+    const proxy = screen.getByRole('textbox', { name: /独立代理地址/ })
+    const input = 'http://operator:placeholder@proxy.test:8080'
+    await userEvent.clear(proxy)
+    await userEvent.type(proxy, input)
+    await userEvent.click(screen.getByRole('button', { name: '保存指纹' }))
+    expect(update.mock.calls[0]![1].fingerprint?.proxyServer === input).toBe(true)
+    const cancel = screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' })
+    expect(cancel.disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '编辑指纹' }).disabled).toBe(true)
+    await userEvent.click(cancel)
+    await userEvent.type(screen.getByRole('textbox', { name: '语言 (locale)' }), '-next')
+    const fingerprint = { ...sampleProfile.fingerprint, proxyServer: 'http://proxy.test:8080' }
+    await act(async () => { save.resolve({ profile: { ...sampleProfile, fingerprint } }) })
+    expect(cancel.disabled).toBe(false)
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: /独立代理地址/ }).value).toBe(fingerprint.proxyServer)
+    await userEvent.click(screen.getByRole('button', { name: '保存指纹' }))
+    expect(update.mock.calls[1]![1].fingerprint?.locale).toBe('zh-CN-next')
+    expect(update.mock.calls[1]![1].fingerprint).not.toHaveProperty('proxyServer')
+  })
+
+  it.each(['address', 'check time'])('retires old exit suggestions after a change to the proxy %s', async field => {
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('button', { name: '体检出口 IP 与机房风险' }))
+    const align = { name: '一键按出口地区对齐时区与语言' }
+    expect(screen.getByRole('button', align)).toBeTruthy()
+    const profile = field === 'address'
+      ? { ...sampleProfile, lastProxyCheckedAt: '2026-12-26T00:15:00.000Z', fingerprint: { ...sampleProfile.fingerprint, proxyServer: 'http://other.test' } }
+      : { ...sampleProfile, lastProxyCheckedAt: '2026-12-26T00:30:00.000Z', lastExitIp: '192.0.2.42' }
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail(profile))
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    expect(screen.queryByRole('button', align)).toBeNull()
+    expect(screen.getByTestId('detail-proxy-risk-card').textContent).toContain(profile.lastExitIp)
+    expect(api.checkAdminBrowserProfileProxy).toHaveBeenCalledOnce()
+  })
+
+  it('does not repeat a force release against stale occupancy when the readback fails', async () => {
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail({ ...sampleProfile, activeLease: maintenanceLease }))
+      .mockRejectedValueOnce(new Error('offline'))
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('button', { name: '强制释放占用' }))
+    expect(screen.getByText('已强制释放当前占用')).toBeTruthy()
+    const stale = screen.getByRole<HTMLButtonElement>('button', { name: '强制释放占用' })
+    expect(stale.disabled).toBe(true)
+    await userEvent.click(stale)
+    await userEvent.click(screen.getByRole('button', { name: '重试读取身份' }))
+    expect(screen.queryByRole('button', { name: '强制释放占用' })).toBeNull()
+    expect(api.forceReleaseAdminBrowserProfile).toHaveBeenCalledOnce()
+  })
+
+  it('requires an occupancy read before another force release when the acknowledgement is lost', async () => {
+    const successor = { ...maintenanceLease, id: 'next', actorUsername: 'next-user', holderKind: 'session' as const }
+    vi.mocked(api.getAdminBrowserProfileDetail)
+      .mockResolvedValueOnce(detail({ ...sampleProfile, activeLease: maintenanceLease }))
+      .mockResolvedValueOnce(detail({ ...sampleProfile, activeLease: successor }))
+    vi.mocked(api.forceReleaseAdminBrowserProfile).mockRejectedValueOnce(new TypeError('response lost'))
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    const release = screen.getByRole<HTMLButtonElement>('button', { name: '强制释放占用' })
+    await userEvent.click(release)
+    expect(release.disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('无法确认强制释放结果')
+    expect(screen.queryByText('已强制释放当前占用')).toBeNull()
+    await userEvent.click(release)
+    expect(api.getAdminBrowserProfileDetail).toHaveBeenCalledOnce()
+    await userEvent.click(screen.getByRole('button', { name: '重试读取身份' }))
+    expect(screen.getByText('人工使用中')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(api.forceReleaseAdminBrowserProfile).toHaveBeenCalledOnce()
+  })
+
+  it('displays the acknowledged status even if reading the rest of the profile fails', async () => {
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    vi.mocked(api.updateAdminBrowserProfile).mockResolvedValueOnce({ profile: { ...sampleProfile, status: 'disabled' } })
+    vi.mocked(api.getAdminBrowserProfileDetail).mockRejectedValueOnce(new Error('offline'))
+    await userEvent.click(screen.getByRole('button', { name: '停用身份' }))
+    expect(screen.getByRole('button', { name: '启用身份' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('详情')
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledOnce()
+  })
+
+  it('keeps personal profiles independent of both organization grant directories', async () => {
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail({ ...sampleProfile, scope: 'user' }))
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('tab', { name: /Runtime 授权/ }))
+    expect(screen.queryByRole('button', { name: '添加授权' })).toBeNull()
+    expect(api.listUsers).not.toHaveBeenCalled()
+    expect(api.listProjects).not.toHaveBeenCalled()
+  })
+
+  it('keeps the current maintenance target until acknowledgement and restores navigation on failure', async () => {
+    const pending = Promise.withResolvers<api.AdminMaintenanceSessionResponse>()
+    vi.mocked(api.startAdminBrowserMaintenanceSession).mockReturnValueOnce(pending.promise)
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    const back = screen.getByRole<HTMLButtonElement>('button', { name: '返回列表' })
+    const start = screen.getByRole('button', { name: '打开维护登录窗口' })
+    await userEvent.click(start)
+    expect(back.disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '新建系统身份' }).disabled).toBe(true)
+    await userEvent.click(start)
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await act(async () => { pending.reject(new Error('occupied')) })
+    expect(back.disabled).toBe(false)
+    expect(screen.getByRole('alert').textContent).toBe('occupied')
+    expect(api.startAdminBrowserMaintenanceSession).toHaveBeenCalledOnce()
+    expect(api.getAdminBrowserProfileDetail).toHaveBeenCalledOnce()
+  })
+
+  it('drops the first read on close and starts no readback after leaving during a write', async () => {
+    const obsolete = Promise.withResolvers<Detail>()
+    const write = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const read = vi.mocked(api.getAdminBrowserProfileDetail).mockReturnValueOnce(obsolete.promise)
+    vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(write.promise)
+    const { unmount } = render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('button', { name: '返回列表' }))
+    await act(async () => { obsolete.reject(new Error('late')) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(read.mock.calls[0]![1]?.aborted).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('button', { name: '停用身份' }))
+    unmount()
+    await act(async () => { write.resolve({ profile: { ...sampleProfile, status: 'disabled' } }) })
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, { status: 'disabled' })
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(api.listAdminBrowserProfiles).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the maintenance receipt on readback failure and only repeats the read', async () => {
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    vi.mocked(api.getAdminBrowserProfileDetail).mockRejectedValueOnce(new Error('readback unavailable'))
+    await userEvent.click(screen.getByRole('button', { name: '打开维护登录窗口' }))
+    const viewer = await screen.findByTestId('maintenance-vnc-viewer')
+    expect(screen.getByRole('alert').textContent).toContain('详情')
+    expect(viewer.closest('[inert]')).not.toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '重试读取身份' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByTestId('maintenance-vnc-viewer')).toBe(viewer)
+    expect(viewer.closest('[inert]')).toBeNull()
+    expect(api.startAdminBrowserMaintenanceSession).toHaveBeenCalledOnce()
+    expect(api.getAdminBrowserProfileDetail).toHaveBeenCalledTimes(3)
+    expect(api.forceReleaseAdminBrowserProfile).not.toHaveBeenCalled()
+  })
+
+  it('retires an outstanding action readback on close, even when the same profile reopens', async () => {
+    const late = Promise.withResolvers<Detail>()
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    const read = vi.mocked(api.getAdminBrowserProfileDetail).mockReturnValueOnce(late.promise)
+    await userEvent.click(screen.getByRole('button', { name: '打开维护登录窗口' }))
+    await screen.findByTestId('maintenance-vnc-viewer')
+    await userEvent.click(screen.getByRole('button', { name: '返回列表' }))
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await act(async () => { late.resolve(detail({ ...sampleProfile, displayName: '过期回读' })) })
+    expect(screen.queryByText('过期回读')).toBeNull()
+    expect(screen.queryByTestId('maintenance-vnc-viewer')).toBeNull()
+    expect(read.mock.calls[1]![1]?.aborted).toBe(true)
+    expect(api.startAdminBrowserMaintenanceSession).toHaveBeenCalledOnce()
+    expect(api.confirmAdminBrowserLogin).not.toHaveBeenCalled()
+    expect(api.forceReleaseAdminBrowserProfile).not.toHaveBeenCalled()
   })
 
   it('announces only completed clipboard writes and clears the previous result on retry', async () => {

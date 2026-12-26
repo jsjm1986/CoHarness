@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-26-managed-browser-profiles.md
 document:
-  en: b18fd41eff69d7180b2ac026470b91e40e88b7e1
-  zh: fe1e2b2dcfe6caea62ae905e99647b64591b11f6
+  en: cf5280b99377ba2f690f0c0ebb550475fa565dd6
+  zh: b5da4ed26048d512e0b5eacead57b193697a2c50
 /agent-note-managed-browser-profiles-with-plaintext-persistent-fingerprints:
   en: 5e9746a60085df0c
   zh: d07ed5c704021771
@@ -12,8 +12,8 @@ document:
   en: fcef22462044552b
   zh: 608c355b5bf59b63
 /agent-note-managed-browser-profiles-with-plaintext-persistent-fingerprints/decision:
-  en: 77bcc871b37d1122
-  zh: 3fd7f9b59f1a3f61
+  en: 26ee9a68a2c2088e
+  zh: b50bb3733ff12d36
 /agent-note-managed-browser-profiles-with-plaintext-persistent-fingerprints/alternatives-considered:
   en: bf89cc520edbe6c2
   zh: fe6d75f5074072eb
