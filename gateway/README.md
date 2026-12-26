@@ -194,7 +194,11 @@ Catalog writes triggered by reads acquire current maintenance admission independ
 
 In a browser profile, **Copy Plaintext JSON** copies the saved fingerprint. The Admin console confirms the copy only after the browser writes to the clipboard. If the clipboard is unavailable or the browser denies access, check the site's clipboard permissions and retry.
 
-**Refresh** keeps the fingerprint and policy fields you edited for the open profile and updates untouched fields. Select the grant target again after refreshing. If the details fail to refresh, the console keeps the last data visible and pauses profile actions, including maintenance controls. **Retry profile details** reads the latest state without repeating the change.
+**Check Exit IP & Risk** uses the proxy in the fingerprint form. Leave the address blank to check a direct connection. Checks for new profiles and changed addresses leave profile history untouched. Checking the saved address uses its stored credentials and records the result. After you align the time zone and locale, editing the proxy withdraws suggestions you have yet to edit or save. You can save without a check.
+
+**Refresh** keeps the fingerprint and policy fields you edited for the open profile and updates untouched fields. Leading or trailing spaces alone do not count as a proxy change. Once the saved address matches your draft, later refreshes follow the saved address. To switch to a direct connection, clear the saved address and save the fingerprint. Select the grant target again after refreshing. If the details fail to refresh, the console keeps the last data visible and pauses profile actions, including maintenance controls. **Retry profile details** reads the latest state without repeating the change.
+
+When creating a browser profile or editing **Security Policy**, enter **Idle auto-release** in minutes or as `m:ss`. Both `1.5` and `1:30` mean 90 seconds. The default is 30 minutes. The duration must be 60 to 86,400 whole seconds. **Save Policy** sends only changed fields. If the console cannot confirm a save, it reads the profile again without resubmitting. A delayed write can finish after that read. Refresh and check your draft before saving again.
 
 New Runtime grants require both the organization user directory and the selected computer’s project directory to load. If either fails, you can still review and revoke existing grants. Retry each failed directory in **Runtime Grants**. An empty directory counts as a successful read.
 

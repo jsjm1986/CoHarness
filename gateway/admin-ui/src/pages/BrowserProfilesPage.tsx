@@ -2,6 +2,7 @@
 import { ArrowLeft, Copy, Globe, MonitorPlay, Plus, RefreshCw, RotateCcw, Shield, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import {
+  AdminRequestError,
   checkAdminBrowserProfileProxy,
   confirmAdminBrowserLogin,
   checkAdminBrowserProxy,
@@ -85,13 +86,31 @@ function useGrantDirectory<T>(read: (signal: AbortSignal) => Promise<T[]>, profi
   return { ...directory, retry: () => setAttempt(v => v + 1) }
 }
 
+const DEFAULT_IDLE_MINUTES = '30'
+
+function formatIdleDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60)
+  const remainder = seconds % 60
+  return remainder === 0 ? String(minutes) : minutes + ':' + String(remainder).padStart(2, '0')
+}
+
+/** A finite decimal minute gives whole seconds only in multiples of 0.05. Scale before dividing to avoid float rounding. */
+function parseIdleSeconds(input: string): number | null {
+  const match = /^(\d+)(?::([0-5]\d)|\.(\d{0,2})0*)?$/u.exec(input.trim())
+  if (!match) return null
+  const [, minutes, seconds, fraction] = match
+  const extra = fraction === undefined ? Number(seconds ?? 0) : Number(fraction.padEnd(2, '0')) * 60 / 100
+  const total = Number(minutes) * 60 + extra
+  return Number.isInteger(total) && total >= 60 && total <= 86400 ? total : null
+}
+
 function policyFromProfile(profile: AdminBrowserProfile) {
   return {
     disableDevtools: profile.policy.disableDevtools,
     mode: profile.policy.urlPolicyMode,
     allowedText: profile.policy.allowedDomains.join('\n'),
     deniedText: profile.policy.deniedUrlPatterns.join('\n'),
-    idleMinutes: String(Math.max(1, Math.round(profile.idleReleaseSeconds / 60))),
+    idleDuration: formatIdleDuration(profile.idleReleaseSeconds),
   }
 }
 
@@ -196,14 +215,199 @@ function buildFingerprintInput(draft: FingerprintDraft, includeEmptyProxyAsNull:
   return Object.keys(out).length === 0 ? undefined : out
 }
 
+type ProxyProbe = { status: 'checking' | 'failed' } | { status: 'ready'; check: AdminProxyExitCheckResult }
+
+interface FingerprintEditor {
+  open: boolean
+  edits: Partial<FingerprintDraft>
+  aligned: Partial<Pick<FingerprintDraft, 'timezoneId' | 'locale'>>
+  probe: ProxyProbe | null
+}
+
+function newFingerprintEditor(): FingerprintEditor {
+  return { open: false, edits: {}, aligned: {}, probe: null }
+}
+
+/** Compare the full address, including credentials, before adopting a new masked value. */
+function rebaseProxy(edits: Partial<FingerprintDraft>, previousAddress: string): Partial<FingerprintDraft> {
+  if (edits.proxyServer?.trim() !== previousAddress) return edits
+  const retained = { ...edits }
+  delete retained.proxyServer
+  return retained
+}
+
+function retireProbe(editor: FingerprintEditor): FingerprintEditor {
+  return { ...editor, aligned: {}, probe: null }
+}
+
+/** Compare the Gateway's credential-free display address without retaining the submitted URL in the result. */
+function matchesProxy(address: string, check: AdminProxyExitCheckResult): boolean {
+  if (!address) return check.proxyServer === null
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    // An unparseable address cannot identify the exit.
+    return false
+  }
+  return check.proxyServer === url.protocol + '//' + url.host
+}
+
+/** Manual edits survive withdrawal of an alignment. Each pending object identifies one check, even across identical inputs. */
+function useFingerprintEditor(profile: AdminBrowserProfile | null) {
+  const [editor, setEditor] = useState(newFingerprintEditor)
+  const saved = profile ? draftFromFingerprint(profile.fingerprint) : emptyFingerprintDraft()
+  const draft = { ...saved, ...editor.edits, ...editor.aligned }
+  const address = draft.proxyServer.trim()
+  const stored = profile !== null && address === saved.proxyServer
+  const probe = editor.probe
+
+  function edit(field: Partial<FingerprintDraft>) {
+    setEditor(current => {
+      const edits = changedFields(saved, { ...saved, ...current.edits, ...field })
+      if (field.proxyServer !== undefined) return retireProbe({ ...current, edits })
+      const aligned = { ...current.aligned }
+      if (field.timezoneId !== undefined) delete aligned.timezoneId
+      if (field.locale !== undefined) delete aligned.locale
+      return { ...current, edits, aligned }
+    })
+  }
+
+  function beginCheck() {
+    const request: ProxyProbe = { status: 'checking' }
+    setEditor(current => ({ ...current, probe: request, aligned: {} }))
+    return (check: AdminProxyExitCheckResult | null, receipt?: AdminBrowserProfile) => {
+      const valid = check && matchesProxy(address, check) && (!stored || (
+        receipt?.id === profile.id && receipt.lastProxyCheckedAt === check.checkedAt
+        && (receipt.fingerprint.proxyServer ?? null) === check.proxyServer
+      ))
+      setEditor(current => current.probe !== request ? current : {
+        ...current, probe: valid ? { status: 'ready', check } : { status: 'failed' },
+      })
+    }
+  }
+
+  async function checkDraft() {
+    const finish = beginCheck()
+    try {
+      const result = await checkAdminBrowserProxy(address || null)
+      finish(result.check)
+    } catch {
+      // The transport error may contain proxy credentials.
+      finish(null)
+    }
+  }
+
+  function align() {
+    setEditor(current => {
+      if (current.probe !== probe || probe?.status !== 'ready') return current
+      const { suggestedTimezone, suggestedLocale } = probe.check
+      if (!suggestedTimezone) return current
+      return {
+        ...current, open: true,
+        aligned: { timezoneId: suggestedTimezone, ...(suggestedLocale ? { locale: suggestedLocale } : {}) },
+      }
+    })
+  }
+
+  function receive(previous: AdminBrowserProfile, next: AdminBrowserProfile, savedDraft: boolean) {
+    setEditor(current => {
+      if (savedDraft) {
+        if (current.edits === editor.edits) return newFingerprintEditor()
+        const latest = { ...saved, ...current.edits, ...current.aligned }
+        if (current.probe !== editor.probe) {
+          // A blank field normally omits the update. After a proxy edit that would retain the just-saved suggestion.
+          for (const key of ['timezoneId', 'locale'] as const) {
+            if (editor.aligned[key] !== undefined && !latest[key].trim()) latest[key] = saved[key]
+          }
+        }
+        const edits = rebaseProxy(changedFields(draft, latest), address)
+        return { ...newFingerprintEditor(), open: true, edits }
+      }
+      const before = previous.fingerprint.proxyServer ?? ''
+      const after = next.fingerprint.proxyServer ?? ''
+      const edits = before === after ? current.edits : rebaseProxy(current.edits, before)
+      if (edits.proxyServer !== undefined && edits.proxyServer.trim() !== after) return current
+      // A fingerprint update can replace credentials without changing the displayed address.
+      if (before !== after || previous.fingerprint.lockedAt !== next.fingerprint.lockedAt) return retireProbe({ ...current, edits })
+      if (current.probe?.status === 'ready' && current.probe.check.checkedAt !== next.lastProxyCheckedAt) return retireProbe(current)
+      return current
+    })
+  }
+
+  return {
+    draft, stored, probe, edit, beginCheck, checkDraft, align, receive,
+    open: editor.open,
+    aligned: editor.aligned.timezoneId !== undefined || editor.aligned.locale !== undefined,
+    toggle: () => setEditor(current => current.open ? retireProbe({ ...current, open: false }) : { ...current, open: true }),
+    dismiss: () => setEditor(retireProbe),
+    reset: () => setEditor(newFingerprintEditor()),
+  }
+}
+
 function formatTime(iso: string | null): string {
   if (!iso) return '—'
   const date = new Date(iso)
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
 }
 
+type PolicyDraft = ReturnType<typeof policyFromProfile>
+type PolicyEdits = Partial<PolicyDraft>
+type PolicyEditor = { edits: PolicyEdits; unconfirmed: PolicyEdits }
+
 function parseLines(raw: string): string[] {
-  return raw.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)
+  return [...new Set(raw.split(/\r?\n/u).map(s => s.trim()).filter(Boolean))]
+}
+
+/** Compare the values the Gateway stores without rewriting in-progress text. */
+function policyChanges(saved: PolicyDraft, draft: PolicyDraft): PolicyEdits {
+  const edits = changedFields(saved, draft)
+  if (edits.idleDuration !== undefined && parseIdleSeconds(edits.idleDuration) === parseIdleSeconds(saved.idleDuration)) {
+    delete edits.idleDuration
+  }
+  for (const key of ['allowedText', 'deniedText'] as const) {
+    if (edits[key] !== undefined && parseLines(edits[key]).join('\n') === parseLines(saved[key]).join('\n')) delete edits[key]
+  }
+  return edits
+}
+
+/** Keep raw text while its saved value is stable. A reversal of a submitted edit survives a late commit. */
+function reconcilePolicy(editor: PolicyEditor, saved: PolicyDraft, incoming: PolicyDraft, submitted: PolicyEdits): PolicyEditor {
+  const edits = changedFields(submitted, editor.edits)
+  const unconfirmed = { ...editor.unconfirmed }
+  const changedRemotely = policyChanges(saved, incoming)
+  const changedLocally = policyChanges(saved, { ...saved, ...edits })
+  let key: keyof PolicyDraft
+  for (key in saved) {
+    if (submitted[key] === undefined && changedRemotely[key] === undefined) continue
+    if (submitted[key] === undefined && unconfirmed[key] === undefined && changedLocally[key] === undefined) delete edits[key]
+    delete unconfirmed[key]
+  }
+  return { edits, unconfirmed }
+}
+
+/** Validation and admission failures precede mutation. A missing profile or failed invalidation can follow commit. */
+function policyRejected(cause: unknown): boolean {
+  return cause instanceof AdminRequestError && (
+    [400, 401, 403, 413].includes(cause.status)
+    || cause.code === 'profile-unavailable'
+    || cause.code === 'browser-profiles-disabled'
+    || cause.code === 'browser-profiles-unavailable'
+  )
+}
+
+function policyPatch(edits: PolicyEdits) {
+  const patch: Parameters<typeof updateAdminBrowserProfile>[1] = {}
+  if (edits.disableDevtools !== undefined) patch.disableDevtools = edits.disableDevtools
+  if (edits.mode !== undefined) patch.urlPolicyMode = edits.mode
+  if (edits.allowedText !== undefined) patch.allowedDomains = parseLines(edits.allowedText)
+  if (edits.deniedText !== undefined) patch.deniedUrlPatterns = parseLines(edits.deniedText)
+  if (edits.idleDuration !== undefined) {
+    const seconds = parseIdleSeconds(edits.idleDuration)
+    if (seconds === null) return null
+    patch.idleReleaseSeconds = seconds
+  }
+  return patch
 }
 
 function parseTags(raw: string): string[] {
@@ -450,11 +654,9 @@ export function BrowserProfilesPage() {
   const [createNotes, setCreateNotes] = useState('')
   const [createHostDir, setCreateHostDir] = useState('')
   const [createHostProfileDir, setCreateHostProfileDir] = useState('Default')
-  const [createIdleMinutes, setCreateIdleMinutes] = useState('30')
-  const [createFp, setCreateFp] = useState<FingerprintDraft>(emptyFingerprintDraft)
-  const [createProxyCheck, setCreateProxyCheck] = useState<AdminProxyExitCheckResult | null>(null)
-  const [createProxyChecking, setCreateProxyChecking] = useState(false)
-  const createProbe = useRef<AbortController | null>(null)
+  const [createIdleDuration, setCreateIdleDuration] = useState(DEFAULT_IDLE_MINUTES)
+  const createIdleSeconds = parseIdleSeconds(createIdleDuration)
+  const createFp = useFingerprintEditor(null)
   const [showClashGuide, setShowClashGuide] = useState(false)
 
   // Detail view state
@@ -465,15 +667,7 @@ export function BrowserProfilesPage() {
   const detailQueue = selection?.detail?.queue ?? []
   const detailAudit = selection?.detail?.audit ?? []
   const [detailTab, setDetailTab] = useState<DetailTab>('overview')
-  const [lastProbe, setLastProbe] = useState<AdminProxyExitCheckResult | null>(null)
-  const detailProxyCheck = detailProfile && lastProbe
-    && lastProbe.checkedAt === detailProfile.lastProxyCheckedAt
-    && lastProbe.proxyServer === (detailProfile.fingerprint.proxyServer ?? null) ? lastProbe : null
-
-  // Fingerprint editor state
-  const [fpEditor, setFpEditor] = useState<{ edits: Partial<FingerprintDraft>; open: boolean } | null>(null)
-  const savedFp = detailProfile && draftFromFingerprint(detailProfile.fingerprint)
-  const editFpDraft = savedFp && { ...savedFp, ...fpEditor?.edits }
+  const fpEditor = useFingerprintEditor(detailProfile)
 
   // Maintenance session state (Screencast or zero-CDP VNC RFB)
   const [maintenanceSession, setMaintenanceSession] = useState<AdminMaintenanceSessionResponse | null>(null)
@@ -493,9 +687,12 @@ export function BrowserProfilesPage() {
   const targetAvailable = targets.some(row => String(row.id) === grantTargetId)
 
   // Policy form state
-  const [policyEdits, setPolicyEdits] = useState<Partial<ReturnType<typeof policyFromProfile>>>({})
+  const [policyEditor, setPolicyEditor] = useState<PolicyEditor>({ edits: {}, unconfirmed: {} })
   const savedPolicy = detailProfile && policyFromProfile(detailProfile)
-  const policy = savedPolicy && { ...savedPolicy, ...policyEdits }
+  const policy = savedPolicy && { ...savedPolicy, ...policyEditor.edits }
+  const policyDelta = savedPolicy && policy && policyChanges(savedPolicy, policy)
+  const patch = policyDelta && policyPatch(policyDelta)
+  const canSavePolicy = patch !== null && Object.keys(patch).length > 0
 
   // Confirmations
   const [confirmReset, setConfirmReset] = useState(false)
@@ -534,8 +731,14 @@ export function BrowserProfilesPage() {
   useLayoutEffect(() => () => {
     detailRequest.current?.abort()
     writeRequest.current?.abort()
-    createProbe.current?.abort()
   }, [])
+
+  function receiveProfile(previous: AdminBrowserProfile, next: AdminBrowserProfile, submitted?: PolicyEdits | 'fingerprint') {
+    fpEditor.receive(previous, next, submitted === 'fingerprint')
+    const saved = policyFromProfile(previous)
+    const incoming = policyFromProfile(next)
+    setPolicyEditor(current => reconcilePolicy(current, saved, incoming, submitted === 'fingerprint' ? {} : submitted ?? {}))
+  }
 
   async function loadDetail(id: string, previous: Detail | null): Promise<void> {
     detailRequest.current?.abort()
@@ -549,6 +752,7 @@ export function BrowserProfilesPage() {
         setSelection({ id, detail: previous, status: 'failed' })
         return
       }
+      if (previous) receiveProfile(previous.profile, detail.profile)
       setSelection({
         id, status: 'ready',
         detail: {
@@ -567,9 +771,8 @@ export function BrowserProfilesPage() {
     detailRequest.current?.abort()
     setDetailTab('overview')
     setMaintenanceSession(null)
-    setLastProbe(null)
-    setFpEditor(null)
-    setPolicyEdits({})
+    fpEditor.reset()
+    setPolicyEditor({ edits: {}, unconfirmed: {} })
     setGrantKind('user_runtime')
     setGrantTargetId('')
     setGrantAllowAgent(true)
@@ -606,7 +809,12 @@ export function BrowserProfilesPage() {
       if (signal.aborted) return
       // Force release acts on the current holder, who may already have changed.
       if (kind === 'forceRelease' && selection) setSelection({ ...selection, status: 'releaseUnconfirmed' })
-      else setError(cause instanceof Error ? cause.message : t('actionFailed'))
+      else if (kind === 'policy' && policyDelta && !policyRejected(cause)) {
+        // A read after a lost response can precede the commit. Keep the submitted fields until a change is observed.
+        setPolicyEditor(current => ({ ...current, unconfirmed: { ...current.unconfirmed, ...policyDelta } }))
+        setError(t('policyUnconfirmed'))
+        readBack()
+      } else setError(cause instanceof Error ? cause.message : t('actionFailed'))
     } finally {
       if (!signal.aborted) {
         writeRequest.current = null
@@ -626,8 +834,9 @@ export function BrowserProfilesPage() {
     if (selection !== null) void loadDetail(selection.id, selection.detail)
   }
 
-  function replaceProfile(profile: AdminBrowserProfile, followUp: 'list' | 'listAndDetail') {
+  function replaceProfile(profile: AdminBrowserProfile, followUp: 'list' | 'listAndDetail', submitted?: PolicyEdits | 'fingerprint') {
     if (!selection?.detail || profile.id !== selection.id) throw new Error(t('actionFailed'))
+    receiveProfile(selection.detail.profile, profile, submitted)
     const detail = { ...selection.detail, profile }
     if (followUp === 'listAndDetail') void loadDetail(selection.id, detail)
     else setSelection({ ...selection, detail })
@@ -635,16 +844,14 @@ export function BrowserProfilesPage() {
   }
 
   function closeCreate() {
-    createProbe.current?.abort()
-    setCreateProxyChecking(false)
+    createFp.dismiss()
     setCreateOpen(false)
   }
 
   function handleCreate() {
-    if (!createName.trim()) return
+    if (!createName.trim() || createIdleSeconds === null) return
     void runWrite('create', () => {
-      const idleMin = Math.max(1, Math.min(1440, Number(createIdleMinutes) || 30))
-      const fp = buildFingerprintInput(createFp, false)
+      const fp = buildFingerprintInput(createFp.draft, false)
       return createAdminBrowserProfile({
         sourceKind: createSourceKind,
         engineKind: createSourceKind === 'mounted_host_profile' && createEngineKind === 'camoucat_vnc' ? 'chromium_lite' : createEngineKind,
@@ -656,37 +863,28 @@ export function BrowserProfilesPage() {
           hostProfileDirectory: createHostProfileDir.trim() || 'Default',
         } : {}),
         ...(fp ? { fingerprint: fp } : {}),
-        idleReleaseSeconds: idleMin * 60,
+        idleReleaseSeconds: createIdleSeconds,
       })
     }, created => {
       closeCreate()
       setCreateName('')
+      setCreateIdleDuration(DEFAULT_IDLE_MINUTES)
       setCreateTags('')
       setCreateNotes('')
       setCreateHostDir('')
-      setCreateFp(emptyFingerprintDraft())
-      setCreateProxyCheck(null)
+      createFp.reset()
       selectProfile(created.profile.id)
       setNotice(t('createdNotice'))
       setReloadTick(v => v + 1)
     })
   }
 
-  function editFingerprint(draft: FingerprintDraft) {
-    if (savedFp) setFpEditor({ edits: changedFields(savedFp, draft), open: true })
-  }
-
   function handleSaveFingerprint() {
-    if (!savedFp || !editFpDraft) return
-    const fp = buildFingerprintInput(editFpDraft, true)
-    if (fp && editFpDraft.proxyServer.trim() === savedFp.proxyServer) delete fp.proxyServer
+    const fp = buildFingerprintInput(fpEditor.draft, true)
     if (!fp) return
+    if (fpEditor.stored) delete fp.proxyServer
     runAction('fingerprint', id => updateAdminBrowserProfile(id, { fingerprint: fp }), res => {
-      replaceProfile(res.profile, 'list')
-      setFpEditor(current => {
-        if (!current || current.edits === fpEditor?.edits) return null
-        return { ...current, edits: changedFields(editFpDraft, { ...savedFp, ...current.edits }) }
-      })
+      replaceProfile(res.profile, 'list', 'fingerprint')
     })
   }
 
@@ -695,26 +893,16 @@ export function BrowserProfilesPage() {
     readBack()
   }
 
-  async function handleCheckCreateProxy(): Promise<void> {
-    if (createProxyChecking) return
-    createProbe.current = new AbortController()
-    const { signal } = createProbe.current
-    setCreateProxyChecking(true)
-    setError('')
-    try {
-      const res = await checkAdminBrowserProxy(createFp.proxyServer.trim() || null)
-      if (!signal.aborted) setCreateProxyCheck(res.check)
-    } catch (cause: unknown) {
-      if (!signal.aborted) setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      if (!signal.aborted) setCreateProxyChecking(false)
-    }
-  }
-
   function handleCheckDetailProxy() {
-    runAction('proxy', checkAdminBrowserProfileProxy, res => {
-      replaceProfile(res.profile, 'list')
-      setLastProbe(res.check)
+    if (!fpEditor.stored) {
+      void fpEditor.checkDraft()
+      return
+    }
+    const finish = fpEditor.beginCheck()
+    // Only the ID route writes history. Its receipt remains authoritative even if the draft has moved on.
+    runAction('proxy', id => checkAdminBrowserProfileProxy(id).catch(() => null), res => {
+      finish(res?.check ?? null, res?.profile)
+      if (res) replaceProfile(res.profile, 'list')
     })
   }
 
@@ -789,22 +977,14 @@ export function BrowserProfilesPage() {
     })
   }
 
-  function editPolicy(draft: ReturnType<typeof policyFromProfile>) {
-    if (savedPolicy) setPolicyEdits(changedFields(savedPolicy, draft))
+  function editPolicy(edit: PolicyEdits) {
+    setPolicyEditor(current => ({ ...current, edits: { ...current.edits, ...edit } }))
   }
 
   function handleSavePolicy() {
-    if (!policy || !savedPolicy) return
-    const idleMin = Math.max(1, Math.min(1440, Number(policy.idleMinutes) || 30))
-    runAction('policy', id => updateAdminBrowserProfile(id, {
-      disableDevtools: policy.disableDevtools,
-      urlPolicyMode: policy.mode,
-      allowedDomains: parseLines(policy.allowedText),
-      deniedUrlPatterns: parseLines(policy.deniedText),
-      idleReleaseSeconds: idleMin * 60,
-    }), res => {
-      replaceProfile(res.profile, 'listAndDetail')
-      setPolicyEdits(current => changedFields(policy, { ...savedPolicy, ...current }))
+    if (!policyDelta || !canSavePolicy) return
+    runAction('policy', id => updateAdminBrowserProfile(id, patch), res => {
+      replaceProfile(res.profile, 'listAndDetail', policyDelta)
       setNotice(t('policySavedNotice'))
     })
   }
@@ -833,10 +1013,57 @@ export function BrowserProfilesPage() {
       : <StatusBadge tone="warning">{t('stateOccupiedHuman')}</StatusBadge>
   }
 
-  const renderFingerprintFields = (draft: FingerprintDraft, setDraft: (next: FingerprintDraft) => void) => (
+  const renderIdleDuration = (value: string, invalid: boolean, onChange: (text: string) => void) => (
+    <Field label={t('fieldIdleDuration')} hint={t('idleDurationHint')}>
+      {props => (
+        <>
+          <input
+            {...props} className="input" value={value} onChange={e => onChange(e.target.value)}
+            aria-invalid={invalid || undefined} aria-errormessage={invalid ? props.id + '-error' : undefined}
+          />
+          {invalid && <span id={props.id + '-error'} role="alert" style={{ color: 'var(--danger)' }}>{t('invalidIdleDuration')}</span>}
+        </>
+      )}
+    </Field>
+  )
+
+  const renderProxyCheck = (editor: ReturnType<typeof useFingerprintEditor>, onCheck: () => void, disabled: boolean) => {
+    const { probe, stored } = editor
+    const checking = probe?.status === 'checking'
+    const result = probe?.status === 'ready' ? probe.check : null
+    return (
+      <div data-testid={stored ? undefined : 'draft-proxy-check'}>
+        <div className="bp-action-row">
+          {!stored ? <span>{t(editor.draft.proxyServer.trim() ? 'proxyDraft' : 'proxyDirect')}</span> : null}
+          <Button type="button" variant="secondary" loading={checking} disabled={disabled} onClick={onCheck}>
+            {checking ? t('proxyChecking') : t('proxyCheckBtn')}
+          </Button>
+          {result?.suggestedTimezone ? (
+            <Button type="button" variant="secondary" disabled={disabled} onClick={editor.align}>
+              {t('proxyAlignGeo')}
+            </Button>
+          ) : null}
+        </div>
+        {probe?.status === 'failed' ? <ErrorBanner message={t('proxyCheckFailed')} /> : null}
+        {!stored && result ? (
+          <div className="bp-mono-cell" role="status">
+            <StatusBadge tone={result.risk === 'high_datacenter' ? 'danger' : result.risk === 'low_isp_or_residential' ? 'success' : 'neutral'}>
+              {result.risk === 'high_datacenter' ? t('proxyRiskHigh') : result.risk === 'low_isp_or_residential' ? t('proxyRiskLow') : t('proxyRiskUnknown')}
+            </StatusBadge>
+            <div style={{ marginTop: 4 }}>
+              {result.exitIp} · {result.countryCode ?? '—'} · {result.asn ?? '—'} {result.org ?? ''}
+            </div>
+          </div>
+        ) : null}
+        {editor.aligned ? <div role="status">{t('proxyAlignedNotice')}</div> : null}
+      </div>
+    )
+  }
+
+  const renderFingerprintFields = (draft: FingerprintDraft, setDraft: (next: Partial<FingerprintDraft>) => void) => (
     <div className="bp-form-grid">
       <Field label={t('fpPlatform')}>
-        <select className="input" value={draft.platform} onChange={e => setDraft({ ...draft, platform: e.target.value as FingerprintDraft['platform'] })}>
+        <select className="input" value={draft.platform} onChange={e => setDraft({ platform: e.target.value as FingerprintDraft['platform'] })}>
           <option value="">Auto (Host OS)</option>
           <option value="macOS">macOS</option>
           <option value="Windows">Windows</option>
@@ -844,34 +1071,34 @@ export function BrowserProfilesPage() {
         </select>
       </Field>
       <Field label={t('fpChromeMajor')}>
-        <input className="input" value={draft.chromeMajorVersion} placeholder="136" onChange={e => setDraft({ ...draft, chromeMajorVersion: e.target.value })} />
+        <input className="input" value={draft.chromeMajorVersion} placeholder="136" onChange={e => setDraft({ chromeMajorVersion: e.target.value })} />
       </Field>
       <Field label={t('fpLocale')}>
-        <input className="input" value={draft.locale} placeholder="zh-CN / en-US" onChange={e => setDraft({ ...draft, locale: e.target.value })} />
+        <input className="input" value={draft.locale} placeholder="zh-CN / en-US" onChange={e => setDraft({ locale: e.target.value })} />
       </Field>
       <Field label={t('fpTimezone')}>
-        <input className="input" value={draft.timezoneId} placeholder="Asia/Shanghai" onChange={e => setDraft({ ...draft, timezoneId: e.target.value })} />
+        <input className="input" value={draft.timezoneId} placeholder="Asia/Shanghai" onChange={e => setDraft({ timezoneId: e.target.value })} />
       </Field>
       <Field label={t('fpAcceptLanguage')}>
-        <input className="input" value={draft.acceptLanguage} placeholder="zh-CN,zh;q=0.9,en;q=0.8" onChange={e => setDraft({ ...draft, acceptLanguage: e.target.value })} />
+        <input className="input" value={draft.acceptLanguage} placeholder="zh-CN,zh;q=0.9,en;q=0.8" onChange={e => setDraft({ acceptLanguage: e.target.value })} />
       </Field>
       <Field label={t('fpWebrtc')}>
-        <select className="input" value={draft.webrtcPolicy} onChange={e => setDraft({ ...draft, webrtcPolicy: e.target.value as FingerprintDraft['webrtcPolicy'] })}>
+        <select className="input" value={draft.webrtcPolicy} onChange={e => setDraft({ webrtcPolicy: e.target.value as FingerprintDraft['webrtcPolicy'] })}>
           <option value="default">default</option>
           <option value="disable_non_proxied_udp">disable_non_proxied_udp</option>
         </select>
       </Field>
       <Field label="Viewport W / H / DPR">
         <div className="bp-action-row">
-          <input className="input" style={{ width: 82 }} value={draft.viewportWidth} placeholder="1440" onChange={e => setDraft({ ...draft, viewportWidth: e.target.value })} />
-          <input className="input" style={{ width: 82 }} value={draft.viewportHeight} placeholder="900" onChange={e => setDraft({ ...draft, viewportHeight: e.target.value })} />
-          <input className="input" style={{ width: 64 }} value={draft.viewportDpr} placeholder="2" onChange={e => setDraft({ ...draft, viewportDpr: e.target.value })} />
+          <input className="input" style={{ width: 82 }} value={draft.viewportWidth} placeholder="1440" onChange={e => setDraft({ viewportWidth: e.target.value })} />
+          <input className="input" style={{ width: 82 }} value={draft.viewportHeight} placeholder="900" onChange={e => setDraft({ viewportHeight: e.target.value })} />
+          <input className="input" style={{ width: 64 }} value={draft.viewportDpr} placeholder="2" onChange={e => setDraft({ viewportDpr: e.target.value })} />
         </div>
       </Field>
       <Field label={t('fpCpuMem')}>
         <div className="bp-action-row">
-          <input className="input" style={{ width: 82 }} value={draft.hardwareConcurrency} placeholder="8" onChange={e => setDraft({ ...draft, hardwareConcurrency: e.target.value })} />
-          <select className="input" style={{ width: 92 }} value={draft.deviceMemory} onChange={e => setDraft({ ...draft, deviceMemory: e.target.value })}>
+          <input className="input" style={{ width: 82 }} value={draft.hardwareConcurrency} placeholder="8" onChange={e => setDraft({ hardwareConcurrency: e.target.value })} />
+          <select className="input" style={{ width: 92 }} value={draft.deviceMemory} onChange={e => setDraft({ deviceMemory: e.target.value })}>
             <option value="">Auto</option>
             <option value="4">4 GiB</option>
             <option value="8">8 GiB</option>
@@ -881,10 +1108,10 @@ export function BrowserProfilesPage() {
         </div>
       </Field>
       <Field label={t('fpProxy')} className="bp-form-wide">
-        <input className="input" value={draft.proxyServer} placeholder="http://user:pass@proxy.example:8080" onChange={e => setDraft({ ...draft, proxyServer: e.target.value })} />
+        <input className="input" value={draft.proxyServer} placeholder="http://user:pass@proxy.example:8080" onChange={e => setDraft({ proxyServer: e.target.value })} />
       </Field>
       <Field label={t('fpUserAgent')} className="bp-form-wide">
-        <input className="input" value={draft.userAgent} placeholder="Auto-generated OS-coherent Chrome UA" onChange={e => setDraft({ ...draft, userAgent: e.target.value })} />
+        <input className="input" value={draft.userAgent} placeholder="Auto-generated OS-coherent Chrome UA" onChange={e => setDraft({ userAgent: e.target.value })} />
       </Field>
     </div>
   )
@@ -1019,47 +1246,24 @@ export function BrowserProfilesPage() {
               <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>{t('maintenanceHint')}</p>
 
               <div className="bp-proxy-card" data-testid="detail-proxy-risk-card">
-                <div className="bp-action-row" style={{ justifyContent: 'space-between' }}>
-                  <div className="bp-action-row">
-                    <span className="bp-tag">{engineLabel(detailProfile.engineKind)}</span>
-                    <StatusBadge tone={detailProfile.fingerprint.enforcementLevel === 'cpp_kernel' ? 'success' : detailProfile.fingerprint.enforcementLevel === 'native_headed' ? 'info' : 'neutral'}>
-                      {enforcementLabel(detailProfile.fingerprint.enforcementLevel)}
-                    </StatusBadge>
-                    {(detailProxyCheck?.risk ?? detailProfile.lastExitRisk) === 'high_datacenter' ? (
-                      <StatusBadge tone="danger">{t('proxyRiskHigh')}</StatusBadge>
-                    ) : (detailProxyCheck?.risk ?? detailProfile.lastExitRisk) === 'low_isp_or_residential' ? (
-                      <StatusBadge tone="success">{t('proxyRiskLow')}</StatusBadge>
-                    ) : null}
-                  </div>
-                  <div className="bp-action-row">
-                    <Button type="button" variant="secondary" loading={pending === 'proxy'} disabled={actionsDisabled} onClick={handleCheckDetailProxy}>
-                      {pending === 'proxy' ? t('proxyChecking') : t('proxyCheckBtn')}
-                    </Button>
-                    {detailProxyCheck?.suggestedTimezone ? (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => {
-                          const draft = editFpDraft ?? draftFromFingerprint(detailProfile.fingerprint)
-                          editFingerprint({
-                            ...draft,
-                            timezoneId: detailProxyCheck.suggestedTimezone ?? draft.timezoneId,
-                            ...(detailProxyCheck.suggestedLocale ? { locale: detailProxyCheck.suggestedLocale } : {}),
-                          })
-                          setNotice(t('proxyAlignedNotice'))
-                        }}
-                      >
-                        {t('proxyAlignGeo')}
-                      </Button>
-                    ) : null}
-                  </div>
+                <div className="bp-action-row">
+                  <span className="bp-tag">{engineLabel(detailProfile.engineKind)}</span>
+                  <StatusBadge tone={detailProfile.fingerprint.enforcementLevel === 'cpp_kernel' ? 'success' : detailProfile.fingerprint.enforcementLevel === 'native_headed' ? 'info' : 'neutral'}>
+                    {enforcementLabel(detailProfile.fingerprint.enforcementLevel)}
+                  </StatusBadge>
+                  {detailProfile.lastExitIp ? <span>{t('proxyHistory')}</span> : null}
+                  {detailProfile.lastExitRisk === 'high_datacenter' ? (
+                    <StatusBadge tone="danger">{t('proxyRiskHigh')}</StatusBadge>
+                  ) : detailProfile.lastExitRisk === 'low_isp_or_residential' ? (
+                    <StatusBadge tone="success">{t('proxyRiskLow')}</StatusBadge>
+                  ) : null}
                 </div>
-                {(detailProxyCheck?.exitIp ?? detailProfile.lastExitIp) ? (
+                {detailProfile.lastExitIp ? (
                   <div className="bp-mono-cell">
-                    Exit IP: {detailProxyCheck?.exitIp ?? detailProfile.lastExitIp}
-                    {' · '}{detailProxyCheck?.countryCode ?? detailProfile.lastExitCountry ?? '—'}
-                    {' · '}{detailProxyCheck?.asn ?? detailProfile.lastExitAsn ?? '—'}
-                    {' '}{detailProxyCheck?.org ?? detailProfile.lastExitOrg ?? ''}
+                    Exit IP: {detailProfile.lastExitIp}
+                    {' · '}{detailProfile.lastExitCountry ?? '—'}
+                    {' · '}{detailProfile.lastExitAsn ?? '—'}
+                    {' '}{detailProfile.lastExitOrg ?? ''}
                   </div>
                 ) : null}
                 {(detailProfile.ipCollisions?.length ?? 0) > 0 ? (
@@ -1067,6 +1271,7 @@ export function BrowserProfilesPage() {
                     {t('proxyCollisionWarn')}: {detailProfile.ipCollisions!.map(c => c.displayName).join(', ')}
                   </div>
                 ) : null}
+                {renderProxyCheck(fpEditor, handleCheckDetailProxy, actionsDisabled)}
               </div>
 
               {maintenanceSession !== null ? (
@@ -1097,21 +1302,21 @@ export function BrowserProfilesPage() {
                   <h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>{t('fpSectionTitle')}</h3>
                   <div className="bp-action-row">
                     <FingerprintCopyButton key={`${detailProfile.id}/${detailProfile.updatedAt}`} fingerprint={detailProfile.fingerprint} t={t} />
-                    <Button type="button" variant="secondary" disabled={pending === 'fingerprint'} onClick={() => setFpEditor(current => ({ open: !current?.open, edits: current?.edits ?? {} }))}>
+                    <Button type="button" variant="secondary" disabled={pending === 'fingerprint'} onClick={fpEditor.toggle}>
                       {t('fpEdit')}
                     </Button>
                   </div>
                 </div>
 
-                {fpEditor?.open && editFpDraft ? (
+                {fpEditor.open ? (
                   <div>
                     <div className="bp-warning-box">{t('fpDriftWarning')}</div>
-                    {renderFingerprintFields(editFpDraft, editFingerprint)}
+                    {renderFingerprintFields(fpEditor.draft, fpEditor.edit)}
                     <div className="bp-action-row" style={{ marginTop: 12 }}>
                       <Button type="button" variant="primary" loading={pending === 'fingerprint'} disabled={actionsDisabled} onClick={handleSaveFingerprint}>
                         {t('fpSave')}
                       </Button>
-                      <Button type="button" variant="secondary" disabled={pending === 'fingerprint'} onClick={() => setFpEditor(null)}>
+                      <Button type="button" variant="secondary" disabled={pending === 'fingerprint'} onClick={fpEditor.reset}>
                         Cancel
                       </Button>
                     </div>
@@ -1306,33 +1511,31 @@ export function BrowserProfilesPage() {
               {detailProfile.engineKind !== 'chromium_lite' && <p className="bp-form-wide muted">{t('vncPolicy')}</p>}
               <div className="bp-form-wide">
                 <label className="checkboxRow">
-                  <input type="checkbox" checked={policy.disableDevtools} onChange={e => editPolicy({ ...policy, disableDevtools: e.target.checked })} />
+                  <input type="checkbox" checked={policy.disableDevtools} onChange={e => editPolicy({ disableDevtools: e.target.checked })} />
                   <span>{t('policyDisableDevtools')}</span>
                 </label>
               </div>
               <Field label={t('policyMode')}>
-                <select className="input" value={policy.mode} onChange={e => editPolicy({ ...policy, mode: e.target.value as 'denylist' | 'allowlist' })}>
+                <select className="input" value={policy.mode} onChange={e => editPolicy({ mode: e.target.value as 'denylist' | 'allowlist' })}>
                   <option value="denylist">{t('policyModeDenylist')}</option>
                   <option value="allowlist">{t('policyModeAllowlist')}</option>
                 </select>
               </Field>
-              <Field label={t('fieldIdleMinutes')}>
-                <input className="input" value={policy.idleMinutes} onChange={e => editPolicy({ ...policy, idleMinutes: e.target.value })} />
-              </Field>
+              {renderIdleDuration(policy.idleDuration, patch === null, idleDuration => editPolicy({ idleDuration }))}
               {policy.mode === 'allowlist' ? (
                 <Field label={t('policyAllowedDomains')} className="bp-form-wide">
-                  <textarea className="input" rows={4} value={policy.allowedText} onChange={e => editPolicy({ ...policy, allowedText: e.target.value })} />
+                  <textarea className="input" rows={4} value={policy.allowedText} onChange={e => editPolicy({ allowedText: e.target.value })} />
                 </Field>
               ) : null}
               <Field label={t('policyDeniedPatterns')} className="bp-form-wide">
-                <textarea className="input" rows={6} value={policy.deniedText} onChange={e => editPolicy({ ...policy, deniedText: e.target.value })} />
+                <textarea className="input" rows={6} value={policy.deniedText} onChange={e => editPolicy({ deniedText: e.target.value })} />
               </Field>
               <div className="bp-form-wide bp-action-row">
-                <Button type="button" variant="primary" loading={pending === 'policy'} disabled={actionsDisabled} onClick={handleSavePolicy}>
+                <Button type="button" variant="primary" loading={pending === 'policy'} disabled={actionsDisabled || !canSavePolicy} onClick={handleSavePolicy}>
                   {t('policySave')}
                 </Button>
                 {engineInfo ? (
-                  <Button type="button" variant="secondary" onClick={() => editPolicy({ ...policy, deniedText: engineInfo.defaultDeniedUrlPatterns.join('\n') })}>
+                  <Button type="button" variant="secondary" onClick={() => editPolicy({ deniedText: engineInfo.defaultDeniedUrlPatterns.join('\n') })}>
                     {t('policyLoadGooglePreset')}
                   </Button>
                 ) : null}
@@ -1464,7 +1667,7 @@ export function BrowserProfilesPage() {
         footer={
           <>
             <Button type="button" variant="secondary" disabled={creating} onClick={closeCreate}>Cancel</Button>
-            <Button type="button" variant="primary" loading={creating} disabled={!createName.trim()} onClick={handleCreate}>
+            <Button type="button" variant="primary" loading={creating} disabled={!createName.trim() || createIdleSeconds === null} onClick={handleCreate}>
               {t('createSubmit')}
             </Button>
           </>
@@ -1489,9 +1692,7 @@ export function BrowserProfilesPage() {
           <Field label={t('fieldDisplayName')}>
             <input className="input" value={createName} placeholder={t('fieldDisplayNamePlaceholder')} onChange={e => setCreateName(e.target.value)} />
           </Field>
-          <Field label={t('fieldIdleMinutes')}>
-            <input className="input" value={createIdleMinutes} onChange={e => setCreateIdleMinutes(e.target.value)} />
-          </Field>
+          {renderIdleDuration(createIdleDuration, createIdleSeconds === null, setCreateIdleDuration)}
           <Field label={t('fieldSiteTags')} className="bp-form-wide">
             <input className="input" value={createTags} placeholder={t('fieldSiteTagsPlaceholder')} onChange={e => setCreateTags(e.target.value)} />
           </Field>
@@ -1512,41 +1713,14 @@ export function BrowserProfilesPage() {
         <div style={{ marginTop: 16 }}>
           <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 500 }}>{t('fpSectionTitle')}</h3>
           <p className="muted" style={{ margin: '0 0 10px', fontSize: 12 }}>{t('fpSectionHint')}</p>
-          {renderFingerprintFields(createFp, setCreateFp)}
+          {renderFingerprintFields(createFp.draft, createFp.edit)}
           <div className="bp-proxy-card">
-            <div className="bp-action-row">
-              <Button type="button" variant="secondary" loading={createProxyChecking} onClick={() => void handleCheckCreateProxy()}>
-                {createProxyChecking ? t('proxyChecking') : t('proxyCheckBtn')}
-              </Button>
-              {createProxyCheck?.suggestedTimezone ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => {
-                    setCreateFp(prev => ({
-                      ...prev,
-                      timezoneId: createProxyCheck.suggestedTimezone ?? prev.timezoneId,
-                      ...(createProxyCheck.suggestedLocale ? { locale: createProxyCheck.suggestedLocale } : {}),
-                    }))
-                  }}
-                >
-                  {t('proxyAlignGeo')}
-                </Button>
-              ) : null}
-              {engineInfo?.clashMultiportGuide ? (
+            {renderProxyCheck(createFp, () => void createFp.checkDraft(), creating)}
+            {engineInfo?.clashMultiportGuide ? (
+              <div className="bp-action-row">
                 <Button type="button" variant="secondary" onClick={() => setShowClashGuide(v => !v)}>
                   {t('clashGuideToggle')}
                 </Button>
-              ) : null}
-            </div>
-            {createProxyCheck ? (
-              <div className="bp-mono-cell">
-                <StatusBadge tone={createProxyCheck.risk === 'high_datacenter' ? 'danger' : createProxyCheck.risk === 'low_isp_or_residential' ? 'success' : 'neutral'}>
-                  {createProxyCheck.risk === 'high_datacenter' ? t('proxyRiskHigh') : createProxyCheck.risk === 'low_isp_or_residential' ? t('proxyRiskLow') : t('proxyRiskUnknown')}
-                </StatusBadge>
-                <div style={{ marginTop: 4 }}>
-                  {createProxyCheck.exitIp} · {createProxyCheck.countryCode ?? '—'} · {createProxyCheck.asn ?? '—'} {createProxyCheck.org ?? ''}
-                </div>
               </div>
             ) : null}
             {showClashGuide && engineInfo?.clashMultiportGuide ? (

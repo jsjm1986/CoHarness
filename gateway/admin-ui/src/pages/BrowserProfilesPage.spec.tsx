@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api.ts'
@@ -163,6 +163,34 @@ const sampleGrant: api.AdminBrowserProfileGrant = {
   revokedAt: null,
 }
 
+const temporaryExit: api.AdminProxyExitCheckResult = {
+  proxyServer: 'http://127.0.0.1:7901',
+  exitIp: '203.0.113.55',
+  countryCode: 'US',
+  colo: 'IAD',
+  asn: 'AS7922',
+  org: 'COMCAST-7922',
+  risk: 'low_isp_or_residential',
+  riskSignals: [],
+  suggestedTimezone: 'America/New_York',
+  suggestedLocale: 'en-US',
+  checkedAt: '2026-12-26T00:12:00.000Z',
+}
+
+const savedExit: api.AdminProxyExitCheckResult = {
+  proxyServer: sampleProfile.fingerprint.proxyServer ?? null,
+  exitIp: '51.68.172.127',
+  countryCode: 'FR',
+  colo: 'CDG',
+  asn: 'AS16276',
+  org: 'OVH SAS',
+  risk: 'high_datacenter',
+  riskSignals: ['datacenter_asn'],
+  suggestedTimezone: 'Europe/Paris',
+  suggestedLocale: 'fr-FR',
+  checkedAt: '2026-12-26T00:15:00.000Z',
+}
+
 const secondProfile = { ...sampleProfile, id: '22222222-1111-4111-8111-111111111111', displayName: '第二个身份' }
 type Detail = Awaited<ReturnType<typeof api.getAdminBrowserProfileDetail>>
 
@@ -225,34 +253,10 @@ describe('BrowserProfilesPage', () => {
     vi.mocked(api.updateAdminBrowserProfile).mockResolvedValue({ profile: sampleProfile })
     vi.mocked(api.forceReleaseAdminBrowserProfile).mockResolvedValue({ releasedLeaseId: 'lease-m1', promotedLease: null })
     vi.mocked(api.checkAdminBrowserProxy).mockResolvedValue({
-      check: {
-        proxyServer: 'http://127.0.0.1:7901',
-        exitIp: '203.0.113.55',
-        countryCode: 'US',
-        colo: 'IAD',
-        asn: 'AS7922',
-        org: 'COMCAST-7922',
-        risk: 'low_isp_or_residential',
-        riskSignals: [],
-        suggestedTimezone: 'America/New_York',
-        suggestedLocale: 'en-US',
-        checkedAt: '2026-12-26T00:12:00.000Z',
-      },
+      check: temporaryExit,
     })
     vi.mocked(api.checkAdminBrowserProfileProxy).mockResolvedValue({
-      check: {
-        proxyServer: sampleProfile.fingerprint.proxyServer ?? null,
-        exitIp: '51.68.172.127',
-        countryCode: 'FR',
-        colo: 'CDG',
-        asn: 'AS16276',
-        org: 'OVH SAS',
-        risk: 'high_datacenter',
-        riskSignals: ['datacenter_asn'],
-        suggestedTimezone: 'Europe/Paris',
-        suggestedLocale: 'fr-FR',
-        checkedAt: '2026-12-26T00:15:00.000Z',
-      },
+      check: savedExit,
       profile: { ...sampleProfile, lastProxyCheckedAt: '2026-12-26T00:15:00.000Z' },
       collisions: sampleProfile.ipCollisions ?? [],
     })
@@ -453,6 +457,261 @@ describe('BrowserProfilesPage', () => {
     expect(vi.mocked(api.listProjects).mock.calls[0]![2]?.aborted).toBe(true)
   })
 
+  async function openPolicy(profile: api.AdminBrowserProfile = sampleProfile) {
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail(profile))
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('tab', { name: '安全策略' }))
+    return {
+      idle: screen.getByRole<HTMLInputElement>('textbox', { name: /空闲自动释放/ }),
+      save: screen.getByRole<HTMLButtonElement>('button', { name: '保存安全策略' }),
+    }
+  }
+
+  it.each([
+    [60, '1'], [61, '1:01'], [89, '1:29'], [90, '1:30'], [119, '1:59'], [120, '2'],
+    [86399, '1439:59'], [86400, '1440'],
+  ] as const)('shows %i seconds as %s and omits the duration when disabling a restriction', async (idleReleaseSeconds, shown) => {
+    const { idle, save } = await openPolicy({ ...sampleProfile, idleReleaseSeconds })
+    expect(idle.value).toBe(shown)
+    await userEvent.click(screen.getByRole('checkbox', { name: /禁用 DevTools/ }))
+    await userEvent.click(save)
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, { disableDevtools: false })
+  })
+
+  it('skips unchanged policy writes and follows a refresh after equivalent duration and rule edits', async () => {
+    const { idle, save } = await openPolicy({ ...sampleProfile, idleReleaseSeconds: 90 })
+    await userEvent.click(save)
+    expect(api.updateAdminBrowserProfile).not.toHaveBeenCalled()
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1.50')
+    const denied = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /拦截 URL 规则/ })
+    await userEvent.type(denied, ' {enter}  myaccount.google.com/security*')
+    await userEvent.click(save)
+    expect(api.updateAdminBrowserProfile).not.toHaveBeenCalled()
+    const profile = { ...sampleProfile, idleReleaseSeconds: 61, policy: { ...sampleProfile.policy, deniedUrlPatterns: ['new.test'] } }
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail(profile))
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    expect(idle.value).toBe('1:01')
+    expect(denied.value).toBe('new.test')
+    expect(save.disabled).toBe(true)
+  })
+
+  it('sends explicit empty lists and a mode switch while omitting a reverted duration', async () => {
+    const policy = { ...sampleProfile.policy, allowedDomains: ['old.test'] }
+    const { idle, save } = await openPolicy({ ...sampleProfile, policy, idleReleaseSeconds: 90 })
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '20')
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1:30')
+    await userEvent.selectOptions(screen.getByLabelText('URL 过滤模式'), 'allowlist')
+    await userEvent.clear(screen.getByLabelText(/允许访问的域名/))
+    await userEvent.clear(screen.getByLabelText(/拦截 URL 规则/))
+    await userEvent.click(save)
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, {
+      urlPolicyMode: 'allowlist', allowedDomains: [], deniedUrlPatterns: [],
+    })
+  })
+
+  it('keeps invalid durations visible without writing other edits and accepts exact decimal minutes', async () => {
+    const { idle, save } = await openPolicy()
+    await userEvent.click(screen.getByRole('checkbox', { name: /禁用 DevTools/ }))
+    for (const raw of ['', '0', '0:59', 'abc', '1:60', '1:5', '1440:01', '1441', '1.01', '1.50000000000000001']) {
+      await userEvent.clear(idle)
+      if (raw) await userEvent.type(idle, raw)
+      await userEvent.click(save)
+      expect(api.updateAdminBrowserProfile).not.toHaveBeenCalled()
+      expect(idle.getAttribute('aria-invalid')).toBe('true')
+      expect(screen.getByRole('alert').textContent).toContain('整秒')
+    }
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1.1500')
+    expect(screen.queryByRole('alert')).toBeNull()
+    await userEvent.click(save)
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, {
+      disableDevtools: false, idleReleaseSeconds: 69,
+    })
+  })
+
+  it('keeps an edit back to the original duration during save and retries only a failed readback', async () => {
+    const saved = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const { idle, save } = await openPolicy({ ...sampleProfile, idleReleaseSeconds: 61 })
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(saved.promise)
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1.5')
+    await userEvent.click(save)
+    expect(update).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, { idleReleaseSeconds: 90 })
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1:01')
+    const profile = { ...sampleProfile, idleReleaseSeconds: 90 }
+    vi.mocked(api.getAdminBrowserProfileDetail).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(detail(profile))
+    await act(async () => { saved.resolve({ profile }) })
+    expect(save.disabled).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: '重试读取身份' }))
+    expect(update).toHaveBeenCalledOnce()
+    expect(idle.value).toBe('1:01')
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, { idleReleaseSeconds: 61 })
+  })
+
+  it('shows invalid input inside the creation dialog and submits minutes and seconds without rounding', async () => {
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '新建系统身份' }))
+    const dialog = within(screen.getByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText('身份名称'), 'Test')
+    const idle = dialog.getByLabelText<HTMLInputElement>(/空闲自动释放/)
+    expect(idle.value).toBe('30')
+    const create = dialog.getByRole('button', { name: '创建身份' })
+    await userEvent.clear(idle)
+    await userEvent.click(create)
+    expect(api.createAdminBrowserProfile).not.toHaveBeenCalled()
+    expect(dialog.getByRole('alert').textContent).toContain('整秒')
+    await userEvent.type(idle, '1439:59')
+    expect(dialog.queryByRole('alert')).toBeNull()
+    await userEvent.click(create)
+    expect(api.createAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ idleReleaseSeconds: 86399 }))
+  })
+
+  it('keeps partially typed decimals and line breaks through acknowledgement and readback', async () => {
+    const profile = { ...sampleProfile, idleReleaseSeconds: 60 }
+    const { idle, save } = await openPolicy(profile)
+    const saved = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const readBack = Promise.withResolvers<Detail>()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(saved.promise)
+    vi.mocked(api.getAdminBrowserProfileDetail).mockReturnValueOnce(readBack.promise)
+    await userEvent.click(screen.getByRole('checkbox', { name: /禁用 DevTools/ }))
+    await userEvent.click(save)
+    await userEvent.type(idle, '.')
+    const latest = { ...profile, policy: { ...profile.policy, disableDevtools: false } }
+    await act(async () => { saved.resolve({ profile: latest }) })
+    expect(idle.value).toBe('1.')
+    await userEvent.type(idle, '5')
+    const denied = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /拦截 URL 规则/ })
+    await userEvent.type(denied, '{enter}')
+    await act(async () => { readBack.resolve(detail(latest)) })
+    expect(denied.value).toBe('myaccount.google.com/security*\n')
+    await userEvent.type(denied, 'next.test')
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, {
+      idleReleaseSeconds: 90, deniedUrlPatterns: ['myaccount.google.com/security*', 'next.test'],
+    })
+  })
+
+  it('reads the policy after a lost response and keeps an explicit reversal until saving again', async () => {
+    const { idle, save } = await openPolicy()
+    const pending = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(pending.promise)
+    const check = screen.getByRole<HTMLInputElement>('checkbox', { name: /禁用 DevTools/ })
+    await userEvent.click(check)
+    await userEvent.click(save)
+    await userEvent.click(check)
+    const committed = { ...sampleProfile, policy: { ...sampleProfile.policy, disableDevtools: false } }
+    const read = vi.mocked(api.getAdminBrowserProfileDetail).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(detail(committed))
+    await act(async () => { pending.reject(new TypeError('response lost')) })
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(save.disabled).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: '重试读取身份' }))
+    expect(update).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, { disableDevtools: false })
+    expect(check.checked).toBe(true)
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '2')
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, { disableDevtools: true, idleReleaseSeconds: 120 })
+  })
+
+  it.each(['1:30', '1.50'])('takes a newer duration after reverting an unrelated edit to %s during a write', async raw => {
+    const { idle, save } = await openPolicy({ ...sampleProfile, idleReleaseSeconds: 90 })
+    const pending = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(pending.promise)
+    await userEvent.click(screen.getByRole('checkbox', { name: /禁用 DevTools/ }))
+    await userEvent.click(save)
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '2')
+    await userEvent.clear(idle)
+    await userEvent.type(idle, raw)
+    const profile = { ...sampleProfile, idleReleaseSeconds: 61, policy: { ...sampleProfile.policy, disableDevtools: false } }
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail(profile))
+    await act(async () => { pending.resolve({ profile: { ...profile, idleReleaseSeconds: 90 } }) })
+    expect(idle.value).toBe('1:01')
+    expect(save.disabled).toBe(true)
+    await userEvent.clear(screen.getByLabelText(/拦截 URL 规则/))
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, { deniedUrlPatterns: [] })
+  })
+
+  it('keeps a reversal when the first read after a lost response precedes the commit', async () => {
+    const { save } = await openPolicy()
+    const pending = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(pending.promise)
+    const check = screen.getByRole<HTMLInputElement>('checkbox', { name: /禁用 DevTools/ })
+    await userEvent.click(check)
+    await userEvent.click(save)
+    await userEvent.click(check)
+    await act(async () => { pending.reject(new TypeError('response lost')) })
+    expect(save.disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('无法确认安全策略')
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail({
+      ...sampleProfile, policy: { ...sampleProfile.policy, disableDevtools: false },
+    }))
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    expect(update).toHaveBeenCalledOnce()
+    expect(check.checked).toBe(true)
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, { disableDevtools: true })
+    expect(screen.getByRole('status').textContent).toBe('已保存安全策略')
+  })
+
+  it.each([
+    [400, 'invalid-request'], [409, 'profile-unavailable'], [503, 'browser-profiles-disabled'],
+  ] as const)('does not pin a reverted duration after a rejected write (%i %s)', async (status, code) => {
+    const profile = { ...sampleProfile, idleReleaseSeconds: 90 }
+    const { idle, save } = await openPolicy(profile)
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValue(detail(profile))
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockRejectedValueOnce(new api.AdminRequestError(status, 'Rejected', code))
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '3')
+    await userEvent.click(save)
+    expect(screen.getByRole('alert').textContent).toBe('Rejected')
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1:30')
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail({ ...profile, idleReleaseSeconds: 61 }))
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    expect(idle.value).toBe('1:01')
+    await userEvent.click(screen.getByRole('checkbox', { name: /禁用 DevTools/ }))
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, { disableDevtools: false })
+  })
+
+  it('treats a server error after a policy commit as unconfirmed and reads without replaying', async () => {
+    const { idle, save } = await openPolicy()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockRejectedValueOnce(new api.AdminRequestError(500, 'internal error'))
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail({ ...sampleProfile, idleReleaseSeconds: 90 }))
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1:30')
+    await userEvent.click(save)
+    expect(screen.getByRole('alert').textContent).toContain('无法确认安全策略')
+    expect(api.getAdminBrowserProfileDetail).toHaveBeenCalledTimes(2)
+    expect(save.disabled).toBe(true)
+    expect(update).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, { idleReleaseSeconds: 90 })
+  })
+
+  it('explains invalid durations in English and starts a fresh duration after successful creation', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => 'en' })
+    render(<BrowserProfilesPage />)
+    const open = await screen.findByRole('button', { name: 'New System Profile' })
+    await userEvent.click(open)
+    const dialog = within(screen.getByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText('Display name'), 'Test')
+    const idle = dialog.getByLabelText('Idle auto-release')
+    await userEvent.clear(idle)
+    expect(dialog.getByRole('alert').textContent).toContain('whole number of seconds')
+    await userEvent.type(idle, '1.5')
+    await userEvent.click(dialog.getByRole('button', { name: 'Create Profile' }))
+    expect(api.createAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ idleReleaseSeconds: 90 }))
+    await userEvent.click(open)
+    expect(within(screen.getByRole('dialog')).getByLabelText<HTMLInputElement>('Idle auto-release').value).toBe('30')
+  })
+
   it('preserves edits made during a policy save and ignores its readback after a newer refresh', async () => {
     const saved = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
     const readBack = Promise.withResolvers<Detail>()
@@ -470,7 +729,7 @@ describe('BrowserProfilesPage', () => {
       .mockResolvedValueOnce(detail({ ...profile, displayName: '最新版本' }))
     await act(async () => { saved.resolve({ profile }) })
     expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, {
-      disableDevtools: true, urlPolicyMode: 'denylist', allowedDomains: [], deniedUrlPatterns: ['first.test'], idleReleaseSeconds: 1800,
+      deniedUrlPatterns: ['first.test'],
     })
     await userEvent.click(screen.getByRole('button', { name: '刷新' }))
     await act(async () => { readBack.resolve(detail(profile)) })
@@ -499,9 +758,14 @@ describe('BrowserProfilesPage', () => {
     await userEvent.clear(denied)
     await userEvent.type(denied, 'draft.test')
     await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /禁用 DevTools/ }).checked).toBe(false)
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: /空闲自动释放/ }).value).toBe('15')
+    await userEvent.selectOptions(screen.getByLabelText('URL 过滤模式'), 'allowlist')
+    expect(screen.getByLabelText<HTMLTextAreaElement>(/允许访问的域名/).value).toBe('current.test')
+    await userEvent.selectOptions(screen.getByLabelText('URL 过滤模式'), 'denylist')
     await userEvent.click(screen.getByRole('button', { name: '保存安全策略' }))
-    expect(api.updateAdminBrowserProfile).toHaveBeenCalledWith(sampleProfile.id, {
-      disableDevtools: false, urlPolicyMode: 'denylist', allowedDomains: ['current.test'], deniedUrlPatterns: ['draft.test'], idleReleaseSeconds: 900,
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, {
+      deniedUrlPatterns: ['draft.test'],
     })
     await userEvent.click(screen.getByRole('tab', { name: '概览与明文指纹' }))
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: /独立代理地址/ }).value).toBe(sampleProfile.fingerprint.proxyServer)
@@ -535,6 +799,400 @@ describe('BrowserProfilesPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '保存指纹' }))
     expect(update.mock.calls[1]![1].fingerprint?.locale).toBe('zh-CN-next')
     expect(update.mock.calls[1]![1].fingerprint).not.toHaveProperty('proxyServer')
+  })
+
+  describe('proxy checks in fingerprint drafts', () => {
+    const align = { name: '一键按出口地区对齐时区与语言' }
+    const input = (label: RegExp) => screen.getByRole<HTMLInputElement>('textbox', { name: label })
+    const change = (label: RegExp, value: string) => fireEvent.change(input(label), { target: { value } })
+    const proxy = (value: string) => change(/独立代理地址/, value)
+    const click = (name: string) => userEvent.click(screen.getByRole('button', { name }))
+    const check = () => click('体检出口 IP 与机房风险')
+    const time = /时区 \(timezoneId\)/
+    const locale = /语言 \(locale\)/
+
+    async function openEditor(create = false) {
+      render(<BrowserProfilesPage />)
+      await screen.findByText(sampleProfile.displayName)
+      if (create) {
+        await click('新建系统身份')
+        change(/身份名称/, 'Draft')
+      } else {
+        await click('管理详情')
+        await click('编辑指纹')
+      }
+    }
+
+    it.each(['direct', 'stored'])('uses the refreshed proxy after a whitespace-only edit to a %s address', async kind => {
+      const initial = { ...sampleProfile.fingerprint }
+      if (kind === 'direct') delete initial.proxyServer
+      const fingerprint = { ...initial, proxyServer: 'http://new.invalid:8080' }
+      vi.mocked(api.getAdminBrowserProfileDetail)
+        .mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint: initial }))
+        .mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint }))
+      await openEditor()
+      proxy(' ' + (initial.proxyServer ?? '') + ' ')
+      await click('刷新')
+      expect(input(/独立代理地址/).value).toBe(fingerprint.proxyServer)
+      change(locale, 'de-DE')
+      await click('保存指纹')
+      const patch = vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1].fingerprint
+      expect(patch?.locale).toBe('de-DE')
+      expect(patch).not.toHaveProperty('proxyServer')
+    })
+
+    it.each(['direct', 'stored'])('follows later updates once the server matches a %s draft', async kind => {
+      await openEditor()
+      const matched = { ...sampleProfile.fingerprint }
+      if (kind === 'direct') delete matched.proxyServer
+      else matched.proxyServer = 'http://draft.invalid:8080'
+      proxy(matched.proxyServer ?? '')
+      change(locale, 'de-DE')
+      const latest = { ...matched, proxyServer: 'http://latest.invalid:8080' }
+      vi.mocked(api.getAdminBrowserProfileDetail)
+        .mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint: matched }))
+        .mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint: latest }))
+      await click('刷新')
+      expect(input(/独立代理地址/).value).toBe(matched.proxyServer ?? '')
+      await click('刷新')
+      expect(input(/独立代理地址/).value).toBe(latest.proxyServer)
+      await click('保存指纹')
+      const patch = vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1].fingerprint
+      expect(patch?.locale).toBe('de-DE')
+      expect(patch).not.toHaveProperty('proxyServer')
+    })
+
+    it('retires the check on a space but keeps the typed text while the saved address is stable', async () => {
+      await openEditor()
+      await check()
+      await click(align.name)
+      const padded = sampleProfile.fingerprint.proxyServer + ' '
+      proxy(padded)
+      expect(screen.queryByRole('button', align)).toBeNull()
+      expect(input(time).value).toBe('Asia/Shanghai')
+      await click('刷新')
+      expect(input(/独立代理地址/).value).toBe(padded)
+      await check()
+      expect(api.checkAdminBrowserProfileProxy).toHaveBeenCalledTimes(2)
+      expect(api.checkAdminBrowserProxy).not.toHaveBeenCalled()
+    })
+
+    it.each(['space', 'username', 'password', 'clear'] as const)('reconciles a pending proxy save with a later edit (%s)', async kind => {
+      const save = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+      const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(save.promise)
+      const submitted = 'http://first:placeholder@proxy.test:8080'
+      const next = {
+        space: submitted + ' ',
+        username: 'http://second:placeholder@proxy.test:8080',
+        password: 'http://first:changed@proxy.test:8080',
+        clear: '',
+      }[kind]
+      const fingerprint = { ...sampleProfile.fingerprint, proxyServer: 'http://proxy.test:8080' }
+      await openEditor()
+      proxy(' ' + submitted)
+      await click('保存指纹')
+      expect(update.mock.calls[0]![1].fingerprint?.proxyServer === submitted).toBe(true)
+      proxy(next)
+      change(locale, 'de-DE')
+      await act(async () => { save.resolve({ profile: { ...sampleProfile, fingerprint } }) })
+      const expected = kind === 'space' ? fingerprint.proxyServer : next
+      expect(input(/独立代理地址/).value === expected).toBe(true)
+      await click('保存指纹')
+      const patch = update.mock.calls[1]![1].fingerprint
+      expect(patch?.locale).toBe('de-DE')
+      if (kind === 'space') expect(patch).not.toHaveProperty('proxyServer')
+      else expect(patch?.proxyServer === (next || null)).toBe(true)
+    })
+
+    it('checks a changed proxy temporarily, keeps saved history separate and saves the aligned draft', async () => {
+      await openEditor()
+      const raw = 'http://operator:placeholder@127.0.0.1:7901'
+      proxy(' ' + raw + ' ')
+      await check()
+      expect(api.checkAdminBrowserProxy).toHaveBeenCalledExactlyOnceWith(raw)
+      expect(api.checkAdminBrowserProfileProxy).not.toHaveBeenCalled()
+      const card = screen.getByTestId('detail-proxy-risk-card')
+      expect(card.textContent).toContain(sampleProfile.lastExitIp)
+      expect(card.textContent).toContain('GitHub 备号')
+      expect(card.textContent).not.toContain('placeholder')
+      const draft = within(card).getByTestId('draft-proxy-check')
+      expect(draft.textContent).toContain(temporaryExit.exitIp)
+      expect(draft.textContent).not.toContain('OVH')
+      await click(align.name)
+      await click('保存指纹')
+      expect(vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1].fingerprint).toMatchObject({
+        proxyServer: raw, timezoneId: 'America/New_York', locale: 'en-US',
+      })
+      expect(screen.queryByRole('button', align)).toBeNull()
+    })
+
+    it('uses the saved credentials by ID and omits the unmodified proxy on save', async () => {
+      await openEditor()
+      await check()
+      expect(api.checkAdminBrowserProfileProxy).toHaveBeenCalledExactlyOnceWith(sampleProfile.id)
+      expect(api.checkAdminBrowserProxy).not.toHaveBeenCalled()
+      await click(align.name)
+      await click('保存指纹')
+      const payload = vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1].fingerprint
+      expect(payload).toMatchObject({ timezoneId: 'Europe/Paris', locale: 'fr-FR' })
+      expect(payload).not.toHaveProperty('proxyServer')
+    })
+
+    it('checks and saves direct access after clearing a stored proxy and preserves an unsuggested locale', async () => {
+      vi.mocked(api.checkAdminBrowserProxy).mockResolvedValueOnce({ check: { ...temporaryExit, proxyServer: null, suggestedLocale: null } })
+      await openEditor()
+      proxy('')
+      change(locale, 'fr-CA')
+      await check()
+      expect(api.checkAdminBrowserProxy).toHaveBeenCalledExactlyOnceWith(null)
+      expect(api.checkAdminBrowserProfileProxy).not.toHaveBeenCalled()
+      await click(align.name)
+      await click('保存指纹')
+      expect(vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1].fingerprint).toMatchObject({
+        proxyServer: null, timezoneId: 'America/New_York', locale: 'fr-CA',
+      })
+    })
+
+    it.each([true, false])('withdraws only untouched suggestions on a credential change (create=%s)', async create => {
+      await openEditor(create)
+      const next = 'http://b:placeholder@127.0.0.1:7901'
+      proxy('http://a:placeholder@127.0.0.1:7901')
+      change(time, 'Asia/Tokyo')
+      await check()
+      await click(align.name)
+      expect(input(time).value).toBe('America/New_York')
+      change(locale, 'fr-CA')
+      change(locale, 'en-US')
+      change(/Chrome 主版本/, '137')
+      proxy(next)
+      expect(screen.queryByRole('button', align)).toBeNull()
+      expect(input(time).value).toBe('Asia/Tokyo')
+      expect(input(locale).value).toBe('en-US')
+      await click(create ? '创建身份' : '保存指纹')
+      const payload = create ? vi.mocked(api.createAdminBrowserProfile).mock.calls[0]![0] : vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1]
+      expect(payload.fingerprint).toMatchObject({ proxyServer: next, timezoneId: 'Asia/Tokyo', locale: 'en-US', chromeMajorVersion: '137' })
+    })
+
+    it.each(['resolve', 'reject'])('ignores a superseded check when the same URL is entered again (%s)', async completion => {
+      const first = Promise.withResolvers<{ check: api.AdminProxyExitCheckResult }>()
+      const second = Promise.withResolvers<{ check: api.AdminProxyExitCheckResult }>()
+      const probe = vi.mocked(api.checkAdminBrowserProxy).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+      await openEditor(true)
+      proxy(temporaryExit.proxyServer!)
+      await check()
+      proxy('')
+      proxy(temporaryExit.proxyServer!)
+      await check()
+      expect(probe).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        if (completion === 'resolve') first.resolve({ check: { ...temporaryExit, exitIp: '192.0.2.41' } })
+        else first.reject(new Error('old-proxy-error'))
+      })
+      expect(screen.queryByRole('button', align)).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByText('正在检测出口 IP 与 ASN…')).toBeTruthy()
+      await act(async () => { second.resolve({ check: temporaryExit }) })
+      expect(screen.getByText(/203\.0\.113\.55/)).toBeTruthy()
+      expect(screen.queryByText(/192\.0\.2\.41/)).toBeNull()
+      expect(screen.getByRole('button', align)).toBeTruthy()
+    })
+
+    it('retires a completed new-profile check on close and reports only the current failure in the dialog', async () => {
+      await openEditor(true)
+      proxy(temporaryExit.proxyServer!)
+      change(locale, 'it-IT')
+      await check()
+      await click(align.name)
+      await click('Cancel')
+      await click('新建系统身份')
+      expect(screen.queryByRole('button', align)).toBeNull()
+      expect(input(locale).value).toBe('it-IT')
+      expect(input(time).value).toBe('')
+      await check()
+      vi.mocked(api.checkAdminBrowserProxy).mockRejectedValueOnce(new Error('sensitive-url'))
+      await check()
+      expect(screen.queryByRole('button', align)).toBeNull()
+      expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toContain('体检失败')
+      expect(screen.queryByText(/sensitive-url/)).toBeNull()
+    })
+
+    it('retains the saved check receipt without offering it after editing back to the original address', async () => {
+      const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.checkAdminBrowserProfileProxy>>>()
+      vi.mocked(api.checkAdminBrowserProfileProxy).mockReturnValueOnce(pending.promise)
+      await openEditor()
+      await check()
+      proxy(temporaryExit.proxyServer!)
+      proxy(sampleProfile.fingerprint.proxyServer!)
+      await act(async () => {
+        pending.resolve({ check: savedExit, profile: { ...sampleProfile, lastExitIp: '192.0.2.91', lastProxyCheckedAt: savedExit.checkedAt }, collisions: [] })
+      })
+      expect(screen.getByTestId('detail-proxy-risk-card').textContent).toContain('192.0.2.91')
+      expect(screen.queryByRole('button', align)).toBeNull()
+    })
+
+    it('drops a failed saved check after cancellation and hides the error detail on retry', async () => {
+      const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.checkAdminBrowserProfileProxy>>>()
+      vi.mocked(api.checkAdminBrowserProfileProxy).mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error('sensitive-url'))
+      await openEditor()
+      await check()
+      await click('Cancel')
+      await act(async () => { pending.reject(new Error('obsolete')) })
+      expect(screen.queryByRole('alert')).toBeNull()
+      await check()
+      expect(screen.getByRole('alert').textContent).toContain('体检失败')
+      expect(screen.queryByText(/sensitive-url/)).toBeNull()
+    })
+
+    it('keeps temporary checks scoped to one identity when navigating to a matching draft', async () => {
+      const first = Promise.withResolvers<{ check: api.AdminProxyExitCheckResult }>()
+      vi.mocked(api.checkAdminBrowserProxy).mockReturnValueOnce(first.promise)
+      vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail()).mockResolvedValueOnce(detail(secondProfile))
+      const [one] = await showBothProfiles()
+      await userEvent.click(one!)
+      await click('编辑指纹')
+      proxy(temporaryExit.proxyServer!)
+      await check()
+      expect(api.checkAdminBrowserProxy).toHaveBeenCalledOnce()
+      await click('返回列表')
+      await userEvent.click(screen.getAllByRole('button', { name: '管理详情' })[1]!)
+      await click('编辑指纹')
+      proxy(temporaryExit.proxyServer!)
+      await check()
+      await act(async () => { first.resolve({ check: { ...temporaryExit, exitIp: '192.0.2.101' } }) })
+      expect(screen.queryByText(/192\.0\.2\.101/)).toBeNull()
+      expect(screen.getByText(/203\.0\.113\.55/)).toBeTruthy()
+    })
+
+    it.each(['receipt', 'refresh'])('retires saved suggestions on a new fingerprint revision with the same masked address (%s)', async when => {
+      const fingerprint = { ...sampleProfile.fingerprint, lockedAt: '2026-12-26T00:16:00.000Z' }
+      const profile = { ...sampleProfile, fingerprint, lastProxyCheckedAt: savedExit.checkedAt }
+      await openEditor()
+      change(locale, 'de-DE')
+      if (when === 'receipt') {
+        vi.mocked(api.checkAdminBrowserProfileProxy).mockResolvedValueOnce({ profile, check: savedExit, collisions: [] })
+        await check()
+      } else {
+        await check()
+        await click(align.name)
+        expect(input(time).value).toBe('Europe/Paris')
+        vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail(profile))
+        await click('刷新')
+      }
+      expect(screen.queryByRole('button', align)).toBeNull()
+      expect(input(time).value).toBe('Asia/Shanghai')
+      expect(input(locale).value).toBe('de-DE')
+      await click('保存指纹')
+      expect(vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1].fingerprint).not.toHaveProperty('proxyServer')
+    })
+
+    it('saves without awaiting a temporary check and drops its late response', async () => {
+      const probe = Promise.withResolvers<{ check: api.AdminProxyExitCheckResult }>()
+      vi.mocked(api.checkAdminBrowserProxy).mockReturnValueOnce(probe.promise)
+      const fingerprint = { ...sampleProfile.fingerprint, proxyServer: temporaryExit.proxyServer! }
+      vi.mocked(api.updateAdminBrowserProfile).mockResolvedValueOnce({ profile: { ...sampleProfile, fingerprint } })
+      await openEditor()
+      proxy(temporaryExit.proxyServer!)
+      await check()
+      await click('保存指纹')
+      expect(vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1].fingerprint).toMatchObject({
+        proxyServer: temporaryExit.proxyServer, timezoneId: 'Asia/Shanghai', locale: 'zh-CN',
+      })
+      await act(async () => { probe.resolve({ check: temporaryExit }) })
+      expect(screen.queryByRole('button', align)).toBeNull()
+      expect(screen.queryByText(/203\.0\.113\.55/)).toBeNull()
+    })
+
+    it('keeps a temporary check across unrelated reads and retires it when the address becomes the saved proxy', async () => {
+      await openEditor()
+      proxy(temporaryExit.proxyServer!)
+      await check()
+      await click(align.name)
+      await click('刷新')
+      expect(input(time).value).toBe('America/New_York')
+      const fingerprint = { ...sampleProfile.fingerprint, proxyServer: temporaryExit.proxyServer! }
+      vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint }))
+      await click('刷新')
+      expect(screen.queryByRole('button', align)).toBeNull()
+      expect(input(time).value).toBe('Asia/Shanghai')
+      await click('刷新')
+      expect(screen.queryByRole('button', align)).toBeNull()
+    })
+
+    it('ignores a late failure after reopening the create dialog and checking a direct connection', async () => {
+      const first = Promise.withResolvers<{ check: api.AdminProxyExitCheckResult }>()
+      vi.mocked(api.checkAdminBrowserProxy).mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce({ check: { ...temporaryExit, proxyServer: null } })
+      await openEditor(true)
+      await check()
+      await click('Cancel')
+      await click('新建系统身份')
+      await check()
+      await act(async () => { first.reject(new Error('obsolete')) })
+      expect(api.checkAdminBrowserProxy).toHaveBeenNthCalledWith(2, null)
+      expect(screen.queryByRole('alert')).toBeNull()
+      await click(align.name)
+      expect(input(time).value).toBe('America/New_York')
+    })
+
+    it('rejects a response for another proxy even if the request has not been superseded', async () => {
+      await openEditor(true)
+      proxy('http://other.invalid:9000')
+      await check()
+      expect(screen.queryByRole('button', align)).toBeNull()
+      expect(screen.getByRole('alert').textContent).toContain('体检失败')
+    })
+
+    it.each([true, false])('restores the latest fields under an alignment after refresh (temporary=%s)', async temporary => {
+      await openEditor()
+      if (temporary) proxy(temporaryExit.proxyServer!)
+      await check()
+      await click(align.name)
+      const lockedAt = temporary ? '2026-12-26T00:16:00.000Z' : sampleProfile.fingerprint.lockedAt
+      const fingerprint = { ...sampleProfile.fingerprint, locale: 'es-ES', timezoneId: 'Europe/Madrid', lockedAt }
+      vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint, lastProxyCheckedAt: savedExit.checkedAt }))
+      await click('刷新')
+      expect(input(time).value).toBe(temporary ? 'America/New_York' : 'Europe/Paris')
+      proxy(temporary ? '' : temporaryExit.proxyServer!)
+      expect(input(time).value).toBe('Europe/Madrid')
+      expect(input(locale).value).toBe('es-ES')
+    })
+
+    it('sends the previous saved values for blank fields withdrawn during an aligned save', async () => {
+      const save = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+      const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(save.promise)
+      await openEditor()
+      change(time, '')
+      change(locale, '  ')
+      await check()
+      await click(align.name)
+      await click('保存指纹')
+      expect(update.mock.calls[0]![1].fingerprint).toMatchObject({ timezoneId: 'Europe/Paris', locale: 'fr-FR' })
+      proxy(temporaryExit.proxyServer!)
+      const fingerprint = { ...sampleProfile.fingerprint, locale: 'fr-FR', timezoneId: 'Europe/Paris', lockedAt: '2026-12-26T00:16:00.000Z' }
+      await act(async () => { save.resolve({ profile: { ...sampleProfile, fingerprint } }) })
+      await click('保存指纹')
+      expect(update.mock.calls[1]![1].fingerprint).toMatchObject({
+        proxyServer: temporaryExit.proxyServer, timezoneId: 'Asia/Shanghai', locale: 'zh-CN',
+      })
+    })
+
+    it.each([true, false])('keeps edits during an aligned save and retires the check (new proxy=%s)', async switchProxy => {
+      const save = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+      const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(save.promise)
+      await openEditor()
+      await check()
+      await click(align.name)
+      await click('保存指纹')
+      if (switchProxy) proxy(temporaryExit.proxyServer!)
+      change(locale, 'de-DE')
+      const fingerprint = { ...sampleProfile.fingerprint, locale: 'fr-FR', timezoneId: 'Europe/Paris' }
+      await act(async () => { save.resolve({ profile: { ...sampleProfile, fingerprint } }) })
+      expect(screen.queryByRole('button', align)).toBeNull()
+      await click('保存指纹')
+      expect(update.mock.calls[1]![1].fingerprint).toMatchObject({
+        locale: 'de-DE', timezoneId: switchProxy ? 'Asia/Shanghai' : 'Europe/Paris',
+      })
+    })
   })
 
   it.each(['address', 'check time'])('retires old exit suggestions after a change to the proxy %s', async field => {
@@ -813,7 +1471,9 @@ describe('BrowserProfilesPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '新建系统身份' }))
     const dialog = screen.getByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('身份名称'), 'AWS 生产控制台')
+    fireEvent.change(within(dialog).getByLabelText(/独立代理地址/), { target: { value: temporaryExit.proxyServer } })
     await userEvent.click(within(dialog).getByRole('button', { name: '体检出口 IP 与机房风险' }))
+    expect(api.checkAdminBrowserProxy).toHaveBeenCalledExactlyOnceWith(temporaryExit.proxyServer)
     expect(await within(dialog).findByText(/203\.0\.113\.55/)).toBeTruthy()
 
     await userEvent.click(within(dialog).getByRole('button', { name: '一键按出口地区对齐时区与语言' }))
@@ -828,7 +1488,8 @@ describe('BrowserProfilesPage', () => {
       sourceKind: 'managed',
       engineKind: 'camoucat_vnc',
       displayName: 'AWS 生产控制台',
-      fingerprint: expect.objectContaining({ timezoneId: 'America/New_York', locale: 'en-US' }),
+      idleReleaseSeconds: 1800,
+      fingerprint: expect.objectContaining({ proxyServer: temporaryExit.proxyServer, timezoneId: 'America/New_York', locale: 'en-US' }),
     }))
 
     expect(await screen.findByTestId('plaintext-fingerprint-inspector')).toBeTruthy()

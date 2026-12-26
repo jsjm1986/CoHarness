@@ -20,3 +20,17 @@
 - button "重试项目目录"
 - combobox "选择项目" [disabled]:
   - option "暂无可选项目" [selected]
+- text: 空闲自动释放
+- textbox "空闲自动释放": 1:30
+- text: 1 至 1440 分钟。可输入分钟或分:秒，例如 1.5 或 1:30。
+- alert: 请输入范围内的时长，精确到整秒。
+- text: 草稿代理（临时体检）
+- button "体检出口 IP 与机房风险"
+- button "一键按出口地区对齐时区与语言"
+- status: 未知 ASN 类型 192.0.2.77 · FR · —
+- status: 已应用出口地区建议，保存后生效
+- text: 草稿代理（临时体检）
+- button "体检出口 IP 与机房风险"
+- textbox "独立代理地址（可选，支持 http/https/socks5）":
+  - /placeholder: http://user:pass@proxy.example:8080
+  - text: http://new.invalid:8080

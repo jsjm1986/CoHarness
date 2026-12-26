@@ -433,7 +433,7 @@ it('keeps administrative sharing actions accessible with long names', async () =
         viewport: { width: 1280, height: 720, deviceScaleFactor: 1 }, screen: { width: 1280, height: 800 },
       },
       policy: { disableDevtools: true, urlPolicyMode: 'denylist', allowedDomains: [], deniedUrlPatterns: [] },
-      idleReleaseSeconds: 300,
+      idleReleaseSeconds: 90,
     }
     const detail = {
       profile,
@@ -441,9 +441,30 @@ it('keeps administrative sharing actions accessible with long names', async () =
       queue: [{ id: 'queue', position: 1, actorUsername: 'collaborator', requestedMode: 'interactive', enqueuedAt: now }],
       audit: [{ id: 'event', createdAt: now, actorUsername: 'collaborator', actorMode: 'interactive', eventType: 'lease.released' }],
     }
+    const policyWrites: unknown[] = []
+    const refreshedAddress = 'http://new.invalid:8080'
+    const draftAddress = 'http://draft.invalid:8080'
+    const proxyChecks: unknown[] = []
     await page.route('**/admin/api/browser-profiles**', (route) => {
       const path = new URL(route.request().url()).pathname
-      const json = path.endsWith('/engine') ? { enabled: false, engine: { available: false }, hostMountAllowedRoots: [] }
+      if (path === '/admin/api/browser-profiles/proxy-check' && route.request().method() === 'POST') {
+        proxyChecks.push(route.request().postDataJSON())
+        return route.fulfill({ json: { check: {
+          proxyServer: draftAddress, exitIp: '192.0.2.77', countryCode: 'FR', risk: 'unknown', riskSignals: [],
+          asn: null, colo: null, org: null, checkedAt: now, suggestedTimezone: 'Europe/Paris', suggestedLocale: 'fr-FR',
+        } } })
+      }
+      if (path.endsWith(profile.id) && route.request().method() === 'PATCH') {
+        policyWrites.push(route.request().postDataJSON())
+        profile.policy.disableDevtools = false
+        return route.fulfill({ json: { profile } })
+      }
+      // A concurrent update becomes visible on the detail read after the policy acknowledgement.
+      if (path.endsWith(profile.id) && route.request().method() === 'GET' && policyWrites.length > 0) {
+        profile.idleReleaseSeconds = 61
+        Object.assign(profile.fingerprint, { proxyServer: refreshedAddress })
+      }
+      const json = path.endsWith('/engine') ? { enabled: true, engine: { available: false }, hostMountAllowedRoots: [], defaultDeniedUrlPatterns: [] }
         : path.endsWith(profile.id) ? detail : { items: [profile], nodeId: fixture.nodeId }
       return route.fulfill({ json })
     })
@@ -502,6 +523,27 @@ it('keeps administrative sharing actions accessible with long names', async () =
     const denied = await page.locator('.bp-action-row [role="alert"]').ariaSnapshot()
     expect(await status.count()).toBe(0)
     await checkWidths('browser-profile-copy-failed')
+    await page.getByRole('button', { name: '编辑指纹' }).click()
+    const proxy = page.getByRole('textbox', { name: /独立代理地址/u })
+    const timezone = page.getByRole('textbox', { name: /时区 \(timezoneId\)/u })
+    const locale = page.getByRole('textbox', { name: /语言 \(locale\)/u })
+    await proxy.fill(draftAddress)
+    const draft = page.getByTestId('detail-proxy-risk-card').getByTestId('draft-proxy-check')
+    await draft.getByRole('button', { name: '体检出口 IP 与机房风险' }).click()
+    const align = draft.getByRole('button', { name: '一键按出口地区对齐时区与语言' })
+    await align.click()
+    expect(proxyChecks).toEqual([{ proxyServer: draftAddress }])
+    expect(await timezone.inputValue()).toBe('Europe/Paris')
+    expect(await locale.inputValue()).toBe('fr-FR')
+    const aligned = await draft.ariaSnapshot()
+    await checkWidths('browser-profile-draft-exit')
+    await locale.fill('de-DE')
+    await proxy.fill('http://other.invalid:8080')
+    expect(await align.count()).toBe(0)
+    expect(await timezone.inputValue()).toBe('Asia/Shanghai')
+    expect(await locale.inputValue()).toBe('de-DE')
+    const edited = await draft.ariaSnapshot()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
     await page.getByRole('tab', { name: /Runtime 授权/u }).click()
     const retry = page.getByRole('button', { name: '重试项目目录' })
     await retry.waitFor()
@@ -519,8 +561,6 @@ it('keeps administrative sharing actions accessible with long names', async () =
     expect(projectReads).toBe(2)
     expect(await page.locator('.bp-form-grid [role="alert"]').count()).toBe(0)
     const empty = await page.getByLabel('选择项目', { exact: true }).ariaSnapshot()
-    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'browser-profiles.expected.md'),
-      [profileTable, copied, denied, failure, retryAction, empty].join('\n'), webSnapshotMode())
     await checkWidths('browser-profile-grants')
     await page.setViewportSize({ width: 320, height: 568 })
     await page.getByRole('button', { name: '撤销', exact: true }).click({ trial: true })
@@ -531,6 +571,31 @@ it('keeps administrative sharing actions accessible with long names', async () =
     await retry.click()
     await page.getByText('暂无可选项目').waitFor({ state: 'attached' })
     expect(projectReads).toBe(4)
+    const overview = page.getByRole('tab', { name: '概览与明文指纹' })
+    await overview.click()
+    await page.getByRole('button', { name: '编辑指纹' }).click()
+    await proxy.fill(' ')
+    await page.getByRole('tab', { name: '安全策略' }).click()
+    const idle = page.getByRole('textbox', { name: '空闲自动释放' })
+    const savePolicy = page.getByRole('button', { name: '保存安全策略' })
+    expect(await idle.inputValue()).toBe('1:30')
+    expect(await savePolicy.isDisabled()).toBe(true)
+    const duration = await idle.locator('..').ariaSnapshot()
+    await idle.fill('1:60')
+    const invalidDuration = await page.locator('.bp-form-grid [role="alert"]').ariaSnapshot()
+    expect(await savePolicy.isDisabled()).toBe(true)
+    await checkWidths('browser-profile-idle-duration')
+    await idle.fill('1.5')
+    expect(await savePolicy.isDisabled()).toBe(true)
+    await page.getByRole('checkbox', { name: /禁用 DevTools/u }).uncheck()
+    await savePolicy.click()
+    await expect.poll(() => idle.inputValue()).toBe('1:01')
+    expect(policyWrites).toEqual([{ disableDevtools: false }])
+    await overview.click()
+    expect(await proxy.inputValue()).toBe(refreshedAddress)
+    const refreshedProxy = await proxy.ariaSnapshot()
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'browser-profiles.expected.md'),
+      [profileTable, copied, denied, failure, retryAction, empty, duration, invalidDuration, aligned, edited, refreshedProxy].join('\n'), webSnapshotMode())
     await page.getByRole('tab', { name: /审计与队列/u }).click()
     await checkWidths('browser-profile-audit')
     await page.getByRole('button', { name: '新建系统身份' }).click()
