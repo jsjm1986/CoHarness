@@ -316,7 +316,7 @@ Dispose and immediately reload this plugin with its current config.
 
 ```ts cordis-catalog
 /**
- * Resolve a candidate, retain its raw config and apply it through the update waterfall.
+ * Retain the candidate on delegation or in-place acceptance. Notify persistence only after the current update succeeds.
  * @param config Raw config; pending fibers defer resolution until activation.
  * @param noSave Suppress the persistence notification when true.
  * @returns The awaited update/restart result, or undefined when a synchronous listener handles it.
@@ -325,7 +325,7 @@ Dispose and immediately reload this plugin with its current config.
 update(config: any, noSave = false): Awaitable<void>
 ```
 
-Resolve a candidate, retain its raw config and apply it through the update waterfall.
+Retain the candidate on delegation or in-place acceptance. Notify persistence only after the current update succeeds.
 
 - `config` — Raw config; pending fibers defer resolution until activation.
 - `noSave` — Suppress the persistence notification when true.
