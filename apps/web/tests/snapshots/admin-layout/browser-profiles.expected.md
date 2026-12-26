@@ -1,0 +1,16 @@
+- table:
+  - rowgroup:
+    - row "身份名称 作用域 / 来源 独立指纹摘要 占用与排队 操作":
+      - columnheader "身份名称"
+      - columnheader "作用域 / 来源"
+      - columnheader "独立指纹摘要"
+      - columnheader "占用与排队"
+      - columnheader "操作"
+  - rowgroup:
+    - row "身份名称 LongOrganizationProfileLongOrganizationProfileLongOrganizationProfileLongOrganizationProfile collaboration.example.org 作用域 / 来源 组织 隔离托管 L1 Chrome 轻量 独立指纹摘要 linux · Chrome 140 · zh-CN · Asia/Shanghai 1280×720@1x · 8c/8G · direct 占用与排队 空闲 排队 1 人 管理详情":
+      - cell "身份名称 LongOrganizationProfileLongOrganizationProfileLongOrganizationProfileLongOrganizationProfile collaboration.example.org"
+      - cell "作用域 / 来源 组织 隔离托管 L1 Chrome 轻量"
+      - cell "独立指纹摘要 linux · Chrome 140 · zh-CN · Asia/Shanghai 1280×720@1x · 8c/8G · direct"
+      - cell "占用与排队 空闲 排队 1 人"
+      - cell "管理详情":
+        - button "管理详情"

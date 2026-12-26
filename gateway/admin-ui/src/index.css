@@ -1723,18 +1723,22 @@ summary {
   padding-bottom: 16px;
 }
 
-.verificationHosts {
+.stackedTable {
   container-type: inline-size;
 }
 
+.stackedTable .dataTable td {
+  overflow-wrap: anywhere;
+}
+
 @container (max-width: 860px) {
-  .verificationHosts .dataTable,
-  .verificationHosts tbody,
-  .verificationHosts tr {
+  .stackedTable .dataTable,
+  .stackedTable tbody,
+  .stackedTable tr {
     display: block;
   }
 
-  .verificationHosts thead {
+  .stackedTable thead {
     position: absolute;
     clip-path: inset(50%);
     width: 1px;
@@ -1742,20 +1746,19 @@ summary {
     overflow: hidden;
   }
 
-  .verificationHosts tr {
+  .stackedTable tr {
     border-block-start: 1px solid var(--border);
     padding-block: 10px;
   }
 
-  .verificationHosts .dataTable td {
+  .stackedTable .dataTable td {
     display: block;
     padding: 5px 0;
     border: 0;
     max-width: none;
-    overflow-wrap: anywhere;
   }
 
-  .verificationHosts td[data-label]::before {
+  .stackedTable td[data-label]::before {
     content: attr(data-label);
     display: block;
     color: var(--text-secondary);
@@ -1763,7 +1766,7 @@ summary {
     margin-bottom: 3px;
   }
 
-  .verificationHosts .dataTable .tableActionCell {
+  .stackedTable .dataTable .tableActionCell {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -4264,6 +4267,11 @@ summary {
   flex-wrap: wrap;
 }
 
+.nodeConfigurationActions .button {
+  flex-basis: auto;
+}
+
+.nodeConfigurationActions .button,
 .runtimeActions .button,
 .runtimePolicyActions .button {
   flex-shrink: 0;

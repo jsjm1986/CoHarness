@@ -79,7 +79,7 @@ export function VerificationPage() {
       {hosts && !available && <p role="status">{t.inactive}</p>}
       {!hosts ? !error && <LoadingState label={t.loading} /> : !hosts.length ? <EmptyState title={t.empty} detail={t.description} /> : <>
         <p>{t.setup}</p>
-        <div className="tableWrap verificationHosts" role="region" aria-label={t.section} tabIndex={0}>
+        <div className="tableWrap stackedTable" role="region" aria-label={t.section} tabIndex={0}>
           <table className="dataTable">
             <thead><tr>{[t.name, t.host, t.tasks, t.accounts, t.status, t.actions].map(label => <th key={label}>{label}</th>)}</tr></thead>
             <tbody>{hosts.map(host => <tr key={host.verificationId}>

@@ -78,7 +78,7 @@ export function UserRuntimePanel({ userId, onChanged }: { userId: number; onChan
   return <Section title={t(showComputer ? 'title' : 'localTitle')}>
     <p className="muted">{t(showComputer ? 'description' : 'localDescription')}</p><ErrorBanner message={confirm === null ? error : ''} />
     {loading && page === null ? <LoadingState label={t('refresh')} /> : null}
-    <div className="formActions">
+    <div className="formActions runtimeActions">
       <Button variant="primary" loading={busy && confirm === null} disabled={busy || loading || needsRefresh || allocationUnavailable || nodeId === undefined} onClick={() => { void run(allocate, runtime => t('allocated', { runtime })) }}>{t(allocation.current === undefined ? showComputer ? 'allocate' : 'localAllocate' : 'retryAllocation')}</Button>
       <Button loading={loading} disabled={busy} onClick={() => setRevision(value => value + 1)}>{t('refresh')}</Button>
     </div>

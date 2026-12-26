@@ -18,6 +18,8 @@
       - /url: /admin/archives
     - link "会话分享":
       - /url: /admin/session-shares
+    - link "浏览器身份":
+      - /url: /admin/browser-profiles
     - link "终端":
       - /url: /admin/terminals
     - link "SSH":

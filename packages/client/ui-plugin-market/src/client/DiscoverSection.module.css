@@ -475,6 +475,17 @@
   text-decoration: none;
 }
 
+@media (pointer: coarse), (max-width: 767px) {
+  .link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: var(--dsw-touch-target);
+    min-width: var(--dsw-touch-target);
+    max-width: 100%;
+  }
+}
+
 .link:hover {
   text-decoration: underline;
 }

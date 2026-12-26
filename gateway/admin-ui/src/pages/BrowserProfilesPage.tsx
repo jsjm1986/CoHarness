@@ -833,7 +833,7 @@ export function BrowserProfilesPage() {
   )
 
   return (
-    <div className="page">
+    <div className="page bp-page">
       <PageHeader
         title={t('pageTitle')}
         description={t('pageDescription')}
@@ -889,6 +889,7 @@ export function BrowserProfilesPage() {
 
       {selectedId !== null && detailProfile !== null ? (
         <Section
+          className="stackedTable"
           title={detailProfile.displayName}
           meta={occupancyBadge(detailProfile)}
           actions={
@@ -1187,20 +1188,20 @@ export function BrowserProfilesPage() {
                   <thead>
                     <tr>
                       <th>{t('grantTargetKind')}</th>
-                      <th>Target</th>
-                      <th>Agent</th>
-                      <th>Expires</th>
+                      <th>{t('colTarget')}</th>
+                      <th>{t('colAgent')}</th>
+                      <th>{t('colExpires')}</th>
                       <th>{t('colActions')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {detailGrants.map(g => (
                       <tr key={g.id}>
-                        <td>{g.targetKind === 'user_runtime' ? t('grantUserRuntime') : t('grantProjectRuntime')}</td>
-                        <td>{g.targetKind === 'user_runtime' ? (g.targetUsername ?? g.targetUserId) : (g.targetProjectName ?? g.targetProjectId)}</td>
-                        <td>{g.allowAgentUse ? 'Yes' : 'No'}</td>
-                        <td>{formatTime(g.expiresAt)}</td>
-                        <td>
+                        <td data-label={t('grantTargetKind')}>{g.targetKind === 'user_runtime' ? t('grantUserRuntime') : t('grantProjectRuntime')}</td>
+                        <td data-label={t('colTarget')}>{g.targetKind === 'user_runtime' ? (g.targetUsername ?? g.targetUserId) : (g.targetProjectName ?? g.targetProjectId)}</td>
+                        <td data-label={t('colAgent')}>{t(g.allowAgentUse ? 'agentYes' : 'agentNo')}</td>
+                        <td data-label={t('colExpires')}>{formatTime(g.expiresAt)}</td>
+                        <td className="tableActionCell">
                           <Button type="button" variant="danger" loading={grantBusy} onClick={() => void handleRevokeGrant(g.id)}>
                             {t('grantRevoke')}
                           </Button>
@@ -1257,14 +1258,14 @@ export function BrowserProfilesPage() {
               <h3 style={{ margin: '0 0 8px', fontSize: 14, fontWeight: 500 }}>{t('queueTitle')}</h3>
               {detailQueue.length === 0 ? <p className="muted" style={{ fontSize: 13 }}>{t('queueEmpty')}</p> : (
                 <table className="dataTable" style={{ marginBottom: 16 }}>
-                  <thead><tr><th>#</th><th>User</th><th>Mode</th><th>Enqueued</th></tr></thead>
+                  <thead><tr><th>{t('colPosition')}</th><th>{t('colUser')}</th><th>{t('colMode')}</th><th>{t('colQueued')}</th></tr></thead>
                   <tbody>
                     {detailQueue.map(q => (
                       <tr key={q.id}>
-                        <td>{q.position}</td>
-                        <td>{q.actorUsername ?? q.actorUserId}</td>
-                        <td>{q.requestedMode}</td>
-                        <td>{formatTime(q.enqueuedAt)}</td>
+                        <td data-label={t('colPosition')}>{q.position}</td>
+                        <td data-label={t('colUser')}>{q.actorUsername ?? q.actorUserId}</td>
+                        <td data-label={t('colMode')}>{q.requestedMode}</td>
+                        <td data-label={t('colQueued')}>{formatTime(q.enqueuedAt)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1273,15 +1274,15 @@ export function BrowserProfilesPage() {
               <h3 style={{ margin: '12px 0 8px', fontSize: 14, fontWeight: 500 }}>{t('auditTitle')}</h3>
               {detailAudit.length === 0 ? <p className="muted" style={{ fontSize: 13 }}>{t('auditEmpty')}</p> : (
                 <table className="dataTable">
-                  <thead><tr><th>Time</th><th>Actor</th><th>Mode</th><th>Event</th><th>Target</th></tr></thead>
+                  <thead><tr><th>{t('colTime')}</th><th>{t('colActor')}</th><th>{t('colMode')}</th><th>{t('colEvent')}</th><th>{t('colTarget')}</th></tr></thead>
                   <tbody>
                     {detailAudit.map(ev => (
                       <tr key={ev.id}>
-                        <td>{formatTime(ev.createdAt)}</td>
-                        <td>{ev.actorUsername ?? 'system'}</td>
-                        <td>{ev.actorMode}</td>
-                        <td className="bp-mono-cell">{ev.eventType}</td>
-                        <td className="bp-mono-cell">{ev.targetDomain ? `${ev.targetDomain}${ev.targetPath ?? ''}` : '—'}</td>
+                        <td data-label={t('colTime')}>{formatTime(ev.createdAt)}</td>
+                        <td data-label={t('colActor')}>{ev.actorUsername ?? 'system'}</td>
+                        <td data-label={t('colMode')}>{ev.actorMode}</td>
+                        <td data-label={t('colEvent')} className="bp-mono-cell">{ev.eventType}</td>
+                        <td data-label={t('colTarget')} className="bp-mono-cell">{ev.targetDomain ? `${ev.targetDomain}${ev.targetPath ?? ''}` : '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1291,7 +1292,7 @@ export function BrowserProfilesPage() {
           ) : null}
         </Section>
       ) : (
-        <Section flush>
+        <Section flush className="stackedTable bp-profile-list">
           <div style={{ padding: '12px 16px 0' }}>
             <div className="bp-filter-row">
               {(['all', 'system', 'user'] as const).map(scope => (
@@ -1328,7 +1329,7 @@ export function BrowserProfilesPage() {
               <tbody>
                 {items.map(profile => (
                   <tr key={profile.id}>
-                    <td>
+                    <td data-label={t('colName')}>
                       <div style={{ fontWeight: 500 }}>{profile.displayName}</div>
                       {profile.notes ? <div className="muted" style={{ fontSize: 12 }}>{profile.notes}</div> : null}
                       {profile.siteTags.length > 0 ? (
@@ -1337,7 +1338,7 @@ export function BrowserProfilesPage() {
                         </div>
                       ) : null}
                     </td>
-                    <td>
+                    <td data-label={t('colScope')}>
                       <div className="bp-tags">
                         <span className="bp-tag">{profile.scope === 'system' ? t('scopeSystem') : `${t('scopeUser')} (${profile.ownerUsername ?? ''})`}</span>
                         <span className="bp-tag">{profile.sourceKind === 'mounted_host_profile' ? t('sourceMounted') : t('sourceManaged')}</span>
@@ -1346,16 +1347,16 @@ export function BrowserProfilesPage() {
                         {(profile.ipCollisions?.length ?? 0) > 0 ? <StatusBadge tone="warning">IP 冲突</StatusBadge> : null}
                       </div>
                     </td>
-                    <td className="bp-mono-cell">
+                    <td data-label={t('colFingerprint')} className="bp-mono-cell">
                       <div>{profile.fingerprint.platform} · Chrome {profile.fingerprint.chromeMajorVersion} · {profile.fingerprint.locale} · {profile.fingerprint.timezoneId}</div>
                       <div className="muted">{profile.fingerprint.viewport.width}×{profile.fingerprint.viewport.height}@{profile.fingerprint.viewport.deviceScaleFactor}x · {profile.fingerprint.hardwareConcurrency}c/{profile.fingerprint.deviceMemory}G · {profile.fingerprint.proxyServer ?? 'direct'}</div>
                     </td>
-                    <td>
+                    <td data-label={t('colOccupancy')}>
                       <div>{occupancyBadge(profile)}</div>
                       {profile.activeLease?.actorUsername ? <div className="muted" style={{ fontSize: 12 }}>{profile.activeLease.actorUsername}</div> : null}
                       {profile.queueDepth > 0 ? <div className="muted" style={{ fontSize: 12 }}>{t('queueWaiting').replace('{count}', String(profile.queueDepth))}</div> : null}
                     </td>
-                    <td>
+                    <td className="tableActionCell">
                       <Button type="button" variant="secondary" onClick={() => { setSelectedId(profile.id); setDetailTab('overview') }}>
                         {t('openDetail')}
                       </Button>

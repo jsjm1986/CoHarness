@@ -384,7 +384,7 @@ it('keeps admin controls inside their sections and navigation reachable on short
     }
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'audit-query-failure.expected.md', 'models-query-failure.expected.md', 'webhooks-query-failure.expected.md',
-      'mobile-user-form.expected.md', 'route-load-failure.expected.md',
+      'mobile-user-form.expected.md', 'route-load-failure.expected.md', 'browser-profiles.expected.md',
     ])
 
     expect(errors).toEqual([])
@@ -412,6 +412,104 @@ it('keeps admin controls inside their sections and navigation reachable on short
 
 const modelPageScript = /\/admin\/assets\/ModelsPage-[\w-]+\.js$/u
 const modelDetailsScript = /\/admin\/assets\/ModelsDetails-[\w-]+\.js$/u
+
+it('keeps administrative sharing actions accessible with long names', async () => {
+  const fixture = await startAdminResponsiveFixture()
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ locale: 'zh-CN', hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+    page.setDefaultTimeout(10_000)
+    const login = await page.request.post(`${fixture.base}/login`, {
+      form: { username: 'admin', password: 'fixture-password' }, headers: { origin: fixture.base }, maxRedirects: 0,
+    })
+    expect(login.status()).toBe(302)
+    const name = 'LongOrganizationProfile'.repeat(4)
+    const now = new Date().toISOString()
+    const profile = {
+      id: '10000000-0000-4000-8000-000000000033', displayName: name, scope: 'system', sourceKind: 'managed',
+      status: 'active', siteTags: ['collaboration.example.org'], queueDepth: 1, activeLease: null,
+      fingerprint: {
+        platform: 'linux', locale: 'zh-CN', chromeMajorVersion: 140, timezoneId: 'Asia/Shanghai', hardwareConcurrency: 8, deviceMemory: 8,
+        viewport: { width: 1280, height: 720, deviceScaleFactor: 1 }, screen: { width: 1280, height: 800 },
+      },
+      policy: { disableDevtools: true, urlPolicyMode: 'denylist', allowedDomains: [], deniedUrlPatterns: [] },
+      idleReleaseSeconds: 300,
+    }
+    const detail = {
+      profile,
+      grants: [{ id: 'grant', targetKind: 'project_runtime', targetProjectName: name, expiresAt: null, allowAgentUse: true }],
+      queue: [{ id: 'queue', position: 1, actorUsername: 'collaborator', requestedMode: 'interactive', enqueuedAt: now }],
+      audit: [{ id: 'event', createdAt: now, actorUsername: 'collaborator', actorMode: 'interactive', eventType: 'lease.released' }],
+    }
+    await page.route('**/admin/api/browser-profiles**', (route) => {
+      const path = new URL(route.request().url()).pathname
+      const json = path.endsWith('/engine') ? { enabled: false, engine: { available: false }, hostMountAllowedRoots: [] }
+        : path.endsWith(profile.id) ? detail : { items: [profile], nodeId: fixture.nodeId }
+      return route.fulfill({ json })
+    })
+    const checkWidths = async (label: string) => {
+      for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({ width, height: 844 })
+        await expectPageFits(page, width, label)
+        const overflow = await page.locator('.page, .section, .sectionHeader, .sectionBody, .tableWrap, .dialogBody')
+          .evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.getAttribute('class')))
+        expect(overflow, `${label} at ${width}px`).toEqual([])
+        if (screenshotDirectory !== undefined && width === 390) {
+          const table = page.locator('.stackedTable table').last()
+          if (await table.isVisible() && !await page.getByRole('dialog').isVisible()) {
+            await table.evaluate((node) => { node.scrollIntoView({ block: 'center' }) })
+          }
+          await captureTouchScreenshot(page, width, label)
+        }
+      }
+    }
+
+    await page.goto(`${fixture.base}/admin/browser-profiles`)
+    const manage = page.getByRole('button', { name: '管理详情' })
+    await manage.waitFor()
+    await checkWidths('browser-profiles')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'browser-profiles.expected.md'),
+      await captureStableAria(page, '.bp-profile-list table', fixture.base), webSnapshotMode())
+    await manage.click()
+    await page.getByRole('heading', { name }).waitFor()
+    await checkWidths('browser-profile-detail')
+    await page.getByRole('tab', { name: /Runtime 授权/u }).click()
+    await checkWidths('browser-profile-grants')
+    await page.setViewportSize({ width: 320, height: 568 })
+    await page.getByRole('button', { name: '撤销', exact: true }).click({ trial: true })
+    await page.getByRole('tab', { name: /审计与队列/u }).click()
+    await checkWidths('browser-profile-audit')
+    await page.getByRole('button', { name: '新建系统身份' }).click()
+    await page.getByRole('dialog').waitFor()
+    await checkWidths('create-browser-profile')
+
+    const policy = {
+      enabled: true, allowGuestLinks: true, allowPersonalShares: true, allowRwShares: true, maxTtlSeconds: 86_400, defaultTtlSeconds: 3600,
+    }
+    const grant = {
+      id: 'one', sharerDisplayName: 'Lin', sharerUsername: 'lin', runtimeKind: 'project', projectName: 'Project',
+      sessionTitle: name, nodeName: 'Computer', audience: 'guest', tokenPrefix: 'dshs_abc', label: name, mode: 'rw',
+      expiresAt: new Date(Date.now() + 3600000).toISOString(), accessCount: 3, active: true,
+    }
+    await page.route('**/admin/api/session-shares**', route => route.fulfill({ json: { policy, items: [grant] } }))
+    await page.goto(`${fixture.base}/admin/session-shares`)
+    const revoke = page.getByRole('button', { name: '强制撤销' })
+    await revoke.waitFor()
+    await checkWidths('session-shares')
+    await page.setViewportSize({ width: 320, height: 568 })
+    await revoke.click({ trial: true })
+
+    fixture.state.scope = 'organization'
+    await page.goto(`${fixture.base}/admin/users/1`)
+    const allocate = page.getByRole('button', { name: '在当前电脑分配 Runtime' })
+    await allocate.scrollIntoViewIfNeeded()
+    expect(await allocate.evaluate(button => button.scrollWidth <= button.clientWidth + 1)).toBe(true)
+  } finally {
+    await browser.close()
+    await fixture.close()
+  }
+}, 60_000)
 
 it('preloads model resources after each owning view renders and reuses the secondary script', async () => {
   const fixture = await startAdminResponsiveFixture()

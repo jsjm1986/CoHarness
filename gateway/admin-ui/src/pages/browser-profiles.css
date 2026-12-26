@@ -2,7 +2,21 @@
  * Reuses existing admin theme variables so light/dark modes stay legible;
  * keeps font-weight <= 500 and adapts cleanly down to 390px viewports. */
 
+.bp-page .sectionTitleLine h2,
+.bp-warning-box,
+.bp-viewer-notice {
+  overflow-wrap: anywhere;
+}
+
+.bp-page .statusBadge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 4px;
+}
+
 .bp-engine-bar {
+  margin-top: 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -50,10 +64,22 @@
   cursor: pointer;
 }
 
+@media (pointer: coarse), (max-width: 767px) {
+  .bp-tab-btn {
+    min-height: var(--dsw-touch-target);
+  }
+}
+
 .bp-tab-btn.active {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent-ink);
+}
+
+@container (max-width: 860px) {
+  .bp-profile-list .dataTable tr {
+    padding-inline: 16px;
+  }
 }
 
 .bp-tags {

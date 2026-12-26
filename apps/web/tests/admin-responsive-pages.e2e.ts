@@ -41,6 +41,8 @@ const scenarios: Scenario[] = [
 
 async function fits(page: Page, label: string): Promise<void> {
   const measure = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth,
+    overflowingActions: [...document.querySelectorAll<HTMLElement>('.formActions .button')]
+      .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent),
     clipped: [...document.querySelectorAll<HTMLElement>('dialog[open], .pageHeader, .section, .errorBanner, .nodeConfigurationHelp code')]
       .filter(element => element.getBoundingClientRect().width > 0)
       .filter((element) => { const box = element.getBoundingClientRect(); return box.x < -1 || box.right > innerWidth + 1 })
@@ -55,6 +57,7 @@ async function fits(page: Page, label: string): Promise<void> {
   expect(Math.abs(measure.width - expectedWidth), `${label}: mobile layout viewport expanded ${JSON.stringify(overflow)}`).toBeLessThanOrEqual(1)
   expect(measure.scroll, `${label}: document overflow`).toBeLessThanOrEqual(measure.width + 1)
   expect(measure.clipped, `${label}: content outside viewport`).toEqual([])
+  expect(measure.overflowingActions, `${label}: labels outside their buttons`).toEqual([])
 }
 
 interface AdminFetchTracker {
