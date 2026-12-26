@@ -442,8 +442,17 @@ it('keeps administrative sharing actions accessible with long names', async () =
       audit: [{ id: 'event', createdAt: now, actorUsername: 'collaborator', actorMode: 'interactive', eventType: 'lease.released' }],
     }
     const policyWrites: unknown[] = []
+    const draftAddress = 'http://draft.invalid:8080'
+    const proxyChecks: unknown[] = []
     await page.route('**/admin/api/browser-profiles**', (route) => {
       const path = new URL(route.request().url()).pathname
+      if (path === '/admin/api/browser-profiles/proxy-check' && route.request().method() === 'POST') {
+        proxyChecks.push(route.request().postDataJSON())
+        return route.fulfill({ json: { check: {
+          proxyServer: draftAddress, exitIp: '192.0.2.77', countryCode: 'FR', risk: 'unknown', riskSignals: [],
+          asn: null, colo: null, org: null, checkedAt: now, suggestedTimezone: 'Europe/Paris', suggestedLocale: 'fr-FR',
+        } } })
+      }
       if (path.endsWith(profile.id) && route.request().method() === 'PATCH') {
         policyWrites.push(route.request().postDataJSON())
         profile.policy.disableDevtools = false
@@ -510,6 +519,27 @@ it('keeps administrative sharing actions accessible with long names', async () =
     const denied = await page.locator('.bp-action-row [role="alert"]').ariaSnapshot()
     expect(await status.count()).toBe(0)
     await checkWidths('browser-profile-copy-failed')
+    await page.getByRole('button', { name: '编辑指纹' }).click()
+    const proxy = page.getByRole('textbox', { name: /独立代理地址/u })
+    const timezone = page.getByRole('textbox', { name: /时区 \(timezoneId\)/u })
+    const locale = page.getByRole('textbox', { name: /语言 \(locale\)/u })
+    await proxy.fill(draftAddress)
+    const draft = page.getByTestId('detail-proxy-risk-card').getByTestId('draft-proxy-check')
+    await draft.getByRole('button', { name: '体检出口 IP 与机房风险' }).click()
+    const align = draft.getByRole('button', { name: '一键按出口地区对齐时区与语言' })
+    await align.click()
+    expect(proxyChecks).toEqual([{ proxyServer: draftAddress }])
+    expect(await timezone.inputValue()).toBe('Europe/Paris')
+    expect(await locale.inputValue()).toBe('fr-FR')
+    const aligned = await draft.ariaSnapshot()
+    await checkWidths('browser-profile-draft-exit')
+    await locale.fill('de-DE')
+    await proxy.fill('http://other.invalid:8080')
+    expect(await align.count()).toBe(0)
+    expect(await timezone.inputValue()).toBe('Asia/Shanghai')
+    expect(await locale.inputValue()).toBe('de-DE')
+    const edited = await draft.ariaSnapshot()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
     await page.getByRole('tab', { name: /Runtime 授权/u }).click()
     const retry = page.getByRole('button', { name: '重试项目目录' })
     await retry.waitFor()
@@ -554,7 +584,7 @@ it('keeps administrative sharing actions accessible with long names', async () =
     await expect.poll(() => idle.inputValue()).toBe('1:01')
     expect(policyWrites).toEqual([{ disableDevtools: false }])
     await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'browser-profiles.expected.md'),
-      [profileTable, copied, denied, failure, retryAction, empty, duration, invalidDuration].join('\n'), webSnapshotMode())
+      [profileTable, copied, denied, failure, retryAction, empty, duration, invalidDuration, aligned, edited].join('\n'), webSnapshotMode())
     await page.getByRole('tab', { name: /审计与队列/u }).click()
     await checkWidths('browser-profile-audit')
     await page.getByRole('button', { name: '新建系统身份' }).click()
