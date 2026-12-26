@@ -22,8 +22,7 @@ parallel organizations stay distinguishable.
 
 Same-origin `window.open` becomes a shell window in the same partition (the
 multi-runtime flow depends on it); every cross-origin navigation leaves the
-shell and opens in the system browser. Downloads route through the platform
-save dialog instead of being silently dropped. The preload bridge forwards
+shell and opens in the system browser. Downloads use one platform save dialog. Clicking a completion notification reveals the final file, including any name or directory chosen in that dialog. The preload bridge forwards
 input events only — no filesystem or shell capability is ever exposed to the
 connected server, so a malicious or compromised deployment cannot exceed what
 a browser tab could do.

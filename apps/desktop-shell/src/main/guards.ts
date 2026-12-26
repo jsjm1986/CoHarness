@@ -1,5 +1,6 @@
 /** Navigation, window-open, and download guards for server content windows. */
-import { app, dialog, Notification, shell, type BrowserWindow, type Session, type WebContents } from 'electron'
+import { basename, join } from 'node:path'
+import { app, Notification, shell, type Session, type WebContents } from 'electron'
 
 function originOf(url: string): string | undefined {
   try {
@@ -64,33 +65,23 @@ const wiredSessions = new WeakSet<Session>()
  * location once, then reports completion through a native notification that
  * reveals the file. Registered once per session even across multiple windows.
  * @param session - the partition session shared by one server's windows.
- * @param parentOf - resolves the window a download item belongs to for the dialog parent.
  */
-export function wireDownloadHandling(session: Session, parentOf: (contents: WebContents) => BrowserWindow | undefined): void {
+export function wireDownloadHandling(session: Session): void {
   if (wiredSessions.has(session)) return
   wiredSessions.add(session)
-  session.on('will-download', (_event, item, contents) => {
-    const parent = parentOf(contents)
-    const fileName = item.getFilename() || 'download'
-    const options = { defaultPath: `${app.getPath('downloads')}/${fileName}` }
-    const picked = parent === undefined
-      ? dialog.showSaveDialog(options)
-      : dialog.showSaveDialog(parent, options)
-    void picked.then(({ filePath, canceled }) => {
-      if (canceled || filePath === '') {
-        item.cancel()
-        return
-      }
-      item.setSavePath(filePath)
-      item.once('done', (_doneEvent, state) => {
-        if (state !== 'completed') return
-        const notification = new Notification({
-          title: 'CoHarness',
-          body: `${fileName} — 下载完成 / Download complete`,
-        })
-        notification.on('click', () => { shell.showItemInFolder(filePath) })
-        notification.show()
+  session.on('will-download', (_event, item) => {
+    const fileName = basename(item.getFilename()) || 'download'
+    item.setSaveDialogOptions({ defaultPath: join(app.getPath('downloads'), fileName) })
+    item.once('done', (_doneEvent, state) => {
+      if (state !== 'completed') return
+      const filePath = item.getSavePath()
+      if (!filePath) return
+      const notification = new Notification({
+        title: 'CoHarness',
+        body: `${basename(filePath)} — 下载完成 / Download complete`,
       })
-    }).catch(() => { item.cancel() })
+      notification.on('click', () => { shell.showItemInFolder(filePath) })
+      notification.show()
+    })
   })
 }

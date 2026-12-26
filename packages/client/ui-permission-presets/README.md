@@ -39,6 +39,8 @@ Auto is a per-session opt-in and is absent from the new-session default schema. 
 <a id="desktop-confirmation"></a>
 ## Desktop confirmation
 
+After a temporary preview read failure, the visible, expanded window retries at multiples of the provider’s capture interval, up to eight intervals. A refusal or a released desktop clears the previous frame.
+
 The managed Session header utility opens a personal desktop-application dialog through its own runtime connection. It displays the live root Session, node, desktop and account before saving, annotated with the desktop's occupancy — free, in use, or the number of waiting conversations — and the idle time after which an unused application expires. Applying records consent only; the desktop itself is acquired when the Agent first operates it, and competing conversations queue in arrival order. An application covers that root's live descendants, not another root or historical forks; every participant applies separately. The server owns current qualification and rejects stale targets. Disconnects and Session changes discard pending responses, and a failed save requires a fresh status read. Confirming or withdrawing does not start a model turn. Full access, Auto and tool approval cannot provide this confirmation. The closed indicator reads at low network priority. Opening or refreshing the dialog uses normal priority.
 
 A known provider or deployment limitation returns an explicit unavailable status. The dialog explains that limitation and offers no confirmation action; account qualification and OS permissions remain separate checks.
