@@ -118,6 +118,6 @@ The isolation policy deliberately gives up some browser compatibility:
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-None.
+The create and fingerprint dialogs use the theme’s prominent elevation for both the outline and shadow. The outline takes no space in the form layout.
 
 </details>

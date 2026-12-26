@@ -120,6 +120,6 @@ Controller 接口不依赖 iframe API。未来的 `ElectronWebViewImpl` 可以�
 <details>
 <summary>维护者工作上下文——点击展开</summary>
 
-无。
+新建身份和查看指纹弹窗使用主题的高层级阴影绘制描边和投影。描边不占用表单布局空间。
 
 </details>

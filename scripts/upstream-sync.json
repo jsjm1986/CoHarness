@@ -74,8 +74,17 @@
       "sovereignty": "owned",
       "note": ".agents/notes/proposed/testing/2026-09-25-coharness-fixture-alignment.md"
     },
+    "browser-use/browser-profile": {
+      "sovereignty": "owned"
+    },
+    "browser-use/browser-profile-gateway": {
+      "sovereignty": "owned"
+    },
     "browser-use/browser-use": {
       "sovereignty": "tracked"
+    },
+    "browser-use/tool-browser-profile": {
+      "sovereignty": "owned"
     },
     "bundle/acp-app": {
       "sovereignty": "tracked"
