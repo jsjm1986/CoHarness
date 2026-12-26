@@ -152,11 +152,19 @@ export interface GatewayConfig {
   remoteDesktopDir: string
   /** Mount the managed VNC provider in newly launched Runtimes (HGW_REMOTE_DESKTOP=on|off). */
   remoteDesktopEnabled: boolean
-  /** Managed browser profiles configuration (HGW_BROWSER_PROFILES, HGW_BROWSER_PROFILES_ROOT, HGW_BROWSER_CHROME_PATH, HGW_BROWSER_HOST_MOUNT_ROOTS). */
+  /** Managed browser profiles configuration (HGW_BROWSER_PROFILES, HGW_BROWSER_PROFILES_ROOT, HGW_BROWSER_CHROME_PATH, HGW_BROWSER_CAMOUCAT_PATH, HGW_BROWSER_FINGERPRINT_CHROMIUM_PATH, HGW_BROWSER_VNC_BACKEND, HGW_BROWSER_VNC_DOCKER_IMAGE, HGW_BROWSER_HOST_MOUNT_ROOTS). */
   browserProfiles: {
     readonly enabled: boolean
     readonly profilesRoot: string
     readonly chromeExecutablePath?: string
+    readonly camoucatExecutablePath?: string
+    readonly camoucatDockerDir?: string
+    readonly fingerprintChromiumExecutablePath?: string
+    readonly vncDisplayBackend: 'auto' | 'xvfb_native' | 'docker_xvfb' | 'native_headed'
+    readonly vncDockerImage: string
+    readonly nativeVncHost?: string
+    readonly nativeVncPort?: number
+    readonly nativeVncPassword?: string
     readonly hostMountAllowedRoots: readonly string[]
   }
   /** Register new business questions for handoff in standard projects. Existing decisions remain recoverable. */
@@ -1174,6 +1182,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
       const enabledRaw = env.HGW_BROWSER_PROFILES ?? 'on'
       if (enabledRaw !== 'on' && enabledRaw !== 'off') throw new Error('HGW_BROWSER_PROFILES must be on or off')
       const chromePath = env.HGW_BROWSER_CHROME_PATH?.trim()
+      const camoucatPath = env.HGW_BROWSER_CAMOUCAT_PATH?.trim()
+      const camoucatDockerDir = env.HGW_BROWSER_CAMOUCAT_DOCKER_DIR?.trim()
+      const fpChromiumPath = env.HGW_BROWSER_FINGERPRINT_CHROMIUM_PATH?.trim()
+      const backendRaw = (env.HGW_BROWSER_VNC_BACKEND ?? 'auto').trim()
+      if (backendRaw !== 'auto' && backendRaw !== 'xvfb_native' && backendRaw !== 'docker_xvfb' && backendRaw !== 'native_headed') {
+        throw new Error('HGW_BROWSER_VNC_BACKEND must be auto, xvfb_native, docker_xvfb, or native_headed')
+      }
+      const vncDockerImage = env.HGW_BROWSER_VNC_DOCKER_IMAGE?.trim() || 'coharness-browser-xvfb:poc'
+      const nativeVncHost = env.HGW_BROWSER_NATIVE_VNC_HOST?.trim()
+      const nativeVncPortRaw = env.HGW_BROWSER_NATIVE_VNC_PORT?.trim()
+      const nativeVncPort = nativeVncPortRaw ? positiveSafeInteger(nativeVncPortRaw, 5900, 'HGW_BROWSER_NATIVE_VNC_PORT') : undefined
+      const nativeVncPassword = env.HGW_BROWSER_NATIVE_VNC_PASSWORD?.trim()
       const mountRoots = (env.HGW_BROWSER_HOST_MOUNT_ROOTS ?? '')
         .split(process.platform === 'win32' ? ';' : ':')
         .map(s => s.trim())
@@ -1183,6 +1203,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
         enabled: enabledRaw === 'on',
         profilesRoot: resolve(env.HGW_BROWSER_PROFILES_ROOT?.trim() || join(stateRoot, 'browser-profiles')),
         ...(chromePath ? { chromeExecutablePath: resolve(chromePath) } : {}),
+        ...(camoucatPath ? { camoucatExecutablePath: resolve(camoucatPath) } : {}),
+        ...(camoucatDockerDir ? { camoucatDockerDir: resolve(camoucatDockerDir) } : {}),
+        ...(fpChromiumPath ? { fingerprintChromiumExecutablePath: resolve(fpChromiumPath) } : {}),
+        vncDisplayBackend: backendRaw,
+        vncDockerImage,
+        ...(nativeVncHost ? { nativeVncHost } : {}),
+        ...(nativeVncPort !== undefined ? { nativeVncPort } : {}),
+        ...(nativeVncPassword ? { nativeVncPassword } : {}),
         hostMountAllowedRoots: mountRoots,
       }
     })(),

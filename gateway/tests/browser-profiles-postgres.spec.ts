@@ -258,5 +258,60 @@ describePg('BrowserProfileService (PostgreSQL)', () => {
       [ctx.organizationId, sysA.id],
     )
     expect(inv.rows[0]?.payload.subjects?.some(s => s.browserProfileId === sysA.id)).toBe(true)
+
+    // 9. Verify v2 engineKind persistence, proxy exit IP persistence, audit, and cross-profile IP collision alerts.
+    const camouProfile = await service.createProfile({
+      nodeId: ctx.nodeId,
+      scope: 'system',
+      ownerUserId: null,
+      createdByUserId: adminUuid,
+      sourceKind: 'managed',
+      engineKind: 'camoucat_vnc',
+      displayName: 'Camoucat 社媒账号',
+      siteTags: ['x.com'],
+    })
+    expect(camouProfile.engineKind).toBe('camoucat_vnc')
+    expect(camouProfile.fingerprint.enforcementLevel).toBe('cpp_kernel')
+    expect(camouProfile.fingerprint.webglRenderer).toBeTruthy()
+    expect(camouProfile.fingerprint.fingerprintSeed).toBeGreaterThan(0)
+
+    const checkedA = await service.recordProxyCheckResult(camouProfile.id, adminUuid, 'admin_maintenance', {
+      proxyServer: null,
+      exitIp: '51.68.172.127',
+      countryCode: 'FR',
+      colo: 'CDG',
+      asn: 'AS16276',
+      org: 'OVH SAS',
+      risk: 'high_datacenter',
+      riskSignals: ['datacenter_asn'],
+      suggestedTimezone: 'Europe/Paris',
+      suggestedLocale: 'fr-FR',
+      checkedAt: new Date().toISOString(),
+    })
+    expect(checkedA.profile.lastExitIp).toBe('51.68.172.127')
+    expect(checkedA.profile.lastExitRisk).toBe('high_datacenter')
+
+    const checkedB = await service.recordProxyCheckResult(sysB.id, adminUuid, 'admin_maintenance', {
+      proxyServer: null,
+      exitIp: '51.68.172.127',
+      countryCode: 'FR',
+      colo: 'CDG',
+      asn: 'AS16276',
+      org: 'OVH SAS',
+      risk: 'high_datacenter',
+      riskSignals: ['datacenter_asn'],
+      suggestedTimezone: 'Europe/Paris',
+      suggestedLocale: 'fr-FR',
+      checkedAt: new Date().toISOString(),
+    })
+    expect(checkedB.collisions.some(c => c.profileId === camouProfile.id)).toBe(true)
+
+    const listed = await service.listAdminProfiles({ nodeId: ctx.nodeId })
+    const camouRow = listed.find(p => p.id === camouProfile.id)
+    expect(camouRow?.ipCollisions?.some(c => c.profileId === sysB.id)).toBe(true)
+    const camouDetail = await service.getProfile(camouProfile.id)
+    expect(camouDetail?.ipCollisions?.some(c => c.profileId === sysB.id)).toBe(true)
+    const camouAudit = await service.listAuditEvents(camouProfile.id, { limit: 10 })
+    expect(camouAudit.some(e => e.eventType === 'proxy.checked')).toBe(true)
   })
 })

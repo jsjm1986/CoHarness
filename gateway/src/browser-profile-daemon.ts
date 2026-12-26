@@ -21,6 +21,13 @@ import {
   type BrowserFingerprintConfig,
 } from './browser-profile-fingerprint.ts'
 import {
+  launchVncBrowserSession,
+  probeHostBrowserEngines,
+  type HostBrowserEngineProbe,
+  type RunningVncBrowserSession,
+  type VncBrowserRunnerConfig,
+} from './browser-profile-vnc-runner.ts'
+import {
   evaluateAgentCdpCommand,
   evaluateBrowserUrlPolicy,
   type BrowserUrlPolicy,
@@ -81,6 +88,14 @@ export interface ManagedBrowserDaemonCallbacks {
 export interface ManagedBrowserDaemonConfig {
   readonly profilesRoot: string
   readonly chromeExecutablePath?: string
+  readonly camoucatExecutablePath?: string
+  readonly camoucatDockerDir?: string
+  readonly fingerprintChromiumExecutablePath?: string
+  readonly vncDisplayBackend?: 'auto' | 'xvfb_native' | 'docker_xvfb' | 'native_headed'
+  readonly vncDockerImage?: string
+  readonly nativeVncHost?: string
+  readonly nativeVncPort?: number
+  readonly nativeVncPassword?: string
   readonly startupTimeoutMs?: number
 }
 
@@ -275,6 +290,8 @@ interface CdpProxyLease {
 export class ManagedBrowserDaemon {
   private readonly instances = new Map<string, ManagedChromeInstance>()
   private readonly starting = new Map<string, Promise<ManagedChromeInstance>>()
+  private readonly vncSessions = new Map<string, RunningVncBrowserSession>()
+  private readonly vncStarting = new Map<string, Promise<RunningVncBrowserSession>>()
   private readonly cdpProxyLeases = new Map<string, CdpProxyLease>()
   private readonly cdpProxySockets = new Map<string, Set<WebSocket>>()
   private cdpProxyServer: Server | undefined
@@ -287,6 +304,21 @@ export class ManagedBrowserDaemon {
     private readonly callbacks: ManagedBrowserDaemonCallbacks,
   ) {}
 
+  private vncRunnerConfig(): VncBrowserRunnerConfig {
+    return {
+      ...(this.config.camoucatExecutablePath ? { camoucatExecutablePath: this.config.camoucatExecutablePath } : {}),
+      ...(this.config.camoucatDockerDir ? { camoucatDockerDir: this.config.camoucatDockerDir } : {}),
+      ...(this.config.fingerprintChromiumExecutablePath ? { fingerprintChromiumExecutablePath: this.config.fingerprintChromiumExecutablePath } : {}),
+      ...(this.config.chromeExecutablePath ? { chromeExecutablePath: this.config.chromeExecutablePath } : {}),
+      vncDisplayBackend: this.config.vncDisplayBackend ?? 'auto',
+      vncDockerImage: this.config.vncDockerImage ?? 'coharness-browser-xvfb:poc',
+      ...(this.config.nativeVncHost ? { nativeVncHost: this.config.nativeVncHost } : {}),
+      ...(this.config.nativeVncPort !== undefined ? { nativeVncPort: this.config.nativeVncPort } : {}),
+      ...(this.config.nativeVncPassword ? { nativeVncPassword: this.config.nativeVncPassword } : {}),
+      ...(this.config.startupTimeoutMs !== undefined ? { startupTimeoutMs: this.config.startupTimeoutMs } : {}),
+    }
+  }
+
   /** Resolve the absolute on-disk `user-data-dir` for a managed or mounted profile. */
   resolveUserDataDir(profile: Pick<BrowserProfileView, 'sourceKind' | 'storageSubpath' | 'hostUserDataDir'>): string {
     if (profile.sourceKind === 'mounted_host_profile') {
@@ -297,11 +329,40 @@ export class ManagedBrowserDaemon {
     return resolve(this.config.profilesRoot, profile.storageSubpath)
   }
 
-  /** Return whether the host has a launchable Chrome/Chromium binary available. */
-  probeHostEngine(): { readonly available: boolean; readonly executablePath: string | null; readonly hasXvfb: boolean } {
+  /** Return availability across L1 (`chromium_lite`), L2 (`chromium_headed_vnc`), and L3 (`camoucat_vnc`, `fingerprint_chromium_vnc`) engines. */
+  probeHostEngine(): HostBrowserEngineProbe {
     const exe = detectChromeExecutable(this.config.chromeExecutablePath)
-    const hasXvfb = process.platform === 'linux' && (existsSync('/usr/bin/Xvfb') || existsSync('/usr/local/bin/Xvfb'))
-    return { available: exe !== undefined, executablePath: exe ?? null, hasXvfb }
+    return probeHostBrowserEngines(exe, this.vncRunnerConfig())
+  }
+
+  /** Ensure one L2/L3 zero-CDP headed VNC browser session is running for `profile`. */
+  async ensureVncRunning(
+    profile: BrowserProfileView,
+    rawFingerprint: BrowserFingerprintConfig,
+    startUrl?: string,
+  ): Promise<RunningVncBrowserSession> {
+    if (this.disposed) throw new BrowserProfileError(503, 'daemon-disposed', 'Browser daemon is shutting down')
+    const existing = this.vncSessions.get(profile.id)
+    if (existing !== undefined) return existing
+    const inflight = this.vncStarting.get(profile.id)
+    if (inflight !== undefined) return inflight
+    const userDataDir = this.resolveUserDataDir(profile)
+    const exe = detectChromeExecutable(this.config.chromeExecutablePath)
+    const promise = launchVncBrowserSession({
+      profile,
+      userDataDir,
+      fingerprint: rawFingerprint,
+      config: this.vncRunnerConfig(),
+      ...(exe ? { chromeExecutablePath: exe } : {}),
+      ...(startUrl ? { startUrl } : {}),
+    }).then((session) => {
+      this.vncSessions.set(profile.id, session)
+      return session
+    }).finally(() => {
+      if (this.vncStarting.get(profile.id) === promise) this.vncStarting.delete(profile.id)
+    })
+    this.vncStarting.set(profile.id, promise)
+    return promise
   }
 
   /** Ensure one managed Chromium process is running for `profile` with its exact persistent fingerprint. */
@@ -574,6 +635,11 @@ export class ManagedBrowserDaemon {
    */
   async stopProfile(profileId: string): Promise<void> {
     this.revokeCdpProxyForProfile(profileId)
+    const vnc = this.vncSessions.get(profileId)
+    if (vnc !== undefined) {
+      this.vncSessions.delete(profileId)
+      await vnc.stop().catch(() => {})
+    }
     const inst = this.instances.get(profileId)
     if (inst === undefined) return
     inst.closing = true
@@ -621,6 +687,16 @@ export class ManagedBrowserDaemon {
       const target = join(profileSubdir, rel)
       if (existsSync(target)) rmSync(target, { recursive: true, force: true })
     }
+    // Also clean Firefox/Camoucat root-level session artifacts while preserving fingerprint.json.
+    const firefoxArtifacts = [
+      'cookies.sqlite', 'cookies.sqlite-wal', 'cookies.sqlite-shm',
+      'storage', 'webappsstore.sqlite', 'webappsstore.sqlite-wal', 'webappsstore.sqlite-shm',
+      'sessionstore.jsonlz4', 'sessionstore-backups', 'cache2',
+    ]
+    for (const rel of firefoxArtifacts) {
+      const target = join(userDataDir, rel)
+      if (existsSync(target)) rmSync(target, { recursive: true, force: true })
+    }
   }
 
   /** Remove durable directory of a soft-deleted `managed` profile (never touches `mounted_host_profile` directories!). */
@@ -634,7 +710,8 @@ export class ManagedBrowserDaemon {
   /** Gracefully stop all running Chrome instances and close the Filtered CDP Proxy on Gateway shutdown. */
   async dispose(): Promise<void> {
     this.disposed = true
-    await Promise.allSettled([...this.instances.keys()].map(id => this.stopProfile(id)))
+    const allIds = new Set([...this.instances.keys(), ...this.vncSessions.keys()])
+    await Promise.allSettled([...allIds].map(id => this.stopProfile(id)))
     this.cdpProxyWss?.close()
     await new Promise<void>(resolveClose => {
       if (this.cdpProxyServer === undefined) { resolveClose(); return }
@@ -741,9 +818,9 @@ export class ManagedBrowserDaemon {
         }
       })
 
-      // Enable auto-attach with waitForDebuggerOnStart so fingerprint & Fetch guard apply before any page script executes.
+      // Attach passively without waitForDebuggerOnStart so OOPIFs/workers/login widgets never freeze.
       await this.sendCdp(instance, 'Target.setDiscoverTargets', { discover: true })
-      await this.sendCdp(instance, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
+      await this.sendCdp(instance, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
       const targets = await this.sendCdp(instance, 'Target.getTargets', {}) as { targetInfos: { targetId: string; type: string; url: string; title: string }[] }
       for (const info of targets.targetInfos) {
         if (info.type !== 'page') continue
@@ -776,45 +853,23 @@ export class ManagedBrowserDaemon {
     if (instance.activeTargetId === undefined || focusNewTarget) instance.activeTargetId = targetId
 
     const fp = instance.fingerprint
-    const brands = [
-      { brand: 'Chromium', version: fp.chromeMajorVersion },
-      { brand: 'Google Chrome', version: fp.chromeMajorVersion },
-      { brand: 'Not.A/Brand', version: '99' },
-    ]
+    const liveCtx = this.callbacks.getLiveLeaseContext(instance.profileId)
+    const isAdminMaintenance = liveCtx?.holderKind === 'admin_maintenance'
+    const hasUrlPolicyRules = instance.policy.urlPolicyMode === 'allowlist' || instance.policy.deniedUrlPatterns.length > 0
+
+    // Purified L1 chromium_lite: NEVER forge contradictory Sec-CH-UA GREASE brands
+    // (`Emulation.setUserAgentOverride`) or hardwareConcurrency overrides via CDP.
+    // Only apply authentic timezone/locale overrides and attach `Fetch.enable` when
+    // non-admin URL policy enforcement actually has active rules.
     await Promise.allSettled([
       this.sendCdp(instance, 'Page.enable', {}, sessionId),
-      this.sendCdp(instance, 'Emulation.setUserAgentOverride', {
-        userAgent: fp.userAgent,
-        acceptLanguage: fp.acceptLanguage,
-        platform: fp.platformString,
-        userAgentMetadata: {
-          brands,
-          fullVersionList: brands.map(b => ({ brand: b.brand, version: b.brand === 'Not.A/Brand' ? '99.0.0.0' : fp.chromeFullVersion })),
-          fullVersion: fp.chromeFullVersion,
-          platform: fp.platform,
-          platformVersion: fp.platform === 'macOS' ? '15.0.0' : fp.platform === 'Windows' ? '15.0.0' : '6.8.0',
-          architecture: fp.secChUaArch,
-          model: '',
-          mobile: false,
-          bitness: '64',
-          wow64: false,
-        },
-      }, sessionId),
       this.sendCdp(instance, 'Emulation.setTimezoneOverride', { timezoneId: fp.timezoneId }, sessionId),
       this.sendCdp(instance, 'Emulation.setLocaleOverride', { locale: fp.locale }, sessionId),
-      this.sendCdp(instance, 'Emulation.setDeviceMetricsOverride', {
-        width: fp.viewport.width,
-        height: fp.viewport.height,
-        deviceScaleFactor: fp.viewport.deviceScaleFactor,
-        mobile: false,
-        screenWidth: fp.screen.width,
-        screenHeight: fp.screen.height,
-      }, sessionId),
-      this.sendCdp(instance, 'Emulation.setHardwareConcurrencyOverride', { hardwareConcurrency: fp.hardwareConcurrency }, sessionId),
-      // Server-side navigation policy gate on all top-level and subframe Document requests (including HTTP redirects).
-      this.sendCdp(instance, 'Fetch.enable', {
-        patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
-      }, sessionId),
+      ...(!isAdminMaintenance && hasUrlPolicyRules
+        ? [this.sendCdp(instance, 'Fetch.enable', {
+            patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
+          }, sessionId)]
+        : []),
     ])
 
     if (waitingForDebugger) {

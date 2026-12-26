@@ -2,6 +2,8 @@
 import { ArrowLeft, Copy, Globe, MonitorPlay, Plus, RefreshCw, RotateCcw, Shield, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import {
+  checkAdminBrowserProfileProxy,
+  checkAdminBrowserProxy,
   createAdminBrowserProfile,
   createAdminBrowserProfileGrant,
   deleteAdminBrowserProfile,
@@ -12,9 +14,11 @@ import {
   listProjects,
   listUsers,
   resetAdminBrowserProfile,
+  restartAdminBrowserMaintenanceSession,
   revokeAdminBrowserProfileGrant,
   startAdminBrowserMaintenanceSession,
   updateAdminBrowserProfile,
+  type AdminBrowserEngineKind,
   type AdminBrowserFingerprintInput,
   type AdminBrowserFingerprintView,
   type AdminBrowserProfile,
@@ -22,9 +26,12 @@ import {
   type AdminBrowserProfileEngineInfo,
   type AdminBrowserProfileGrant,
   type AdminBrowserProfileQueueEntry,
+  type AdminMaintenanceSessionResponse,
+  type AdminProxyExitCheckResult,
   type AdminUser,
   type Project,
 } from '../api.ts'
+import { BrowserVncViewer } from '../components/BrowserVncViewer.tsx'
 import {
   Button,
   ConfirmDialog,
@@ -355,6 +362,7 @@ export function BrowserProfilesPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createSourceKind, setCreateSourceKind] = useState<'managed' | 'mounted_host_profile'>('managed')
+  const [createEngineKind, setCreateEngineKind] = useState<AdminBrowserEngineKind>('camoucat_vnc')
   const [createName, setCreateName] = useState('')
   const [createTags, setCreateTags] = useState('')
   const [createNotes, setCreateNotes] = useState('')
@@ -362,6 +370,9 @@ export function BrowserProfilesPage() {
   const [createHostProfileDir, setCreateHostProfileDir] = useState('Default')
   const [createIdleMinutes, setCreateIdleMinutes] = useState('30')
   const [createFp, setCreateFp] = useState<FingerprintDraft>(emptyFingerprintDraft)
+  const [createProxyCheck, setCreateProxyCheck] = useState<AdminProxyExitCheckResult | null>(null)
+  const [createProxyChecking, setCreateProxyChecking] = useState(false)
+  const [showClashGuide, setShowClashGuide] = useState(false)
 
   // Detail view state
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -371,14 +382,17 @@ export function BrowserProfilesPage() {
   const [detailGrants, setDetailGrants] = useState<AdminBrowserProfileGrant[]>([])
   const [detailQueue, setDetailQueue] = useState<AdminBrowserProfileQueueEntry[]>([])
   const [detailAudit, setDetailAudit] = useState<AdminBrowserProfileAuditEvent[]>([])
+  const [detailProxyCheck, setDetailProxyCheck] = useState<AdminProxyExitCheckResult | null>(null)
+  const [detailProxyChecking, setDetailProxyChecking] = useState(false)
 
   // Fingerprint editor state
   const [editingFp, setEditingFp] = useState(false)
   const [editFpDraft, setEditFpDraft] = useState<FingerprintDraft>(emptyFingerprintDraft)
   const [savingFp, setSavingFp] = useState(false)
 
-  // Maintenance WS state
-  const [maintenanceWsPath, setMaintenanceWsPath] = useState<string | null>(null)
+  // Maintenance session state (Screencast or zero-CDP VNC RFB)
+  const [maintenanceSession, setMaintenanceSession] = useState<AdminMaintenanceSessionResponse | null>(null)
+  const [maintenanceRestarting, setMaintenanceRestarting] = useState(false)
 
   // Grants form state
   const [users, setUsers] = useState<AdminUser[]>([])
@@ -413,6 +427,9 @@ export function BrowserProfilesPage() {
       .then(([engine, list]) => {
         if (controller.signal.aborted) return
         setEngineInfo(engine)
+        if (engine.engine.engines && !engine.engine.engines.camoucat_vnc.available) {
+          setCreateEngineKind('chromium_lite')
+        }
         setItems(Array.isArray(list.items) ? list.items : [])
         setError('')
       })
@@ -467,6 +484,7 @@ export function BrowserProfilesPage() {
       const fp = buildFingerprintInput(createFp, false)
       const created = await createAdminBrowserProfile({
         sourceKind: createSourceKind,
+        engineKind: createSourceKind === 'mounted_host_profile' && createEngineKind === 'camoucat_vnc' ? 'chromium_lite' : createEngineKind,
         displayName: createName.trim(),
         siteTags: parseTags(createTags),
         notes: createNotes.trim() || null,
@@ -483,6 +501,7 @@ export function BrowserProfilesPage() {
       setCreateNotes('')
       setCreateHostDir('')
       setCreateFp(emptyFingerprintDraft())
+      setCreateProxyCheck(null)
       setNotice(t('createdNotice'))
       setReloadTick(v => v + 1)
       setSelectedId(created.profile.id)
@@ -531,12 +550,57 @@ export function BrowserProfilesPage() {
     setError('')
     try {
       const res = await startAdminBrowserMaintenanceSession(detailProfile.id)
-      setMaintenanceWsPath(res.wsPath)
+      setMaintenanceSession(res)
       await loadDetail(detailProfile.id)
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : t('actionFailed'))
     } finally {
       setActionBusy(false)
+    }
+  }
+
+  async function handleRestartMaintenance(): Promise<void> {
+    if (detailProfile === null || maintenanceRestarting) return
+    setMaintenanceRestarting(true)
+    setError('')
+    try {
+      const res = await restartAdminBrowserMaintenanceSession(detailProfile.id)
+      setMaintenanceSession(res)
+      await loadDetail(detailProfile.id)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setMaintenanceRestarting(false)
+    }
+  }
+
+  async function handleCheckCreateProxy(): Promise<void> {
+    if (createProxyChecking) return
+    setCreateProxyChecking(true)
+    setError('')
+    try {
+      const res = await checkAdminBrowserProxy(createFp.proxyServer.trim() || null)
+      setCreateProxyCheck(res.check)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setCreateProxyChecking(false)
+    }
+  }
+
+  async function handleCheckDetailProxy(): Promise<void> {
+    if (detailProfile === null || detailProxyChecking) return
+    setDetailProxyChecking(true)
+    setError('')
+    try {
+      const res = await checkAdminBrowserProfileProxy(detailProfile.id)
+      setDetailProxyCheck(res.check)
+      setDetailProfile(res.profile)
+      setReloadTick(v => v + 1)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setDetailProxyChecking(false)
     }
   }
 
@@ -546,7 +610,7 @@ export function BrowserProfilesPage() {
     setError('')
     try {
       await forceReleaseAdminBrowserProfile(detailProfile.id)
-      setMaintenanceWsPath(null)
+      setMaintenanceSession(null)
       setNotice(t('forceReleasedNotice'))
       await loadDetail(detailProfile.id)
       setReloadTick(v => v + 1)
@@ -564,7 +628,7 @@ export function BrowserProfilesPage() {
     try {
       await resetAdminBrowserProfile(detailProfile.id)
       setConfirmReset(false)
-      setMaintenanceWsPath(null)
+      setMaintenanceSession(null)
       setNotice(t('resetDoneNotice'))
       await loadDetail(detailProfile.id)
       setReloadTick(v => v + 1)
@@ -599,7 +663,7 @@ export function BrowserProfilesPage() {
     try {
       await deleteAdminBrowserProfile(detailProfile.id)
       setConfirmDelete(false)
-      setMaintenanceWsPath(null)
+      setMaintenanceSession(null)
       setSelectedId(null)
       setDetailProfile(null)
       setNotice(t('deletedNotice'))
@@ -679,6 +743,19 @@ export function BrowserProfilesPage() {
     } finally {
       setSavingPolicy(false)
     }
+  }
+
+  const engineLabel = (kind: AdminBrowserEngineKind | undefined): string => {
+    if (kind === 'camoucat_vnc') return t('engineBadgeL3Camoucat')
+    if (kind === 'fingerprint_chromium_vnc') return t('engineBadgeL3FpChromium')
+    if (kind === 'chromium_headed_vnc') return t('engineBadgeL2')
+    return t('engineBadgeL1')
+  }
+
+  const enforcementLabel = (level: AdminBrowserFingerprintView['enforcementLevel']): string => {
+    if (level === 'cpp_kernel') return t('enforcementCpp')
+    if (level === 'native_headed') return t('enforcementHeaded')
+    return t('enforcementBasic')
   }
 
   const occupancyBadge = (profile: AdminBrowserProfile) => {
@@ -775,8 +852,22 @@ export function BrowserProfilesPage() {
           ) : engineInfo.engine.available ? (
             <>
               <StatusBadge tone="success">{t('engineReady')}</StatusBadge>
-              <span className="bp-engine-path">{engineInfo.engine.executablePath}</span>
-              {engineInfo.engine.hasXvfb ? <span className="bp-tag">Xvfb</span> : null}
+              {engineInfo.engine.engines ? (
+                <>
+                  {(['camoucat_vnc', 'fingerprint_chromium_vnc', 'chromium_headed_vnc', 'chromium_lite'] as AdminBrowserEngineKind[]).map(kind => {
+                    const entry = engineInfo.engine.engines?.[kind]
+                    if (!entry) return null
+                    return (
+                      <StatusBadge key={kind} tone={entry.available ? 'info' : 'neutral'}>
+                        {engineLabel(kind)}
+                      </StatusBadge>
+                    )
+                  })}
+                </>
+              ) : (
+                <span className="bp-engine-path">{engineInfo.engine.executablePath}</span>
+              )}
+              {engineInfo.engine.resolvedVncBackend ? <span className="bp-tag">VNC: {engineInfo.engine.resolvedVncBackend}</span> : null}
             </>
           ) : (
             <StatusBadge tone="danger">{t('engineMissing')}</StatusBadge>
@@ -798,7 +889,7 @@ export function BrowserProfilesPage() {
               type="button"
               variant="secondary"
               icon={ArrowLeft}
-              onClick={() => { setSelectedId(null); setDetailProfile(null); setMaintenanceWsPath(null); setEditingFp(false) }}
+              onClick={() => { setSelectedId(null); setDetailProfile(null); setMaintenanceSession(null); setDetailProxyCheck(null); setEditingFp(false) }}
             >
               {t('closeDetail')}
             </Button>
@@ -847,8 +938,76 @@ export function BrowserProfilesPage() {
               </div>
               <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>{t('maintenanceHint')}</p>
 
-              {maintenanceWsPath !== null ? (
-                <MaintenanceViewer wsPath={maintenanceWsPath} onClose={() => void handleForceRelease()} t={t} />
+              <div className="bp-proxy-card" data-testid="detail-proxy-risk-card">
+                <div className="bp-action-row" style={{ justifyContent: 'space-between' }}>
+                  <div className="bp-action-row">
+                    <span className="bp-tag">{engineLabel(detailProfile.engineKind)}</span>
+                    <StatusBadge tone={detailProfile.fingerprint.enforcementLevel === 'cpp_kernel' ? 'success' : detailProfile.fingerprint.enforcementLevel === 'native_headed' ? 'info' : 'neutral'}>
+                      {enforcementLabel(detailProfile.fingerprint.enforcementLevel)}
+                    </StatusBadge>
+                    {(detailProxyCheck?.risk ?? detailProfile.lastExitRisk) === 'high_datacenter' ? (
+                      <StatusBadge tone="danger">{t('proxyRiskHigh')}</StatusBadge>
+                    ) : (detailProxyCheck?.risk ?? detailProfile.lastExitRisk) === 'low_isp_or_residential' ? (
+                      <StatusBadge tone="success">{t('proxyRiskLow')}</StatusBadge>
+                    ) : null}
+                  </div>
+                  <div className="bp-action-row">
+                    <Button type="button" variant="secondary" loading={detailProxyChecking} onClick={() => void handleCheckDetailProxy()}>
+                      {detailProxyChecking ? t('proxyChecking') : t('proxyCheckBtn')}
+                    </Button>
+                    {detailProxyCheck?.suggestedTimezone ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => {
+                          setEditingFp(true)
+                          setEditFpDraft(prev => ({
+                            ...prev,
+                            timezoneId: detailProxyCheck.suggestedTimezone ?? prev.timezoneId,
+                            ...(detailProxyCheck.suggestedLocale ? { locale: detailProxyCheck.suggestedLocale } : {}),
+                          }))
+                          setNotice(t('proxyAlignedNotice'))
+                        }}
+                      >
+                        {t('proxyAlignGeo')}
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+                {(detailProxyCheck?.exitIp ?? detailProfile.lastExitIp) ? (
+                  <div className="bp-mono-cell">
+                    Exit IP: {detailProxyCheck?.exitIp ?? detailProfile.lastExitIp}
+                    {' · '}{detailProxyCheck?.countryCode ?? detailProfile.lastExitCountry ?? '—'}
+                    {' · '}{detailProxyCheck?.asn ?? detailProfile.lastExitAsn ?? '—'}
+                    {' '}{detailProxyCheck?.org ?? detailProfile.lastExitOrg ?? ''}
+                  </div>
+                ) : null}
+                {(detailProfile.ipCollisions?.length ?? 0) > 0 ? (
+                  <div className="bp-warning-box" style={{ marginBottom: 0 }}>
+                    {t('proxyCollisionWarn')}: {detailProfile.ipCollisions!.map(c => c.displayName).join(', ')}
+                  </div>
+                ) : null}
+              </div>
+
+              {maintenanceSession !== null ? (
+                maintenanceSession.streamMode === 'vnc' && maintenanceSession.vncWsPath ? (
+                  <BrowserVncViewer
+                    vncWsPath={maintenanceSession.vncWsPath}
+                    vncPassword={maintenanceSession.vncPassword ?? ''}
+                    engineLabel={`${engineLabel(detailProfile.engineKind)}${maintenanceSession.vncBackend ? ` · ${maintenanceSession.vncBackend}` : ''}`}
+                    restartBusy={maintenanceRestarting}
+                    onRestart={() => void handleRestartMaintenance()}
+                    onClose={() => void handleForceRelease()}
+                    connectingLabel={t('vncConnecting')}
+                    connectedLabel={t('vncConnected')}
+                    disconnectedLabel={t('vncDisconnected')}
+                    pasteLabel={t('vncPasteClipboard')}
+                    restartLabel={t('vncGracefulRestart')}
+                    stopLabel={t('maintenanceStop')}
+                  />
+                ) : (
+                  <MaintenanceViewer wsPath={maintenanceSession.wsPath} onClose={() => void handleForceRelease()} t={t} />
+                )
               ) : null}
 
               <div style={{ marginTop: 16 }}>
@@ -880,9 +1039,37 @@ export function BrowserProfilesPage() {
                 ) : (
                   <div className="bp-fp-grid" data-testid="plaintext-fingerprint-inspector">
                     <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpEnforcementLevel')}</span>
+                      <span className="bp-fp-value">{enforcementLabel(detailProfile.fingerprint.enforcementLevel)} ({engineLabel(detailProfile.engineKind)})</span>
+                    </div>
+                    <div className="bp-fp-item">
                       <span className="bp-fp-label">{t('fpPlatform')}</span>
                       <span className="bp-fp-value">{detailProfile.fingerprint.platform} ({detailProfile.fingerprint.platformString} / {detailProfile.fingerprint.secChUaArch})</span>
                     </div>
+                    {detailProfile.fingerprint.webglRenderer ? (
+                      <div className="bp-fp-item">
+                        <span className="bp-fp-label">{t('fpWebgl')}</span>
+                        <span className="bp-fp-value">{detailProfile.fingerprint.webglVendor ?? ''} / {detailProfile.fingerprint.webglRenderer}</span>
+                      </div>
+                    ) : null}
+                    {detailProfile.fingerprint.audioSampleRate ? (
+                      <div className="bp-fp-item">
+                        <span className="bp-fp-label">{t('fpAudio')}</span>
+                        <span className="bp-fp-value">{detailProfile.fingerprint.audioSampleRate} Hz / {detailProfile.fingerprint.audioMaxChannelCount ?? 2} ch</span>
+                      </div>
+                    ) : null}
+                    {detailProfile.fingerprint.cpuManufacturer ? (
+                      <div className="bp-fp-item">
+                        <span className="bp-fp-label">{t('fpCpuVendor')}</span>
+                        <span className="bp-fp-value">{detailProfile.fingerprint.secChUaArch} / {detailProfile.fingerprint.cpuManufacturer}</span>
+                      </div>
+                    ) : null}
+                    {detailProfile.fingerprint.fingerprintSeed ? (
+                      <div className="bp-fp-item">
+                        <span className="bp-fp-label">{t('fpNumericSeed')}</span>
+                        <span className="bp-fp-value">{detailProfile.fingerprint.fingerprintSeed}</span>
+                      </div>
+                    ) : null}
                     <div className="bp-fp-item">
                       <span className="bp-fp-label">{t('fpChromeFull')}</span>
                       <span className="bp-fp-value">{detailProfile.fingerprint.chromeFullVersion} (major {detailProfile.fingerprint.chromeMajorVersion})</span>
@@ -1144,6 +1331,9 @@ export function BrowserProfilesPage() {
                       <div className="bp-tags">
                         <span className="bp-tag">{profile.scope === 'system' ? t('scopeSystem') : `${t('scopeUser')} (${profile.ownerUsername ?? ''})`}</span>
                         <span className="bp-tag">{profile.sourceKind === 'mounted_host_profile' ? t('sourceMounted') : t('sourceManaged')}</span>
+                        <span className="bp-tag">{engineLabel(profile.engineKind)}</span>
+                        {profile.lastExitRisk === 'high_datacenter' ? <StatusBadge tone="danger">VPS IP</StatusBadge> : null}
+                        {(profile.ipCollisions?.length ?? 0) > 0 ? <StatusBadge tone="warning">IP 冲突</StatusBadge> : null}
                       </div>
                     </td>
                     <td className="bp-mono-cell">
@@ -1189,6 +1379,14 @@ export function BrowserProfilesPage() {
               <option value="mounted_host_profile">{t('sourceMountedDesc')}</option>
             </select>
           </Field>
+          <Field label={t('fieldEngineKind')} className="bp-form-wide">
+            <select className="input" value={createEngineKind} onChange={e => setCreateEngineKind(e.target.value as AdminBrowserEngineKind)}>
+              <option value="camoucat_vnc" disabled={createSourceKind === 'mounted_host_profile'}>{t('engineL3Camoucat')}</option>
+              <option value="fingerprint_chromium_vnc">{t('engineL3FpChromium')}</option>
+              <option value="chromium_headed_vnc">{t('engineL2Headed')}</option>
+              <option value="chromium_lite">{t('engineL1Lite')}</option>
+            </select>
+          </Field>
           <Field label={t('fieldDisplayName')}>
             <input className="input" value={createName} placeholder={t('fieldDisplayNamePlaceholder')} onChange={e => setCreateName(e.target.value)} />
           </Field>
@@ -1216,6 +1414,46 @@ export function BrowserProfilesPage() {
           <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 500 }}>{t('fpSectionTitle')}</h3>
           <p className="muted" style={{ margin: '0 0 10px', fontSize: 12 }}>{t('fpSectionHint')}</p>
           {renderFingerprintFields(createFp, setCreateFp)}
+          <div className="bp-proxy-card">
+            <div className="bp-action-row">
+              <Button type="button" variant="secondary" loading={createProxyChecking} onClick={() => void handleCheckCreateProxy()}>
+                {createProxyChecking ? t('proxyChecking') : t('proxyCheckBtn')}
+              </Button>
+              {createProxyCheck?.suggestedTimezone ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setCreateFp(prev => ({
+                      ...prev,
+                      timezoneId: createProxyCheck.suggestedTimezone ?? prev.timezoneId,
+                      ...(createProxyCheck.suggestedLocale ? { locale: createProxyCheck.suggestedLocale } : {}),
+                    }))
+                  }}
+                >
+                  {t('proxyAlignGeo')}
+                </Button>
+              ) : null}
+              {engineInfo?.clashMultiportGuide ? (
+                <Button type="button" variant="secondary" onClick={() => setShowClashGuide(v => !v)}>
+                  {t('clashGuideToggle')}
+                </Button>
+              ) : null}
+            </div>
+            {createProxyCheck ? (
+              <div className="bp-mono-cell">
+                <StatusBadge tone={createProxyCheck.risk === 'high_datacenter' ? 'danger' : createProxyCheck.risk === 'low_isp_or_residential' ? 'success' : 'neutral'}>
+                  {createProxyCheck.risk === 'high_datacenter' ? t('proxyRiskHigh') : createProxyCheck.risk === 'low_isp_or_residential' ? t('proxyRiskLow') : t('proxyRiskUnknown')}
+                </StatusBadge>
+                <div style={{ marginTop: 4 }}>
+                  {createProxyCheck.exitIp} · {createProxyCheck.countryCode ?? '—'} · {createProxyCheck.asn ?? '—'} {createProxyCheck.org ?? ''}
+                </div>
+              </div>
+            ) : null}
+            {showClashGuide && engineInfo?.clashMultiportGuide ? (
+              <pre className="bp-clash-guide">{engineInfo.clashMultiportGuide}</pre>
+            ) : null}
+          </div>
         </div>
       </Dialog>
 

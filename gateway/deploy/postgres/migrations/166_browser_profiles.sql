@@ -7,6 +7,7 @@ CREATE TABLE harness.browser_profiles (
   scope text NOT NULL CHECK (scope IN ('system', 'user')),
   owner_user_id uuid REFERENCES harness.users(id) ON DELETE CASCADE,
   source_kind text NOT NULL CHECK (source_kind IN ('managed', 'mounted_host_profile')),
+  engine_kind text NOT NULL DEFAULT 'chromium_lite' CHECK (engine_kind IN ('chromium_lite', 'chromium_headed_vnc', 'camoucat_vnc', 'fingerprint_chromium_vnc')),
   display_name text NOT NULL CHECK (length(trim(display_name)) BETWEEN 1 AND 80),
   site_tags text[] NOT NULL DEFAULT '{}',
   notes text CHECK (notes IS NULL OR length(notes) <= 500),
@@ -23,6 +24,12 @@ CREATE TABLE harness.browser_profiles (
   fencing_seq bigint NOT NULL DEFAULT 0 CHECK (fencing_seq >= 0),
   queue_seq bigint NOT NULL DEFAULT 0 CHECK (queue_seq >= 0),
   last_verified_login_at timestamptz,
+  last_exit_ip text CHECK (last_exit_ip IS NULL OR length(last_exit_ip) <= 64),
+  last_exit_country text CHECK (last_exit_country IS NULL OR length(last_exit_country) <= 16),
+  last_exit_asn text CHECK (last_exit_asn IS NULL OR length(last_exit_asn) <= 64),
+  last_exit_org text CHECK (last_exit_org IS NULL OR length(last_exit_org) <= 256),
+  last_exit_risk text CHECK (last_exit_risk IS NULL OR last_exit_risk IN ('low_isp_or_residential', 'high_datacenter', 'unknown')),
+  last_proxy_checked_at timestamptz,
   created_by_user_id uuid REFERENCES harness.users(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -141,7 +148,7 @@ CREATE TABLE harness.browser_profile_audit_events (
   actor_mode text NOT NULL CHECK (actor_mode IN ('human', 'agent', 'admin_maintenance', 'system')),
   event_type text NOT NULL CHECK (event_type IN (
     'profile.created', 'profile.updated', 'profile.mounted', 'profile.detached',
-    'profile.reset', 'profile.deleted', 'grant.created', 'grant.revoked',
+    'profile.reset', 'profile.deleted', 'proxy.checked', 'grant.created', 'grant.revoked',
     'lease.acquired', 'lease.queued', 'lease.handoff', 'lease.released',
     'navigation.allowed', 'navigation.blocked', 'devtools.blocked', 'cdp.blocked'
   )),
@@ -262,9 +269,9 @@ END;
 $$;
 
 CREATE TRIGGER browser_profiles_access
-  BEFORE UPDATE OF status,deleted_at,disable_devtools,url_policy_mode,allowed_domains,denied_url_patterns,fingerprint_config OR DELETE
+  BEFORE UPDATE OF status,deleted_at,engine_kind,disable_devtools,url_policy_mode,allowed_domains,denied_url_patterns,fingerprint_config OR DELETE
   ON harness.browser_profiles
-  FOR EACH ROW EXECUTE FUNCTION harness.capture_access_invalidation('status,deleted_at,disable_devtools,url_policy_mode,allowed_domains,denied_url_patterns,fingerprint_config');
+  FOR EACH ROW EXECUTE FUNCTION harness.capture_access_invalidation('status,deleted_at,engine_kind,disable_devtools,url_policy_mode,allowed_domains,denied_url_patterns,fingerprint_config');
 
 CREATE TRIGGER browser_profile_grants_access
   BEFORE UPDATE OF revoked_at,expires_at,allow_agent_use,allow_project_ro_members OR DELETE

@@ -4296,7 +4296,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       if (requestedNode !== undefined && requestedNode !== deps.nodeServiceIdentity?.nodeId) throw new NodeServiceError(409, 'node-service/mismatch')
       const origin = req.headers.origin
       if (origin !== undefined && !cfg.publicOrigins.includes(origin)) { upgradeStatus = 403; socket.destroy(); return }
-      if (pathname === '/api/browser-profiles/ws') {
+      if (pathname === '/api/browser-profiles/ws' || pathname === '/api/browser-profiles/vnc') {
         if (deps.browserProfiles === undefined || !deps.browserProfiles.enabled) {
           upgradeStatus = 503
           const body = '{"error":"browser-profiles-unavailable"}'
@@ -4321,7 +4321,9 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
           socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
           return
         }
-        const accepted = await deps.browserProfiles.broker.acceptUpgrade(req, socket, head, ticket)
+        const accepted = pathname === '/api/browser-profiles/vnc'
+          ? await deps.browserProfiles.broker.acceptVncUpgrade(req, socket, head, ticket)
+          : await deps.browserProfiles.broker.acceptUpgrade(req, socket, head, ticket)
         upgradeStatus = accepted ? 101 : 403
         return
       }

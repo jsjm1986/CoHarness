@@ -37,7 +37,7 @@ describe('GatewayBrowserProfiles', () => {
   it('lists authorized profiles, acquires Filtered CDP or queue status, hands off, releases, and cancels queue', async () => {
     const ctx = new Context()
     const interactivePrincipal = { assertion: 'signed-ok', claims: {} }
-    let mode: 'acquired' | 'queued' | 'queued-no-holder' = 'acquired'
+    let mode: 'acquired' | 'acquired-minimal' | 'acquired-vnc' | 'acquired-vnc-minimal' | 'queued' | 'queued-no-holder' = 'acquired'
     let releaseNull = false
     const request = vi.fn(async (path: string) => {
       if (path.startsWith('/internal/runtime/browser-profiles?')) {
@@ -47,6 +47,7 @@ describe('GatewayBrowserProfiles', () => {
               id: String(profileId),
               displayName: 'Google Ops',
               scope: 'system',
+              engineKind: 'camoucat_vnc',
               siteTags: ['google.com', 123],
               notes: 'Org account',
               allowAgentUse: true,
@@ -54,12 +55,14 @@ describe('GatewayBrowserProfiles', () => {
               callerQueuePosition: 2,
               occupied: true,
               controlOwner: 'agent',
+              lastExitRisk: 'high_datacenter',
               fingerprintSummary: {
                 platform: 'macOS',
                 locale: 'zh-CN',
                 timezoneId: 'Asia/Shanghai',
                 viewport: { width: 1440, height: 900, deviceScaleFactor: 2 },
                 collisionKey: 'k1',
+                enforcementLevel: 'cpp_kernel',
               },
             },
             {
@@ -87,10 +90,41 @@ describe('GatewayBrowserProfiles', () => {
         if (mode === 'queued-no-holder') {
           return jsonResponse({ status: 'queued', queueId: 'q2', position: 1, aheadCount: 0, holderUsername: null })
         }
+        if (mode === 'acquired-vnc') {
+          return jsonResponse({
+            status: 'acquired',
+            lease: { id: '22222222-2222-4222-8222-222222222222', fencing: 4, controlOwner: 'agent', handoffReason: null },
+            reused: true,
+            engineKind: 'camoucat_vnc',
+            agentMode: 'vnc_headed',
+            vncBackend: 'docker_xvfb',
+            cdpHttpEndpoint: null,
+            cdpWsEndpoint: null,
+          })
+        }
+        if (mode === 'acquired-vnc-minimal') {
+          return jsonResponse({
+            status: 'acquired',
+            lease: { id: '22222222-2222-4222-8222-222222222222', fencing: 4, controlOwner: 'agent', handoffReason: null },
+            reused: false,
+            agentMode: 'vnc_headed',
+          })
+        }
+        if (mode === 'acquired-minimal') {
+          return jsonResponse({
+            status: 'acquired',
+            lease: { id: '22222222-2222-4222-8222-222222222222', fencing: 3, controlOwner: 'agent', handoffReason: null },
+            reused: false,
+            cdpHttpEndpoint: 'http://127.0.0.1:41001/cdp/tok',
+            cdpWsEndpoint: 'ws://127.0.0.1:41001/cdp/tok/ws',
+          })
+        }
         return jsonResponse({
           status: 'acquired',
           lease: { id: '22222222-2222-4222-8222-222222222222', fencing: 3, controlOwner: 'agent', handoffReason: null },
           reused: false,
+          engineKind: 'chromium_lite',
+          agentMode: 'cdp',
           cdpHttpEndpoint: 'http://127.0.0.1:41001/cdp/tok',
           cdpWsEndpoint: 'ws://127.0.0.1:41001/cdp/tok/ws',
         })
@@ -129,7 +163,26 @@ describe('GatewayBrowserProfiles', () => {
     if (acq.status === 'acquired') {
       expect(acq.cdpHttpEndpoint).toContain('/cdp/tok')
       expect(acq.lease.controlOwner).toBe('agent')
+      expect(acq.agentMode).toBe('cdp')
     }
+
+    mode = 'acquired-minimal'
+    const acqMin = await ctx.browserProfiles.acquire(profileId, sessionId)
+    expect(acqMin.status).toBe('acquired')
+
+    mode = 'acquired-vnc'
+    const acqVnc = await ctx.browserProfiles.acquire(profileId, sessionId)
+    expect(acqVnc.status).toBe('acquired')
+    if (acqVnc.status === 'acquired') {
+      expect(acqVnc.agentMode).toBe('vnc_headed')
+      expect(acqVnc.engineKind).toBe('camoucat_vnc')
+      expect(acqVnc.vncBackend).toBe('docker_xvfb')
+      expect(acqVnc.cdpHttpEndpoint).toBeNull()
+    }
+
+    mode = 'acquired-vnc-minimal'
+    const acqVncMin = await ctx.browserProfiles.acquire(profileId, sessionId)
+    expect(acqVncMin.status).toBe('acquired')
 
     mode = 'queued'
     const q1 = await ctx.browserProfiles.acquire(profileId, sessionId)
@@ -196,6 +249,8 @@ describe('GatewayBrowserProfiles', () => {
     nextResponse = jsonResponse({ status: 'queued' })
     await expect(ctx.browserProfiles.acquire(profileId, sessionId)).rejects.toThrow(/Invalid queue response/)
     nextResponse = jsonResponse({ status: 'weird' })
+    await expect(ctx.browserProfiles.acquire(profileId, sessionId)).rejects.toThrow(/Unexpected lease acquire/)
+    nextResponse = jsonResponse({ status: 'acquired' })
     await expect(ctx.browserProfiles.acquire(profileId, sessionId)).rejects.toThrow(/Unexpected lease acquire/)
     nextResponse = jsonResponse({ status: 'acquired', lease: { id: 123 }, cdpHttpEndpoint: 'http://x', cdpWsEndpoint: 'ws://x' })
     await expect(ctx.browserProfiles.acquire(profileId, sessionId)).rejects.toThrow(/Invalid lease response/)

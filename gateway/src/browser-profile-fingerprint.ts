@@ -17,8 +17,17 @@ import { z } from 'zod'
 /** Supported host operating system families for OS-coherent browser fingerprints. */
 export type FingerprintPlatform = 'macOS' | 'Windows' | 'Linux'
 
+/** Browser engine tier selected for a managed profile. */
+export type BrowserEngineKind = 'chromium_lite' | 'chromium_headed_vnc' | 'camoucat_vnc' | 'fingerprint_chromium_vnc'
+
+/** Honest fingerprint enforcement level reported in UI and manifests. */
+export type FingerprintEnforcementLevel = 'basic_flags' | 'native_headed' | 'cpp_kernel'
+
 /** WebRTC network exposure mode for a managed browser profile. */
 export type FingerprintWebRtcPolicy = 'default' | 'disable_non_proxied_udp'
+
+/** CPU vendor/manufacturer value aligned with Camoucat C++ Skia math parity. */
+export type FingerprintCpuManufacturer = 'Apple' | 'Intel' | 'AMD'
 
 /** Viewport geometry applied to the profile window and CDP device metrics. */
 export interface FingerprintViewport {
@@ -73,6 +82,18 @@ export interface BrowserFingerprintConfig {
   readonly webrtcPolicy: FingerprintWebRtcPolicy
   /** Optional per-profile proxy endpoint (`http://`, `https://`, or `socks5://`). */
   readonly proxyServer?: string
+  /** Deterministic 32-bit unsigned seed for C++ fingerprint engines (e.g., fingerprint-chromium `--fingerprint=`). */
+  readonly fingerprintSeed?: number
+  /** Explicit C++ WebGL vendor string (enforced in Camoucat / fingerprint-chromium). */
+  readonly webglVendor?: string
+  /** Explicit C++ WebGL renderer string (enforced in Camoucat / fingerprint-chromium). */
+  readonly webglRenderer?: string
+  /** Explicit CPU manufacturer for C++ math/Skia parity (enforced in Camoucat). */
+  readonly cpuManufacturer?: FingerprintCpuManufacturer
+  /** Explicit AudioContext sample rate (enforced in Camoucat). */
+  readonly audioSampleRate?: 44100 | 48000
+  /** Explicit AudioContext destination maxChannelCount (enforced in Camoucat). */
+  readonly audioMaxChannelCount?: 2 | 6
   /** ISO-8601 timestamp recording when this fingerprint was created or explicitly revised. */
   readonly lockedAt: string
 }
@@ -92,6 +113,12 @@ export interface BrowserFingerprintInput {
   readonly deviceMemory?: 2 | 4 | 8 | 16 | 32
   readonly webrtcPolicy?: FingerprintWebRtcPolicy
   readonly proxyServer?: string | null
+  readonly fingerprintSeed?: number
+  readonly webglVendor?: string
+  readonly webglRenderer?: string
+  readonly cpuManufacturer?: FingerprintCpuManufacturer
+  readonly audioSampleRate?: 44100 | 48000
+  readonly audioMaxChannelCount?: 2 | 6
 }
 
 function isValidTimezone(tz: string): boolean {
@@ -147,6 +174,12 @@ export const browserFingerprintSchema: z.ZodType<BrowserFingerprintConfig> = z.o
   deviceMemory: z.union([z.literal(2), z.literal(4), z.literal(8), z.literal(16), z.literal(32)]),
   webrtcPolicy: z.enum(['default', 'disable_non_proxied_udp']),
   proxyServer: z.string().min(8).max(512).refine(isValidProxyUrl, 'proxyServer must be a valid http(s) or socks5 URL').optional(),
+  fingerprintSeed: z.number().int().min(1).max(2_147_483_647).optional(),
+  webglVendor: z.string().min(1).max(160).optional(),
+  webglRenderer: z.string().min(1).max(256).optional(),
+  cpuManufacturer: z.enum(['Apple', 'Intel', 'AMD']).optional(),
+  audioSampleRate: z.union([z.literal(44100), z.literal(48000)]).optional(),
+  audioMaxChannelCount: z.union([z.literal(2), z.literal(6)]).optional(),
   lockedAt: z.iso.datetime(),
 }).strict()
 
@@ -168,6 +201,12 @@ export const browserFingerprintInputSchema = z.object({
     z.string().min(8).max(512).refine(isValidProxyUrl, 'proxyServer must be a valid http(s) or socks5 URL'),
     z.null(),
   ]).optional(),
+  fingerprintSeed: z.number().int().min(1).max(2_147_483_647).optional(),
+  webglVendor: z.string().min(1).max(160).optional(),
+  webglRenderer: z.string().min(1).max(256).optional(),
+  cpuManufacturer: z.enum(['Apple', 'Intel', 'AMD']).optional(),
+  audioSampleRate: z.union([z.literal(44100), z.literal(48000)]).optional(),
+  audioMaxChannelCount: z.union([z.literal(2), z.literal(6)]).optional(),
 }).strict()
 
 interface GeometryPreset {
@@ -216,6 +255,48 @@ const CHROME_VERSIONS: readonly { readonly major: string; readonly full: string 
   { major: '135', full: '135.0.7049.115' },
   { major: '134', full: '134.0.6998.166' },
 ]
+
+interface GpuPreset {
+  readonly vendor: string
+  readonly renderer: string
+  readonly cpu: FingerprintCpuManufacturer
+  readonly audioRate: 44100 | 48000
+  readonly audioChannels: 2 | 6
+}
+
+const MACOS_GPUS: readonly GpuPreset[] = [
+  { vendor: 'Apple', renderer: 'Apple M3 Pro', cpu: 'Apple', audioRate: 48000, audioChannels: 2 },
+  { vendor: 'Apple', renderer: 'Apple M2', cpu: 'Apple', audioRate: 48000, audioChannels: 2 },
+  { vendor: 'Apple', renderer: 'Apple M3', cpu: 'Apple', audioRate: 44100, audioChannels: 2 },
+  { vendor: 'Apple', renderer: 'Apple M4', cpu: 'Apple', audioRate: 48000, audioChannels: 2 },
+  { vendor: 'Apple', renderer: 'Apple M1 Pro', cpu: 'Apple', audioRate: 44100, audioChannels: 2 },
+]
+
+const WINDOWS_GPUS: readonly GpuPreset[] = [
+  { vendor: 'Google Inc. (NVIDIA)', renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)', cpu: 'Intel', audioRate: 48000, audioChannels: 2 },
+  { vendor: 'Google Inc. (NVIDIA)', renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Direct3D11 vs_5_0 ps_5_0, D3D11)', cpu: 'AMD', audioRate: 44100, audioChannels: 6 },
+  { vendor: 'Google Inc. (Intel)', renderer: 'ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11 vs_5_0 ps_5_0, D3D11)', cpu: 'Intel', audioRate: 48000, audioChannels: 2 },
+  { vendor: 'Google Inc. (AMD)', renderer: 'ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)', cpu: 'AMD', audioRate: 44100, audioChannels: 2 },
+  { vendor: 'Google Inc. (NVIDIA)', renderer: 'ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)', cpu: 'Intel', audioRate: 48000, audioChannels: 6 },
+]
+
+const LINUX_GPUS: readonly GpuPreset[] = [
+  { vendor: 'Intel', renderer: 'Mesa Intel(R) Xe Graphics (TGL GT2)', cpu: 'Intel', audioRate: 48000, audioChannels: 2 },
+  { vendor: 'AMD', renderer: 'AMD Radeon RX 6600 (radeonsi, navi23, LLVM 18.1.3)', cpu: 'AMD', audioRate: 48000, audioChannels: 2 },
+  { vendor: 'NVIDIA Corporation', renderer: 'NVIDIA GeForce RTX 3060/PCIe/SSE2', cpu: 'Intel', audioRate: 44100, audioChannels: 2 },
+]
+
+function deriveNumericSeed(hexSeed: string): number {
+  const raw = Number.parseInt(hexSeed.slice(0, 8), 16)
+  return Math.max(1, raw % 2_147_483_647)
+}
+
+/** Return honest enforcement tier describing how strongly the active engine isolates deep fingerprints. */
+export function fingerprintEnforcementLevel(engineKind: BrowserEngineKind): FingerprintEnforcementLevel {
+  if (engineKind === 'camoucat_vnc' || engineKind === 'fingerprint_chromium_vnc') return 'cpp_kernel'
+  if (engineKind === 'chromium_headed_vnc') return 'native_headed'
+  return 'basic_flags'
+}
 
 /** Map Node `process.platform` to an OS-coherent fingerprint platform family. */
 export function hostFingerprintPlatform(nodePlatform: NodeJS.Platform = process.platform): FingerprintPlatform {
@@ -300,11 +381,15 @@ export function sanitizeProxyForDisplay(proxyServer: string): string {
  * @param fp - stored browser fingerprint configuration.
  * @returns plaintext display fingerprint with sanitized proxy URL if present.
  */
-export function toPlaintextFingerprintView(fp: BrowserFingerprintConfig): BrowserFingerprintConfig & { readonly collisionKey: string } {
+export function toPlaintextFingerprintView(
+  fp: BrowserFingerprintConfig,
+  engineKind: BrowserEngineKind = 'chromium_lite',
+): BrowserFingerprintConfig & { readonly collisionKey: string; readonly enforcementLevel: FingerprintEnforcementLevel } {
   return {
     ...fp,
     ...(fp.proxyServer === undefined ? {} : { proxyServer: sanitizeProxyForDisplay(fp.proxyServer) }),
     collisionKey: fingerprintCollisionKey(fp),
+    enforcementLevel: fingerprintEnforcementLevel(engineKind),
   }
 }
 
@@ -343,9 +428,12 @@ export function generateUniqueFingerprint(options: {
         const full = options.overrides?.chromeFullVersion ?? (major === ver.major ? ver.full : `${major}.0.0.0`)
         const ua = buildChromeUserAgent(platform, major, arch)
         const proxyServer = options.overrides?.proxyServer ?? undefined
+        const gpuPool = platform === 'macOS' ? MACOS_GPUS : platform === 'Windows' ? WINDOWS_GPUS : LINUX_GPUS
+        const gpu = gpuPool[(gIdx + hIdx + (options.existing?.length ?? 0)) % gpuPool.length]!
+        const hexSeed = randomBytes(16).toString('hex')
         const candidate: BrowserFingerprintConfig = {
           version: 1,
-          seed: randomBytes(16).toString('hex'),
+          seed: hexSeed,
           platform,
           platformString: ua.platformString,
           chromeMajorVersion: major,
@@ -363,6 +451,12 @@ export function generateUniqueFingerprint(options: {
           deviceMemory: options.overrides?.deviceMemory ?? h.memory,
           webrtcPolicy: options.overrides?.webrtcPolicy ?? (proxyServer ? 'disable_non_proxied_udp' : 'default'),
           ...(proxyServer === undefined ? {} : { proxyServer }),
+          fingerprintSeed: options.overrides?.fingerprintSeed ?? deriveNumericSeed(hexSeed),
+          webglVendor: options.overrides?.webglVendor ?? gpu.vendor,
+          webglRenderer: options.overrides?.webglRenderer ?? gpu.renderer,
+          cpuManufacturer: options.overrides?.cpuManufacturer ?? gpu.cpu,
+          audioSampleRate: options.overrides?.audioSampleRate ?? gpu.audioRate,
+          audioMaxChannelCount: options.overrides?.audioMaxChannelCount ?? gpu.audioChannels,
           lockedAt: nowIso,
         }
         if (!existingKeys.has(fingerprintCollisionKey(candidate))) {
@@ -417,9 +511,174 @@ export function mergeFingerprintUpdate(
     deviceMemory: patch.deviceMemory ?? current.deviceMemory,
     webrtcPolicy: patch.webrtcPolicy ?? current.webrtcPolicy,
     ...(nextProxy === undefined ? {} : { proxyServer: nextProxy }),
+    ...(patch.fingerprintSeed ?? current.fingerprintSeed ? { fingerprintSeed: patch.fingerprintSeed ?? current.fingerprintSeed } : {}),
+    ...(patch.webglVendor ?? current.webglVendor ? { webglVendor: patch.webglVendor ?? current.webglVendor } : {}),
+    ...(patch.webglRenderer ?? current.webglRenderer ? { webglRenderer: patch.webglRenderer ?? current.webglRenderer } : {}),
+    ...(patch.cpuManufacturer ?? current.cpuManufacturer ? { cpuManufacturer: patch.cpuManufacturer ?? current.cpuManufacturer } : {}),
+    ...(patch.audioSampleRate ?? current.audioSampleRate ? { audioSampleRate: patch.audioSampleRate ?? current.audioSampleRate } : {}),
+    ...(patch.audioMaxChannelCount ?? current.audioMaxChannelCount ? { audioMaxChannelCount: patch.audioMaxChannelCount ?? current.audioMaxChannelCount } : {}),
     lockedAt: now.toISOString(),
   }
   return browserFingerprintSchema.parse(merged)
+}
+
+/**
+ * Translate a persisted plaintext fingerprint into exact Camoucat C++ kernel
+ * environment payloads (`CAMOU_CONFIG_1`, `CAMOU_PREFS_1`, and bundled OS fontconfig target).
+ * @param fp - validated profile fingerprint.
+ * @param options - container/host proxy rewriting options.
+ * @returns deterministic Camoucat launch payload.
+ */
+export function buildCamoucatLaunchPayload(
+  fp: BrowserFingerprintConfig,
+  options: { readonly rewriteLoopbackProxyHost?: string; readonly firefoxMajorVersion?: string } = {},
+): {
+  readonly fontOs: 'macos' | 'windows' | 'linux'
+  readonly camouConfig: Record<string, unknown>
+  readonly camouPrefs: Record<string, string | number | boolean>
+} {
+  const ffMajor = options.firefoxMajorVersion ?? '146'
+  const fontOs: 'macos' | 'windows' | 'linux' = fp.platform === 'macOS' ? 'macos' : fp.platform === 'Windows' ? 'windows' : 'linux'
+  const firefoxUa = fp.platform === 'macOS'
+    ? `Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:${ffMajor}.0) Gecko/20100101 Firefox/${ffMajor}.0`
+    : fp.platform === 'Windows'
+      ? `Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:${ffMajor}.0) Gecko/20100101 Firefox/${ffMajor}.0`
+      : `Mozilla/5.0 (X11; Linux x86_64; rv:${ffMajor}.0) Gecko/20100101 Firefox/${ffMajor}.0`
+  const appVersion = fp.platform === 'macOS' ? '5.0 (Macintosh)' : fp.platform === 'Windows' ? '5.0 (Windows)' : '5.0 (X11)'
+  const oscpu = fp.platform === 'macOS' ? 'Intel Mac OS X 10.15' : fp.platform === 'Windows' ? 'Windows NT 10.0; Win64; x64' : 'Linux x86_64'
+  const [langPart, regionPart] = fp.locale.split('-')
+  const availOffset = fp.platform === 'macOS' ? 38 : 40
+  const gpuFallback = fp.platform === 'macOS' ? MACOS_GPUS[0]! : fp.platform === 'Windows' ? WINDOWS_GPUS[0]! : LINUX_GPUS[0]!
+
+  const camouConfig: Record<string, unknown> = {
+    'navigator.userAgent': firefoxUa,
+    'navigator.appVersion': appVersion,
+    'navigator.oscpu': oscpu,
+    'navigator.platform': fp.platformString,
+    'navigator.hardwareConcurrency': fp.hardwareConcurrency,
+    'navigator.maxTouchPoints': 0,
+    'headers.User-Agent': firefoxUa,
+    'headers.Accept-Language': fp.acceptLanguage,
+    'locale:language': langPart || 'en',
+    ...(regionPart ? { 'locale:region': regionPart.toUpperCase() } : {}),
+    'locale:all': fp.locale,
+    'timezone': fp.timezoneId,
+    'screen.width': fp.screen.width,
+    'screen.height': fp.screen.height,
+    'screen.availWidth': fp.screen.width,
+    'screen.availHeight': Math.max(480, fp.screen.height - availOffset),
+    'screen.colorDepth': fp.screen.colorDepth,
+    'screen.pixelDepth': fp.screen.colorDepth,
+    'window.devicePixelRatio': fp.viewport.deviceScaleFactor,
+    'webGl:vendor': fp.webglVendor ?? gpuFallback.vendor,
+    'webGl:renderer': fp.webglRenderer ?? gpuFallback.renderer,
+    'cpu:arch': fp.secChUaArch === 'arm' ? 'arm64' : 'x86_64',
+    'cpu:manufacturer': fp.cpuManufacturer ?? gpuFallback.cpu,
+    'AudioContext:sampleRate': fp.audioSampleRate ?? gpuFallback.audioRate,
+    'AudioContext:maxChannelCount': fp.audioMaxChannelCount ?? gpuFallback.audioChannels,
+    'mediaDevices:enabled': true,
+    'mediaDevices:micros': 1,
+    'mediaDevices:webcams': 1,
+    'mediaDevices:speakers': 2,
+  }
+
+  const camouPrefs: Record<string, string | number | boolean> = {
+    // Ensure graceful shutdown flushes Cookies + LSNG localStorage + IndexedDB cleanly.
+    'toolkit.shutdown.fastShutdownStage': 0,
+    'intl.locale.requested': fp.locale,
+    // Keep Canvas bit-deterministic across restarts for long-lived logged-in accounts.
+    'privacy.fingerprintingProtection': false,
+    'privacy.fingerprintingProtection.pbmode': false,
+    'privacy.baselineFingerprintingProtection': false,
+    'privacy.trackingprotection.fingerprinting.enabled': false,
+    // Avoid Speech Dispatcher warning banner in minimal headless Xvfb containers.
+    'media.webspeech.synth.enabled': false,
+    ...(fp.platform === 'Windows' ? { 'javascript.options.use_ucrt_math': true } : {}),
+  }
+
+  if (fp.proxyServer) {
+    try {
+      const parsed = new URL(fp.proxyServer)
+      const isLoopback = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'
+      const host = isLoopback && options.rewriteLoopbackProxyHost ? options.rewriteLoopbackProxyHost : parsed.hostname
+      const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : parsed.protocol.startsWith('socks') ? 1080 : 80))
+      if (parsed.protocol === 'socks5:' || parsed.protocol === 'socks5h:') {
+        camouPrefs['network.proxy.type'] = 1
+        camouPrefs['network.proxy.socks'] = host
+        camouPrefs['network.proxy.socks_port'] = port
+        camouPrefs['network.proxy.socks_version'] = 5
+        camouPrefs['network.proxy.socks_remote_dns'] = true
+      } else {
+        camouPrefs['network.proxy.type'] = 1
+        camouPrefs['network.proxy.http'] = host
+        camouPrefs['network.proxy.http_port'] = port
+        camouPrefs['network.proxy.ssl'] = host
+        camouPrefs['network.proxy.ssl_port'] = port
+        camouPrefs['network.proxy.share_proxy_settings'] = true
+      }
+    } catch {
+      camouPrefs['network.proxy.type'] = 0
+    }
+  } else {
+    camouPrefs['network.proxy.type'] = 0
+  }
+
+  return { fontOs, camouConfig, camouPrefs }
+}
+
+/**
+ * Build C++ kernel-level launch flags for `adryfish/fingerprint-chromium`.
+ * Uses native C++ `--fingerprint*` flags instead of fragile CDP Emulation overrides.
+ */
+export function buildFingerprintChromiumArgs(options: {
+  readonly userDataDir: string
+  readonly profileDirectory?: string
+  readonly fingerprint: BrowserFingerprintConfig
+  readonly remoteDebuggingPort?: number
+  readonly startUrl?: string
+  readonly rewriteLoopbackProxyHost?: string
+}): string[] {
+  const { userDataDir, profileDirectory, fingerprint, remoteDebuggingPort, startUrl = 'about:blank', rewriteLoopbackProxyHost } = options
+  const seedInt = fingerprint.fingerprintSeed ?? deriveNumericSeed(fingerprint.seed)
+  const fpPlatform = fingerprint.platform === 'macOS' ? 'macos' : fingerprint.platform === 'Windows' ? 'windows' : 'linux'
+  let proxyArg: string | undefined
+  if (fingerprint.proxyServer) {
+    if (rewriteLoopbackProxyHost) {
+      try {
+        const parsed = new URL(fingerprint.proxyServer)
+        if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
+          parsed.hostname = rewriteLoopbackProxyHost
+        }
+        proxyArg = parsed.toString().replace(/\/$/u, '')
+      } catch {
+        proxyArg = fingerprint.proxyServer
+      }
+    } else {
+      proxyArg = fingerprint.proxyServer
+    }
+  }
+  return [
+    `--user-data-dir=${userDataDir}`,
+    ...(profileDirectory ? [`--profile-directory=${profileDirectory}`] : []),
+    ...(remoteDebuggingPort !== undefined ? ['--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${remoteDebuggingPort}`] : []),
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-default-apps',
+    '--disable-sync-preferences',
+    `--fingerprint=${seedInt}`,
+    `--fingerprint-platform=${fpPlatform}`,
+    '--fingerprint-brand=Chrome',
+    `--fingerprint-brand-version=${fingerprint.chromeFullVersion}`,
+    `--fingerprint-hardware-concurrency=${fingerprint.hardwareConcurrency}`,
+    `--timezone=${fingerprint.timezoneId}`,
+    `--lang=${fingerprint.locale}`,
+    `--window-size=${fingerprint.viewport.width},${fingerprint.viewport.height}`,
+    ...(fingerprint.webrtcPolicy === 'disable_non_proxied_udp'
+      ? ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp']
+      : []),
+    ...(proxyArg ? [`--proxy-server=${proxyArg}`] : []),
+    startUrl,
+  ]
 }
 
 const FINGERPRINT_MANIFEST_NAME = 'fingerprint.json'

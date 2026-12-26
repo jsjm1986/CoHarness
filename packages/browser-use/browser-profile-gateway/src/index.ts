@@ -68,10 +68,21 @@ function parseAuthorizedProfile(raw: unknown): AuthorizedBrowserProfile {
   }
   const fp = raw.fingerprintSummary
   const vp = fp.viewport as Record<string, unknown>
+  const engineKind = raw.engineKind === 'chromium_lite' || raw.engineKind === 'chromium_headed_vnc'
+    || raw.engineKind === 'camoucat_vnc' || raw.engineKind === 'fingerprint_chromium_vnc'
+    ? raw.engineKind
+    : undefined
+  const lastExitRisk = raw.lastExitRisk === 'low_isp_or_residential' || raw.lastExitRisk === 'high_datacenter' || raw.lastExitRisk === 'unknown'
+    ? raw.lastExitRisk
+    : null
+  const enforcementLevel = fp.enforcementLevel === 'basic_flags' || fp.enforcementLevel === 'native_headed' || fp.enforcementLevel === 'cpp_kernel'
+    ? fp.enforcementLevel
+    : undefined
   return {
     id: BrowserProfileId(raw.id),
     displayName: raw.displayName,
     scope: raw.scope,
+    ...(engineKind === undefined ? {} : { engineKind }),
     siteTags: raw.siteTags.filter((tag): tag is string => typeof tag === 'string'),
     notes: typeof raw.notes === 'string' ? raw.notes : null,
     allowAgentUse: raw.allowAgentUse === true,
@@ -79,6 +90,7 @@ function parseAuthorizedProfile(raw: unknown): AuthorizedBrowserProfile {
     callerQueuePosition: typeof raw.callerQueuePosition === 'number' ? raw.callerQueuePosition : null,
     occupied: raw.occupied === true,
     controlOwner: raw.controlOwner === 'human' || raw.controlOwner === 'agent' ? raw.controlOwner : null,
+    ...(lastExitRisk === null ? {} : { lastExitRisk }),
     fingerprintSummary: {
       platform: typeof fp.platform === 'string' ? fp.platform : 'unknown',
       locale: typeof fp.locale === 'string' ? fp.locale : 'unknown',
@@ -89,6 +101,7 @@ function parseAuthorizedProfile(raw: unknown): AuthorizedBrowserProfile {
         deviceScaleFactor: typeof vp.deviceScaleFactor === 'number' ? vp.deviceScaleFactor : 1,
       },
       collisionKey: typeof fp.collisionKey === 'string' ? fp.collisionKey : '',
+      ...(enforcementLevel === undefined ? {} : { enforcementLevel }),
     },
   }
 }
@@ -180,13 +193,33 @@ export class GatewayBrowserProfiles extends BrowserProfiles {
         holderUsername: typeof payload.holderUsername === 'string' ? payload.holderUsername : null,
       }
     }
-    if (payload.status === 'acquired' && typeof payload.cdpHttpEndpoint === 'string' && typeof payload.cdpWsEndpoint === 'string') {
-      return {
-        status: 'acquired',
-        lease: parseLease(payload.lease),
-        reused: payload.reused === true,
-        cdpHttpEndpoint: payload.cdpHttpEndpoint,
-        cdpWsEndpoint: payload.cdpWsEndpoint,
+    if (payload.status === 'acquired') {
+      const engineKind = payload.engineKind === 'chromium_lite' || payload.engineKind === 'chromium_headed_vnc'
+        || payload.engineKind === 'camoucat_vnc' || payload.engineKind === 'fingerprint_chromium_vnc'
+        ? payload.engineKind
+        : undefined
+      if (payload.agentMode === 'vnc_headed') {
+        return {
+          status: 'acquired',
+          lease: parseLease(payload.lease),
+          reused: payload.reused === true,
+          ...(engineKind === undefined ? {} : { engineKind }),
+          agentMode: 'vnc_headed',
+          ...(typeof payload.vncBackend === 'string' ? { vncBackend: payload.vncBackend } : {}),
+          cdpHttpEndpoint: null,
+          cdpWsEndpoint: null,
+        }
+      }
+      if (typeof payload.cdpHttpEndpoint === 'string' && typeof payload.cdpWsEndpoint === 'string') {
+        return {
+          status: 'acquired',
+          lease: parseLease(payload.lease),
+          reused: payload.reused === true,
+          ...(engineKind === undefined ? {} : { engineKind }),
+          agentMode: 'cdp',
+          cdpHttpEndpoint: payload.cdpHttpEndpoint,
+          cdpWsEndpoint: payload.cdpWsEndpoint,
+        }
       }
     }
     throw new BrowserProfileError('Unexpected lease acquire status from Gateway', 'BROWSER_PROFILE_TRANSPORT')

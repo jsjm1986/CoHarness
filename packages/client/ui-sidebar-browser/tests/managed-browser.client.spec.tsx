@@ -22,7 +22,9 @@ import {
 import { createBrowserStore } from '../src/client/browser/store.ts'
 import type { BrowserBodyProps } from '../src/client/view/BrowserBody.tsx'
 import { BrowserBody } from '../src/client/view/BrowserBody.tsx'
-import { zh } from '../src/client/locales.ts'
+import { ManagedBrowserSurface, ManagedProfileModal } from '../src/client/view/ManagedBrowserSurface.tsx'
+import { ManagedBrowserVncCanvas, type SidebarVncHandle } from '../src/client/view/ManagedBrowserVncCanvas.tsx'
+import { zh, type SidebarBrowserKey } from '../src/client/locales.ts'
 
 const SESSION = 'session-1' as SessionId
 const TAB = 'tab-1' as TabId
@@ -140,6 +142,10 @@ const personalProfile: ManagedBrowserProfileItem = {
   fingerprint: {
     ...orgProfile.fingerprint,
     proxyServer: 'http://proxy.internal:8080',
+    webglVendor: 'Apple',
+    webglRenderer: 'Apple M3 Pro',
+    audioSampleRate: 48000,
+    audioMaxChannelCount: 2,
   },
 }
 
@@ -531,7 +537,9 @@ describe('Managed browser profiles client & sidebar UI', () => {
     fireEvent.change(inputs[0]!, { target: { value: '我的 GitHub' } })
     fireEvent.change(inputs[1]!, { target: { value: 'github.com' } })
     fireEvent.change(inputs[2]!, { target: { value: '个人开发' } })
-    fireEvent.change(dialog.querySelector('select')!, { target: { value: 'macOS' } })
+    const selects = dialog.querySelectorAll('select')
+    fireEvent.change(selects[0]!, { target: { value: 'camoucat_vnc' } })
+    fireEvent.change(selects[1]!, { target: { value: 'macOS' } })
     fireEvent.change(inputs[3]!, { target: { value: 'zh-CN' } })
     fireEvent.change(inputs[4]!, { target: { value: 'Asia/Shanghai' } })
     fireEvent.change(inputs[5]!, { target: { value: 'http://p:8080' } })
@@ -594,6 +602,196 @@ describe('Managed browser profiles client & sidebar UI', () => {
     expect(screen.queryByRole('button', { name: '编辑指纹' })).toBeNull()
     fireEvent.click(backdrop)
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('renders zero-CDP VNC canvas for L2/L3 engines, toggles viewOnly on handoff, and displays WebGL/Audio specs', async () => {
+    const rfbInstances: Array<SidebarVncHandle & { disconnected: boolean }> = []
+    const createRfb = vi.fn((_target: HTMLElement, _wsUrl: string, _pw: string) => {
+      const handle = Object.assign(new EventTarget(), {
+        viewOnly: false,
+        scaleViewport: false,
+        resizeSession: false,
+        focusOnClick: false,
+        disconnected: false,
+        clipboardPasteFrom: vi.fn(),
+        disconnect() { this.disconnected = true },
+      })
+      rfbInstances.push(handle)
+      return handle
+    })
+
+    const vncProfile: ManagedBrowserProfileItem = {
+      ...orgProfile,
+      engineKind: 'camoucat_vnc',
+      fingerprint: {
+        ...orgProfile.fingerprint,
+        webglVendor: 'Apple',
+        webglRenderer: 'Apple M3 Pro',
+        audioSampleRate: 48000,
+        audioMaxChannelCount: 2,
+      },
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = urlOf(input)
+      if (url.includes('/lease/acquire')) {
+        return new Response(JSON.stringify({
+          status: 'acquired',
+          lease: { id: 'l-vnc', fencing: 2, holderKind: 'session', actorUsername: 'alice', controlOwner: 'human', handoffReason: null },
+          reused: false,
+          engineKind: 'camoucat_vnc',
+          streamMode: 'vnc',
+          vncPassword: 'pw-1',
+          vncWsPath: '/api/browser-profiles/vnc?ticket=v1',
+          streamTicket: 'v1',
+          wsPath: '/api/browser-profiles/vnc?ticket=v1',
+        }), { status: 200 })
+      }
+      if (url.includes('/lease/handoff')) {
+        return new Response(JSON.stringify({
+          lease: { id: 'l-vnc', fencing: 2, holderKind: 'session', actorUsername: 'alice', controlOwner: 'agent', handoffReason: 'auto' },
+        }), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    const t = ((key: SidebarBrowserKey) => zh[key]) as never
+    const view = render(
+      <ManagedBrowserSurface
+        profile={vncProfile}
+        sessionId="sess-vnc"
+        engineAvailable
+        onReleased={vi.fn()}
+        onRefreshProfiles={vi.fn()}
+        createVncRfb={createRfb}
+        t={t}
+      />,
+    )
+
+    await screen.findByTestId('managed-browser-vnc-stage')
+    expect(createRfb).toHaveBeenCalledTimes(1)
+    expect(rfbInstances[0]!.viewOnly).toBe(false)
+
+    act(() => { rfbInstances[0]!.dispatchEvent(new Event('connect')) })
+    fireEvent.click(screen.getByRole('button', { name: '交回 Agent' }))
+    await waitFor(() => { expect(rfbInstances[0]!.viewOnly).toBe(true) })
+
+    // Already disconnected by server -> unmount does NOT call disconnect() redundantly
+    act(() => { rfbInstances[0]!.dispatchEvent(new Event('disconnect')) })
+    view.unmount()
+    expect(rfbInstances[0]!.disconnected).toBe(false)
+
+    // Unmount while still connected -> cleanup calls disconnect() cleanly
+    const activeView = render(
+      <ManagedBrowserVncCanvas
+        vncWsPath="/api/browser-profiles/vnc?ticket=live"
+        vncPassword="pw"
+        viewOnly={false}
+        connectingLabel="connecting..."
+        disconnectedLabel="disconnected!"
+        createRfb={createRfb}
+      />,
+    )
+    await waitFor(() => { expect(rfbInstances).toHaveLength(2) })
+    act(() => { rfbInstances[1]!.dispatchEvent(new Event('connect')) })
+    activeView.unmount()
+    expect(rfbInstances[1]!.disconnected).toBe(true)
+
+    // Cover optional vncPassword fallback (undefined -> ''), async unmount cancellation, and factory rejection
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        status: 'acquired',
+        lease: { id: 'l-vnc2', fencing: 3, holderKind: 'session', actorUsername: 'alice', controlOwner: 'human', handoffReason: null },
+        reused: false,
+        engineKind: 'camoucat_vnc',
+        streamMode: 'vnc',
+        vncWsPath: '/api/browser-profiles/vnc?ticket=v2',
+        streamTicket: 'v2',
+        wsPath: '/api/browser-profiles/vnc?ticket=v2',
+      }), { status: 200 }),
+    )
+    let resolveDeferred!: (h: SidebarVncHandle) => void
+    const deferredHandle = Object.assign(new EventTarget(), {
+      viewOnly: false,
+      scaleViewport: false,
+      resizeSession: false,
+      focusOnClick: false,
+      disconnected: false,
+      clipboardPasteFrom: vi.fn(),
+      disconnect() { this.disconnected = true },
+    })
+    const deferredCreate = vi.fn(() => new Promise<SidebarVncHandle>((resolve) => { resolveDeferred = resolve }))
+    const view2 = render(
+      <ManagedBrowserSurface
+        profile={vncProfile}
+        sessionId="sess-vnc-2"
+        engineAvailable
+        onReleased={vi.fn()}
+        onRefreshProfiles={vi.fn()}
+        createVncRfb={deferredCreate}
+        t={t}
+      />,
+    )
+    await screen.findByTestId('managed-browser-vnc-stage')
+    // Unmount before async createRfb resolves -> disconnects resolved handle cleanly
+    view2.unmount()
+    await act(async () => {
+      resolveDeferred(deferredHandle)
+      await Promise.resolve()
+    })
+    expect(deferredHandle.disconnected).toBe(true)
+
+    // Rejection while mounted shows disconnected label; rejection after unmount is ignored safely
+    const failingView = render(
+      <ManagedBrowserVncCanvas
+        vncWsPath="/api/browser-profiles/vnc?ticket=err"
+        vncPassword=""
+        viewOnly={false}
+        connectingLabel="connecting..."
+        disconnectedLabel="disconnected!"
+        createRfb={() => Promise.reject(new Error('load failed'))}
+      />,
+    )
+    expect(await screen.findByText('disconnected!')).toBeTruthy()
+    failingView.unmount()
+
+    let rejectDeferred!: (err: Error) => void
+    const failingUnmount = render(
+      <ManagedBrowserVncCanvas
+        vncWsPath="/api/browser-profiles/vnc?ticket=err2"
+        vncPassword=""
+        viewOnly={false}
+        connectingLabel="connecting..."
+        disconnectedLabel="disconnected!"
+        createRfb={() => new Promise<SidebarVncHandle>((_res, rej) => { rejectDeferred = rej })}
+      />,
+    )
+    failingUnmount.unmount()
+    await act(async () => {
+      rejectDeferred(new Error('late failure'))
+      await Promise.resolve()
+    })
+
+    // Cover optional WebGL vendor and Audio fallback display branches in ManagedProfileModal
+    const partialFp1: ManagedBrowserProfileItem = {
+      ...orgProfile,
+      fingerprint: { ...orgProfile.fingerprint, webglRenderer: 'SwiftShader' },
+    }
+    const m1 = render(
+      <ManagedProfileModal modal={{ kind: 'inspect', profile: partialFp1 }} onClose={vi.fn()} onChanged={vi.fn()} t={t} />,
+    )
+    expect(screen.getByTestId('sidebar-plaintext-fingerprint').textContent).toContain('SwiftShader')
+    m1.unmount()
+
+    const partialFp2: ManagedBrowserProfileItem = {
+      ...orgProfile,
+      fingerprint: { ...orgProfile.fingerprint, webglVendor: 'Mesa', webglRenderer: 'llvmpipe', audioSampleRate: 44100 },
+    }
+    const m2 = render(
+      <ManagedProfileModal modal={{ kind: 'inspect', profile: partialFp2 }} onClose={vi.fn()} onChanged={vi.fn()} t={t} />,
+    )
+    expect(screen.getByTestId('sidebar-plaintext-fingerprint').textContent).toContain('44100Hz/2ch')
+    m2.unmount()
   })
 
   it('hides managed browser switcher completely in external session-share views', async () => {

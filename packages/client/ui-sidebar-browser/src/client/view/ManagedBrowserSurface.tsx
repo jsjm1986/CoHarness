@@ -24,10 +24,12 @@ import {
   releaseManagedBrowserLease,
   resetPersonalBrowserProfile,
   updatePersonalBrowserProfile,
+  type ManagedBrowserEngineKind,
   type ManagedBrowserLease,
   type ManagedBrowserProfileItem,
   type ManagedFingerprintPatch,
 } from '../browser/managed-profiles-client.ts'
+import { ManagedBrowserVncCanvas, type SidebarVncFactory } from './ManagedBrowserVncCanvas.tsx'
 import css from './Browser.module.css'
 
 interface TabInfo {
@@ -66,6 +68,7 @@ export function ManagedBrowserSurface({
   engineAvailable,
   onReleased,
   onRefreshProfiles,
+  createVncRfb,
   t,
 }: {
   readonly profile: ManagedBrowserProfileItem
@@ -73,6 +76,7 @@ export function ManagedBrowserSurface({
   readonly engineAvailable: boolean
   readonly onReleased: () => void
   readonly onRefreshProfiles: () => void
+  readonly createVncRfb?: SidebarVncFactory
   readonly t: TranslateFn
 }): ReactNode {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -85,7 +89,9 @@ export function ManagedBrowserSurface({
   const [phase, setPhase] = useState<'connecting' | 'active' | 'queued' | 'error'>('connecting')
   const [errorText, setErrorText] = useState('')
   const [noticeText, setNoticeText] = useState('')
+  const [streamMode, setStreamMode] = useState<'screencast' | 'vnc'>('screencast')
   const [wsPath, setWsPath] = useState<string | null>(null)
+  const [vncPassword, setVncPassword] = useState('')
   const [lease, setLease] = useState<ManagedBrowserLease | null>(null)
   const [queueInfo, setQueueInfo] = useState<{ position: number; holder: string } | null>(null)
   const [tabs, setTabs] = useState<readonly TabInfo[]>([])
@@ -116,7 +122,15 @@ export function ManagedBrowserSurface({
       }
       setQueueInfo(null)
       setLease(res.lease)
-      setWsPath(res.wsPath)
+      if (res.streamMode === 'vnc' && res.vncWsPath) {
+        setStreamMode('vnc')
+        setWsPath(res.vncWsPath)
+        setVncPassword(res.vncPassword ?? '')
+      } else {
+        setStreamMode('screencast')
+        setWsPath(res.wsPath)
+        setVncPassword('')
+      }
       setPhase('active')
       onRefreshProfilesRef.current()
     } catch (error) {
@@ -141,7 +155,7 @@ export function ManagedBrowserSurface({
   }, [acquire, phase])
 
   useEffect(() => {
-    if (phase !== 'active' || wsPath === null) return
+    if (phase !== 'active' || wsPath === null || streamMode === 'vnc') return
     const ws = new WebSocket(buildManagedBrowserWsUrl(wsPath))
     wsRef.current = ws
     ws.onmessage = (event) => {
@@ -334,115 +348,128 @@ export function ManagedBrowserSurface({
         </span>
       </div>
 
-      {tabs.length > 0 ? (
-        <div className={css.tabStrip} role="tablist">
-          {tabs.map(tab => (
-            <div
-              key={tab.targetId}
-              role="tab"
-              aria-selected={tab.active}
-              className={`${css.tabChip} ${tab.active ? css.tabChipActive : ''}`}
-              onClick={() => { sendCmd({ type: 'tab.select', targetId: tab.targetId }) }}
-            >
-              <span className={css.tabTitle}>{tab.title || tab.url || t('managed.tabUntitled')}</span>
-              {tabs.length > 1 ? (
-                <button
-                  type="button"
-                  className={css.tabCloseBtn}
-                  aria-label={t('managed.tabClose')}
-                  onClick={(e) => { e.stopPropagation(); sendCmd({ type: 'tab.close', targetId: tab.targetId }) }}
+      {streamMode === 'vnc' && wsPath !== null ? (
+        <ManagedBrowserVncCanvas
+          vncWsPath={wsPath}
+          vncPassword={vncPassword}
+          viewOnly={isAgentControl}
+          connectingLabel={t('managed.connecting')}
+          disconnectedLabel={t('managed.disconnected')}
+          createRfb={createVncRfb}
+        />
+      ) : (
+        <>
+          {tabs.length > 0 ? (
+            <div className={css.tabStrip} role="tablist">
+              {tabs.map(tab => (
+                <div
+                  key={tab.targetId}
+                  role="tab"
+                  aria-selected={tab.active}
+                  className={`${css.tabChip} ${tab.active ? css.tabChipActive : ''}`}
+                  onClick={() => { sendCmd({ type: 'tab.select', targetId: tab.targetId }) }}
                 >
-                  ×
-                </button>
-              ) : null}
+                  <span className={css.tabTitle}>{tab.title || tab.url || t('managed.tabUntitled')}</span>
+                  {tabs.length > 1 ? (
+                    <button
+                      type="button"
+                      className={css.tabCloseBtn}
+                      aria-label={t('managed.tabClose')}
+                      onClick={(e) => { e.stopPropagation(); sendCmd({ type: 'tab.close', targetId: tab.targetId }) }}
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+              <button
+                type="button"
+                className={css.identityAction}
+                aria-label={t('managed.tabNew')}
+                onClick={() => { sendCmd({ type: 'tab.new' }) }}
+              >
+                +
+              </button>
             </div>
-          ))}
-          <button
-            type="button"
-            className={css.identityAction}
-            aria-label={t('managed.tabNew')}
-            onClick={() => { sendCmd({ type: 'tab.new' }) }}
+          ) : null}
+
+          <form
+            className={css.toolbar}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const target = urlDraft.trim()
+              if (target) sendCmd({ type: 'navigate', url: /^https?:\/\//iu.test(target) ? target : `https://${target}` })
+            }}
           >
-            +
-          </button>
-        </div>
-      ) : null}
+            <div className={css.addressBox}>
+              <input
+                className={css.address}
+                value={urlDraft}
+                aria-label={t('address.placeholder')}
+                placeholder={t('address.placeholder')}
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+                onChange={(e) => { setUrlDraft(e.currentTarget.value) }}
+              />
+              <button type="submit" className={`${css.tool} ${css.addressGo}`} aria-label={t('go')} title={t('go')}>
+                <IconLinkOutline14 />
+              </button>
+            </div>
+            <button type="button" className={css.tool} aria-label={t('back')} title={t('back')} onClick={() => { sendCmd({ type: 'back' }) }}>
+              <IconChevronLeftOutline14 />
+            </button>
+            <button type="button" className={css.tool} aria-label={t('forward')} title={t('forward')} onClick={() => { sendCmd({ type: 'forward' }) }}>
+              <IconChevronRightOutline14 />
+            </button>
+            <button type="button" className={css.tool} aria-label={t('reload')} title={t('reload')} onClick={() => { sendCmd({ type: 'reload' }) }}>
+              <IconRefreshOutline14 />
+            </button>
+          </form>
 
-      <form
-        className={css.toolbar}
-        onSubmit={(e) => {
-          e.preventDefault()
-          const target = urlDraft.trim()
-          if (target) sendCmd({ type: 'navigate', url: /^https?:\/\//iu.test(target) ? target : `https://${target}` })
-        }}
-      >
-        <div className={css.addressBox}>
-          <input
-            className={css.address}
-            value={urlDraft}
-            aria-label={t('address.placeholder')}
-            placeholder={t('address.placeholder')}
-            spellCheck={false}
-            autoCapitalize="none"
-            autoCorrect="off"
-            onChange={(e) => { setUrlDraft(e.currentTarget.value) }}
-          />
-          <button type="submit" className={`${css.tool} ${css.addressGo}`} aria-label={t('go')} title={t('go')}>
-            <IconLinkOutline14 />
-          </button>
-        </div>
-        <button type="button" className={css.tool} aria-label={t('back')} title={t('back')} onClick={() => { sendCmd({ type: 'back' }) }}>
-          <IconChevronLeftOutline14 />
-        </button>
-        <button type="button" className={css.tool} aria-label={t('forward')} title={t('forward')} onClick={() => { sendCmd({ type: 'forward' }) }}>
-          <IconChevronRightOutline14 />
-        </button>
-        <button type="button" className={css.tool} aria-label={t('reload')} title={t('reload')} onClick={() => { sendCmd({ type: 'reload' }) }}>
-          <IconRefreshOutline14 />
-        </button>
-      </form>
+          {noticeText ? <div className={css.sandboxWarning} role="status">{noticeText}</div> : null}
 
-      {noticeText ? <div className={css.sandboxWarning} role="status">{noticeText}</div> : null}
-
-      <div className={css.managedStage} data-testid="managed-browser-stage">
-        {phase === 'connecting' ? (
-          <div className={css.start}>{t('managed.connecting')}</div>
-        ) : (
-          <canvas
-            ref={canvasRef}
-            tabIndex={0}
-            width={frameSize.w}
-            height={frameSize.h}
-            className={css.managedCanvas}
-            onMouseDown={(e) => { handleMouse('mousePressed', e) }}
-            onMouseUp={(e) => { handleMouse('mouseReleased', e) }}
-            onMouseMove={(e) => {
-              const now = Date.now()
-              if (e.buttons !== 0 || now - lastMoveSentRef.current >= 33) {
-                lastMoveSentRef.current = now
-                handleMouse('mouseMoved', e)
-              }
-            }}
-            onWheel={(e) => {
-              const { x, y } = canvasCoords(e)
-              sendCmd({ type: 'wheel', x, y, deltaX: e.deltaX, deltaY: e.deltaY })
-            }}
-            onKeyDown={(e) => { handleKey('keyDown', e) }}
-            onKeyUp={(e) => { handleKey('keyUp', e) }}
-            onCompositionEnd={(e) => {
-              if (e.data) sendCmd({ type: 'text', text: e.data })
-            }}
-            onPaste={(e) => {
-              const pasted = e.clipboardData.getData('text')
-              if (pasted) {
-                e.preventDefault()
-                sendCmd({ type: 'text', text: pasted })
-              }
-            }}
-            onContextMenu={(e) => { e.preventDefault() }}
-          />
-        )}
-      </div>
+          <div className={css.managedStage} data-testid="managed-browser-stage">
+            {phase === 'connecting' ? (
+              <div className={css.start}>{t('managed.connecting')}</div>
+            ) : (
+              <canvas
+                ref={canvasRef}
+                tabIndex={0}
+                width={frameSize.w}
+                height={frameSize.h}
+                className={css.managedCanvas}
+                onMouseDown={(e) => { handleMouse('mousePressed', e) }}
+                onMouseUp={(e) => { handleMouse('mouseReleased', e) }}
+                onMouseMove={(e) => {
+                  const now = Date.now()
+                  if (e.buttons !== 0 || now - lastMoveSentRef.current >= 33) {
+                    lastMoveSentRef.current = now
+                    handleMouse('mouseMoved', e)
+                  }
+                }}
+                onWheel={(e) => {
+                  const { x, y } = canvasCoords(e)
+                  sendCmd({ type: 'wheel', x, y, deltaX: e.deltaX, deltaY: e.deltaY })
+                }}
+                onKeyDown={(e) => { handleKey('keyDown', e) }}
+                onKeyUp={(e) => { handleKey('keyUp', e) }}
+                onCompositionEnd={(e) => {
+                  if (e.data) sendCmd({ type: 'text', text: e.data })
+                }}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text')
+                  if (pasted) {
+                    e.preventDefault()
+                    sendCmd({ type: 'text', text: pasted })
+                  }
+                }}
+                onContextMenu={(e) => { e.preventDefault() }}
+              />
+            )}
+          </div>
+        </>
+      )}
     </>
   )
 }
@@ -466,6 +493,7 @@ export function ManagedProfileModal({
 }): ReactNode {
   const inspected = modal.kind === 'inspect' ? modal.profile : null
   const [displayName, setDisplayName] = useState(inspected?.displayName ?? '')
+  const [engineKind, setEngineKind] = useState<ManagedBrowserEngineKind>(inspected?.engineKind ?? 'chromium_lite')
   const [siteTags, setSiteTags] = useState(inspected?.siteTags.join(', ') ?? '')
   const [notes, setNotes] = useState(inspected?.notes ?? '')
   const [editingFp, setEditingFp] = useState(modal.kind === 'create')
@@ -499,6 +527,7 @@ export function ManagedProfileModal({
       if (modal.kind === 'create') {
         const res = await createPersonalBrowserProfile({
           displayName: displayName.trim(),
+          engineKind,
           siteTags: tags,
           notes: notes.trim() || null,
           ...(fp ? { fingerprint: fp } : {}),
@@ -597,6 +626,15 @@ export function ManagedProfileModal({
               <span className={css.modalLabel}>{t('managed.modalProxy')}</span>
               <div className={css.fpMono}>{modal.profile.fingerprint.proxyServer ?? t('managed.proxyDirect')}</div>
             </div>
+            {modal.profile.fingerprint.webglRenderer ? (
+              <div className={`${css.modalField} ${css.modalFieldWide}`}>
+                <span className={css.modalLabel}>{t('managed.modalWebgl')}</span>
+                <div className={css.fpMono}>
+                  {`${modal.profile.fingerprint.webglVendor ?? ''} / ${modal.profile.fingerprint.webglRenderer}`}
+                  {modal.profile.fingerprint.audioSampleRate ? ` · ${modal.profile.fingerprint.audioSampleRate}Hz/${modal.profile.fingerprint.audioMaxChannelCount ?? 2}ch` : ''}
+                </div>
+              </div>
+            ) : null}
             <div className={`${css.modalField} ${css.modalFieldWide}`}>
               <span className={css.modalLabel}>{t('managed.modalUserAgent')}</span>
               <div className={css.fpMono}>{modal.profile.fingerprint.userAgent}</div>
@@ -616,6 +654,21 @@ export function ManagedProfileModal({
               <label className={css.modalLabel}>{t('managed.modalName')}</label>
               <input className={css.modalInput} value={displayName} placeholder={t('managed.modalNamePlaceholder')} onChange={(e) => { setDisplayName(e.target.value) }} />
             </div>
+            {modal.kind === 'create' ? (
+              <div className={`${css.modalField} ${css.modalFieldWide}`}>
+                <label className={css.modalLabel}>{t('managed.modalEngine')}</label>
+                <select
+                  className={css.modalInput}
+                  value={engineKind}
+                  onChange={(e) => { setEngineKind(e.target.value as ManagedBrowserEngineKind) }}
+                >
+                  <option value="camoucat_vnc">{t('managed.engineL3Camoucat')}</option>
+                  <option value="fingerprint_chromium_vnc">{t('managed.engineL3FpChromium')}</option>
+                  <option value="chromium_headed_vnc">{t('managed.engineL2Headed')}</option>
+                  <option value="chromium_lite">{t('managed.engineL1Lite')}</option>
+                </select>
+              </div>
+            ) : null}
             <div className={css.modalField}>
               <label className={css.modalLabel}>{t('managed.modalTags')}</label>
               <input className={css.modalInput} value={siteTags} placeholder={t('managed.tagsPlaceholder')} onChange={(e) => { setSiteTags(e.target.value) }} />

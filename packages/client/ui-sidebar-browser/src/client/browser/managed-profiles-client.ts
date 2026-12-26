@@ -5,6 +5,15 @@
  * @module
  */
 
+/** Browser engine tier selectable for a managed profile. */
+export type ManagedBrowserEngineKind = 'chromium_lite' | 'chromium_headed_vnc' | 'camoucat_vnc' | 'fingerprint_chromium_vnc'
+
+/** Honest fingerprint enforcement level reported by the engine. */
+export type ManagedFingerprintEnforcementLevel = 'basic_flags' | 'native_headed' | 'cpp_kernel'
+
+/** Classified proxy exit-IP risk tier. */
+export type ManagedProxyExitRiskLevel = 'low_isp_or_residential' | 'high_datacenter' | 'unknown'
+
 /** Plaintext persistent browser fingerprint exposed verbatim to the user (proxy password stripped). */
 export interface ManagedFingerprintView {
   readonly version: 1
@@ -26,8 +35,15 @@ export interface ManagedFingerprintView {
   readonly deviceMemory: 2 | 4 | 8 | 16 | 32
   readonly webrtcPolicy: 'default' | 'disable_non_proxied_udp'
   readonly proxyServer?: string
+  readonly fingerprintSeed?: number
+  readonly webglVendor?: string
+  readonly webglRenderer?: string
+  readonly cpuManufacturer?: 'Apple' | 'Intel' | 'AMD'
+  readonly audioSampleRate?: 44100 | 48000
+  readonly audioMaxChannelCount?: 2 | 6
   readonly lockedAt: string
   readonly collisionKey: string
+  readonly enforcementLevel?: ManagedFingerprintEnforcementLevel
 }
 
 /** Partial fingerprint overrides when creating or explicitly editing a personal profile. */
@@ -59,12 +75,18 @@ export interface ManagedBrowserProfileItem {
   readonly id: string
   readonly scope: 'system' | 'user'
   readonly sourceKind: 'managed' | 'mounted_host_profile'
+  readonly engineKind?: ManagedBrowserEngineKind
   readonly displayName: string
   readonly siteTags: readonly string[]
   readonly notes: string | null
   readonly fingerprint: ManagedFingerprintView
   readonly idleReleaseSeconds: number
   readonly status: 'active' | 'disabled'
+  readonly lastExitIp?: string | null
+  readonly lastExitCountry?: string | null
+  readonly lastExitAsn?: string | null
+  readonly lastExitOrg?: string | null
+  readonly lastExitRisk?: ManagedProxyExitRiskLevel | null
   readonly activeLease: ManagedBrowserLease | null
   readonly queueDepth: number
   readonly allowAgentUse?: boolean
@@ -85,6 +107,11 @@ export type ManagedLeaseAcquireResponse =
     readonly status: 'acquired'
     readonly lease: ManagedBrowserLease
     readonly reused: boolean
+    readonly engineKind?: ManagedBrowserEngineKind
+    readonly streamMode?: 'screencast' | 'vnc'
+    readonly vncBackend?: 'xvfb_native' | 'docker_xvfb' | 'native_headed'
+    readonly vncPassword?: string
+    readonly vncWsPath?: string
     readonly streamTicket: string
     readonly wsPath: string
   }
@@ -213,6 +240,7 @@ export async function listManagedBrowserProfiles(
  */
 export function createPersonalBrowserProfile(input: {
   readonly displayName: string
+  readonly engineKind?: ManagedBrowserEngineKind
   readonly siteTags?: readonly string[]
   readonly notes?: string | null
   readonly fingerprint?: ManagedFingerprintPatch

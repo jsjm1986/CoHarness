@@ -20,6 +20,9 @@ export type BrowserProfileErrorCode =
   | 'BROWSER_PROFILE_INVALID'
   | 'BROWSER_PROFILE_TRANSPORT'
 
+/** Browser engine tier selected for one managed profile. */
+export type BrowserEngineKind = 'chromium_lite' | 'chromium_headed_vnc' | 'camoucat_vnc' | 'fingerprint_chromium_vnc'
+
 /** Plaintext non-secret fingerprint summary visible to callers and models. */
 export interface BrowserFingerprintSummary {
   readonly platform: string
@@ -31,6 +34,7 @@ export interface BrowserFingerprintSummary {
     readonly deviceScaleFactor: number
   }
   readonly collisionKey: string
+  readonly enforcementLevel?: 'basic_flags' | 'native_headed' | 'cpp_kernel'
 }
 
 /** Authorized managed browser profile visible to one Runtime session (contains zero credentials). */
@@ -38,6 +42,7 @@ export interface AuthorizedBrowserProfile {
   readonly id: BrowserProfileId
   readonly displayName: string
   readonly scope: BrowserProfileScope
+  readonly engineKind?: BrowserEngineKind
   readonly siteTags: readonly string[]
   readonly notes: string | null
   readonly allowAgentUse: boolean
@@ -45,6 +50,7 @@ export interface AuthorizedBrowserProfile {
   readonly callerQueuePosition: number | null
   readonly occupied: boolean
   readonly controlOwner: BrowserControlOwner | null
+  readonly lastExitRisk?: 'low_isp_or_residential' | 'high_datacenter' | 'unknown' | null
   readonly fingerprintSummary: BrowserFingerprintSummary
 }
 
@@ -62,8 +68,11 @@ export type BrowserProfileAcquireResult =
     readonly status: 'acquired'
     readonly lease: BrowserProfileLease
     readonly reused: boolean
-    readonly cdpHttpEndpoint: string
-    readonly cdpWsEndpoint: string
+    readonly engineKind?: BrowserEngineKind
+    readonly agentMode?: 'cdp' | 'vnc_headed'
+    readonly vncBackend?: string
+    readonly cdpHttpEndpoint: string | null
+    readonly cdpWsEndpoint: string | null
   }
   | {
     readonly status: 'queued'

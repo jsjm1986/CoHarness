@@ -639,6 +639,14 @@ const browserProfiles = createBrowserProfileController({
   createDaemon: (callbacks) => new ManagedBrowserDaemon({
     profilesRoot: cfg.browserProfiles.profilesRoot,
     ...(cfg.browserProfiles.chromeExecutablePath === undefined ? {} : { chromeExecutablePath: cfg.browserProfiles.chromeExecutablePath }),
+    ...(cfg.browserProfiles.camoucatExecutablePath === undefined ? {} : { camoucatExecutablePath: cfg.browserProfiles.camoucatExecutablePath }),
+    ...(cfg.browserProfiles.camoucatDockerDir === undefined ? {} : { camoucatDockerDir: cfg.browserProfiles.camoucatDockerDir }),
+    ...(cfg.browserProfiles.fingerprintChromiumExecutablePath === undefined ? {} : { fingerprintChromiumExecutablePath: cfg.browserProfiles.fingerprintChromiumExecutablePath }),
+    vncDisplayBackend: cfg.browserProfiles.vncDisplayBackend,
+    vncDockerImage: cfg.browserProfiles.vncDockerImage,
+    ...(cfg.browserProfiles.nativeVncHost === undefined ? {} : { nativeVncHost: cfg.browserProfiles.nativeVncHost }),
+    ...(cfg.browserProfiles.nativeVncPort === undefined ? {} : { nativeVncPort: cfg.browserProfiles.nativeVncPort }),
+    ...(cfg.browserProfiles.nativeVncPassword === undefined ? {} : { nativeVncPassword: cfg.browserProfiles.nativeVncPassword }),
   }, callbacks),
   createBroker: (daemon, onLeaseChanged) => new GatewayBrowserStreamBroker(browserProfileService, daemon, onLeaseChanged),
 })

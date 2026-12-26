@@ -9,6 +9,7 @@ import type { IncomingMessage } from 'node:http'
 import { z } from 'zod'
 import { browserFingerprintInputSchema } from './browser-profile-fingerprint.ts'
 import { DEFAULT_SENSITIVE_URL_DENYLIST } from './browser-profile-policy.ts'
+import { CLASH_MULTIPORT_GUIDE, probeProxyExit } from './browser-profile-proxy-check.ts'
 import type { ManagedBrowserDaemon, ManagedBrowserDaemonCallbacks } from './browser-profile-daemon.ts'
 import type { GatewayBrowserStreamBroker } from './browser-profile-broker.ts'
 import {
@@ -26,9 +27,12 @@ import type { PostgresRuntimeContext } from './postgres/runtime-context.ts'
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 const uuidSchema = z.string().regex(UUID_RE, 'Expected UUID')
 
+const engineKindSchema = z.enum(['chromium_lite', 'chromium_headed_vnc', 'camoucat_vnc', 'fingerprint_chromium_vnc'])
+
 const createProfileBodySchema = z.object({
   nodeId: uuidSchema.optional(),
   sourceKind: z.enum(['managed', 'mounted_host_profile']).default('managed'),
+  engineKind: engineKindSchema.default('chromium_lite'),
   displayName: z.string().min(1).max(80),
   siteTags: z.array(z.string().max(48)).max(20).optional(),
   notes: z.string().max(500).nullable().optional(),
@@ -44,6 +48,7 @@ const createProfileBodySchema = z.object({
 
 const updateProfileBodySchema = z.object({
   displayName: z.string().min(1).max(80).optional(),
+  engineKind: engineKindSchema.optional(),
   siteTags: z.array(z.string().max(48)).max(20).optional(),
   notes: z.string().max(500).nullable().optional(),
   fingerprint: browserFingerprintInputSchema.optional(),
@@ -53,6 +58,10 @@ const updateProfileBodySchema = z.object({
   deniedUrlPatterns: z.array(z.string().max(256)).max(128).optional(),
   idleReleaseSeconds: z.number().int().min(60).max(86400).optional(),
   status: z.enum(['active', 'disabled']).optional(),
+}).strict()
+
+const proxyCheckBodySchema = z.object({
+  proxyServer: z.string().max(512).nullable().optional(),
 }).strict()
 
 const createGrantBodySchema = z.object({
@@ -229,8 +238,15 @@ export async function handleAdminBrowserProfiles(
         engine,
         hostMountAllowedRoots: controller.hostMountAllowedRoots,
         defaultDeniedUrlPatterns: DEFAULT_SENSITIVE_URL_DENYLIST,
+        clashMultiportGuide: CLASH_MULTIPORT_GUIDE,
       },
     }
+  }
+
+  if (pathname === '/admin/api/browser-profiles/proxy-check' && method === 'POST') {
+    const data = parseJsonBody(body, proxyCheckBodySchema)
+    const check = await probeProxyExit(data.proxyServer ?? null)
+    return { status: 200, body: { check } }
   }
 
   const adminUserId = await resolveUserUuid(context.pool, context.organizationId, adminPublicUserId)
@@ -254,6 +270,7 @@ export async function handleAdminBrowserProfiles(
       ownerUserId: null,
       createdByUserId: adminUserId,
       sourceKind: data.sourceKind,
+      engineKind: data.engineKind,
       displayName: data.displayName,
       ...(data.siteTags !== undefined ? { siteTags: data.siteTags } : {}),
       ...(data.notes !== undefined ? { notes: data.notes } : {}),
@@ -317,6 +334,16 @@ export async function handleAdminBrowserProfiles(
     return { status: 200, body: { reset: true, profile: await controller.service.getProfile(profileId) } }
   }
 
+  if (subpath === 'proxy-check' && method === 'POST') {
+    const data = parseJsonBody(body, proxyCheckBodySchema)
+    const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
+    if (rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
+    const targetProxy = data.proxyServer !== undefined ? data.proxyServer : (rawFp.proxyServer ?? null)
+    const check = await probeProxyExit(targetProxy)
+    const recorded = await controller.service.recordProxyCheckResult(profileId, adminUserId, 'admin_maintenance', check)
+    return { status: 200, body: { check, profile: recorded.profile, collisions: recorded.collisions } }
+  }
+
   if (subpath === 'maintenance-session' && method === 'POST') {
     const result = await controller.service.acquireAdminMaintenanceLease(profileId, adminUserId)
     if (result.status === 'queued') {
@@ -324,6 +351,37 @@ export async function handleAdminBrowserProfiles(
     }
     await controller.refreshLiveCache(profileId)
     await controller.service.markVerifiedLogin(profileId)
+    const profile = await controller.service.getProfile(profileId)
+    const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
+    if (profile === null || rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
+    if (profile.engineKind !== 'chromium_lite') {
+      const vncSession = await controller.daemon.ensureVncRunning(profile, rawFp)
+      const vncTicket = controller.broker.reserveTicket({
+        organizationId: context.organizationId,
+        profileId,
+        leaseId: result.lease.id,
+        fencing: result.lease.fencing,
+        holderKey: result.lease.holderKey,
+        holderKind: 'admin_maintenance',
+        actorUserId: adminUserId,
+        runtimeId: null,
+        rootSessionId: null,
+        streamMode: 'vnc',
+      })
+      return {
+        status: 200,
+        body: {
+          lease: result.lease,
+          engineKind: profile.engineKind,
+          streamMode: 'vnc',
+          vncBackend: vncSession.backend,
+          vncPassword: vncSession.vncPassword,
+          streamTicket: vncTicket.ticket,
+          vncWsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
+          wsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
+        },
+      }
+    }
     const ticket = controller.broker.reserveTicket({
       organizationId: context.organizationId,
       profileId,
@@ -334,8 +392,83 @@ export async function handleAdminBrowserProfiles(
       actorUserId: adminUserId,
       runtimeId: null,
       rootSessionId: null,
+      streamMode: 'screencast',
     })
-    return { status: 200, body: { lease: result.lease, streamTicket: ticket.ticket, wsPath: `/api/browser-profiles/ws?ticket=${ticket.ticket}` } }
+    return {
+      status: 200,
+      body: {
+        lease: result.lease,
+        engineKind: profile.engineKind,
+        streamMode: 'screencast',
+        streamTicket: ticket.ticket,
+        wsPath: `/api/browser-profiles/ws?ticket=${ticket.ticket}`,
+      },
+    }
+  }
+
+  if (subpath === 'maintenance-restart' && method === 'POST') {
+    const profile = await controller.service.getProfile(profileId)
+    const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
+    if (profile === null || rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
+    controller.broker.disconnectProfile(profileId, 'maintenance-restart')
+    await controller.daemon.stopProfile(profileId)
+    const result = await controller.service.acquireAdminMaintenanceLease(profileId, adminUserId)
+    if (result.status === 'queued') {
+      return { status: 409, body: { error: 'profile-in-use', ...result } }
+    }
+    await controller.refreshLiveCache(profileId)
+    if (profile.engineKind !== 'chromium_lite') {
+      const vncSession = await controller.daemon.ensureVncRunning(profile, rawFp)
+      const vncTicket = controller.broker.reserveTicket({
+        organizationId: context.organizationId,
+        profileId,
+        leaseId: result.lease.id,
+        fencing: result.lease.fencing,
+        holderKey: result.lease.holderKey,
+        holderKind: 'admin_maintenance',
+        actorUserId: adminUserId,
+        runtimeId: null,
+        rootSessionId: null,
+        streamMode: 'vnc',
+      })
+      return {
+        status: 200,
+        body: {
+          restarted: true,
+          lease: result.lease,
+          engineKind: profile.engineKind,
+          streamMode: 'vnc',
+          vncBackend: vncSession.backend,
+          vncPassword: vncSession.vncPassword,
+          streamTicket: vncTicket.ticket,
+          vncWsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
+          wsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
+        },
+      }
+    }
+    const ticket = controller.broker.reserveTicket({
+      organizationId: context.organizationId,
+      profileId,
+      leaseId: result.lease.id,
+      fencing: result.lease.fencing,
+      holderKey: result.lease.holderKey,
+      holderKind: 'admin_maintenance',
+      actorUserId: adminUserId,
+      runtimeId: null,
+      rootSessionId: null,
+      streamMode: 'screencast',
+    })
+    return {
+      status: 200,
+      body: {
+        restarted: true,
+        lease: result.lease,
+        engineKind: profile.engineKind,
+        streamMode: 'screencast',
+        streamTicket: ticket.ticket,
+        wsPath: `/api/browser-profiles/ws?ticket=${ticket.ticket}`,
+      },
+    }
   }
 
   if (subpath === 'force-release' && method === 'POST') {
@@ -460,7 +593,22 @@ export async function handleAccountBrowserProfiles(
         handoffReason: null,
       },
     })
-    return { status: 200, body: { items: sanitized, engineAvailable: engine.available, canCreatePersonal: runtimeKind === 'user' } }
+    return {
+      status: 200,
+      body: {
+        items: sanitized,
+        engineAvailable: engine.available,
+        engines: engine.engines,
+        resolvedVncBackend: engine.resolvedVncBackend,
+        canCreatePersonal: runtimeKind === 'user',
+      },
+    }
+  }
+
+  if (pathname === '/account/api/browser-profiles/proxy-check' && method === 'POST') {
+    const data = parseJsonBody(body, proxyCheckBodySchema)
+    const check = await probeProxyExit(data.proxyServer ?? null)
+    return { status: 200, body: { check } }
   }
 
   if (pathname === '/account/api/browser-profiles/personal' && method === 'POST') {
@@ -474,6 +622,7 @@ export async function handleAccountBrowserProfiles(
       ownerUserId: userId,
       createdByUserId: userId,
       sourceKind: 'managed',
+      engineKind: data.engineKind,
       displayName: data.displayName,
       ...(data.siteTags !== undefined ? { siteTags: data.siteTags } : {}),
       ...(data.notes !== undefined ? { notes: data.notes } : {}),
@@ -521,10 +670,23 @@ export async function handleAccountBrowserProfiles(
     }
   }
 
-  const opMatch = /^\/account\/api\/browser-profiles\/([0-9a-f-]+)\/(lease\/acquire|lease\/handoff|lease\/release|queue\/cancel)$/iu.exec(pathname)
+  const opMatch = /^\/account\/api\/browser-profiles\/([0-9a-f-]+)\/(lease\/acquire|lease\/handoff|lease\/release|queue\/cancel|proxy-check)$/iu.exec(pathname)
   if (opMatch === null || !UUID_RE.test(opMatch[1]!) || method !== 'POST') return undefined
   const profileId = opMatch[1]!
   const op = opMatch[2]!
+
+  if (op === 'proxy-check') {
+    const authorized = await controller.service.listAuthorizedForSession(makeCaller('__sidebar__'))
+    if (!authorized.some(p => p.id === profileId)) {
+      throw new BrowserProfileError(403, 'profile-not-authorized', 'You do not have access to this browser profile')
+    }
+    const data = parseJsonBody(body, proxyCheckBodySchema)
+    const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
+    if (rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
+    const check = await probeProxyExit(data.proxyServer !== undefined ? data.proxyServer : (rawFp.proxyServer ?? null))
+    const recorded = await controller.service.recordProxyCheckResult(profileId, userId, 'human', check)
+    return { status: 200, body: { check, profile: recorded.profile, collisions: recorded.collisions } }
+  }
 
   if (op === 'lease/acquire') {
     const data = parseJsonBody(body, sessionLeaseBodySchema)
@@ -533,6 +695,39 @@ export async function handleAccountBrowserProfiles(
     const result = await controller.service.acquireSessionLease(profileId, caller, data.controlOwner ?? 'human')
     if (result.status === 'queued') return { status: 200, body: result }
     await controller.refreshLiveCache(profileId)
+    const profile = await controller.service.getProfile(profileId)
+    const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
+    if (profile === null || rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
+    if (profile.engineKind !== 'chromium_lite') {
+      const vncSession = await controller.daemon.ensureVncRunning(profile, rawFp)
+      const vncTicket = controller.broker.reserveTicket({
+        organizationId: context.organizationId,
+        profileId,
+        leaseId: result.lease.id,
+        fencing: result.lease.fencing,
+        holderKey: result.lease.holderKey,
+        holderKind: 'session',
+        actorUserId: userId,
+        runtimeId,
+        rootSessionId: data.sessionId,
+        streamMode: 'vnc',
+      })
+      return {
+        status: 200,
+        body: {
+          status: 'acquired',
+          lease: result.lease,
+          reused: result.reused,
+          engineKind: profile.engineKind,
+          streamMode: 'vnc',
+          vncBackend: vncSession.backend,
+          vncPassword: vncSession.vncPassword,
+          streamTicket: vncTicket.ticket,
+          vncWsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
+          wsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
+        },
+      }
+    }
     const ticket = controller.broker.reserveTicket({
       organizationId: context.organizationId,
       profileId,
@@ -543,6 +738,7 @@ export async function handleAccountBrowserProfiles(
       actorUserId: userId,
       runtimeId,
       rootSessionId: data.sessionId,
+      streamMode: 'screencast',
     })
     return {
       status: 200,
@@ -550,6 +746,8 @@ export async function handleAccountBrowserProfiles(
         status: 'acquired',
         lease: result.lease,
         reused: result.reused,
+        engineKind: profile.engineKind,
+        streamMode: 'screencast',
         streamTicket: ticket.ticket,
         wsPath: `/api/browser-profiles/ws?ticket=${ticket.ticket}`,
       },
@@ -674,6 +872,7 @@ export async function handleRuntimeBrowserProfiles(
         id: p.id,
         displayName: p.displayName,
         scope: p.scope,
+        engineKind: p.engineKind,
         siteTags: p.siteTags,
         notes: p.notes,
         allowAgentUse: p.allowAgentUse === true,
@@ -681,12 +880,14 @@ export async function handleRuntimeBrowserProfiles(
         callerQueuePosition: p.callerQueuePosition ?? null,
         occupied: p.activeLease !== null && !p.callerHoldsLease,
         controlOwner: p.callerHoldsLease ? p.activeLease?.controlOwner ?? null : null,
+        lastExitRisk: p.lastExitRisk,
         fingerprintSummary: {
           platform: p.fingerprint.platform,
           locale: p.fingerprint.locale,
           timezoneId: p.fingerprint.timezoneId,
           viewport: p.fingerprint.viewport,
           collisionKey: p.fingerprint.collisionKey,
+          enforcementLevel: p.fingerprint.enforcementLevel,
         },
       })),
     }
@@ -716,6 +917,20 @@ export async function handleRuntimeBrowserProfiles(
     const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
     if (profile === null || rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
 
+    if (profile.engineKind !== 'chromium_lite') {
+      const vncSession = await controller.daemon.ensureVncRunning(profile, rawFp)
+      return {
+        status: 'acquired',
+        lease,
+        reused: result.reused,
+        engineKind: profile.engineKind,
+        agentMode: 'vnc_headed',
+        vncBackend: vncSession.backend,
+        cdpHttpEndpoint: null,
+        cdpWsEndpoint: null,
+      }
+    }
+
     const cdp = await controller.daemon.issueFilteredCdpEndpoint(profile, rawFp, {
       leaseId: lease.id,
       fencing: lease.fencing,
@@ -727,6 +942,8 @@ export async function handleRuntimeBrowserProfiles(
       status: 'acquired',
       lease,
       reused: result.reused,
+      engineKind: profile.engineKind,
+      agentMode: 'cdp',
       cdpHttpEndpoint: cdp.httpEndpoint,
       cdpWsEndpoint: cdp.wsEndpoint,
     }

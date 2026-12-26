@@ -9,7 +9,7 @@ const CODING_VIEW_162_CHECKSUM = '4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a2
 const THREAD_MESSAGES_163_CHECKSUM = 'ee0deebabf155d9ac7c6ae5d7b63376b30c597244729e0d7b022de6e1b20c50b'
 const DOCUMENT_CATALOG_INVALIDATION_164_CHECKSUM = '61672f32d0da12e0ddbb1fc5dc0652518d4417ff925003677f215edfc4e7cbc9'
 const SESSION_SHARES_165_CHECKSUM = '62f6fbff44c216256ff2cf15828c39f8434ef31622675ca7c6f6f8765379c677'
-const BROWSER_PROFILES_166_CHECKSUM = '2d07c0fdd7a3f3592e2b8376384d238b81552e7840948f7ad0183675d78f74a6'
+const BROWSER_PROFILES_166_CHECKSUM = '3997862588bb3400081ba26d8233c6fa86236a47eb2fa78c4b20085ff8c7d62b'
 const dispositions = {safe:'restore-safe',reset:'reset-and-review',node:'node-owned',ephemeral:'ephemeral'} as const
 export type GovernanceColumnDisposition = typeof dispositions[keyof typeof dispositions]
 export interface GovernanceRebuildColumn {name:string;disposition:GovernanceColumnDisposition}
@@ -277,8 +277,8 @@ export const governanceRebuildTables = {
   browser_profile_leases: columns({ ephemeral: 'acquired_at,actor_user_id,control_owner,fencing,handoff_reason,heartbeat_at,holder_key,holder_kind,id,last_activity_at,organization_id,profile_id,release_reason,released_at,root_session_id,runtime_id,state' }),
   browser_profile_queue: columns({ ephemeral: 'actor_user_id,holder_key,id,lease_id,organization_id,position,profile_id,queued_at,root_session_id,runtime_id,settled_at,state' }),
   browser_profiles: columns({
-    safe: 'allowed_domains,created_at,created_by_user_id,deleted_at,denied_url_patterns,disable_devtools,display_name,fencing_seq,fingerprint_config,id,idle_release_seconds,last_verified_login_at,node_id,notes,organization_id,owner_user_id,queue_seq,scope,site_tags,source_kind,updated_at,url_policy_mode',
-    node: 'host_profile_directory,host_user_data_dir,storage_subpath',
+    safe: 'allowed_domains,created_at,created_by_user_id,deleted_at,denied_url_patterns,disable_devtools,display_name,engine_kind,fencing_seq,fingerprint_config,id,idle_release_seconds,last_verified_login_at,node_id,notes,organization_id,owner_user_id,queue_seq,scope,site_tags,source_kind,updated_at,url_policy_mode',
+    node: 'host_profile_directory,host_user_data_dir,last_exit_asn,last_exit_country,last_exit_ip,last_exit_org,last_exit_risk,last_proxy_checked_at,storage_subpath',
     reset: 'status',
   }),
 } as const

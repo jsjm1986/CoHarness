@@ -179,6 +179,49 @@
   outline: none;
 }
 
+.bp-viewer-vnc-stage {
+  width: 100%;
+  min-height: 540px;
+  height: 62vh;
+  max-height: 780px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: #0d1016;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bp-viewer-vnc-stage canvas {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.bp-proxy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.bp-clash-guide {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  overflow: auto;
+  white-space: pre;
+}
+
 .bp-viewer-notice {
   font-size: 12px;
   color: var(--warning-ink);

@@ -11,6 +11,7 @@
 
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
+import { connect as netConnect } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket } from 'ws'
 import { z } from 'zod'
@@ -36,6 +37,7 @@ export interface BrowserStreamTicketPayload {
   readonly actorUserId: string
   readonly runtimeId: string | null
   readonly rootSessionId: string | null
+  readonly streamMode?: 'screencast' | 'vnc'
 }
 
 interface PendingTicket extends BrowserStreamTicketPayload {
@@ -52,6 +54,16 @@ interface ActiveViewer {
   readonly actorUserId: string
   readonly ws: WebSocket
   readonly detach: () => void
+}
+
+interface ActiveVncViewer {
+  readonly profileId: string
+  readonly leaseId: string
+  readonly fencing: number
+  readonly holderKey: string
+  readonly holderKind: BrowserLeaseHolderKind
+  readonly ws: WebSocket
+  readonly close: () => void
 }
 
 const clientCommandSchema = z.discriminatedUnion('type', [
@@ -99,8 +111,10 @@ const clientCommandSchema = z.discriminatedUnion('type', [
  */
 export class GatewayBrowserStreamBroker {
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 })
+  private readonly vncWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 })
   private readonly tickets = new Map<string, PendingTicket>()
   private readonly viewers = new Map<string, Set<ActiveViewer>>()
+  private readonly vncViewers = new Map<string, Set<ActiveVncViewer>>()
 
   constructor(
     private readonly service: BrowserProfileService,
@@ -213,6 +227,98 @@ export class GatewayBrowserStreamBroker {
     return true
   }
 
+  /** Accept a binary RFB WebSocket upgrade for `/api/browser-profiles/vnc?ticket=...` (L2/L3 zero-CDP engines). */
+  async acceptVncUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, ticketId: string): Promise<boolean> {
+    const pending = this.tickets.get(ticketId)
+    if (pending === undefined || pending.streamMode !== 'vnc') {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      return false
+    }
+    this.tickets.delete(ticketId)
+    clearTimeout(pending.timeout)
+
+    const profile = await this.service.getProfile(pending.profileId)
+    const rawFp = await this.service.getRawFingerprintForLaunch(pending.profileId)
+    if (profile === null || rawFp === null || profile.status !== 'active'
+      || profile.engineKind === 'chromium_lite'
+      || profile.activeLease === null
+      || profile.activeLease.id !== pending.leaseId
+      || profile.activeLease.fencing !== pending.fencing) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      return false
+    }
+
+    let vncSession: Awaited<ReturnType<ManagedBrowserDaemon['ensureVncRunning']>>
+    try {
+      vncSession = await this.daemon.ensureVncRunning(profile, rawFp)
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to start VNC browser'
+      console.warn(`[browser-profiles] VNC session attach failed for ${pending.profileId}: ${msg}`)
+      const body = JSON.stringify({ error: error instanceof BrowserProfileError ? error.code : 'vnc-start-failed', message: msg })
+      socket.end(`HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+      return false
+    }
+
+    this.vncWss.handleUpgrade(req, socket, head, (ws) => {
+      const tcp = netConnect(vncSession.vncPort, vncSession.vncHost)
+      let closed = false
+      const heartbeatTimer = setInterval(() => {
+        void this.service.heartbeatLease(pending.profileId, pending.holderKey, false).then((lease) => {
+          if (lease === null || lease.id !== pending.leaseId || lease.fencing !== pending.fencing) {
+            closeAll(4003, 'lease-expired')
+          }
+        }).catch(() => {})
+      }, 20_000).unref()
+
+      const closeAll = (code?: number, reason?: string) => {
+        if (closed) return
+        closed = true
+        clearInterval(heartbeatTimer)
+        try { tcp.destroy() } catch {}
+        try {
+          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+            if (code !== undefined) ws.close(code, reason)
+            else ws.close()
+          }
+        } catch {}
+        const currentSet = this.vncViewers.get(pending.profileId)
+        currentSet?.delete(viewer)
+        if (currentSet?.size === 0) this.vncViewers.delete(pending.profileId)
+      }
+
+      const viewer: ActiveVncViewer = {
+        profileId: pending.profileId,
+        leaseId: pending.leaseId,
+        fencing: pending.fencing,
+        holderKey: pending.holderKey,
+        holderKind: pending.holderKind,
+        ws,
+        close: () => closeAll(4003, 'authorization-revoked'),
+      }
+      let set = this.vncViewers.get(pending.profileId)
+      if (!set) { set = new Set(); this.vncViewers.set(pending.profileId, set) }
+      set.add(viewer)
+
+      tcp.on('data', (chunk: Buffer) => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(chunk)
+      })
+      ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
+        if (tcp.destroyed) return
+        const buf = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)
+        tcp.write(buf)
+        // Touch lease activity opportunistically on human RFB input frames (KeyEvent=4, PointerEvent=5).
+        if (buf.length > 0 && (buf[0] === 4 || buf[0] === 5)) {
+          void this.service.heartbeatLease(pending.profileId, pending.holderKey, true).catch(() => {})
+        }
+      })
+      tcp.on('close', () => closeAll())
+      tcp.on('error', () => closeAll())
+      ws.on('close', () => closeAll())
+      ws.on('error', () => closeAll())
+    })
+    return true
+  }
+
   /** Broadcast updated human ↔ agent control state to all connected viewers of one profile. */
   broadcastControlState(profileId: string, controlOwner: BrowserControlOwner, handoffReason: string | null): void {
     const set = this.viewers.get(profileId)
@@ -239,14 +345,24 @@ export class GatewayBrowserStreamBroker {
       }
       this.viewers.delete(profileId)
     }
+    const vncSet = this.vncViewers.get(profileId)
+    if (vncSet) {
+      for (const v of [...vncSet]) {
+        v.close()
+      }
+      this.vncViewers.delete(profileId)
+    }
   }
 
   /** Close all tickets and active WebSocket streams on Gateway shutdown. */
   dispose(): void {
     for (const t of this.tickets.values()) clearTimeout(t.timeout)
     this.tickets.clear()
-    for (const profileId of [...this.viewers.keys()]) this.disconnectProfile(profileId, 'gateway-shutdown')
+    for (const profileId of new Set([...this.viewers.keys(), ...this.vncViewers.keys()])) {
+      this.disconnectProfile(profileId, 'gateway-shutdown')
+    }
     this.wss.close()
+    this.vncWss.close()
   }
 
   private async handleClientMessage(

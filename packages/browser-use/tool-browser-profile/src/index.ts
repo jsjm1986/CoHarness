@@ -162,6 +162,8 @@ export function apply(ctx: Context): void {
           reused: { type: 'boolean' },
           leaseId: { type: 'string' },
           controlOwner: { type: 'string' },
+          engineKind: { type: 'string' },
+          agentMode: { type: 'string' },
           cdpHttpEndpoint: { type: 'string' },
           cdpWsEndpoint: { type: 'string' },
           queuePosition: { type: 'integer' },
@@ -174,6 +176,12 @@ export function apply(ctx: Context): void {
           return [{
             type: 'text',
             text: `Profile ${value.profileId} is currently occupied${value.holderUsername ? ` by ${value.holderUsername}` : ''}. Queued at position #${value.queuePosition ?? 1} (${value.aheadCount ?? 0} ahead).`,
+          }]
+        }
+        if (value.agentMode === 'vnc_headed') {
+          return [{
+            type: 'text',
+            text: `Acquired zero-CDP headed profile ${value.profileId} (${value.engineKind ?? 'vnc'}, control: ${value.controlOwner}). Use GUI/human-in-the-loop interaction or call browser_profile_handoff(handoff_human) for login/2FA without attaching CDP.`,
           }]
         }
         return [{
@@ -201,8 +209,10 @@ export function apply(ctx: Context): void {
         reused: result.reused,
         leaseId: String(result.lease.id),
         controlOwner: result.lease.controlOwner,
-        cdpHttpEndpoint: result.cdpHttpEndpoint,
-        cdpWsEndpoint: result.cdpWsEndpoint,
+        ...(result.engineKind === undefined ? {} : { engineKind: result.engineKind }),
+        ...(result.agentMode === undefined ? {} : { agentMode: result.agentMode }),
+        ...(result.cdpHttpEndpoint === null ? {} : { cdpHttpEndpoint: result.cdpHttpEndpoint }),
+        ...(result.cdpWsEndpoint === null ? {} : { cdpWsEndpoint: result.cdpWsEndpoint }),
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Attach managed browser profile', kind: 'other', rawInput: args }),

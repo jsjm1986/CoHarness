@@ -7626,7 +7626,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AuthorizedBrowserProfile',
-    declaration: 'export interface AuthorizedBrowserProfile {\n    readonly id: BrowserProfileId;\n    readonly displayName: string;\n    readonly scope: BrowserProfileScope;\n    readonly siteTags: readonly string[];\n    readonly notes: string | null;\n    readonly allowAgentUse: boolean;\n    readonly callerHoldsLease: boolean;\n    readonly callerQueuePosition: number | null;\n    readonly occupied: boolean;\n    readonly controlOwner: BrowserControlOwner | null;\n    readonly fingerprintSummary: BrowserFingerprintSummary;\n}',
+    declaration: 'export interface AuthorizedBrowserProfile {\n    readonly id: BrowserProfileId;\n    readonly displayName: string;\n    readonly scope: BrowserProfileScope;\n    readonly engineKind?: BrowserEngineKind;\n    readonly siteTags: readonly string[];\n    readonly notes: string | null;\n    readonly allowAgentUse: boolean;\n    readonly callerHoldsLease: boolean;\n    readonly callerQueuePosition: number | null;\n    readonly occupied: boolean;\n    readonly controlOwner: BrowserControlOwner | null;\n    readonly lastExitRisk?: \'low_isp_or_residential\' | \'high_datacenter\' | \'unknown\' | null;\n    readonly fingerprintSummary: BrowserFingerprintSummary;\n}',
   },
   {
     name: 'AutomationCandidate',
@@ -7689,8 +7689,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type BrowserControlOwner = \'human\' | \'agent\';',
   },
   {
+    name: 'BrowserEngineKind',
+    declaration: 'export type BrowserEngineKind = \'chromium_lite\' | \'chromium_headed_vnc\' | \'camoucat_vnc\' | \'fingerprint_chromium_vnc\';',
+  },
+  {
     name: 'BrowserFingerprintSummary',
-    declaration: 'export interface BrowserFingerprintSummary {\n    readonly platform: string;\n    readonly locale: string;\n    readonly timezoneId: string;\n    readonly viewport: {\n        readonly width: number;\n        readonly height: number;\n        readonly deviceScaleFactor: number;\n    };\n    readonly collisionKey: string;\n}',
+    declaration: 'export interface BrowserFingerprintSummary {\n    readonly platform: string;\n    readonly locale: string;\n    readonly timezoneId: string;\n    readonly viewport: {\n        readonly width: number;\n        readonly height: number;\n        readonly deviceScaleFactor: number;\n    };\n    readonly collisionKey: string;\n    readonly enforcementLevel?: \'basic_flags\' | \'native_headed\' | \'cpp_kernel\';\n}',
   },
   {
     name: 'BrowserLeaseId',
@@ -7698,7 +7702,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'BrowserProfileAcquireResult',
-    declaration: 'export type BrowserProfileAcquireResult = {\n    readonly status: \'acquired\';\n    readonly lease: BrowserProfileLease;\n    readonly reused: boolean;\n    readonly cdpHttpEndpoint: string;\n    readonly cdpWsEndpoint: string;\n} | {\n    readonly status: \'queued\';\n    readonly queueId: string;\n    readonly position: number;\n    readonly aheadCount: number;\n    readonly holderUsername: string | null;\n};',
+    declaration: 'export type BrowserProfileAcquireResult = {\n    readonly status: \'acquired\';\n    readonly lease: BrowserProfileLease;\n    readonly reused: boolean;\n    readonly engineKind?: BrowserEngineKind;\n    readonly agentMode?: \'cdp\' | \'vnc_headed\';\n    readonly vncBackend?: string;\n    readonly cdpHttpEndpoint: string | null;\n    readonly cdpWsEndpoint: string | null;\n} | {\n    readonly status: \'queued\';\n    readonly queueId: string;\n    readonly position: number;\n    readonly aheadCount: number;\n    readonly holderUsername: string | null;\n};',
   },
   {
     name: 'BrowserProfileId',

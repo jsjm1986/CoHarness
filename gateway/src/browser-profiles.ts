@@ -11,10 +11,17 @@ import {
   generateUniqueFingerprint,
   mergeFingerprintUpdate,
   toPlaintextFingerprintView,
+  type BrowserEngineKind,
   type BrowserFingerprintConfig,
   type BrowserFingerprintInput,
+  type FingerprintEnforcementLevel,
   type FingerprintPlatform,
 } from './browser-profile-fingerprint.ts'
+import {
+  findExitIpCollisions,
+  type ProxyExitCheckResult,
+  type ProxyExitRiskLevel,
+} from './browser-profile-proxy-check.ts'
 import {
   DEFAULT_SENSITIVE_URL_DENYLIST,
   validateHostProfileMountPath,
@@ -39,9 +46,11 @@ export type BrowserLeaseHolderKind = 'session' | 'admin_maintenance'
 export type BrowserAuditActorMode = 'human' | 'agent' | 'admin_maintenance' | 'system'
 export type BrowserAuditEventType =
   | 'profile.created' | 'profile.updated' | 'profile.mounted' | 'profile.detached'
-  | 'profile.reset' | 'profile.deleted' | 'grant.created' | 'grant.revoked'
+  | 'profile.reset' | 'profile.deleted' | 'proxy.checked' | 'grant.created' | 'grant.revoked'
   | 'lease.acquired' | 'lease.queued' | 'lease.handoff' | 'lease.released'
   | 'navigation.allowed' | 'navigation.blocked' | 'devtools.blocked' | 'cdp.blocked'
+
+export type { BrowserEngineKind, FingerprintEnforcementLevel, ProxyExitCheckResult, ProxyExitRiskLevel }
 
 /** Active lease snapshot for a managed browser profile. */
 export interface BrowserProfileLeaseView {
@@ -87,17 +96,25 @@ export interface BrowserProfileView {
   readonly ownerPublicUserId: number | null
   readonly ownerUsername: string | null
   readonly sourceKind: BrowserProfileSourceKind
+  readonly engineKind: BrowserEngineKind
   readonly displayName: string
   readonly siteTags: readonly string[]
   readonly notes: string | null
   readonly storageSubpath: string | null
   readonly hostUserDataDir: string | null
   readonly hostProfileDirectory: string | null
-  readonly fingerprint: BrowserFingerprintConfig & { readonly collisionKey: string }
+  readonly fingerprint: BrowserFingerprintConfig & { readonly collisionKey: string; readonly enforcementLevel: FingerprintEnforcementLevel }
   readonly policy: BrowserUrlPolicy
   readonly idleReleaseSeconds: number
   readonly status: BrowserProfileStatus
   readonly lastVerifiedLoginAt: string | null
+  readonly lastExitIp: string | null
+  readonly lastExitCountry: string | null
+  readonly lastExitAsn: string | null
+  readonly lastExitOrg: string | null
+  readonly lastExitRisk: ProxyExitRiskLevel | null
+  readonly lastProxyCheckedAt: string | null
+  readonly ipCollisions?: readonly { readonly profileId: string; readonly displayName: string; readonly sharedSiteTags: readonly string[] }[]
   readonly createdAt: string
   readonly updatedAt: string
   readonly activeLease: BrowserProfileLeaseView | null
@@ -170,6 +187,7 @@ export interface CreateBrowserProfileInput {
   readonly ownerUserId: string | null
   readonly createdByUserId: string
   readonly sourceKind: BrowserProfileSourceKind
+  readonly engineKind?: BrowserEngineKind
   readonly displayName: string
   readonly siteTags?: readonly string[]
   readonly notes?: string | null
@@ -186,6 +204,7 @@ export interface CreateBrowserProfileInput {
 /** Update input for an existing browser profile. */
 export interface UpdateBrowserProfileInput {
   readonly displayName?: string
+  readonly engineKind?: BrowserEngineKind
   readonly siteTags?: readonly string[]
   readonly notes?: string | null
   readonly fingerprint?: BrowserFingerprintInput
@@ -242,6 +261,7 @@ interface ProfileRow {
   owner_public_id: number | null
   owner_username: string | null
   source_kind: BrowserProfileSourceKind
+  engine_kind: BrowserEngineKind
   display_name: string
   site_tags: string[]
   notes: string | null
@@ -256,6 +276,12 @@ interface ProfileRow {
   idle_release_seconds: number
   status: BrowserProfileStatus
   last_verified_login_at: Date | string | null
+  last_exit_ip: string | null
+  last_exit_country: string | null
+  last_exit_asn: string | null
+  last_exit_org: string | null
+  last_exit_risk: ProxyExitRiskLevel | null
+  last_proxy_checked_at: Date | string | null
   created_at: Date | string
   updated_at: Date | string
   lease_id: string | null
@@ -307,13 +333,14 @@ function mapProfileRow(row: ProfileRow): BrowserProfileView {
     ownerPublicUserId: row.owner_public_id,
     ownerUsername: row.owner_username,
     sourceKind: row.source_kind,
+    engineKind: row.engine_kind ?? 'chromium_lite',
     displayName: row.display_name,
     siteTags: row.site_tags ?? [],
     notes: row.notes,
     storageSubpath: row.storage_subpath,
     hostUserDataDir: row.host_user_data_dir,
     hostProfileDirectory: row.host_profile_directory,
-    fingerprint: toPlaintextFingerprintView(fp),
+    fingerprint: toPlaintextFingerprintView(fp, row.engine_kind ?? 'chromium_lite'),
     policy: {
       disableDevtools: row.disable_devtools,
       urlPolicyMode: row.url_policy_mode,
@@ -323,6 +350,12 @@ function mapProfileRow(row: ProfileRow): BrowserProfileView {
     idleReleaseSeconds: row.idle_release_seconds,
     status: row.status,
     lastVerifiedLoginAt: isoString(row.last_verified_login_at),
+    lastExitIp: row.last_exit_ip ?? null,
+    lastExitCountry: row.last_exit_country ?? null,
+    lastExitAsn: row.last_exit_asn ?? null,
+    lastExitOrg: row.last_exit_org ?? null,
+    lastExitRisk: row.last_exit_risk ?? null,
+    lastProxyCheckedAt: isoString(row.last_proxy_checked_at),
     createdAt: isoString(row.created_at)!,
     updatedAt: isoString(row.updated_at)!,
     activeLease,
@@ -335,11 +368,14 @@ const BASE_PROFILE_SELECT = `
   SELECT
     bp.id, bp.organization_id, bp.node_id, cn.name AS node_name, bp.scope,
     bp.owner_user_id, ou.public_id AS owner_public_id, ou.username AS owner_username,
-    bp.source_kind, bp.display_name, bp.site_tags, bp.notes,
+    bp.source_kind, bp.engine_kind, bp.display_name, bp.site_tags, bp.notes,
     bp.storage_subpath, bp.host_user_data_dir, bp.host_profile_directory,
     bp.fingerprint_config, bp.disable_devtools, bp.url_policy_mode,
     bp.allowed_domains, bp.denied_url_patterns, bp.idle_release_seconds,
-    bp.status, bp.last_verified_login_at, bp.created_at, bp.updated_at,
+    bp.status, bp.last_verified_login_at,
+    bp.last_exit_ip, bp.last_exit_country, bp.last_exit_asn,
+    bp.last_exit_org, bp.last_exit_risk, bp.last_proxy_checked_at,
+    bp.created_at, bp.updated_at,
     l.id AS lease_id, l.fencing AS lease_fencing, l.holder_key AS lease_holder_key,
     l.holder_kind AS lease_holder_kind, l.runtime_id AS lease_runtime_id,
     l.root_session_id AS lease_root_session_id, l.actor_user_id AS lease_actor_user_id,
@@ -399,7 +435,11 @@ export class BrowserProfileService {
       `${BASE_PROFILE_SELECT} WHERE ${clauses.join(' AND ')} ORDER BY bp.scope ASC, bp.created_at DESC`,
       params,
     )
-    return rows.map(mapProfileRow)
+    const profiles = rows.map(mapProfileRow)
+    return profiles.map(p => ({
+      ...p,
+      ipCollisions: findExitIpCollisions(p, profiles.filter(peer => peer.nodeId === p.nodeId)),
+    }))
   }
 
   /** Read one profile by ID within the organization, or null if deleted/missing. */
@@ -408,7 +448,26 @@ export class BrowserProfileService {
       `${BASE_PROFILE_SELECT} WHERE bp.organization_id = $1 AND bp.id = $2 AND bp.deleted_at IS NULL`,
       [this.organizationId, profileId],
     )
-    return rows[0] === undefined ? null : mapProfileRow(rows[0])
+    if (rows[0] === undefined) return null
+    const profile = mapProfileRow(rows[0])
+    const collisions = await this.loadSameNodeIpCollisions(profile)
+    return { ...profile, ipCollisions: collisions }
+  }
+
+  private async loadSameNodeIpCollisions(
+    profile: Pick<BrowserProfileView, 'id' | 'nodeId' | 'lastExitIp' | 'siteTags'>,
+  ): Promise<readonly { readonly profileId: string; readonly displayName: string; readonly sharedSiteTags: readonly string[] }[]> {
+    if (!profile.lastExitIp) return []
+    const peers = await this.pool.query<{ id: string; display_name: string; last_exit_ip: string | null; site_tags: string[] }>(
+      `SELECT id, display_name, last_exit_ip, site_tags
+       FROM harness.browser_profiles
+       WHERE organization_id = $1 AND node_id = $2 AND deleted_at IS NULL AND last_exit_ip = $3`,
+      [this.organizationId, profile.nodeId, profile.lastExitIp],
+    )
+    return findExitIpCollisions(
+      profile,
+      peers.rows.map(r => ({ id: r.id, displayName: r.display_name, lastExitIp: r.last_exit_ip, siteTags: r.site_tags ?? [] })),
+    )
   }
 
   /** Read the raw stored fingerprint (including unmasked proxy credentials for Chrome launch only). */
@@ -473,6 +532,10 @@ export class BrowserProfileService {
       throw new BrowserProfileError(400, 'invalid-idle-release', 'idleReleaseSeconds must be between 60 and 86400')
     }
 
+    const engineKind: BrowserEngineKind = input.engineKind ?? 'chromium_lite'
+    if (input.sourceKind === 'mounted_host_profile' && engineKind === 'camoucat_vnc') {
+      throw new BrowserProfileError(400, 'incompatible-engine-source', 'Mounted Chrome directories cannot run under the Firefox-based Camoucat engine; use a managed profile or a Chromium engine')
+    }
     const createdId = await this.withTx(async (client) => {
       // Load existing fingerprints on this node so the new profile gets a distinct, non-colliding fingerprint.
       const existingRows = await client.query<{ fingerprint_config: unknown }>(
@@ -490,13 +553,13 @@ export class BrowserProfileService {
 
       await client.query(`
         INSERT INTO harness.browser_profiles (
-          id, organization_id, node_id, scope, owner_user_id, source_kind,
+          id, organization_id, node_id, scope, owner_user_id, source_kind, engine_kind,
           display_name, site_tags, notes, storage_subpath, host_user_data_dir, host_profile_directory,
           fingerprint_config, disable_devtools, url_policy_mode, allowed_domains, denied_url_patterns,
           idle_release_seconds, created_by_user_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
       [
-        id, this.organizationId, input.nodeId, input.scope, input.ownerUserId, input.sourceKind,
+        id, this.organizationId, input.nodeId, input.scope, input.ownerUserId, input.sourceKind, engineKind,
         displayName, siteTags, input.notes?.trim() || null, storageSubpath, hostUserDataDir, hostProfileDirectory,
         JSON.stringify(fingerprint), disableDevtools, urlPolicyMode, allowedDomains, deniedUrlPatterns,
         idleReleaseSeconds, input.createdByUserId,
@@ -511,8 +574,9 @@ export class BrowserProfileService {
         detail: {
           scope: input.scope,
           sourceKind: input.sourceKind,
+          engineKind,
           displayName,
-          fingerprint: toPlaintextFingerprintView(fingerprint),
+          fingerprint: toPlaintextFingerprintView(fingerprint, engineKind),
         },
       })
       return id
@@ -527,11 +591,12 @@ export class BrowserProfileService {
   async updateProfile(profileId: string, actorUserId: string, actorMode: BrowserAuditActorMode, patch: UpdateBrowserProfileInput): Promise<BrowserProfileView> {
     await this.withTx(async (client) => {
       const { rows } = await client.query<{
-        node_id: string; display_name: string; site_tags: string[]; notes: string | null
+        node_id: string; source_kind: BrowserProfileSourceKind; engine_kind: BrowserEngineKind
+        display_name: string; site_tags: string[]; notes: string | null
         fingerprint_config: unknown; disable_devtools: boolean; url_policy_mode: 'denylist' | 'allowlist'
         allowed_domains: string[]; denied_url_patterns: string[]; idle_release_seconds: number; status: BrowserProfileStatus
       }>(
-        `SELECT node_id, display_name, site_tags, notes, fingerprint_config, disable_devtools,
+        `SELECT node_id, source_kind, engine_kind, display_name, site_tags, notes, fingerprint_config, disable_devtools,
                 url_policy_mode, allowed_domains, denied_url_patterns, idle_release_seconds, status
          FROM harness.browser_profiles
          WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE`,
@@ -544,6 +609,10 @@ export class BrowserProfileService {
       if (nextName.length < 1 || nextName.length > 80) {
         throw new BrowserProfileError(400, 'invalid-display-name', 'Profile displayName must be 1-80 characters')
       }
+      const nextEngine = patch.engineKind ?? current.engine_kind
+      if (current.source_kind === 'mounted_host_profile' && nextEngine === 'camoucat_vnc') {
+        throw new BrowserProfileError(400, 'incompatible-engine-source', 'Mounted Chrome directories cannot run under Camoucat')
+      }
       const currentFp = browserFingerprintSchema.parse(current.fingerprint_config)
       const nextFp = patch.fingerprint === undefined ? currentFp : mergeFingerprintUpdate(currentFp, patch.fingerprint)
       const nextIdle = patch.idleReleaseSeconds ?? current.idle_release_seconds
@@ -554,19 +623,20 @@ export class BrowserProfileService {
       await client.query(`
         UPDATE harness.browser_profiles SET
           display_name = $3,
-          site_tags = $4,
-          notes = $5,
-          fingerprint_config = $6,
-          disable_devtools = $7,
-          url_policy_mode = $8,
-          allowed_domains = $9,
-          denied_url_patterns = $10,
-          idle_release_seconds = $11,
-          status = $12,
+          engine_kind = $4,
+          site_tags = $5,
+          notes = $6,
+          fingerprint_config = $7,
+          disable_devtools = $8,
+          url_policy_mode = $9,
+          allowed_domains = $10,
+          denied_url_patterns = $11,
+          idle_release_seconds = $12,
+          status = $13,
           updated_at = now()
         WHERE organization_id = $1 AND id = $2`,
       [
-        this.organizationId, profileId, nextName,
+        this.organizationId, profileId, nextName, nextEngine,
         patch.siteTags === undefined ? current.site_tags : normalizeStringList(patch.siteTags, 20, 48),
         patch.notes === undefined ? current.notes : (patch.notes?.trim() || null),
         JSON.stringify(nextFp),
@@ -585,6 +655,7 @@ export class BrowserProfileService {
         actorMode,
         eventType: 'profile.updated',
         detail: {
+          engineKind: nextEngine,
           fingerprintChanged: patch.fingerprint !== undefined,
           status: patch.status ?? current.status,
         },
@@ -1212,6 +1283,58 @@ export class BrowserProfileService {
        WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL`,
       [this.organizationId, profileId],
     )
+  }
+
+  /** Persist the latest exit-IP risk probe result and return same-node exit-IP collisions. */
+  async recordProxyCheckResult(
+    profileId: string,
+    actorUserId: string,
+    actorMode: BrowserAuditActorMode,
+    result: ProxyExitCheckResult,
+  ): Promise<{
+    readonly profile: BrowserProfileView
+    readonly collisions: readonly { readonly profileId: string; readonly displayName: string; readonly sharedSiteTags: readonly string[] }[]
+  }> {
+    const profile = await this.getProfile(profileId)
+    if (profile === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
+    await this.pool.query(
+      `UPDATE harness.browser_profiles
+       SET last_exit_ip = $3,
+           last_exit_country = $4,
+           last_exit_asn = $5,
+           last_exit_org = $6,
+           last_exit_risk = $7,
+           last_proxy_checked_at = $8,
+           updated_at = now()
+       WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL`,
+      [
+        this.organizationId,
+        profileId,
+        result.exitIp,
+        result.countryCode,
+        result.asn,
+        result.org,
+        result.risk,
+        result.checkedAt,
+      ],
+    )
+    await this.recordAudit({
+      profileId,
+      nodeId: profile.nodeId,
+      actorUserId,
+      actorMode,
+      eventType: 'proxy.checked',
+      detail: {
+        exitIp: result.exitIp,
+        countryCode: result.countryCode,
+        asn: result.asn,
+        org: result.org,
+        risk: result.risk,
+        riskSignals: result.riskSignals,
+      },
+    })
+    const updated = (await this.getProfile(profileId))!
+    return { profile: updated, collisions: updated.ipCollisions ?? [] }
   }
 
   /** List paginated audit events for one profile. */

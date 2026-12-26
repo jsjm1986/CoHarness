@@ -1,8 +1,39 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api.ts'
 import { BrowserProfilesPage } from './BrowserProfilesPage.tsx'
+
+const fakeRfbInstances: Array<EventTarget & {
+  url: string
+  options?: unknown
+  viewOnly: boolean
+  scaleViewport: boolean
+  resizeSession: boolean
+  focusOnClick: boolean
+  disconnected: boolean
+  pasted: string[]
+  clipboardPasteFrom(text: string): void
+  disconnect(): void
+}> = []
+
+vi.mock('@novnc/novnc/lib/rfb.js', () => {
+  class FakeRfb extends EventTarget {
+    viewOnly = false
+    scaleViewport = false
+    resizeSession = false
+    focusOnClick = false
+    disconnected = false
+    pasted: string[] = []
+    constructor(readonly target: HTMLElement, readonly url: string, readonly options?: unknown) {
+      super()
+      fakeRfbInstances.push(this)
+    }
+    clipboardPasteFrom(text: string) { this.pasted.push(text) }
+    disconnect() { this.disconnected = true }
+  }
+  return { default: FakeRfb }
+})
 
 vi.mock('../api.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api.ts')>()
@@ -15,6 +46,11 @@ vi.mock('../api.ts', async (importOriginal) => {
     updateAdminBrowserProfile: vi.fn(),
     deleteAdminBrowserProfile: vi.fn(),
     resetAdminBrowserProfile: vi.fn(),
+    forceReleaseAdminBrowserProfile: vi.fn(),
+    startAdminBrowserMaintenanceSession: vi.fn(),
+    restartAdminBrowserMaintenanceSession: vi.fn(),
+    checkAdminBrowserProxy: vi.fn(),
+    checkAdminBrowserProfileProxy: vi.fn(),
     createAdminBrowserProfileGrant: vi.fn(),
     revokeAdminBrowserProfileGrant: vi.fn(),
     listUsers: vi.fn(),
@@ -32,6 +68,7 @@ const sampleProfile: api.AdminBrowserProfile = {
   ownerPublicId: null,
   ownerUsername: null,
   sourceKind: 'managed',
+  engineKind: 'camoucat_vnc',
   displayName: 'Google 运营主号',
   siteTags: ['google.com', 'ads.google.com'],
   notes: '公共 Google 账号',
@@ -41,6 +78,8 @@ const sampleProfile: api.AdminBrowserProfile = {
   fingerprint: {
     version: 1,
     seed: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    fingerprintSeed: 1847291042,
+    enforcementLevel: 'cpp_kernel',
     platform: 'macOS',
     platformString: 'MacIntel',
     chromeMajorVersion: '136',
@@ -56,6 +95,11 @@ const sampleProfile: api.AdminBrowserProfile = {
     screen: { width: 1440, height: 900, colorDepth: 24 },
     hardwareConcurrency: 8,
     deviceMemory: 16,
+    webglVendor: 'Apple',
+    webglRenderer: 'Apple M3 Pro',
+    cpuManufacturer: 'Apple',
+    audioSampleRate: 48000,
+    audioMaxChannelCount: 2,
     webrtcPolicy: 'default',
     lockedAt: '2026-12-26T00:00:00.000Z',
     collisionKey: 'macOS|136|1440x900@2|1440x900x24|cpu8|mem16|zh-CN|Asia/Shanghai|direct',
@@ -69,6 +113,13 @@ const sampleProfile: api.AdminBrowserProfile = {
   idleReleaseSeconds: 1800,
   status: 'active',
   lastVerifiedLoginAt: null,
+  lastExitIp: '51.68.172.127',
+  lastExitCountry: 'FR',
+  lastExitAsn: 'AS16276',
+  lastExitOrg: 'OVH SAS',
+  lastExitRisk: 'high_datacenter',
+  lastProxyCheckedAt: '2026-12-26T00:10:00.000Z',
+  ipCollisions: [{ profileId: '99999999-9999-4999-8999-999999999999', displayName: 'GitHub 备号', sharedSiteTags: ['google.com'] }],
   createdAt: '2026-12-26T00:00:00.000Z',
   updatedAt: '2026-12-26T00:00:00.000Z',
   activeLease: null,
@@ -78,12 +129,25 @@ const sampleProfile: api.AdminBrowserProfile = {
 describe('BrowserProfilesPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    fakeRfbInstances.length = 0
     vi.mocked(api.getAdminBrowserProfileEngine).mockResolvedValue({
       enabled: true,
       nodeId: sampleProfile.nodeId,
-      engine: { available: true, executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', hasXvfb: false },
+      engine: {
+        available: true,
+        executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        hasXvfb: false,
+        resolvedVncBackend: 'docker_xvfb',
+        engines: {
+          chromium_lite: { available: true, detail: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' },
+          chromium_headed_vnc: { available: true, detail: 'docker_xvfb' },
+          camoucat_vnc: { available: true, detail: '/opt/camoucat/camoucat' },
+          fingerprint_chromium_vnc: { available: false, detail: 'not installed' },
+        },
+      },
       hostMountAllowedRoots: ['/srv/chrome-profiles'],
       defaultDeniedUrlPatterns: ['myaccount.google.com/security*'],
+      clashMultiportGuide: 'listeners:\n  - name: acct-a\n    type: http\n    port: 7901',
     })
     vi.mocked(api.listAdminBrowserProfiles).mockResolvedValue({
       items: [sampleProfile],
@@ -122,22 +186,101 @@ describe('BrowserProfilesPage', () => {
     })
     vi.mocked(api.resetAdminBrowserProfile).mockResolvedValue({ reset: true, profile: sampleProfile })
     vi.mocked(api.updateAdminBrowserProfile).mockResolvedValue({ profile: sampleProfile })
+    const maintenanceLease: api.AdminBrowserProfileLease = {
+      id: 'lease-m1',
+      fencing: 1,
+      holderKey: 'admin:1',
+      holderKind: 'admin_maintenance',
+      runtimeId: null,
+      rootSessionId: null,
+      actorUserId: '55555555-5555-4555-8555-555555555555',
+      actorPublicId: 1,
+      actorUsername: 'admin',
+      controlOwner: 'human',
+      handoffReason: null,
+      state: 'held',
+      acquiredAt: '2026-12-26T00:10:00.000Z',
+      heartbeatAt: '2026-12-26T00:10:00.000Z',
+      lastActivityAt: '2026-12-26T00:10:00.000Z',
+    }
+    vi.mocked(api.forceReleaseAdminBrowserProfile).mockResolvedValue({ releasedLeaseId: 'lease-m1', promotedLease: null })
+    vi.mocked(api.checkAdminBrowserProxy).mockResolvedValue({
+      check: {
+        proxyServer: 'http://127.0.0.1:7901',
+        exitIp: '203.0.113.55',
+        countryCode: 'US',
+        colo: 'IAD',
+        asn: 'AS7922',
+        org: 'COMCAST-7922',
+        risk: 'low_isp_or_residential',
+        riskSignals: [],
+        suggestedTimezone: 'America/New_York',
+        suggestedLocale: 'en-US',
+        checkedAt: '2026-12-26T00:12:00.000Z',
+      },
+    })
+    vi.mocked(api.checkAdminBrowserProfileProxy).mockResolvedValue({
+      check: {
+        proxyServer: null,
+        exitIp: '51.68.172.127',
+        countryCode: 'FR',
+        colo: 'CDG',
+        asn: 'AS16276',
+        org: 'OVH SAS',
+        risk: 'high_datacenter',
+        riskSignals: ['datacenter_asn'],
+        suggestedTimezone: 'Europe/Paris',
+        suggestedLocale: 'fr-FR',
+        checkedAt: '2026-12-26T00:15:00.000Z',
+      },
+      profile: sampleProfile,
+      collisions: sampleProfile.ipCollisions ?? [],
+    })
+    vi.mocked(api.startAdminBrowserMaintenanceSession).mockResolvedValue({
+      lease: maintenanceLease,
+      engineKind: 'camoucat_vnc',
+      streamMode: 'vnc',
+      vncBackend: 'docker_xvfb',
+      vncPassword: 'pw-secret',
+      vncWsPath: '/api/browser-profiles/vnc?ticket=tkt-vnc-1',
+      streamTicket: 'tkt-vnc-1',
+      wsPath: '/api/browser-profiles/vnc?ticket=tkt-vnc-1',
+    })
+    vi.mocked(api.restartAdminBrowserMaintenanceSession).mockResolvedValue({
+      restarted: true,
+      lease: maintenanceLease,
+      engineKind: 'camoucat_vnc',
+      streamMode: 'vnc',
+      vncBackend: 'docker_xvfb',
+      vncPassword: 'pw-secret-2',
+      vncWsPath: '/api/browser-profiles/vnc?ticket=tkt-vnc-2',
+      streamTicket: 'tkt-vnc-2',
+      wsPath: '/api/browser-profiles/vnc?ticket=tkt-vnc-2',
+    })
   })
 
   afterEach(() => { cleanup() })
 
-  it('lists profiles with plaintext fingerprint summary and displays full plaintext fingerprint inspector in detail view', async () => {
+  it('lists profiles with engine, exit-IP risk badges, C++ plaintext fingerprint inspector, and Runtime grants', async () => {
     render(<BrowserProfilesPage />)
     expect(await screen.findByText('Google 运营主号')).toBeTruthy()
-    expect(screen.getByTestId('engine-status').textContent).toContain('Google Chrome')
+    expect(screen.getByTestId('engine-status').textContent).toContain('L3 Camoucat')
+    expect(screen.getByTestId('engine-status').textContent).toContain('docker_xvfb')
+    expect(screen.getByText('VPS IP')).toBeTruthy()
+    expect(screen.getByText('IP 冲突')).toBeTruthy()
     expect(screen.getByText(/macOS · Chrome 136 · zh-CN · Asia\/Shanghai/)).toBeTruthy()
 
     await userEvent.click(screen.getByRole('button', { name: '管理详情' }))
     const inspector = await screen.findByTestId('plaintext-fingerprint-inspector')
+    expect(inspector.textContent).toContain('C++ 内核真实隔离')
+    expect(inspector.textContent).toContain('Apple / Apple M3 Pro')
+    expect(inspector.textContent).toContain('48000 Hz / 2 ch')
+    expect(inspector.textContent).toContain('1847291042')
     expect(inspector.textContent).toContain(sampleProfile.fingerprint.seed)
     expect(inspector.textContent).toContain(sampleProfile.fingerprint.userAgent)
     expect(inspector.textContent).toContain(sampleProfile.fingerprint.collisionKey)
     expect(inspector.textContent).toContain('8 cores / 16 GiB')
+    expect(screen.getByTestId('detail-proxy-risk-card').textContent).toContain('GitHub 备号')
 
     // Grants tab creates a Runtime grant cleanly
     await userEvent.click(screen.getByRole('tab', { name: /Runtime 授权/ }))
@@ -151,17 +294,29 @@ describe('BrowserProfilesPage', () => {
     }))
   })
 
-  it('creates a new system browser profile via dialog and supports session reset confirmation', async () => {
+  it('creates a camoucat_vnc profile with proxy risk check, geo alignment, Clash guide, and supports reset confirmation', async () => {
     render(<BrowserProfilesPage />)
     expect(await screen.findByText('Google 运营主号')).toBeTruthy()
 
     await userEvent.click(screen.getByRole('button', { name: '新建系统身份' }))
     const dialog = screen.getByRole('dialog')
     await userEvent.type(within(dialog).getByLabelText('身份名称'), 'AWS 生产控制台')
+    await userEvent.click(within(dialog).getByRole('button', { name: '体检出口 IP 与机房风险' }))
+    expect(await within(dialog).findByText(/203\.0\.113\.55/)).toBeTruthy()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '一键按出口地区对齐时区与语言' }))
+    expect((within(dialog).getByLabelText('时区 (timezoneId)') as HTMLInputElement).value).toBe('America/New_York')
+    expect((within(dialog).getByLabelText('语言 (locale)') as HTMLInputElement).value).toBe('en-US')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '查看 Clash / Mihomo 多账号独立端口配置参考' }))
+    expect(within(dialog).getByText(/port: 7901/)).toBeTruthy()
+
     await userEvent.click(within(dialog).getByRole('button', { name: '创建身份' }))
     expect(api.createAdminBrowserProfile).toHaveBeenCalledWith(expect.objectContaining({
       sourceKind: 'managed',
+      engineKind: 'camoucat_vnc',
       displayName: 'AWS 生产控制台',
+      fingerprint: expect.objectContaining({ timezoneId: 'America/New_York', locale: 'en-US' }),
     }))
 
     expect(await screen.findByTestId('plaintext-fingerprint-inspector')).toBeTruthy()
@@ -169,5 +324,33 @@ describe('BrowserProfilesPage', () => {
     const confirm = screen.getByRole('dialog')
     await userEvent.click(within(confirm).getByRole('button', { name: '确认重置' }))
     expect(api.resetAdminBrowserProfile).toHaveBeenCalledWith(sampleProfile.id)
+  })
+
+  it('opens zero-CDP VNC maintenance viewer, performs graceful restart and detail proxy check, then releases', async () => {
+    render(<BrowserProfilesPage />)
+    expect(await screen.findByText('Google 运营主号')).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: '管理详情' }))
+    await screen.findByTestId('detail-proxy-risk-card')
+
+    await userEvent.click(screen.getByRole('button', { name: '体检出口 IP 与机房风险' }))
+    expect(api.checkAdminBrowserProfileProxy).toHaveBeenCalledWith(sampleProfile.id)
+
+    await userEvent.click(screen.getByRole('button', { name: '打开维护登录窗口' }))
+    const vncViewer = await screen.findByTestId('maintenance-vnc-viewer')
+    expect(fakeRfbInstances).toHaveLength(1)
+    expect(fakeRfbInstances[0]!.url).toContain('/api/browser-profiles/vnc?ticket=tkt-vnc-1')
+
+    act(() => { fakeRfbInstances[0]!.dispatchEvent(new Event('connect')) })
+    expect(vncViewer.textContent).toContain('已连接 · 零 CDP 原生有头浏览器')
+
+    await userEvent.click(within(vncViewer).getByRole('button', { name: '优雅重启验证持久化' }))
+    expect(api.restartAdminBrowserMaintenanceSession).toHaveBeenCalledWith(sampleProfile.id)
+    expect(fakeRfbInstances).toHaveLength(2)
+    expect(fakeRfbInstances[0]!.disconnected).toBe(true)
+    expect(fakeRfbInstances[1]!.url).toContain('/api/browser-profiles/vnc?ticket=tkt-vnc-2')
+
+    await userEvent.click(within(vncViewer).getByRole('button', { name: '完成登录并释放' }))
+    expect(api.forceReleaseAdminBrowserProfile).toHaveBeenCalledWith(sampleProfile.id)
   })
 })

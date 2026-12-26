@@ -193,6 +193,8 @@ gateway/lib/browser-profile-broker.js
 gateway/lib/browser-profile-daemon.js
 gateway/lib/browser-profile-fingerprint.js
 gateway/lib/browser-profile-policy.js
+gateway/lib/browser-profile-proxy-check.js
+gateway/lib/browser-profile-vnc-runner.js
 gateway/lib/browser-profiles.js
 gateway/lib/coharness-release.js
 gateway/lib/config.js

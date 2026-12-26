@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write gateway/deploy/browser-vnc/README.md
+document:
+  en: 0456d7b76f5d4b5a10ab94ca473c849eb6a6babf
+  zh: e3eb1de6e9c08bfbe97b1da0b8627d8db84e45ac
+/coharness-vnc-browser-runtime-xvfb-openbox-x11vnc:
+  en: 9ae088e651f1a0ea
+  zh: 83b40d502923abb2
+/coharness-vnc-browser-runtime-xvfb-openbox-x11vnc/build-the-image:
+  en: c17cd20fd8652379
+  zh: 096ea5f5435d58e3
+/coharness-vnc-browser-runtime-xvfb-openbox-x11vnc/install-camoucat-c-anti-detect-binary:
+  en: 07a5fa950b8331e3
+  zh: 9a4bc2b54feeb660
+/coharness-vnc-browser-runtime-xvfb-openbox-x11vnc/native-linux-ubuntu-without-docker:
+  en: 9e007624263d68a5
+  zh: 717d67994125bfaa

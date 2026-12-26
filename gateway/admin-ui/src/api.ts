@@ -2150,6 +2150,30 @@ export function revokeAdminSessionShare(shareId: string): Promise<{ share: Admin
   })
 }
 
+/** Browser engine tier selectable for a managed profile. */
+export type AdminBrowserEngineKind = 'chromium_lite' | 'chromium_headed_vnc' | 'camoucat_vnc' | 'fingerprint_chromium_vnc'
+
+/** Honest fingerprint enforcement level reported by the engine. */
+export type AdminFingerprintEnforcementLevel = 'basic_flags' | 'native_headed' | 'cpp_kernel'
+
+/** Classified proxy exit-IP risk tier. */
+export type AdminProxyExitRiskLevel = 'low_isp_or_residential' | 'high_datacenter' | 'unknown'
+
+/** Result of probing a proxy (or direct exit) for IP, ASN, datacenter risk, and geo suggestions. */
+export interface AdminProxyExitCheckResult {
+  proxyServer: string | null
+  exitIp: string
+  countryCode: string | null
+  colo: string | null
+  asn: string | null
+  org: string | null
+  risk: AdminProxyExitRiskLevel
+  riskSignals: string[]
+  suggestedTimezone: string | null
+  suggestedLocale: string | null
+  checkedAt: string
+}
+
 /** Plaintext persistent browser fingerprint exposed verbatim in Admin UI (proxy password stripped). */
 export interface AdminBrowserFingerprintView {
   version: 1
@@ -2171,8 +2195,15 @@ export interface AdminBrowserFingerprintView {
   deviceMemory: 2 | 4 | 8 | 16 | 32
   webrtcPolicy: 'default' | 'disable_non_proxied_udp'
   proxyServer?: string
+  fingerprintSeed?: number
+  webglVendor?: string
+  webglRenderer?: string
+  cpuManufacturer?: 'Apple' | 'Intel' | 'AMD'
+  audioSampleRate?: 44100 | 48000
+  audioMaxChannelCount?: 2 | 6
   lockedAt: string
   collisionKey: string
+  enforcementLevel?: AdminFingerprintEnforcementLevel
 }
 
 /** Partial fingerprint update payload when creating or revising a browser profile. */
@@ -2190,6 +2221,12 @@ export interface AdminBrowserFingerprintInput {
   deviceMemory?: 2 | 4 | 8 | 16 | 32
   webrtcPolicy?: 'default' | 'disable_non_proxied_udp'
   proxyServer?: string | null
+  fingerprintSeed?: number
+  webglVendor?: string
+  webglRenderer?: string
+  cpuManufacturer?: 'Apple' | 'Intel' | 'AMD'
+  audioSampleRate?: 44100 | 48000
+  audioMaxChannelCount?: 2 | 6
 }
 
 /** Active exclusive lease summary on one managed browser profile. */
@@ -2222,6 +2259,7 @@ export interface AdminBrowserProfile {
   ownerPublicId: number | null
   ownerUsername: string | null
   sourceKind: 'managed' | 'mounted_host_profile'
+  engineKind?: AdminBrowserEngineKind
   displayName: string
   siteTags: string[]
   notes: string | null
@@ -2238,6 +2276,13 @@ export interface AdminBrowserProfile {
   idleReleaseSeconds: number
   status: 'active' | 'disabled'
   lastVerifiedLoginAt: string | null
+  lastExitIp?: string | null
+  lastExitCountry?: string | null
+  lastExitAsn?: string | null
+  lastExitOrg?: string | null
+  lastExitRisk?: AdminProxyExitRiskLevel | null
+  lastProxyCheckedAt?: string | null
+  ipCollisions?: Array<{ profileId: string; displayName: string; sharedSiteTags: string[] }>
   createdAt: string
   updatedAt: string
   activeLease: AdminBrowserProfileLease | null
@@ -2299,14 +2344,49 @@ export interface AdminBrowserProfileAuditEvent {
 export interface AdminBrowserProfileEngineInfo {
   enabled: boolean
   nodeId: string
-  engine: { available: boolean; executablePath: string | null; hasXvfb: boolean }
+  engine: {
+    available: boolean
+    executablePath: string | null
+    hasXvfb: boolean
+    hasDocker?: boolean
+    dockerImageReady?: boolean
+    resolvedVncBackend?: 'xvfb_native' | 'docker_xvfb' | 'native_headed' | null
+    camoucatPath?: string | null
+    camoucatDockerDir?: string | null
+    fingerprintChromiumPath?: string | null
+    engines?: Record<AdminBrowserEngineKind, { available: boolean; detail: string }>
+  }
   hostMountAllowedRoots: string[]
   defaultDeniedUrlPatterns: string[]
+  clashMultiportGuide?: string
 }
 
-/** Probe Chrome/Chromium engine availability on the selected node. */
+/** Probe Chrome/Chromium/Camoucat/VNC engine availability on the selected node. */
 export function getAdminBrowserProfileEngine(signal?: AbortSignal): Promise<AdminBrowserProfileEngineInfo> {
   return request('/admin/api/browser-profiles/engine', { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
+}
+
+/** Run an ad-hoc proxy exit IP, ASN, and datacenter-risk check (e.g. before creating a profile). */
+export function checkAdminBrowserProxy(proxyServer: string | null): Promise<{ check: AdminProxyExitCheckResult }> {
+  return request('/admin/api/browser-profiles/proxy-check', {
+    method: 'POST',
+    body: JSON.stringify({ proxyServer }),
+  })
+}
+
+/** Probe and persist exit IP, ASN, risk, and same-node IP collisions for one profile. */
+export function checkAdminBrowserProfileProxy(
+  profileId: string,
+  proxyServer?: string | null,
+): Promise<{
+  check: AdminProxyExitCheckResult
+  profile: AdminBrowserProfile
+  collisions: Array<{ profileId: string; displayName: string; sharedSiteTags: string[] }>
+}> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/proxy-check`, {
+    method: 'POST',
+    body: JSON.stringify(proxyServer === undefined ? {} : { proxyServer }),
+  })
 }
 
 /** List managed browser profiles visible to administrators. */
@@ -2339,6 +2419,7 @@ export function getAdminBrowserProfileDetail(
 /** Create a system-scoped managed or host-mounted browser profile. */
 export function createAdminBrowserProfile(input: {
   sourceKind: 'managed' | 'mounted_host_profile'
+  engineKind?: AdminBrowserEngineKind
   displayName: string
   siteTags?: string[]
   notes?: string | null
@@ -2359,6 +2440,7 @@ export function updateAdminBrowserProfile(
   profileId: string,
   patch: {
     displayName?: string
+    engineKind?: AdminBrowserEngineKind
     siteTags?: string[]
     notes?: string | null
     fingerprint?: AdminBrowserFingerprintInput
@@ -2386,11 +2468,30 @@ export function resetAdminBrowserProfile(profileId: string): Promise<{ reset: bo
   return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/reset`, { method: 'POST' })
 }
 
-/** Open an admin maintenance login session returning a one-time interactive Screencast WebSocket path. */
+/** Maintenance session stream descriptor returned by Gateway (Screencast or zero-CDP VNC RFB). */
+export interface AdminMaintenanceSessionResponse {
+  lease: AdminBrowserProfileLease
+  engineKind?: AdminBrowserEngineKind
+  streamMode?: 'screencast' | 'vnc'
+  vncBackend?: 'xvfb_native' | 'docker_xvfb' | 'native_headed'
+  vncPassword?: string
+  vncWsPath?: string
+  streamTicket: string
+  wsPath: string
+}
+
+/** Open an admin maintenance login session returning a one-time interactive Screencast or noVNC WebSocket path. */
 export function startAdminBrowserMaintenanceSession(
   profileId: string,
-): Promise<{ lease: AdminBrowserProfileLease; streamTicket: string; wsPath: string }> {
+): Promise<AdminMaintenanceSessionResponse> {
   return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/maintenance-session`, { method: 'POST' })
+}
+
+/** Gracefully close, flush Cookies + localStorage, and relaunch an admin maintenance session to verify persistence. */
+export function restartAdminBrowserMaintenanceSession(
+  profileId: string,
+): Promise<AdminMaintenanceSessionResponse & { restarted: boolean }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/maintenance-restart`, { method: 'POST' })
 }
 
 /** Force-release any active lease on a browser profile. */

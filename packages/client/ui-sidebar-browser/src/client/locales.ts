@@ -82,6 +82,12 @@ export const zh = {
   'managed.platformMac': 'macOS',
   'managed.platformWin': 'Windows',
   'managed.platformLinux': 'Linux',
+  'managed.modalEngine': '浏览器内核等级',
+  'managed.engineL3Camoucat': 'L3 · Camoucat C++ 防关联指纹内核 + VNC',
+  'managed.engineL3FpChromium': 'L3 · Fingerprint-Chromium C++ 内核 + VNC',
+  'managed.engineL2Headed': 'L2 · 零 CDP 原生有头 Chrome + VNC',
+  'managed.engineL1Lite': 'L1 · 轻量原版 Chrome（去假 CDP 覆写）',
+  'managed.modalWebgl': 'WebGL 显卡 / AudioContext',
 } satisfies Record<string, string>
 
 /** Browser dictionary key union. */
@@ -171,6 +177,12 @@ export const en = {
   'managed.platformMac': 'macOS',
   'managed.platformWin': 'Windows',
   'managed.platformLinux': 'Linux',
+  'managed.modalEngine': 'Browser engine tier',
+  'managed.engineL3Camoucat': 'L3 · Camoucat C++ Anti-Detect + VNC',
+  'managed.engineL3FpChromium': 'L3 · Fingerprint-Chromium C++ + VNC',
+  'managed.engineL2Headed': 'L2 · Zero-CDP Headed Chrome + VNC',
+  'managed.engineL1Lite': 'L1 · Lightweight Chrome (no fake CDP spoofing)',
+  'managed.modalWebgl': 'WebGL GPU / AudioContext',
 } satisfies Record<SidebarBrowserKey, string>
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {

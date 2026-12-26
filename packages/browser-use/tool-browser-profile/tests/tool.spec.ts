@@ -40,6 +40,8 @@ describe('@deepseek-ai/dsh-tool-browser-profile', () => {
     let emptyList = false
     let queuedAcquire = false
     let queuedNoHolder = false
+    let vncAcquire = false
+    let minimalAcquire = false
     let cancelResult = true
 
     const list = vi.fn(async () => emptyList
@@ -124,13 +126,33 @@ describe('@deepseek-ai/dsh-tool-browser-profile', () => {
       ])
     const acquire = vi.fn(async () => queuedAcquire
       ? { status: 'queued' as const, queueId: 'q1', position: 2, aheadCount: 1, holderUsername: queuedNoHolder ? null : 'bob' }
-      : {
-        status: 'acquired' as const,
-        lease: { id: lid, fencing: 2, controlOwner: 'agent' as const, handoffReason: null },
-        reused: true,
-        cdpHttpEndpoint: 'http://127.0.0.1:41002/cdp/abc',
-        cdpWsEndpoint: 'ws://127.0.0.1:41002/cdp/abc/ws',
-      })
+      : vncAcquire
+        ? {
+          status: 'acquired' as const,
+          lease: { id: lid, fencing: 3, controlOwner: 'agent' as const, handoffReason: null },
+          reused: false,
+          engineKind: 'camoucat_vnc' as const,
+          agentMode: 'vnc_headed' as const,
+          cdpHttpEndpoint: null,
+          cdpWsEndpoint: null,
+        }
+        : minimalAcquire
+          ? {
+            status: 'acquired' as const,
+            lease: { id: lid, fencing: 2, controlOwner: 'agent' as const, handoffReason: null },
+            reused: false,
+            cdpHttpEndpoint: 'http://127.0.0.1:41002/cdp/abc',
+            cdpWsEndpoint: 'ws://127.0.0.1:41002/cdp/abc/ws',
+          }
+          : {
+            status: 'acquired' as const,
+            lease: { id: lid, fencing: 2, controlOwner: 'agent' as const, handoffReason: null },
+            reused: true,
+            engineKind: 'chromium_lite' as const,
+            agentMode: 'cdp' as const,
+            cdpHttpEndpoint: 'http://127.0.0.1:41002/cdp/abc',
+            cdpWsEndpoint: 'ws://127.0.0.1:41002/cdp/abc/ws',
+          })
     const handoff = vi.fn(async (_id: unknown, _sid: unknown, owner: 'human' | 'agent') => ({
       id: lid,
       fencing: 2,
@@ -184,6 +206,16 @@ describe('@deepseek-ai/dsh-tool-browser-profile', () => {
       ...(useOut as object),
       reused: false,
     })[0] as { text: string }).text).toContain('new lease')
+
+    vncAcquire = true
+    const vncOut = await useTool.execute({ profileId: String(pid) }, runCtx(rootAgent))
+    expect((useTool.output.render({ profileId: String(pid) }, vncOut as never)[0] as { text: string }).text).toContain('zero-CDP headed profile')
+    expect((useTool.output.render({ profileId: String(pid) }, { ...(vncOut as object), engineKind: undefined } as never)[0] as { text: string }).text).toContain('(vnc')
+    vncAcquire = false
+
+    minimalAcquire = true
+    await useTool.execute({ profileId: String(pid) }, runCtx(rootAgent))
+    minimalAcquire = false
 
     queuedAcquire = true
     const queuedOut = await useTool.execute({ profileId: String(pid) }, runCtx(rootAgent))
