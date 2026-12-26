@@ -40,6 +40,10 @@ An upload is indexed only after the response returns a valid native file object 
 
 During one multi-image resolution, workers share the most recent validated index by endpoint, credential and variant. Each lookup opens the current file and checks the device, inode, size and nanosecond modification and change times on that handle. Reading bytes through the same handle keeps an atomic replacement from pairing one file's identity with another file's contents. A zero inode disables sharing. A waiter can reach its own deadline while the first read is pending. Writes always reload under the lock.
 
+Quota cleanup collects ids from validated deletion receipts outside the writer lock. When the batch finishes or stops early, one locked update removes all mappings that still reference those ids under the same endpoint and credential. A concurrent upload with a different id survives. Remote deletion and local publication are separate operations. A crash or failed write can leave a stale mapping for response-directed recovery.
+
+The store preserves both errors when deletion and index publication fail together. A dispatch refusal ends cancellable upload waits before lock contention can turn the refusal into a timeout and trigger inline inference. The store still finishes the index update. If every deletion succeeded but the index update failed, the initiating upload consumes no slot. Queued uploads can claim those slots without deleting another batch.
+
 ### Diagnostics
 
 A 16-bit RGB or RGBA PNG is normal admitted input and converts to 8-bit sRGB/sRGBA. If local conversion fails, `read_image` names the path, detected 16-bit PNG, required normalized form, and manual conversion remedy. If DeepSeek rejects a normalized request version, the primary error names the attachment or display name, durable message and image position, normalized media type, 8-bit sRGB/sRGBA depth, dimensions, and provider message. An ambiguous multi-image rejection lists every candidate. The raw provider body remains the error cause rather than the only visible message.
@@ -64,11 +68,13 @@ Historical attachment objects that later disappear or fail integrity verificatio
 
 **Reuse the first index snapshot unconditionally.** An upload or another process can replace the index while an image waits in the queue. Checking each opened revision preserves visibility of those replacements at the cost of one metadata lookup per image.
 
+**Recheck every selected id before sending.** This adds a read to every request with images and still leaves time for a deletion before dispatch. Queued lookups observe the published update. Already selected ids use the existing single retry.
+
 ## Verification
 
 Package tests generate 16-bit RGB and RGBA PNG fixtures, prove 8-bit conversion and clean 8-bit passthrough, retain alpha under byte pressure, stop lazy encoding after the first fitting candidate, keep the smallest ladder output above an unreachable byte target, cover square and wide 640,000-pixel projections, singleflight equal variants and uploads without shared-cancellation leaks, bound transform concurrency, preserve cache and upload identity, skip attachment reads for durably offloaded history, prepare batches once, reject inconsistent Files responses, refresh near-expiry ids without retrieve, recover once from single-id, multiple-id, and ambiguous stale responses, fall back to bounded all-inline requests after file resolution failure, paginate before quota deletion, normalize provider diagnostics, project text-only history, and share normal/compaction request bytes. Keyless assembled snapshots cover the real tool schemas and image request path. A credentialed test uses the built-in `deepseek-official` route and its configured endpoint, never a custom provider entry.
 
-With 1,000 synthetic mappings and 20 distinct hits, a stable index needs one full read and 1,000 record validations. [Request tests](../../../../packages/llm/llm-deepseek/tests/file-store.spec.ts) count parses across attempts and check equal-size replacement, scope and expiry. The [index tests](../../../../packages/llm/llm-deepseek/tests/upload-index.spec.ts) hold a read open while a waiter times out. These checks cover local resolution only. A remote deletion can still invalidate an id after selection.
+With 1,000 synthetic mappings and 20 distinct hits, a stable index needs one full read and 1,000 record validations. [Request tests](../../../../packages/llm/llm-deepseek/tests/file-store.spec.ts) count parses across attempts and check equal-size replacement, scope and expiry. They also exercise partial deletion, concurrent replacement, lock contention, quota sharing after a failed write and stale-id recovery after selection. The [index tests](../../../../packages/llm/llm-deepseek/tests/upload-index.spec.ts) hold a read open while a waiter times out.
 
 ## Consequences
 

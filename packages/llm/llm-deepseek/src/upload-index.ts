@@ -239,14 +239,18 @@ export class DeepSeekUploadIndex {
     generations: readonly Pick<DeepSeekUploadRecord, 'variantId' | 'fileId'>[],
   ): Promise<void> {
     const invalidated = new Set(generations.map(generation => `${generation.variantId}\0${generation.fileId}`))
-    await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
-    await withFileLock(this.path, async () => {
-      const index = await this.load()
-      const records = index.records.filter(record => !(
-        record.scope === scope && invalidated.has(`${record.variantId}\0${record.fileId}`)
-      ))
-      if (records.length !== index.records.length) await this.save({ formatVersion: 3, records })
-    })
+    await this.removeWhere(scope, record => invalidated.has(`${record.variantId}\0${record.fileId}`))
+  }
+
+  /**
+   * Remove every mapping that still references a confirmed remote deletion.
+   * @param scope - endpoint and credential used for deletion.
+   * @param fileIds - ids confirmed by the provider. An empty batch skips all index I/O.
+   */
+  async removeFiles(scope: DeepSeekFileScopeType, fileIds: readonly DeepSeekFileIdType[]): Promise<void> {
+    if (fileIds.length === 0) return
+    const deleted = new Set(fileIds)
+    await this.removeWhere(scope, record => deleted.has(record.fileId))
   }
 
   /**
@@ -254,10 +258,14 @@ export class DeepSeekUploadIndex {
    * @param scope - endpoint/API-key namespace.
    */
   async clear(scope: DeepSeekFileScopeType): Promise<void> {
+    await this.removeWhere(scope, () => true)
+  }
+
+  private async removeWhere(scope: DeepSeekFileScopeType, matches: (record: DeepSeekUploadRecord) => boolean): Promise<void> {
     await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
     await withFileLock(this.path, async () => {
       const index = await this.load()
-      const records = index.records.filter(record => record.scope !== scope)
+      const records = index.records.filter(record => record.scope !== scope || !matches(record))
       if (records.length !== index.records.length) await this.save({ formatVersion: 3, records })
     })
   }
