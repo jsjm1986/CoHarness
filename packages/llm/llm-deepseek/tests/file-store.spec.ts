@@ -694,9 +694,9 @@ describe('DeepSeekFileStore', () => {
       fetch: remote.fetchImpl,
     })
     await store.ensureUploaded({ ...VERSION, mediaType }, CONNECTION, POLICY)
-    const form = vi.mocked(remote.fetchImpl).mock.calls[0]?.[1]?.body
-    expect(form).toBeInstanceOf(FormData)
-    const file = (form as FormData).get('file')
+    const [url, init] = vi.mocked(remote.fetchImpl).mock.calls[0]!
+    const form = await new Request(url, init).formData()
+    const file = form.get('file')
     expect(file).toBeInstanceOf(File)
     if (!(file instanceof File)) throw new Error('expected multipart file')
     expect(file.name).toMatch(new RegExp(`\\.${extension}$`, 'u'))

@@ -1,5 +1,6 @@
 /** DeepSeek Files API transport. @module dsh-llm-deepseek/files-api */
 
+import { randomUUID } from 'node:crypto'
 import { attributionHeaders, LlmError, type LlmOperationDispatch } from '@deepseek-ai/dsh-llm'
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -133,6 +134,20 @@ function providerErrorDetail(value: unknown): { message?: string; detail: string
   }
 }
 
+/** A Blob lets fetch cancel the upload without racing undici's asynchronous FormData encoder. */
+function uploadBody(file: File, expiresAfterSeconds: number): Blob {
+  const boundary = `dsh-files-${randomUUID()}`
+  const field = `--${boundary}\r\nContent-Disposition: form-data; name=`
+  const name = file.name.replaceAll('\r', '%0D').replaceAll('\n', '%0A').replaceAll('"', '%22')
+  return new Blob([
+    `${field}"expires_after[anchor]"\r\n\r\ncreated_at\r\n`,
+    `${field}"expires_after[seconds]"\r\n\r\n${expiresAfterSeconds}\r\n`,
+    `${field}"file"; filename="${name}"\r\nContent-Type: ${file.type}\r\n\r\n`,
+    file,
+    `\r\n--${boundary}--\r\n`,
+  ], { type: `multipart/form-data; boundary=${boundary}` })
+}
+
 /** Direct Files client retaining the configured URL root and refusing redirects before credentials can leave its origin. */
 export class DeepSeekFilesClient {
   private readonly baseURL: string
@@ -155,6 +170,7 @@ export class DeepSeekFilesClient {
     try {
       const headers = new Headers(attributionHeaders())
       for (const [name, value] of Object.entries(this.requestHeaders)) headers.set(name, value)
+      if (init.body instanceof Blob) headers.set('content-type', init.body.type)
       headers.set('anthropic-version', '2023-06-01')
       headers.set('anthropic-beta', MESSAGES_FILES_BETA)
       response = await this.dispatchRequest(() => this.fetchImpl(`${this.baseURL}${path}`, {
@@ -200,11 +216,9 @@ export class DeepSeekFilesClient {
       || input.expiresAfterSeconds > MAX_FILE_EXPIRY_SECONDS) {
       throw new LlmError('DeepSeek file expiry must be between 3600 and 2592000 seconds.', 'INVALID_REQUEST')
     }
-    const form = new FormData()
-    form.set('expires_after[anchor]', 'created_at')
-    form.set('expires_after[seconds]', String(input.expiresAfterSeconds))
-    form.set('file', new Blob([Uint8Array.from(input.data).buffer], { type: input.mediaType }), input.filename)
-    const response = await this.request('/files', { method: 'POST', body: form }, input.signal)
+    const image = new File([Uint8Array.from(input.data)], input.filename, { type: input.mediaType })
+    const body = uploadBody(image, input.expiresAfterSeconds)
+    const response = await this.request('/files', { method: 'POST', body }, input.signal)
     const file = parseFileObject(await responseJson(response, 'upload'), 'upload')
     return { ...file, expiresAt: file.createdAt + input.expiresAfterSeconds }
   }
