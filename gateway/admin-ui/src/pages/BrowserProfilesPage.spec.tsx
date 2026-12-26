@@ -823,6 +823,87 @@ describe('BrowserProfilesPage', () => {
       }
     }
 
+    it.each(['direct', 'stored'])('uses the refreshed proxy after a whitespace-only edit to a %s address', async kind => {
+      const initial = { ...sampleProfile.fingerprint }
+      if (kind === 'direct') delete initial.proxyServer
+      const fingerprint = { ...initial, proxyServer: 'http://new.invalid:8080' }
+      vi.mocked(api.getAdminBrowserProfileDetail)
+        .mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint: initial }))
+        .mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint }))
+      await openEditor()
+      proxy(' ' + (initial.proxyServer ?? '') + ' ')
+      await click('刷新')
+      expect(input(/独立代理地址/).value).toBe(fingerprint.proxyServer)
+      change(locale, 'de-DE')
+      await click('保存指纹')
+      const patch = vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1].fingerprint
+      expect(patch?.locale).toBe('de-DE')
+      expect(patch).not.toHaveProperty('proxyServer')
+    })
+
+    it.each(['direct', 'stored'])('follows later updates once the server matches a %s draft', async kind => {
+      await openEditor()
+      const matched = { ...sampleProfile.fingerprint }
+      if (kind === 'direct') delete matched.proxyServer
+      else matched.proxyServer = 'http://draft.invalid:8080'
+      proxy(matched.proxyServer ?? '')
+      change(locale, 'de-DE')
+      const latest = { ...matched, proxyServer: 'http://latest.invalid:8080' }
+      vi.mocked(api.getAdminBrowserProfileDetail)
+        .mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint: matched }))
+        .mockResolvedValueOnce(detail({ ...sampleProfile, fingerprint: latest }))
+      await click('刷新')
+      expect(input(/独立代理地址/).value).toBe(matched.proxyServer ?? '')
+      await click('刷新')
+      expect(input(/独立代理地址/).value).toBe(latest.proxyServer)
+      await click('保存指纹')
+      const patch = vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1].fingerprint
+      expect(patch?.locale).toBe('de-DE')
+      expect(patch).not.toHaveProperty('proxyServer')
+    })
+
+    it('retires the check on a space but keeps the typed text while the saved address is stable', async () => {
+      await openEditor()
+      await check()
+      await click(align.name)
+      const padded = sampleProfile.fingerprint.proxyServer + ' '
+      proxy(padded)
+      expect(screen.queryByRole('button', align)).toBeNull()
+      expect(input(time).value).toBe('Asia/Shanghai')
+      await click('刷新')
+      expect(input(/独立代理地址/).value).toBe(padded)
+      await check()
+      expect(api.checkAdminBrowserProfileProxy).toHaveBeenCalledTimes(2)
+      expect(api.checkAdminBrowserProxy).not.toHaveBeenCalled()
+    })
+
+    it.each(['space', 'username', 'password', 'clear'] as const)('reconciles a pending proxy save with a later edit (%s)', async kind => {
+      const save = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+      const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(save.promise)
+      const submitted = 'http://first:placeholder@proxy.test:8080'
+      const next = {
+        space: submitted + ' ',
+        username: 'http://second:placeholder@proxy.test:8080',
+        password: 'http://first:changed@proxy.test:8080',
+        clear: '',
+      }[kind]
+      const fingerprint = { ...sampleProfile.fingerprint, proxyServer: 'http://proxy.test:8080' }
+      await openEditor()
+      proxy(' ' + submitted)
+      await click('保存指纹')
+      expect(update.mock.calls[0]![1].fingerprint?.proxyServer === submitted).toBe(true)
+      proxy(next)
+      change(locale, 'de-DE')
+      await act(async () => { save.resolve({ profile: { ...sampleProfile, fingerprint } }) })
+      const expected = kind === 'space' ? fingerprint.proxyServer : next
+      expect(input(/独立代理地址/).value === expected).toBe(true)
+      await click('保存指纹')
+      const patch = update.mock.calls[1]![1].fingerprint
+      expect(patch?.locale).toBe('de-DE')
+      if (kind === 'space') expect(patch).not.toHaveProperty('proxyServer')
+      else expect(patch?.proxyServer === (next || null)).toBe(true)
+    })
+
     it('checks a changed proxy temporarily, keeps saved history separate and saves the aligned draft', async () => {
       await openEditor()
       const raw = 'http://operator:placeholder@127.0.0.1:7901'

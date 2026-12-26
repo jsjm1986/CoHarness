@@ -442,6 +442,7 @@ it('keeps administrative sharing actions accessible with long names', async () =
       audit: [{ id: 'event', createdAt: now, actorUsername: 'collaborator', actorMode: 'interactive', eventType: 'lease.released' }],
     }
     const policyWrites: unknown[] = []
+    const refreshedAddress = 'http://new.invalid:8080'
     const draftAddress = 'http://draft.invalid:8080'
     const proxyChecks: unknown[] = []
     await page.route('**/admin/api/browser-profiles**', (route) => {
@@ -458,8 +459,11 @@ it('keeps administrative sharing actions accessible with long names', async () =
         profile.policy.disableDevtools = false
         return route.fulfill({ json: { profile } })
       }
-      // A concurrent duration update becomes visible only on the detail read after the acknowledgement.
-      if (path.endsWith(profile.id) && route.request().method() === 'GET' && policyWrites.length > 0) profile.idleReleaseSeconds = 61
+      // A concurrent update becomes visible on the detail read after the policy acknowledgement.
+      if (path.endsWith(profile.id) && route.request().method() === 'GET' && policyWrites.length > 0) {
+        profile.idleReleaseSeconds = 61
+        Object.assign(profile.fingerprint, { proxyServer: refreshedAddress })
+      }
       const json = path.endsWith('/engine') ? { enabled: true, engine: { available: false }, hostMountAllowedRoots: [], defaultDeniedUrlPatterns: [] }
         : path.endsWith(profile.id) ? detail : { items: [profile], nodeId: fixture.nodeId }
       return route.fulfill({ json })
@@ -567,6 +571,10 @@ it('keeps administrative sharing actions accessible with long names', async () =
     await retry.click()
     await page.getByText('暂无可选项目').waitFor({ state: 'attached' })
     expect(projectReads).toBe(4)
+    const overview = page.getByRole('tab', { name: '概览与明文指纹' })
+    await overview.click()
+    await page.getByRole('button', { name: '编辑指纹' }).click()
+    await proxy.fill(' ')
     await page.getByRole('tab', { name: '安全策略' }).click()
     const idle = page.getByRole('textbox', { name: '空闲自动释放' })
     const savePolicy = page.getByRole('button', { name: '保存安全策略' })
@@ -583,8 +591,11 @@ it('keeps administrative sharing actions accessible with long names', async () =
     await savePolicy.click()
     await expect.poll(() => idle.inputValue()).toBe('1:01')
     expect(policyWrites).toEqual([{ disableDevtools: false }])
+    await overview.click()
+    expect(await proxy.inputValue()).toBe(refreshedAddress)
+    const refreshedProxy = await proxy.ariaSnapshot()
     await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'browser-profiles.expected.md'),
-      [profileTable, copied, denied, failure, retryAction, empty, duration, invalidDuration, aligned, edited].join('\n'), webSnapshotMode())
+      [profileTable, copied, denied, failure, retryAction, empty, duration, invalidDuration, aligned, edited, refreshedProxy].join('\n'), webSnapshotMode())
     await page.getByRole('tab', { name: /审计与队列/u }).click()
     await checkWidths('browser-profile-audit')
     await page.getByRole('button', { name: '新建系统身份' }).click()

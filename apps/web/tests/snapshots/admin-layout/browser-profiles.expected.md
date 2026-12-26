@@ -31,3 +31,6 @@
 - status: 已应用出口地区建议，保存后生效
 - text: 草稿代理（临时体检）
 - button "体检出口 IP 与机房风险"
+- textbox "独立代理地址（可选，支持 http/https/socks5）":
+  - /placeholder: http://user:pass@proxy.example:8080
+  - text: http://new.invalid:8080

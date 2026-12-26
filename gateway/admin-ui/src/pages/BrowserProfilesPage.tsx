@@ -228,6 +228,14 @@ function newFingerprintEditor(): FingerprintEditor {
   return { open: false, edits: {}, aligned: {}, probe: null }
 }
 
+/** Compare the full address, including credentials, before adopting a new masked value. */
+function rebaseProxy(edits: Partial<FingerprintDraft>, previousAddress: string): Partial<FingerprintDraft> {
+  if (edits.proxyServer?.trim() !== previousAddress) return edits
+  const retained = { ...edits }
+  delete retained.proxyServer
+  return retained
+}
+
 function retireProbe(editor: FingerprintEditor): FingerprintEditor {
   return { ...editor, aligned: {}, probe: null }
 }
@@ -313,17 +321,15 @@ function useFingerprintEditor(profile: AdminBrowserProfile | null) {
             if (editor.aligned[key] !== undefined && !latest[key].trim()) latest[key] = saved[key]
           }
         }
-        return { ...newFingerprintEditor(), open: true, edits: changedFields(draft, latest) }
+        const edits = rebaseProxy(changedFields(draft, latest), address)
+        return { ...newFingerprintEditor(), open: true, edits }
       }
       const before = previous.fingerprint.proxyServer ?? ''
       const after = next.fingerprint.proxyServer ?? ''
-      const target = current.edits.proxyServer?.trim()
-      const wasStored = target === undefined || target === before
-      const nowStored = target === undefined || target === after
-      if (wasStored !== nowStored) return retireProbe(current)
-      if (!nowStored) return current
+      const edits = before === after ? current.edits : rebaseProxy(current.edits, before)
+      if (edits.proxyServer !== undefined && edits.proxyServer.trim() !== after) return current
       // A fingerprint update can replace credentials without changing the displayed address.
-      if (before !== after || previous.fingerprint.lockedAt !== next.fingerprint.lockedAt) return retireProbe(current)
+      if (before !== after || previous.fingerprint.lockedAt !== next.fingerprint.lockedAt) return retireProbe({ ...current, edits })
       if (current.probe?.status === 'ready' && current.probe.check.checkedAt !== next.lastProxyCheckedAt) return retireProbe(current)
       return current
     })
