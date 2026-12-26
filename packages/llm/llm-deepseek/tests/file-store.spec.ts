@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { getEventListeners } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
@@ -643,25 +643,43 @@ describe('DeepSeekFileStore', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
-  it('does not persist an upload whose response is missing and retries on the next request', async () => {
+  it.each(['throw', 'rejection'])('recovers after a transport %s before receiving a response', async (failure) => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-file-store-'))
     roots.push(dir)
     const index = new DeepSeekUploadIndex(join(dir, 'index.json'))
-    const good = uploadFetch()
-    let first = true
-    const fetchImpl = vi.fn((url: string | URL | Request, init?: RequestInit) => {
-      if (first) {
-        first = false
-        return Promise.resolve(new Response('', { status: 204 }))
-      }
-      return good.fetchImpl(url, init)
-    }) as typeof fetch
+    const cause = new TypeError('connection reset')
+    const fetchImpl = vi.fn<typeof fetch>(uploadFetch().fetchImpl)
+    if (failure === 'throw') fetchImpl.mockImplementationOnce(() => { throw cause })
+    else fetchImpl.mockRejectedValueOnce(cause)
     const store = new DeepSeekFileStore({ index, now: () => NOW, fetch: fetchImpl })
-
-    await expect(store.ensureUploaded(VERSION, CONNECTION, POLICY))
-      .rejects.toBeInstanceOf(Error)
+    await expect(store.ensureUploaded(VERSION, CONNECTION, POLICY)).rejects.toMatchObject({ code: 'TRANSPORT', cause })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    await expect(stat(index.path)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(store.ensureUploaded(VERSION, CONNECTION, POLICY))
       .resolves.toMatchObject({ record: { fileId: 'file-api-1' }, uploaded: true })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves the index empty after HTTP 204 and reuses the next successful upload', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-file-store-'))
+    roots.push(dir)
+    const index = new DeepSeekUploadIndex(join(dir, 'index.json'))
+    const fetchImpl = vi.fn<typeof fetch>(uploadFetch().fetchImpl).mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const store = new DeepSeekFileStore({ index, now: () => NOW, fetch: fetchImpl })
+
+    const failure = store.ensureUploaded(VERSION, CONNECTION, POLICY)
+    await expect(failure).rejects.toBeInstanceOf(LlmError)
+    await expect(failure).rejects.toMatchObject({ code: 'INVALID_RESPONSE', failure: { status: 204 } })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    const scope = deepSeekFileScope(`${CONNECTION.baseURL}/v1`, JSON.stringify(Object.entries(CONNECTION.headers)))
+    const lookup = () => new DeepSeekUploadIndex(index.path).get(scope, VERSION.variantId, NOW, POLICY.refreshMarginSeconds * 1_000)
+    await expect(stat(index.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lookup()).resolves.toBeUndefined()
+    const recovered = await store.ensureUploaded(VERSION, CONNECTION, POLICY)
+    expect(recovered).toMatchObject({ record: { fileId: 'file-api-1', scope }, uploaded: true })
+    await expect(lookup()).resolves.toEqual(recovered.record)
+    await expect(store.ensureUploaded(VERSION, CONNECTION, POLICY)).resolves.toEqual({ record: recovered.record, uploaded: false })
+    expect(fetchImpl.mock.calls.map(([, init]) => init?.method)).toEqual(['POST', 'POST'])
   })
 
   it('rejects an upload response whose byte count differs from the request version', async () => {
