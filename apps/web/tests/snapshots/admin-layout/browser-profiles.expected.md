@@ -20,3 +20,7 @@
 - button "重试项目目录"
 - combobox "选择项目" [disabled]:
   - option "暂无可选项目" [selected]
+- text: 空闲自动释放
+- textbox "空闲自动释放": 1:30
+- text: 1 至 1440 分钟。可输入分钟或分:秒，例如 1.5 或 1:30。
+- alert: 请输入范围内的时长，精确到整秒。

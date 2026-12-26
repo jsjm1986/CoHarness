@@ -2,6 +2,7 @@
 import { ArrowLeft, Copy, Globe, MonitorPlay, Plus, RefreshCw, RotateCcw, Shield, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import {
+  AdminRequestError,
   checkAdminBrowserProfileProxy,
   confirmAdminBrowserLogin,
   checkAdminBrowserProxy,
@@ -85,13 +86,31 @@ function useGrantDirectory<T>(read: (signal: AbortSignal) => Promise<T[]>, profi
   return { ...directory, retry: () => setAttempt(v => v + 1) }
 }
 
+const DEFAULT_IDLE_MINUTES = '30'
+
+function formatIdleDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60)
+  const remainder = seconds % 60
+  return remainder === 0 ? String(minutes) : minutes + ':' + String(remainder).padStart(2, '0')
+}
+
+/** A finite decimal minute gives whole seconds only in multiples of 0.05. Scale before dividing to avoid float rounding. */
+function parseIdleSeconds(input: string): number | null {
+  const match = /^(\d+)(?::([0-5]\d)|\.(\d{0,2})0*)?$/u.exec(input.trim())
+  if (!match) return null
+  const [, minutes, seconds, fraction] = match
+  const extra = fraction === undefined ? Number(seconds ?? 0) : Number(fraction.padEnd(2, '0')) * 60 / 100
+  const total = Number(minutes) * 60 + extra
+  return Number.isInteger(total) && total >= 60 && total <= 86400 ? total : null
+}
+
 function policyFromProfile(profile: AdminBrowserProfile) {
   return {
     disableDevtools: profile.policy.disableDevtools,
     mode: profile.policy.urlPolicyMode,
     allowedText: profile.policy.allowedDomains.join('\n'),
     deniedText: profile.policy.deniedUrlPatterns.join('\n'),
-    idleMinutes: String(Math.max(1, Math.round(profile.idleReleaseSeconds / 60))),
+    idleDuration: formatIdleDuration(profile.idleReleaseSeconds),
   }
 }
 
@@ -202,8 +221,63 @@ function formatTime(iso: string | null): string {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
 }
 
+type PolicyDraft = ReturnType<typeof policyFromProfile>
+type PolicyEdits = Partial<PolicyDraft>
+type PolicyEditor = { edits: PolicyEdits; unconfirmed: PolicyEdits }
+
 function parseLines(raw: string): string[] {
-  return raw.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)
+  return [...new Set(raw.split(/\r?\n/u).map(s => s.trim()).filter(Boolean))]
+}
+
+/** Compare the values the Gateway stores without rewriting in-progress text. */
+function policyChanges(saved: PolicyDraft, draft: PolicyDraft): PolicyEdits {
+  const edits = changedFields(saved, draft)
+  if (edits.idleDuration !== undefined && parseIdleSeconds(edits.idleDuration) === parseIdleSeconds(saved.idleDuration)) {
+    delete edits.idleDuration
+  }
+  for (const key of ['allowedText', 'deniedText'] as const) {
+    if (edits[key] !== undefined && parseLines(edits[key]).join('\n') === parseLines(saved[key]).join('\n')) delete edits[key]
+  }
+  return edits
+}
+
+/** Keep raw text while its saved value is stable. A reversal of a submitted edit survives a late commit. */
+function reconcilePolicy(editor: PolicyEditor, saved: PolicyDraft, incoming: PolicyDraft, submitted: PolicyEdits): PolicyEditor {
+  const edits = changedFields(submitted, editor.edits)
+  const unconfirmed = { ...editor.unconfirmed }
+  const changedRemotely = policyChanges(saved, incoming)
+  const changedLocally = policyChanges(saved, { ...saved, ...edits })
+  let key: keyof PolicyDraft
+  for (key in saved) {
+    if (submitted[key] === undefined && changedRemotely[key] === undefined) continue
+    if (submitted[key] === undefined && unconfirmed[key] === undefined && changedLocally[key] === undefined) delete edits[key]
+    delete unconfirmed[key]
+  }
+  return { edits, unconfirmed }
+}
+
+/** Validation and admission failures precede mutation. A missing profile or failed invalidation can follow commit. */
+function policyRejected(cause: unknown): boolean {
+  return cause instanceof AdminRequestError && (
+    [400, 401, 403, 413].includes(cause.status)
+    || cause.code === 'profile-unavailable'
+    || cause.code === 'browser-profiles-disabled'
+    || cause.code === 'browser-profiles-unavailable'
+  )
+}
+
+function policyPatch(edits: PolicyEdits) {
+  const patch: Parameters<typeof updateAdminBrowserProfile>[1] = {}
+  if (edits.disableDevtools !== undefined) patch.disableDevtools = edits.disableDevtools
+  if (edits.mode !== undefined) patch.urlPolicyMode = edits.mode
+  if (edits.allowedText !== undefined) patch.allowedDomains = parseLines(edits.allowedText)
+  if (edits.deniedText !== undefined) patch.deniedUrlPatterns = parseLines(edits.deniedText)
+  if (edits.idleDuration !== undefined) {
+    const seconds = parseIdleSeconds(edits.idleDuration)
+    if (seconds === null) return null
+    patch.idleReleaseSeconds = seconds
+  }
+  return patch
 }
 
 function parseTags(raw: string): string[] {
@@ -450,7 +524,8 @@ export function BrowserProfilesPage() {
   const [createNotes, setCreateNotes] = useState('')
   const [createHostDir, setCreateHostDir] = useState('')
   const [createHostProfileDir, setCreateHostProfileDir] = useState('Default')
-  const [createIdleMinutes, setCreateIdleMinutes] = useState('30')
+  const [createIdleDuration, setCreateIdleDuration] = useState(DEFAULT_IDLE_MINUTES)
+  const createIdleSeconds = parseIdleSeconds(createIdleDuration)
   const [createFp, setCreateFp] = useState<FingerprintDraft>(emptyFingerprintDraft)
   const [createProxyCheck, setCreateProxyCheck] = useState<AdminProxyExitCheckResult | null>(null)
   const [createProxyChecking, setCreateProxyChecking] = useState(false)
@@ -493,9 +568,12 @@ export function BrowserProfilesPage() {
   const targetAvailable = targets.some(row => String(row.id) === grantTargetId)
 
   // Policy form state
-  const [policyEdits, setPolicyEdits] = useState<Partial<ReturnType<typeof policyFromProfile>>>({})
+  const [policyEditor, setPolicyEditor] = useState<PolicyEditor>({ edits: {}, unconfirmed: {} })
   const savedPolicy = detailProfile && policyFromProfile(detailProfile)
-  const policy = savedPolicy && { ...savedPolicy, ...policyEdits }
+  const policy = savedPolicy && { ...savedPolicy, ...policyEditor.edits }
+  const policyDelta = savedPolicy && policy && policyChanges(savedPolicy, policy)
+  const patch = policyDelta && policyPatch(policyDelta)
+  const canSavePolicy = patch !== null && Object.keys(patch).length > 0
 
   // Confirmations
   const [confirmReset, setConfirmReset] = useState(false)
@@ -537,6 +615,12 @@ export function BrowserProfilesPage() {
     createProbe.current?.abort()
   }, [])
 
+  function receivePolicy(previous: AdminBrowserProfile, next: AdminBrowserProfile, submitted: PolicyEdits = {}) {
+    const saved = policyFromProfile(previous)
+    const incoming = policyFromProfile(next)
+    setPolicyEditor(current => reconcilePolicy(current, saved, incoming, submitted))
+  }
+
   async function loadDetail(id: string, previous: Detail | null): Promise<void> {
     detailRequest.current?.abort()
     detailRequest.current = new AbortController()
@@ -549,6 +633,7 @@ export function BrowserProfilesPage() {
         setSelection({ id, detail: previous, status: 'failed' })
         return
       }
+      if (previous) receivePolicy(previous.profile, detail.profile)
       setSelection({
         id, status: 'ready',
         detail: {
@@ -569,7 +654,7 @@ export function BrowserProfilesPage() {
     setMaintenanceSession(null)
     setLastProbe(null)
     setFpEditor(null)
-    setPolicyEdits({})
+    setPolicyEditor({ edits: {}, unconfirmed: {} })
     setGrantKind('user_runtime')
     setGrantTargetId('')
     setGrantAllowAgent(true)
@@ -606,7 +691,12 @@ export function BrowserProfilesPage() {
       if (signal.aborted) return
       // Force release acts on the current holder, who may already have changed.
       if (kind === 'forceRelease' && selection) setSelection({ ...selection, status: 'releaseUnconfirmed' })
-      else setError(cause instanceof Error ? cause.message : t('actionFailed'))
+      else if (kind === 'policy' && policyDelta && !policyRejected(cause)) {
+        // A read after a lost response can precede the commit. Keep the submitted fields until a change is observed.
+        setPolicyEditor(current => ({ ...current, unconfirmed: { ...current.unconfirmed, ...policyDelta } }))
+        setError(t('policyUnconfirmed'))
+        readBack()
+      } else setError(cause instanceof Error ? cause.message : t('actionFailed'))
     } finally {
       if (!signal.aborted) {
         writeRequest.current = null
@@ -626,8 +716,9 @@ export function BrowserProfilesPage() {
     if (selection !== null) void loadDetail(selection.id, selection.detail)
   }
 
-  function replaceProfile(profile: AdminBrowserProfile, followUp: 'list' | 'listAndDetail') {
+  function replaceProfile(profile: AdminBrowserProfile, followUp: 'list' | 'listAndDetail', submittedPolicy?: PolicyEdits) {
     if (!selection?.detail || profile.id !== selection.id) throw new Error(t('actionFailed'))
+    receivePolicy(selection.detail.profile, profile, submittedPolicy)
     const detail = { ...selection.detail, profile }
     if (followUp === 'listAndDetail') void loadDetail(selection.id, detail)
     else setSelection({ ...selection, detail })
@@ -641,9 +732,8 @@ export function BrowserProfilesPage() {
   }
 
   function handleCreate() {
-    if (!createName.trim()) return
+    if (!createName.trim() || createIdleSeconds === null) return
     void runWrite('create', () => {
-      const idleMin = Math.max(1, Math.min(1440, Number(createIdleMinutes) || 30))
       const fp = buildFingerprintInput(createFp, false)
       return createAdminBrowserProfile({
         sourceKind: createSourceKind,
@@ -656,11 +746,12 @@ export function BrowserProfilesPage() {
           hostProfileDirectory: createHostProfileDir.trim() || 'Default',
         } : {}),
         ...(fp ? { fingerprint: fp } : {}),
-        idleReleaseSeconds: idleMin * 60,
+        idleReleaseSeconds: createIdleSeconds,
       })
     }, created => {
       closeCreate()
       setCreateName('')
+      setCreateIdleDuration(DEFAULT_IDLE_MINUTES)
       setCreateTags('')
       setCreateNotes('')
       setCreateHostDir('')
@@ -789,22 +880,14 @@ export function BrowserProfilesPage() {
     })
   }
 
-  function editPolicy(draft: ReturnType<typeof policyFromProfile>) {
-    if (savedPolicy) setPolicyEdits(changedFields(savedPolicy, draft))
+  function editPolicy(edit: PolicyEdits) {
+    setPolicyEditor(current => ({ ...current, edits: { ...current.edits, ...edit } }))
   }
 
   function handleSavePolicy() {
-    if (!policy || !savedPolicy) return
-    const idleMin = Math.max(1, Math.min(1440, Number(policy.idleMinutes) || 30))
-    runAction('policy', id => updateAdminBrowserProfile(id, {
-      disableDevtools: policy.disableDevtools,
-      urlPolicyMode: policy.mode,
-      allowedDomains: parseLines(policy.allowedText),
-      deniedUrlPatterns: parseLines(policy.deniedText),
-      idleReleaseSeconds: idleMin * 60,
-    }), res => {
-      replaceProfile(res.profile, 'listAndDetail')
-      setPolicyEdits(current => changedFields(policy, { ...savedPolicy, ...current }))
+    if (!policyDelta || !canSavePolicy) return
+    runAction('policy', id => updateAdminBrowserProfile(id, patch), res => {
+      replaceProfile(res.profile, 'listAndDetail', policyDelta)
       setNotice(t('policySavedNotice'))
     })
   }
@@ -832,6 +915,20 @@ export function BrowserProfilesPage() {
       ? <StatusBadge tone="info">{t('stateOccupiedAgent')}</StatusBadge>
       : <StatusBadge tone="warning">{t('stateOccupiedHuman')}</StatusBadge>
   }
+
+  const renderIdleDuration = (value: string, invalid: boolean, onChange: (text: string) => void) => (
+    <Field label={t('fieldIdleDuration')} hint={t('idleDurationHint')}>
+      {props => (
+        <>
+          <input
+            {...props} className="input" value={value} onChange={e => onChange(e.target.value)}
+            aria-invalid={invalid || undefined} aria-errormessage={invalid ? props.id + '-error' : undefined}
+          />
+          {invalid && <span id={props.id + '-error'} role="alert" style={{ color: 'var(--danger)' }}>{t('invalidIdleDuration')}</span>}
+        </>
+      )}
+    </Field>
+  )
 
   const renderFingerprintFields = (draft: FingerprintDraft, setDraft: (next: FingerprintDraft) => void) => (
     <div className="bp-form-grid">
@@ -1306,33 +1403,31 @@ export function BrowserProfilesPage() {
               {detailProfile.engineKind !== 'chromium_lite' && <p className="bp-form-wide muted">{t('vncPolicy')}</p>}
               <div className="bp-form-wide">
                 <label className="checkboxRow">
-                  <input type="checkbox" checked={policy.disableDevtools} onChange={e => editPolicy({ ...policy, disableDevtools: e.target.checked })} />
+                  <input type="checkbox" checked={policy.disableDevtools} onChange={e => editPolicy({ disableDevtools: e.target.checked })} />
                   <span>{t('policyDisableDevtools')}</span>
                 </label>
               </div>
               <Field label={t('policyMode')}>
-                <select className="input" value={policy.mode} onChange={e => editPolicy({ ...policy, mode: e.target.value as 'denylist' | 'allowlist' })}>
+                <select className="input" value={policy.mode} onChange={e => editPolicy({ mode: e.target.value as 'denylist' | 'allowlist' })}>
                   <option value="denylist">{t('policyModeDenylist')}</option>
                   <option value="allowlist">{t('policyModeAllowlist')}</option>
                 </select>
               </Field>
-              <Field label={t('fieldIdleMinutes')}>
-                <input className="input" value={policy.idleMinutes} onChange={e => editPolicy({ ...policy, idleMinutes: e.target.value })} />
-              </Field>
+              {renderIdleDuration(policy.idleDuration, patch === null, idleDuration => editPolicy({ idleDuration }))}
               {policy.mode === 'allowlist' ? (
                 <Field label={t('policyAllowedDomains')} className="bp-form-wide">
-                  <textarea className="input" rows={4} value={policy.allowedText} onChange={e => editPolicy({ ...policy, allowedText: e.target.value })} />
+                  <textarea className="input" rows={4} value={policy.allowedText} onChange={e => editPolicy({ allowedText: e.target.value })} />
                 </Field>
               ) : null}
               <Field label={t('policyDeniedPatterns')} className="bp-form-wide">
-                <textarea className="input" rows={6} value={policy.deniedText} onChange={e => editPolicy({ ...policy, deniedText: e.target.value })} />
+                <textarea className="input" rows={6} value={policy.deniedText} onChange={e => editPolicy({ deniedText: e.target.value })} />
               </Field>
               <div className="bp-form-wide bp-action-row">
-                <Button type="button" variant="primary" loading={pending === 'policy'} disabled={actionsDisabled} onClick={handleSavePolicy}>
+                <Button type="button" variant="primary" loading={pending === 'policy'} disabled={actionsDisabled || !canSavePolicy} onClick={handleSavePolicy}>
                   {t('policySave')}
                 </Button>
                 {engineInfo ? (
-                  <Button type="button" variant="secondary" onClick={() => editPolicy({ ...policy, deniedText: engineInfo.defaultDeniedUrlPatterns.join('\n') })}>
+                  <Button type="button" variant="secondary" onClick={() => editPolicy({ deniedText: engineInfo.defaultDeniedUrlPatterns.join('\n') })}>
                     {t('policyLoadGooglePreset')}
                   </Button>
                 ) : null}
@@ -1464,7 +1559,7 @@ export function BrowserProfilesPage() {
         footer={
           <>
             <Button type="button" variant="secondary" disabled={creating} onClick={closeCreate}>Cancel</Button>
-            <Button type="button" variant="primary" loading={creating} disabled={!createName.trim()} onClick={handleCreate}>
+            <Button type="button" variant="primary" loading={creating} disabled={!createName.trim() || createIdleSeconds === null} onClick={handleCreate}>
               {t('createSubmit')}
             </Button>
           </>
@@ -1489,9 +1584,7 @@ export function BrowserProfilesPage() {
           <Field label={t('fieldDisplayName')}>
             <input className="input" value={createName} placeholder={t('fieldDisplayNamePlaceholder')} onChange={e => setCreateName(e.target.value)} />
           </Field>
-          <Field label={t('fieldIdleMinutes')}>
-            <input className="input" value={createIdleMinutes} onChange={e => setCreateIdleMinutes(e.target.value)} />
-          </Field>
+          {renderIdleDuration(createIdleDuration, createIdleSeconds === null, setCreateIdleDuration)}
           <Field label={t('fieldSiteTags')} className="bp-form-wide">
             <input className="input" value={createTags} placeholder={t('fieldSiteTagsPlaceholder')} onChange={e => setCreateTags(e.target.value)} />
           </Field>

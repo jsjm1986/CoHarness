@@ -196,6 +196,8 @@ In a browser profile, **Copy Plaintext JSON** copies the saved fingerprint. The 
 
 **Refresh** keeps the fingerprint and policy fields you edited for the open profile and updates untouched fields. Select the grant target again after refreshing. If the details fail to refresh, the console keeps the last data visible and pauses profile actions, including maintenance controls. **Retry profile details** reads the latest state without repeating the change.
 
+When creating a browser profile or editing **Security Policy**, enter **Idle auto-release** in minutes or as `m:ss`. Both `1.5` and `1:30` mean 90 seconds. The default is 30 minutes. The duration must be 60 to 86,400 whole seconds. **Save Policy** sends only changed fields. If the console cannot confirm a save, it reads the profile again without resubmitting. A delayed write can finish after that read. Refresh and check your draft before saving again.
+
 New Runtime grants require both the organization user directory and the selected computer’s project directory to load. If either fails, you can still review and revoke existing grants. Retry each failed directory in **Runtime Grants**. An empty directory counts as a successful read.
 
 On narrow panels, the Admin console groups browser profiles, grants, queue entries, audit events, and session shares by record. Each field keeps its label. Management and revocation actions stay with their record. Long action labels can wrap when allocating a Runtime or saving a node configuration.

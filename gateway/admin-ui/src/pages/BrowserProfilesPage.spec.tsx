@@ -453,6 +453,261 @@ describe('BrowserProfilesPage', () => {
     expect(vi.mocked(api.listProjects).mock.calls[0]![2]?.aborted).toBe(true)
   })
 
+  async function openPolicy(profile: api.AdminBrowserProfile = sampleProfile) {
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail(profile))
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(screen.getByRole('tab', { name: '安全策略' }))
+    return {
+      idle: screen.getByRole<HTMLInputElement>('textbox', { name: /空闲自动释放/ }),
+      save: screen.getByRole<HTMLButtonElement>('button', { name: '保存安全策略' }),
+    }
+  }
+
+  it.each([
+    [60, '1'], [61, '1:01'], [89, '1:29'], [90, '1:30'], [119, '1:59'], [120, '2'],
+    [86399, '1439:59'], [86400, '1440'],
+  ] as const)('shows %i seconds as %s and omits the duration when disabling a restriction', async (idleReleaseSeconds, shown) => {
+    const { idle, save } = await openPolicy({ ...sampleProfile, idleReleaseSeconds })
+    expect(idle.value).toBe(shown)
+    await userEvent.click(screen.getByRole('checkbox', { name: /禁用 DevTools/ }))
+    await userEvent.click(save)
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, { disableDevtools: false })
+  })
+
+  it('skips unchanged policy writes and follows a refresh after equivalent duration and rule edits', async () => {
+    const { idle, save } = await openPolicy({ ...sampleProfile, idleReleaseSeconds: 90 })
+    await userEvent.click(save)
+    expect(api.updateAdminBrowserProfile).not.toHaveBeenCalled()
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1.50')
+    const denied = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /拦截 URL 规则/ })
+    await userEvent.type(denied, ' {enter}  myaccount.google.com/security*')
+    await userEvent.click(save)
+    expect(api.updateAdminBrowserProfile).not.toHaveBeenCalled()
+    const profile = { ...sampleProfile, idleReleaseSeconds: 61, policy: { ...sampleProfile.policy, deniedUrlPatterns: ['new.test'] } }
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail(profile))
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    expect(idle.value).toBe('1:01')
+    expect(denied.value).toBe('new.test')
+    expect(save.disabled).toBe(true)
+  })
+
+  it('sends explicit empty lists and a mode switch while omitting a reverted duration', async () => {
+    const policy = { ...sampleProfile.policy, allowedDomains: ['old.test'] }
+    const { idle, save } = await openPolicy({ ...sampleProfile, policy, idleReleaseSeconds: 90 })
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '20')
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1:30')
+    await userEvent.selectOptions(screen.getByLabelText('URL 过滤模式'), 'allowlist')
+    await userEvent.clear(screen.getByLabelText(/允许访问的域名/))
+    await userEvent.clear(screen.getByLabelText(/拦截 URL 规则/))
+    await userEvent.click(save)
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, {
+      urlPolicyMode: 'allowlist', allowedDomains: [], deniedUrlPatterns: [],
+    })
+  })
+
+  it('keeps invalid durations visible without writing other edits and accepts exact decimal minutes', async () => {
+    const { idle, save } = await openPolicy()
+    await userEvent.click(screen.getByRole('checkbox', { name: /禁用 DevTools/ }))
+    for (const raw of ['', '0', '0:59', 'abc', '1:60', '1:5', '1440:01', '1441', '1.01', '1.50000000000000001']) {
+      await userEvent.clear(idle)
+      if (raw) await userEvent.type(idle, raw)
+      await userEvent.click(save)
+      expect(api.updateAdminBrowserProfile).not.toHaveBeenCalled()
+      expect(idle.getAttribute('aria-invalid')).toBe('true')
+      expect(screen.getByRole('alert').textContent).toContain('整秒')
+    }
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1.1500')
+    expect(screen.queryByRole('alert')).toBeNull()
+    await userEvent.click(save)
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, {
+      disableDevtools: false, idleReleaseSeconds: 69,
+    })
+  })
+
+  it('keeps an edit back to the original duration during save and retries only a failed readback', async () => {
+    const saved = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const { idle, save } = await openPolicy({ ...sampleProfile, idleReleaseSeconds: 61 })
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(saved.promise)
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1.5')
+    await userEvent.click(save)
+    expect(update).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, { idleReleaseSeconds: 90 })
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1:01')
+    const profile = { ...sampleProfile, idleReleaseSeconds: 90 }
+    vi.mocked(api.getAdminBrowserProfileDetail).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(detail(profile))
+    await act(async () => { saved.resolve({ profile }) })
+    expect(save.disabled).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: '重试读取身份' }))
+    expect(update).toHaveBeenCalledOnce()
+    expect(idle.value).toBe('1:01')
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, { idleReleaseSeconds: 61 })
+  })
+
+  it('shows invalid input inside the creation dialog and submits minutes and seconds without rounding', async () => {
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '新建系统身份' }))
+    const dialog = within(screen.getByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText('身份名称'), 'Test')
+    const idle = dialog.getByLabelText<HTMLInputElement>(/空闲自动释放/)
+    expect(idle.value).toBe('30')
+    const create = dialog.getByRole('button', { name: '创建身份' })
+    await userEvent.clear(idle)
+    await userEvent.click(create)
+    expect(api.createAdminBrowserProfile).not.toHaveBeenCalled()
+    expect(dialog.getByRole('alert').textContent).toContain('整秒')
+    await userEvent.type(idle, '1439:59')
+    expect(dialog.queryByRole('alert')).toBeNull()
+    await userEvent.click(create)
+    expect(api.createAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ idleReleaseSeconds: 86399 }))
+  })
+
+  it('keeps partially typed decimals and line breaks through acknowledgement and readback', async () => {
+    const profile = { ...sampleProfile, idleReleaseSeconds: 60 }
+    const { idle, save } = await openPolicy(profile)
+    const saved = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const readBack = Promise.withResolvers<Detail>()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(saved.promise)
+    vi.mocked(api.getAdminBrowserProfileDetail).mockReturnValueOnce(readBack.promise)
+    await userEvent.click(screen.getByRole('checkbox', { name: /禁用 DevTools/ }))
+    await userEvent.click(save)
+    await userEvent.type(idle, '.')
+    const latest = { ...profile, policy: { ...profile.policy, disableDevtools: false } }
+    await act(async () => { saved.resolve({ profile: latest }) })
+    expect(idle.value).toBe('1.')
+    await userEvent.type(idle, '5')
+    const denied = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /拦截 URL 规则/ })
+    await userEvent.type(denied, '{enter}')
+    await act(async () => { readBack.resolve(detail(latest)) })
+    expect(denied.value).toBe('myaccount.google.com/security*\n')
+    await userEvent.type(denied, 'next.test')
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, {
+      idleReleaseSeconds: 90, deniedUrlPatterns: ['myaccount.google.com/security*', 'next.test'],
+    })
+  })
+
+  it('reads the policy after a lost response and keeps an explicit reversal until saving again', async () => {
+    const { idle, save } = await openPolicy()
+    const pending = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(pending.promise)
+    const check = screen.getByRole<HTMLInputElement>('checkbox', { name: /禁用 DevTools/ })
+    await userEvent.click(check)
+    await userEvent.click(save)
+    await userEvent.click(check)
+    const committed = { ...sampleProfile, policy: { ...sampleProfile.policy, disableDevtools: false } }
+    const read = vi.mocked(api.getAdminBrowserProfileDetail).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(detail(committed))
+    await act(async () => { pending.reject(new TypeError('response lost')) })
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(save.disabled).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: '重试读取身份' }))
+    expect(update).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, { disableDevtools: false })
+    expect(check.checked).toBe(true)
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '2')
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, { disableDevtools: true, idleReleaseSeconds: 120 })
+  })
+
+  it.each(['1:30', '1.50'])('takes a newer duration after reverting an unrelated edit to %s during a write', async raw => {
+    const { idle, save } = await openPolicy({ ...sampleProfile, idleReleaseSeconds: 90 })
+    const pending = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(pending.promise)
+    await userEvent.click(screen.getByRole('checkbox', { name: /禁用 DevTools/ }))
+    await userEvent.click(save)
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '2')
+    await userEvent.clear(idle)
+    await userEvent.type(idle, raw)
+    const profile = { ...sampleProfile, idleReleaseSeconds: 61, policy: { ...sampleProfile.policy, disableDevtools: false } }
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail(profile))
+    await act(async () => { pending.resolve({ profile: { ...profile, idleReleaseSeconds: 90 } }) })
+    expect(idle.value).toBe('1:01')
+    expect(save.disabled).toBe(true)
+    await userEvent.clear(screen.getByLabelText(/拦截 URL 规则/))
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, { deniedUrlPatterns: [] })
+  })
+
+  it('keeps a reversal when the first read after a lost response precedes the commit', async () => {
+    const { save } = await openPolicy()
+    const pending = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockReturnValueOnce(pending.promise)
+    const check = screen.getByRole<HTMLInputElement>('checkbox', { name: /禁用 DevTools/ })
+    await userEvent.click(check)
+    await userEvent.click(save)
+    await userEvent.click(check)
+    await act(async () => { pending.reject(new TypeError('response lost')) })
+    expect(save.disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('无法确认安全策略')
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail({
+      ...sampleProfile, policy: { ...sampleProfile.policy, disableDevtools: false },
+    }))
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    expect(update).toHaveBeenCalledOnce()
+    expect(check.checked).toBe(true)
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, { disableDevtools: true })
+    expect(screen.getByRole('status').textContent).toBe('已保存安全策略')
+  })
+
+  it.each([
+    [400, 'invalid-request'], [409, 'profile-unavailable'], [503, 'browser-profiles-disabled'],
+  ] as const)('does not pin a reverted duration after a rejected write (%i %s)', async (status, code) => {
+    const profile = { ...sampleProfile, idleReleaseSeconds: 90 }
+    const { idle, save } = await openPolicy(profile)
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValue(detail(profile))
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockRejectedValueOnce(new api.AdminRequestError(status, 'Rejected', code))
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '3')
+    await userEvent.click(save)
+    expect(screen.getByRole('alert').textContent).toBe('Rejected')
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1:30')
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail({ ...profile, idleReleaseSeconds: 61 }))
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    expect(idle.value).toBe('1:01')
+    await userEvent.click(screen.getByRole('checkbox', { name: /禁用 DevTools/ }))
+    await userEvent.click(save)
+    expect(update).toHaveBeenNthCalledWith(2, sampleProfile.id, { disableDevtools: false })
+  })
+
+  it('treats a server error after a policy commit as unconfirmed and reads without replaying', async () => {
+    const { idle, save } = await openPolicy()
+    const update = vi.mocked(api.updateAdminBrowserProfile).mockRejectedValueOnce(new api.AdminRequestError(500, 'internal error'))
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValueOnce(detail({ ...sampleProfile, idleReleaseSeconds: 90 }))
+    await userEvent.clear(idle)
+    await userEvent.type(idle, '1:30')
+    await userEvent.click(save)
+    expect(screen.getByRole('alert').textContent).toContain('无法确认安全策略')
+    expect(api.getAdminBrowserProfileDetail).toHaveBeenCalledTimes(2)
+    expect(save.disabled).toBe(true)
+    expect(update).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, { idleReleaseSeconds: 90 })
+  })
+
+  it('explains invalid durations in English and starts a fresh duration after successful creation', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => 'en' })
+    render(<BrowserProfilesPage />)
+    const open = await screen.findByRole('button', { name: 'New System Profile' })
+    await userEvent.click(open)
+    const dialog = within(screen.getByRole('dialog'))
+    await userEvent.type(dialog.getByLabelText('Display name'), 'Test')
+    const idle = dialog.getByLabelText('Idle auto-release')
+    await userEvent.clear(idle)
+    expect(dialog.getByRole('alert').textContent).toContain('whole number of seconds')
+    await userEvent.type(idle, '1.5')
+    await userEvent.click(dialog.getByRole('button', { name: 'Create Profile' }))
+    expect(api.createAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ idleReleaseSeconds: 90 }))
+    await userEvent.click(open)
+    expect(within(screen.getByRole('dialog')).getByLabelText<HTMLInputElement>('Idle auto-release').value).toBe('30')
+  })
+
   it('preserves edits made during a policy save and ignores its readback after a newer refresh', async () => {
     const saved = Promise.withResolvers<{ profile: api.AdminBrowserProfile }>()
     const readBack = Promise.withResolvers<Detail>()
@@ -470,7 +725,7 @@ describe('BrowserProfilesPage', () => {
       .mockResolvedValueOnce(detail({ ...profile, displayName: '最新版本' }))
     await act(async () => { saved.resolve({ profile }) })
     expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, {
-      disableDevtools: true, urlPolicyMode: 'denylist', allowedDomains: [], deniedUrlPatterns: ['first.test'], idleReleaseSeconds: 1800,
+      deniedUrlPatterns: ['first.test'],
     })
     await userEvent.click(screen.getByRole('button', { name: '刷新' }))
     await act(async () => { readBack.resolve(detail(profile)) })
@@ -499,9 +754,14 @@ describe('BrowserProfilesPage', () => {
     await userEvent.clear(denied)
     await userEvent.type(denied, 'draft.test')
     await userEvent.click(screen.getByRole('button', { name: '刷新' }))
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /禁用 DevTools/ }).checked).toBe(false)
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: /空闲自动释放/ }).value).toBe('15')
+    await userEvent.selectOptions(screen.getByLabelText('URL 过滤模式'), 'allowlist')
+    expect(screen.getByLabelText<HTMLTextAreaElement>(/允许访问的域名/).value).toBe('current.test')
+    await userEvent.selectOptions(screen.getByLabelText('URL 过滤模式'), 'denylist')
     await userEvent.click(screen.getByRole('button', { name: '保存安全策略' }))
-    expect(api.updateAdminBrowserProfile).toHaveBeenCalledWith(sampleProfile.id, {
-      disableDevtools: false, urlPolicyMode: 'denylist', allowedDomains: ['current.test'], deniedUrlPatterns: ['draft.test'], idleReleaseSeconds: 900,
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledExactlyOnceWith(sampleProfile.id, {
+      deniedUrlPatterns: ['draft.test'],
     })
     await userEvent.click(screen.getByRole('tab', { name: '概览与明文指纹' }))
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: /独立代理地址/ }).value).toBe(sampleProfile.fingerprint.proxyServer)
@@ -828,6 +1088,7 @@ describe('BrowserProfilesPage', () => {
       sourceKind: 'managed',
       engineKind: 'camoucat_vnc',
       displayName: 'AWS 生产控制台',
+      idleReleaseSeconds: 1800,
       fingerprint: expect.objectContaining({ timezoneId: 'America/New_York', locale: 'en-US' }),
     }))
 
