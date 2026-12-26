@@ -469,11 +469,34 @@ it('keeps administrative sharing actions accessible with long names', async () =
     await manage.waitFor()
     await checkWidths('browser-profiles')
     await page.setViewportSize({ width: 390, height: 844 })
-    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'browser-profiles.expected.md'),
-      await captureStableAria(page, '.bp-profile-list table', fixture.base), webSnapshotMode())
+    const profileTable = await captureStableAria(page, '.bp-profile-list table', fixture.base)
     await manage.click()
     await page.getByRole('heading', { name }).waitFor()
     await checkWidths('browser-profile-detail')
+    // Keep writes inside this document. The browser allows one write and denies the retry.
+    await page.evaluate(() => {
+      let permitted = true
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText() {
+            if (!permitted) return Promise.reject(new DOMException('Denied', 'NotAllowedError'))
+            permitted = false
+            return Promise.resolve()
+          },
+        },
+      })
+    })
+    const copy = page.getByRole('button', { name: '复制明文指纹 JSON' })
+    await copy.click()
+    const status = page.locator('.bp-action-row [role="status"]')
+    const copied = await status.ariaSnapshot()
+    await copy.click()
+    const denied = await page.locator('.bp-action-row [role="alert"]').ariaSnapshot()
+    expect(await status.count()).toBe(0)
+    await checkWidths('browser-profile-copy-failed')
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'browser-profiles.expected.md'),
+      [profileTable, copied, denied].join('\n'), webSnapshotMode())
     await page.getByRole('tab', { name: /Runtime 授权/u }).click()
     await checkWidths('browser-profile-grants')
     await page.setViewportSize({ width: 320, height: 568 })

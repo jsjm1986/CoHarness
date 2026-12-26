@@ -192,6 +192,8 @@ Windows 上的维护回放给各自的临时目录设置 Gateway 的私有 ACL�
 
 `HGW_BROWSER_PROFILES` 默认为 `on`。设为 `off` 时，网关拒绝启动、维护和连接浏览器。每个身份的数据只存在所属节点。已授权成员可在同一根会话共同查看，其他会话按先后顺序等待。管理员强制释放、撤权或授权到期后，失去资格的窗口会断开。登录完成后点击“完成登录并释放”才会记录确认时间。
 
+在浏览器身份详情中，**复制明文指纹 JSON** 会复制已保存的指纹。浏览器写入剪贴板后，管理后台才会提示复制成功。如果剪贴板不可用或浏览器拒绝写入，请检查站点的剪贴板权限后重试。
+
 管理后台在窄面板中按记录分组显示浏览器身份、授权、队列、审计和会话分享信息。各字段保留名称，管理和撤销按钮跟随对应记录。分配 Runtime 与保存节点配置时，较长的操作文字可以换行。
 
 将 `HGW_TEST_CHROME_PATH` 指向 Chrome，并用 `HGW_TEST_DATABASE_URL` 指定可丢弃的测试数据库。在 `gateway/` 中运行 `npx vitest run tests/browser-profiles-postgres.spec.ts`。测试使用本机回环页面验证管理员登录、项目成员协作和跨会话交接。桌面共享见[原生 Linux VNC 测试](deploy/browser-vnc/README.zh.md#native-linux-without-docker)。

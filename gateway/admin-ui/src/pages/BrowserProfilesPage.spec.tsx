@@ -261,7 +261,84 @@ describe('BrowserProfilesPage', () => {
     })
   })
 
-  afterEach(() => { cleanup() })
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('announces only completed clipboard writes and clears the previous result on retry', async () => {
+    const fingerprint = { ...sampleProfile.fingerprint, locale: 'fr-FR' }
+    vi.mocked(api.getAdminBrowserProfileDetail).mockResolvedValue({
+      profile: { ...sampleProfile, fingerprint }, grants: [], queue: [], audit: [],
+    })
+    const first = Promise.withResolvers<void>()
+    const retry = Promise.withResolvers<void>()
+    const write = vi.spyOn(navigator.clipboard, 'writeText')
+      .mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise).mockResolvedValue(undefined)
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    const copy = await screen.findByRole('button', { name: '复制明文指纹 JSON' })
+    await userEvent.click(copy)
+    expect(write.mock.calls[0]?.[0] === JSON.stringify(fingerprint, null, 2)).toBe(true)
+    expect(screen.queryByText('已复制明文指纹 JSON')).toBeNull()
+    await act(async () => { first.resolve() })
+    expect(screen.getByRole('status').textContent).toBe('已复制明文指纹 JSON')
+
+    await userEvent.click(copy)
+    expect(screen.queryByText('已复制明文指纹 JSON')).toBeNull()
+    await act(async () => { retry.reject(new Error('private clipboard error')) })
+    expect(screen.getByRole('alert').textContent).toBe('复制失败，请检查浏览器的剪贴板权限后重试')
+    expect(screen.queryByText('已复制明文指纹 JSON')).toBeNull()
+    await userEvent.click(copy)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('已复制明文指纹 JSON')
+    expect(write).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps a pending copy local to the open fingerprint overview', async () => {
+    const pending = Promise.withResolvers<void>()
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockReturnValue(pending.promise)
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    const copy = await screen.findByRole('button', { name: '复制明文指纹 JSON' })
+    await userEvent.click(copy)
+    await userEvent.click(copy)
+    expect(write).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('tab', { name: /Runtime 授权/ }))
+    await act(async () => { pending.resolve() })
+    await userEvent.click(screen.getByRole('tab', { name: '概览与明文指纹' }))
+    expect(screen.queryByText('已复制明文指纹 JSON')).toBeNull()
+  })
+
+  it('discards an earlier copy result when a new fingerprint revision is saved in place', async () => {
+    const pending = Promise.withResolvers<void>()
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockReturnValueOnce(pending.promise).mockResolvedValue(undefined)
+    const fingerprint = { ...sampleProfile.fingerprint, locale: 'de-DE' }
+    vi.mocked(api.updateAdminBrowserProfile).mockResolvedValue({
+      profile: { ...sampleProfile, fingerprint, updatedAt: '2026-12-26T00:20:00.000Z' },
+    })
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(await screen.findByRole('button', { name: '复制明文指纹 JSON' }))
+    await userEvent.click(screen.getByRole('button', { name: '编辑指纹' }))
+    await userEvent.click(screen.getByRole('button', { name: '保存指纹' }))
+    await screen.findByText('de-DE')
+    await act(async () => { pending.resolve() })
+    expect(screen.queryByText('已复制明文指纹 JSON')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '复制明文指纹 JSON' }))
+    expect(write.mock.calls[1]?.[0] === JSON.stringify(fingerprint, null, 2)).toBe(true)
+  })
+
+  it('reports an unavailable clipboard in the selected language without claiming success', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => 'en' })
+    vi.stubGlobal('navigator', { clipboard: undefined })
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy Plaintext JSON' }))
+    expect(screen.queryByText('Copied plaintext fingerprint JSON')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe('Copy failed. Check clipboard access in your browser and try again.')
+  })
 
   it('lists profiles with engine, exit-IP risk badges, C++ plaintext fingerprint inspector, and Runtime grants', async () => {
     render(<BrowserProfilesPage />)

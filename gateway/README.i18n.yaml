@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/README.md
 document:
-  en: 1d9acd80258aa4bfd601ddb22ad97aebced2c0db
-  zh: 98dcb85fb6395f4e78e27dba4576d8fb109ac4c5
+  en: 5de7319aa364b627ebef512703badc1540d5a8f4
+  zh: 2be7a81544ceff09eb332ea68e9c263d5fd4aa82
 /harness-gateway:
   en: d06b73ef2a831bb8
   zh: 8a3e3f0d5c13677e
@@ -15,8 +15,8 @@ document:
   en: f67c2b84b82aff7d
   zh: f95f88f93c37bb8f
 /harness-gateway/shared-sign-in-state:
-  en: 3a8cfbb9171cbe22
-  zh: 9e14d5ff76db0b9d
+  en: dd71dfa55501505f
+  zh: 4ac92f49415f8017
 /harness-gateway/performance-and-runtime-admission:
   en: d1f67ea61f51670c
   zh: a6c25959cb2cba8b

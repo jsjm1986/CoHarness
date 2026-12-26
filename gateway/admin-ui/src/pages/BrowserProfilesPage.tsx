@@ -157,6 +157,33 @@ function parseTags(raw: string): string[] {
   return raw.split(/[,，\s]+/u).map(s => s.trim()).filter(Boolean)
 }
 
+function FingerprintCopyButton({ fingerprint, t }: {
+  fingerprint: AdminBrowserFingerprintView
+  t: (key: keyof typeof bpZh) => string
+}) {
+  const [state, setState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
+
+  async function copy(): Promise<void> {
+    setState('copying')
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(fingerprint, null, 2))
+    } catch {
+      // The browser may omit the clipboard API or reject the write.
+      setState('failed')
+      return
+    }
+    setState('copied')
+  }
+
+  return <>
+    <Button type="button" variant="secondary" icon={Copy} loading={state === 'copying'} onClick={() => void copy()}>
+      {t('fpCopyJson')}
+    </Button>
+    {state === 'copied' ? <span role="status">{t('fpCopied')}</span> : null}
+    {state === 'failed' ? <ErrorBanner message={t('fpCopyFailed')} /> : null}
+  </>
+}
+
 /** Live interactive maintenance viewer for Admin Google/2FA sign-in over Screencast WS. */
 function MaintenanceViewer({
   wsPath,
@@ -533,16 +560,6 @@ export function BrowserProfilesPage() {
       setError(cause instanceof Error ? cause.message : t('actionFailed'))
     } finally {
       setSavingFp(false)
-    }
-  }
-
-  async function handleCopyFingerprint(): Promise<void> {
-    if (detailProfile === null) return
-    try {
-      await navigator.clipboard?.writeText(JSON.stringify(detailProfile.fingerprint, null, 2))
-      setNotice(t('fpCopied'))
-    } catch {
-      setNotice(t('fpCopied'))
     }
   }
 
@@ -1024,9 +1041,7 @@ export function BrowserProfilesPage() {
                 <div className="bp-action-row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
                   <h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>{t('fpSectionTitle')}</h3>
                   <div className="bp-action-row">
-                    <Button type="button" variant="secondary" icon={Copy} onClick={() => void handleCopyFingerprint()}>
-                      {t('fpCopyJson')}
-                    </Button>
+                    <FingerprintCopyButton key={`${detailProfile.id}/${detailProfile.updatedAt}`} fingerprint={detailProfile.fingerprint} t={t} />
                     <Button type="button" variant="secondary" onClick={() => setEditingFp(v => !v)}>
                       {t('fpEdit')}
                     </Button>

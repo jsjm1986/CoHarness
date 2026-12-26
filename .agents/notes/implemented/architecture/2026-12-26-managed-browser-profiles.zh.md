@@ -18,6 +18,8 @@ Status: implemented
 
 [模型工具](../../../../packages/browser-use/tool-browser-profile/README.zh.md)提供身份列表、占用和交接。后台项目任务从网关执行记录解析执行人，工具结果仅返回租约或排队状态。管理员在[管理端](../../../../gateway/admin-ui/src/pages/BrowserProfilesPage.tsx)确认登录时提交当前维护租约 ID。只有该租约的持有者可确认。启动失败只回收该次新建的租约。
 
+指纹概览单独显示复制结果，避免写入延迟时在另一个身份下误报成功。重试会清除上一次的提示。失败提示省略指纹内容和浏览器返回的错误原文。
+
 ## Alternatives considered
 
 **将 Chrome Profile 目录直接挂载进用户或项目 Runtime。** 已否决：Runtime 内的 shell 或文件工具可直接读取磁盘上的组织 Cookie 与本地存储，破坏凭据隔离边界。
