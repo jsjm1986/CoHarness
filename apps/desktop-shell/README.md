@@ -12,6 +12,8 @@ On first launch the shell asks for a server address, normalizes it and probes `/
 
 If verification fails, including on gateways that predate the identity endpoint, choose **Add anyway** to confirm the address. The launcher probes once more. If that attempt also fails, it uses the host as the label for the new entry. Window and navigation guards apply regardless of the probe outcome.
 
+You can edit the address while a request is pending. Any edit clears the warning and cancels the confirmation choice, even if you type the original address again. When the request finishes, choose **Add** to check the current address. If the previous request saved a server, it appears in the list without opening a window or clearing your edit.
+
 Each server lives in its own `persist:` partition keyed by origin hash, so cookies and storage never cross deployments. Several servers and multiple windows per server can stay open in one process. Window titles carry the instance name (`[instance] document`) so parallel organizations stay distinguishable.
 
 Same-origin `window.open` becomes a shell window in the same partition (the
