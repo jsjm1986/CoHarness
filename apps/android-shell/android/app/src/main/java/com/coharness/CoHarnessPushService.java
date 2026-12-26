@@ -59,18 +59,20 @@ public final class CoHarnessPushService extends PushService {
         String runtimeId = payload.optString("runtimeId", "").trim();
         String eventSeq = payload.optString("eventSeq", "").trim();
         if (!PushIdValidation.validSessionRuntimeIds(sessionId, runtimeId)) return;
+        String deviceId = payload.optString("pushDeviceId", "");
+        if (new ServerStore(context).pushOrigin(deviceId) == null) return;
         String endpoint = storedEndpoint(context);
         if (!endpoint.isEmpty() && !eventSeq.isEmpty()) {
-            PushReceiptReporter.report(context, "unifiedpush", endpoint, runtimeId, sessionId, eventSeq, "arrived");
+            PushReceiptReporter.report(context, deviceId, "unifiedpush", endpoint, runtimeId, sessionId, eventSeq, "arrived");
         }
         String title = payload.optString("title", "").trim();
         String body = payload.optString("body", "").trim();
         postNotification(context, title.isEmpty() ? "AI 回复完成" : title,
-            body.isEmpty() ? "点击查看回复" : body, sessionId, runtimeId, eventSeq);
+            body.isEmpty() ? "点击查看回复" : body, sessionId, runtimeId, eventSeq, deviceId);
     }
 
     private static void postNotification(Context context, String title, String body,
-        String sessionId, String runtimeId, String eventSeq) {
+        String sessionId, String runtimeId, String eventSeq, String deviceId) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) return;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -78,10 +80,11 @@ public final class CoHarnessPushService extends PushService {
                 CHANNEL_ID, "AI 回复", NotificationManager.IMPORTANCE_HIGH);
             manager.createNotificationChannel(channel);
         }
-        String conversation = runtimeId + "/" + sessionId;
+        String conversation = deviceId + "/" + runtimeId + "/" + sessionId;
         Intent launch = new Intent(context, MainActivity.class)
             .setAction(BuildConfig.APPLICATION_ID + ".OPEN_PUSH." + conversation)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(NativePushStatusPlugin.EXTRA_PUSH_DEVICE, deviceId)
             .putExtra(NativePushStatusPlugin.EXTRA_SESSION_ID, sessionId)
             .putExtra(NativePushStatusPlugin.EXTRA_RUNTIME_ID, runtimeId)
             .putExtra(NativePushStatusPlugin.EXTRA_PUSH_PROVIDER, "unifiedpush");

@@ -2,7 +2,7 @@ import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Pool, QueryResultRow } from 'pg'
+import type { Pool } from 'pg'
 import { describe, expect, it, vi } from 'vitest'
 import { loadConfig } from '../src/config.ts'
 import {
@@ -36,6 +36,7 @@ const ORGANIZATION_ID = 'org-1'
 const INTERNAL_USER_ID = 'user-internal-1'
 const SESSION_ID = 'session-1'
 const DEVICE_ID = 'device-1'
+const PUSH_DEVICE_ID = 'ch-00000000-0000-4000-8000-000000000001'
 
 type Sender = {
   send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }): Promise<{ messageId?: string }>
@@ -60,40 +61,40 @@ function poolFixture(plan: QueryPlan = {}): {
 } {
   const queries: RecordedQuery[] = []
   let claimed = false
-  const query = vi.fn(async <R extends QueryResultRow>(text: string, values?: readonly unknown[]) => {
+  const query = vi.fn(async (text: string, values?: readonly unknown[]) => {
     queries.push({ text, values })
-    if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [], rowCount: 0 } as { rows: R[]; rowCount: number }
+    if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [], rowCount: 0 }
     if (text.startsWith('SELECT pg_advisory_xact_lock(')
       || text.startsWith('SELECT id::text,user_id FROM harness.push_devices')
       || text.startsWith('SELECT 1 FROM harness.push_devices')) return { rows: [], rowCount: 0 }
-    if (text.includes("SELECT 1 FROM harness.organizations")) return { rows: [{}], rowCount: 1 } as unknown as { rows: R[]; rowCount: number }
+    if (text.includes("SELECT 1 FROM harness.organizations")) return { rows: [{}], rowCount: 1 }
     if (text.includes('SELECT u.id,u.username')) {
-      return { rows: [{ id: INTERNAL_USER_ID, username: 'fixture' }], rowCount: 1 } as unknown as { rows: R[]; rowCount: number }
+      return { rows: [{ id: INTERNAL_USER_ID, username: 'fixture' }], rowCount: 1 }
     }
     if (text.includes('SELECT id FROM harness.users')) {
-      return { rows: [{ id: INTERNAL_USER_ID }], rowCount: 1 } as unknown as { rows: R[]; rowCount: number }
+      return { rows: [{ id: INTERNAL_USER_ID }], rowCount: 1 }
     }
     if (text.includes('INSERT INTO harness.push_devices')) {
-      return { rows: [{ id: DEVICE_ID }], rowCount: 1 } as unknown as { rows: R[]; rowCount: number }
+      return { rows: [{ id: DEVICE_ID }], rowCount: 1 }
     }
     if (text.includes('DELETE FROM harness.push_devices')) {
-      return { rows: [], rowCount: 1 } as { rows: R[]; rowCount: number }
+      return { rows: [], rowCount: 1 }
     }
     if (text.includes('FROM harness.conversation_sessions')) {
       return { rows: [{ organization_id: ORGANIZATION_ID, user_id: INTERNAL_USER_ID, public_id: '42', creator_user_id: INTERNAL_USER_ID, project_id: null, root_session_id: SESSION_ID,
-        runtime_id: plan.unassignedRuntime === true ? null : '00000000-0000-4000-8000-000000000001' }], rowCount: 1 } as unknown as { rows: R[]; rowCount: number }
+        runtime_id: plan.unassignedRuntime === true ? null : '00000000-0000-4000-8000-000000000001' }], rowCount: 1 }
     }
-    if (text.includes('FROM harness.instances assignment')) return { rows: plan.sourceAllowed === false ? [] : [{}], rowCount: plan.sourceAllowed === false ? 0 : 1 } as unknown as { rows: R[]; rowCount: number }
+    if (text.includes('FROM harness.instances assignment')) return { rows: plan.sourceAllowed === false ? [] : [{}], rowCount: plan.sourceAllowed === false ? 0 : 1 }
     if (text.includes('FROM harness.push_devices')) {
-      return { rows: [{ id: DEVICE_ID, token: 'device-token', provider: plan.deviceProvider ?? 'fcm' }], rowCount: 1 } as unknown as { rows: R[]; rowCount: number }
+      return { rows: [{ id: DEVICE_ID, device_id: PUSH_DEVICE_ID, token: 'device-token', provider: plan.deviceProvider ?? 'fcm' }], rowCount: 1 }
     }
     if (text.includes('INSERT INTO harness.push_deliveries')) {
-      if (plan.duplicateClaim === true && claimed) return { rows: [], rowCount: 0 } as { rows: R[]; rowCount: number }
+      if (plan.duplicateClaim === true && claimed) return { rows: [], rowCount: 0 }
       claimed = true
-      return { rows: [{ device_id: DEVICE_ID, attempts: 1 }], rowCount: 1 } as unknown as { rows: R[]; rowCount: number }
+      return { rows: [{ device_id: DEVICE_ID, attempts: 1 }], rowCount: 1 }
     }
     if (text.includes('UPDATE harness.push_deliveries')) {
-      return { rows: [], rowCount: 1 } as unknown as { rows: R[]; rowCount: number }
+      return { rows: [], rowCount: 1 }
     }
     throw new Error(`unexpected query: ${text}`)
   })
@@ -248,7 +249,7 @@ describe('PostgresPushService', () => {
     await push.registerDevice(42, { token: 'jpush-registration', platform: 'android', provider: 'jpush' })
     await push.notifyCompleted(RUNTIME_ID, SESSION_ID, 20)
 
-    expect(sender.send).toHaveBeenCalledWith({ runtimeId: RUNTIME_ID, token: 'device-token', sessionId: SESSION_ID, eventSeq: 20 }, expect.any(AbortSignal), expect.any(Function))
+    expect(sender.send).toHaveBeenCalledWith({ pushDeviceId: PUSH_DEVICE_ID, runtimeId: RUNTIME_ID, token: 'device-token', sessionId: SESSION_ID, eventSeq: 20 }, expect.any(AbortSignal), expect.any(Function))
   })
 
   it('routes a UnifiedPush device through the UnifiedPush sender', async () => {
@@ -264,7 +265,7 @@ describe('PostgresPushService', () => {
     await push.registerDevice(42, { token: 'https://ntfy.example.com/upDevice', platform: 'android', provider: 'unifiedpush' })
     await push.notifyCompleted(RUNTIME_ID, SESSION_ID, 20)
 
-    expect(sender.send).toHaveBeenCalledWith({ runtimeId: RUNTIME_ID, token: 'device-token', sessionId: SESSION_ID, eventSeq: 20 }, expect.any(AbortSignal), expect.any(Function))
+    expect(sender.send).toHaveBeenCalledWith({ pushDeviceId: PUSH_DEVICE_ID, runtimeId: RUNTIME_ID, token: 'device-token', sessionId: SESSION_ID, eventSeq: 20 }, expect.any(AbortSignal), expect.any(Function))
   })
 
   it('preserves confirmed provider acceptance when the response body has no parseable msg_id', async () => {
@@ -403,12 +404,12 @@ describe('UnifiedPushEndpointSender', () => {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       expect(body).toEqual({
         title: 'AI 回复完成', body: '点击查看回复',
-        runtimeId: RUNTIME_ID, sessionId: SESSION_ID, eventSeq: '22',
+        pushDeviceId: PUSH_DEVICE_ID, runtimeId: RUNTIME_ID, sessionId: SESSION_ID, eventSeq: '22',
       })
       return new Response(JSON.stringify({ id: 'up-msg-9' }), { status: 200, headers: { 'content-type': 'application/json' } })
     })
     const receipt = await sender(request).send({ runtimeId: RUNTIME_ID,
-      token: 'https://ntfy.example.com/upA1b2C3', sessionId: SESSION_ID, eventSeq: 22,
+      pushDeviceId: PUSH_DEVICE_ID, token: 'https://ntfy.example.com/upA1b2C3', sessionId: SESSION_ID, eventSeq: 22,
     })
     expect(receipt).toEqual({ messageId: 'up-msg-9' })
     expect(request).toHaveBeenCalledOnce()

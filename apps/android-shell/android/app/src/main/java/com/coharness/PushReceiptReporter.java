@@ -17,7 +17,7 @@ public final class PushReceiptReporter {
 
     /** Test seam: instrumentation replaces the transport instead of standing up a Gateway. */
     public interface Sink {
-        void post(JSONObject payload);
+        void post(String origin, JSONObject payload);
     }
 
     /** Test seam: instrumentation replaces the JPush registration lookup the same way as the sink. */
@@ -57,15 +57,18 @@ public final class PushReceiptReporter {
         String sessionId = extras.optString("sessionId", "").trim();
         String runtimeId = extras.optString("runtimeId", "").trim();
         String eventSeq = extras.optString("eventSeq", "").trim();
-        if (sessionId.isEmpty() || eventSeq.isEmpty()) return;
+        if (!PushIdValidation.validSessionRuntimeIds(sessionId, runtimeId) || eventSeq.isEmpty()) return;
         String token = registrationIdLookup.lookup(context);
-        report(context, "jpush", token == null ? "" : token.trim(), runtimeId, sessionId, eventSeq, kind);
+        report(context, extras.optString("pushDeviceId", ""), "jpush", token == null ? "" : token.trim(), runtimeId, sessionId, eventSeq, kind);
     }
 
     /** Post one outcome receipt; empty token or malformed sequence drops silently. */
-    public static void report(Context context, String provider, String token,
+    public static void report(Context context, String deviceId, String provider, String token,
         String runtimeId, String sessionId, String eventSeq, String kind) {
         if (!BuildConfig.NATIVE_PUSH_ENABLED || context == null || token.isEmpty()) return;
+        ServerStore servers = new ServerStore(context);
+        String origin = servers.pushOrigin(deviceId);
+        if (origin == null) return;
         JSONObject payload = new JSONObject();
         try {
             payload.put("provider", provider);
@@ -79,14 +82,13 @@ public final class PushReceiptReporter {
         }
         Sink active = sink;
         new Thread(() -> {
-            try { active.post(payload); }
+            if (!origin.equals(servers.pushOrigin(deviceId))) return;
+            try { active.post(origin, payload); }
             catch (RuntimeException error) { Log.w(TAG, "push receipt report failed", error); }
         }, "push-receipt").start();
     }
 
-    private static void postToGateway(JSONObject payload) {
-        String origin = BuildConfig.PUSH_GATEWAY_ORIGIN;
-        if (origin == null || origin.trim().isEmpty()) return;
+    private static void postToGateway(String origin, JSONObject payload) {
         String endpoint = origin.replaceAll("/+$", "") + "/account/api/push-receipts";
         HttpURLConnection connection = null;
         try {
@@ -105,9 +107,8 @@ public final class PushReceiptReporter {
             } catch (RuntimeException error) {
                 cookies = null;
             }
-            if (cookies != null && !cookies.trim().isEmpty()) {
-                connection.setRequestProperty("cookie", cookies);
-            }
+            if (cookies == null || cookies.trim().isEmpty()) return;
+            connection.setRequestProperty("cookie", cookies);
             connection.setDoOutput(true);
             byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream stream = connection.getOutputStream()) {

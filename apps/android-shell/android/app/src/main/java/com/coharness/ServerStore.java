@@ -39,7 +39,10 @@ public class ServerStore {
     private static final String PREFS = "coharness_servers";
     private static final String KEY_SERVERS = "servers";
     private static final String KEY_ACTIVE = "active";
+    private static final String KEY_PUSH_DEVICE = "pushDeviceId";
 
+    // WebView and notification callbacks may hold different ServerStore instances.
+    private static final Object SELECTION_LOCK = new Object();
     private final SharedPreferences prefs;
 
     public ServerStore(Context context) {
@@ -102,8 +105,10 @@ public class ServerStore {
         List<Entry> entries = list();
         entries.removeIf(e -> e.origin.equals(origin));
         save(entries);
-        if (origin.equals(getActive())) {
-            prefs.edit().remove(KEY_ACTIVE).apply();
+        synchronized (SELECTION_LOCK) {
+            if (origin.equals(getActive())) {
+                prefs.edit().remove(KEY_ACTIVE).remove(KEY_PUSH_DEVICE).apply();
+            }
         }
     }
 
@@ -112,7 +117,29 @@ public class ServerStore {
     }
 
     public void setActive(String origin) {
-        prefs.edit().putString(KEY_ACTIVE, origin).apply();
+        synchronized (SELECTION_LOCK) {
+            SharedPreferences.Editor editor = prefs.edit().putString(KEY_ACTIVE, origin);
+            if (!origin.equals(getActive()) || !prefs.contains(KEY_PUSH_DEVICE)) {
+                editor.putString(KEY_PUSH_DEVICE, "ch-" + java.util.UUID.randomUUID());
+            }
+            editor.apply();
+        }
+    }
+
+    /** Return a registration id only to the WebView displaying the active server. */
+    String pushDeviceId(String webOrigin) {
+        synchronized (SELECTION_LOCK) {
+            String active = getActive();
+            if (active == null || !active.equals(normalizeOrigin(webOrigin))) return null;
+            if (!prefs.contains(KEY_PUSH_DEVICE)) setActive(active);
+            return prefs.getString(KEY_PUSH_DEVICE, null);
+        }
+    }
+
+    /** Resolve both fields from one snapshot so a server switch cannot retarget an old delivery. */
+    String pushOrigin(String deviceId) {
+        java.util.Map<String, ?> values = prefs.getAll();
+        return PushIdValidation.boundOrigin((String) values.get(KEY_ACTIVE), (String) values.get(KEY_PUSH_DEVICE), deviceId);
     }
 
     private void save(List<Entry> entries) {
