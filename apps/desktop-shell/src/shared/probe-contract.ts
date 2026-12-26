@@ -47,25 +47,38 @@ export type ProbeFetch = (url: string, init: {
 /**
  * Probe one origin for the CoHarness instance identity.
  * @param origin - canonical server origin from normalizeServerUrl.
- * @param fetchImpl - transport; production passes Electron net.fetch so enterprise proxies apply.
- * @param timeoutMs - probe deadline; failure aborts as a network error.
+ * @param fetchImpl - Production uses Electron net.fetch so enterprise proxies apply.
+ * @param timeoutMs - Total time allowed for the request and identity body, in milliseconds.
+ * @returns The verified identity or a failure. A timeout aborts the request and reports a network failure.
  */
 export async function probeServer(origin: string, fetchImpl: ProbeFetch, timeoutMs = 8000): Promise<ProbeResult> {
   const controller = new AbortController()
-  const timer = setTimeout(() => { controller.abort(new Error('probe timed out')) }, timeoutMs)
-  let response: Awaited<ReturnType<ProbeFetch>>
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error('probe timed out')
+      // Settle the deadline even if the transport ignores cancellation or rejects with a different error.
+      reject(error)
+      controller.abort(error)
+    }, timeoutMs)
+  })
   try {
-    response = await fetchImpl(`${origin}${WELL_KNOWN_PATH}`, {
-      method: 'GET',
-      headers: { accept: 'application/json' },
-      redirect: 'manual',
-      signal: controller.signal,
-    })
+    return await Promise.race([readIdentity(origin, fetchImpl, controller.signal), deadline])
   } catch (error) {
     return { ok: false, reason: 'network', detail: error instanceof Error ? error.message : String(error) }
   } finally {
     clearTimeout(timer)
   }
+}
+
+async function readIdentity(origin: string, fetchImpl: ProbeFetch, signal: AbortSignal): Promise<ProbeResult> {
+  const response = await fetchImpl(`${origin}${WELL_KNOWN_PATH}`, {
+    method: 'GET',
+    headers: { accept: 'application/json' },
+    redirect: 'manual',
+    signal,
+  })
+  signal.throwIfAborted()
   if (response.status !== 200) return { ok: false, reason: 'http-status', status: response.status }
   let body: unknown
   try {
@@ -73,6 +86,7 @@ export async function probeServer(origin: string, fetchImpl: ProbeFetch, timeout
   } catch {
     return { ok: false, reason: 'invalid-body' }
   }
+  signal.throwIfAborted()
   const identity = parseInstanceIdentity(body)
   if (identity === null) return { ok: false, reason: 'invalid-body' }
   if (identity.product !== 'coharness') return { ok: false, reason: 'not-coharness' }

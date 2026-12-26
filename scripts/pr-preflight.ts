@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { load as parseYaml } from 'js-yaml'
 import { readChangeScope, type ChangeScopeReport } from './change-scope.ts'
-import { resolveCiPrScopePlans, type CiPrScope, type CiPrScopePlans } from './ci-pr-scope.ts'
+import { SCOPED_BASE_ENV, SCOPED_PACKAGES_ENV } from './coverage-scoped.ts'
+import { coverageInputs, resolveCiPrScopePlans, type CiPrScope, type CiPrScopePlans } from './ci-pr-scope.ts'
 import { classifyCiPrProofs, type CiPrProofs } from './ci-pr-proofs.ts'
+import { affectsTestHonesty } from './test-suite-inputs.ts'
 import { isUnroutedKeylessSuite } from './keyless-e2e-suites.ts'
 import { verifyConsumerReferences } from './ci-consumer-relations.ts'
 import { loadWebTestPolicy, WEB_TESTS_ROOT } from './web-test-policy.ts'
@@ -148,10 +150,6 @@ function isWorkspaceConstraintInput(path: string): boolean {
   return /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-workspace\.yaml)$/.test(path)
 }
 
-function isTestFile(path: string): boolean {
-  return /\.(?:spec|test|e2e|snapshot)\.tsx?$/.test(path)
-}
-
 function isActiveAgentNote(path: string): boolean {
   return path.startsWith('.agents/notes/') && !path.startsWith('.agents/notes/archived/') && path.endsWith('.md')
 }
@@ -237,20 +235,29 @@ function consumerDiagnostics(root: string, diagnostics: Diagnostic[]): void {
   if (failure !== undefined && diagnostics.length === initial) diagnostics.push({ code: 'consumer-policy', path: 'scripts/ci-consumer-relations.json', message: failure })
 }
 
-function plannedCommands(selection: CiPrScope, paths: readonly string[], environment: NodeJS.ProcessEnv): Command[] {
+function plannedCommands(
+  selection: CiPrScope,
+  paths: readonly string[],
+  scope: ChangeScopeReport,
+  environment: NodeJS.ProcessEnv,
+): Command[] {
   const commands: Command[] = []
   const add = (id: string, script: string, reason: string, env: Record<string, string> = {}): void => {
     commands.push({ id, command: 'pnpm', args: ['run', script], cwd: '.', env, reason, owner: 'local' })
   }
   add('static', 'check:ci:static', 'Shared source and configuration checks.')
   if (paths.some(path => /\.(?:md|mdx)$|\.i18n\.yaml$/.test(path))) add('documentation', 'test:docs', 'Changed documentation and bilingual records.')
-  if (selection.coverageMode !== 'skip') {
-    const packages = [...new Set(paths.flatMap((path) => {
-      const match = /^packages\/([^/]+\/[^/]+)\/(?:src|tests)\//.exec(path)
-      return match?.[1] === undefined ? [] : [match[1]]
-    }))].sort()
-    add('coverage', selection.coverageMode === 'scoped' ? 'check:ci:coverage:scoped' : 'check:ci:coverage',
-      'Coverage scope comes from the CI classifier.', selection.coverageMode === 'scoped' ? { DSH_SCOPED_PACKAGES: JSON.stringify(packages) } : {})
+  if (selection.coverageMode === 'scoped') {
+    const { staged, unstaged, untracked } = scope.paths
+    const dirty = staged.length + unstaged.length + untracked.length > 0
+    add('coverage', 'check:ci:coverage:scoped',
+      'Incremental coverage selects source files from the committed base...HEAD diff.'
+        + (dirty ? ' Uncommitted paths can select tests but do not extend that diff.' : ''), {
+        [SCOPED_PACKAGES_ENV]: JSON.stringify(coverageInputs(paths).packages),
+        [SCOPED_BASE_ENV]: scope.resolved.baseSha,
+      })
+  } else if (selection.coverageMode === 'full') {
+    add('coverage', 'check:ci:coverage', 'Coverage scope comes from the CI classifier.')
   }
   if (selection.snapshotMode !== 'skip') add('consumers', 'check:ci:consumers:scoped', 'Built consumers and keyless snapshots selected by CI.')
   if (selection.snapshotMode === 'focused' || selection.snapshotMode === 'full') {
@@ -325,7 +332,7 @@ export function planPrPreflight(base: string, cwd: string, environment: NodeJS.P
   for (const path of paths) if (isUnroutedKeylessSuite(path) && existsSync(resolve(root, path))) {
     diagnostics.push({ code: 'unrouted-keyless-suite', path, message: 'Register this test in scripts/keyless-e2e-suites.ts.' })
   }
-  const commands = runtimeSelection === null ? [] : plannedCommands(runtimeSelection, paths, environment)
+  const commands = runtimeSelection === null ? [] : plannedCommands(runtimeSelection, paths, scope, environment)
   if (proofs !== null) commands.push(...proofCommands(proofs, commands))
   for (const command of commands) {
     if (command.args[0] === 'run' && (command.command === 'pnpm' || command.command === 'npm')) {
@@ -385,7 +392,7 @@ function mechanicalChecks(report: PrPreflightReport): MechanicalCheck[] {
   if (report.paths.some(path => isPackageSource(path) || /^scripts\/coverage-.*\.ts$/.test(path))) {
     checks.push({ id: 'coverage-exclusions', script: 'scripts/verify-coverage-exclusions.ts', args: [] })
   }
-  if (report.paths.some(isTestFile)) {
+  if (report.paths.some(affectsTestHonesty)) {
     checks.push({ id: 'test-honesty', script: 'scripts/verify-test-honesty.ts', args: [] })
   }
   if (report.paths.some(isActiveAgentNote)) {

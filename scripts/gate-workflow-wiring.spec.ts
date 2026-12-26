@@ -9,6 +9,34 @@ interface Workflow { jobs: Record<string, Job>; env?: Record<string, string> }
 const workflow = (name: string): Workflow => load(readFileSync(`.github/workflows/${name}.yml`, 'utf8')) as Workflow
 
 describe('public gate and workflow wiring', () => {
+  it('selects the same test honesty command once before typecheck and in static CI', () => {
+    const config = load(readFileSync('lefthook.yml', 'utf8')) as { 'pre-push': { jobs: Step[] } }
+    const hook = config['pre-push'].jobs.map(job => job.run)
+    const command = 'pnpm run verify-test-honesty'
+    expect(hook).toEqual(['node scripts/check-private-values.mjs', command, 'pnpm run typecheck'])
+    const manifest = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> }
+    expect(manifest.scripts['verify-test-honesty']).toBe('tsx scripts/verify-test-honesty.ts')
+    vi.stubEnv('npm_execpath', '/fixture/pnpm.cjs')
+    try {
+      const selected = gatesForMode('ci-static').filter(gate => gate.id === 'test-honesty')
+      expect(selected.map(gate => gate.args.slice(-2))).toEqual([['run', 'verify-test-honesty']])
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('checks desktop tests without emitting them before the release build', () => {
+    const release = workflow('desktop-shell-release')
+    const commands = release.jobs.verify!.steps!.map(step => step.run)
+    const typecheck = commands.indexOf('npm run typecheck --prefix apps/desktop-shell')
+    const install = commands.indexOf('npm ci --prefix apps/desktop-shell')
+    expect(install).toBeGreaterThanOrEqual(0)
+    expect(typecheck).toBeGreaterThan(install)
+    expect(commands.indexOf('npm test --prefix apps/desktop-shell')).toBeGreaterThan(typecheck)
+    const manifest = JSON.parse(readFileSync('apps/desktop-shell/package.json', 'utf8')) as { scripts: Record<string, string> }
+    expect(manifest.scripts.typecheck).toContain('tsc -p tsconfig.tests.json')
+    const tests = JSON.parse(readFileSync('apps/desktop-shell/tsconfig.tests.json', 'utf8')) as { compilerOptions: { noEmit: boolean } }
+    expect(tests.compilerOptions.noEmit).toBe(true)
+  })
+
   it('resolves each Sandbox native-build command to an existing workspace script', () => {
     const steps = workflow('sandbox').jobs['sandbox-e2e']!.steps!
     const commands = steps.flatMap(step => [...step.run?.matchAll(/pnpm --dir (\S+) run (\S+)/g) ?? []])

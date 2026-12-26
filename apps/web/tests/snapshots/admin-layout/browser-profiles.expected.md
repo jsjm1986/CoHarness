@@ -14,3 +14,9 @@
       - cell "占用与排队 空闲 排队 1 人"
       - cell "管理详情":
         - button "管理详情"
+- status: 已复制明文指纹 JSON
+- alert: 复制失败，请检查浏览器的剪贴板权限后重试
+- alert: 项目目录加载失败，已暂停新增用户和项目授权
+- button "重试项目目录"
+- combobox "选择项目" [disabled]:
+  - option "暂无可选项目" [selected]

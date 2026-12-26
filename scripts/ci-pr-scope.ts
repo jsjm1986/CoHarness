@@ -137,9 +137,15 @@ function isInertProsePath(path: string): boolean {
   return isInertPath(path) && !isModelInputPath(path) && /\.(?:md|mdx|i18n\.yaml)$/.test(path)
 }
 
-/** Keep configuration and generated inputs while removing accompanying inert prose. */
-function runtimeInputPaths(paths: readonly string[]): readonly string[] {
-  return paths.filter(path => !isInertProsePath(path))
+/**
+ * Select runtime paths and package keys for CI and local coverage planning.
+ * @param paths - Repository-relative changed paths, including accompanying prose.
+ * @returns Runtime inputs and distinct source or test packages in first-seen order.
+ */
+export function coverageInputs(paths: readonly string[]) {
+  const runtimePaths = paths.filter(path => !isInertProsePath(path))
+  const packages = [...new Set(runtimePaths.map(scopedPackage).filter((value): value is string => value !== undefined))]
+  return { runtimePaths, packages }
 }
 
 function isGatewayPath(path: string): boolean {
@@ -360,7 +366,7 @@ export function classifyCiPrScope(
   const changedPackageFiles = paths.filter(path => path.endsWith('/package.json') || path === 'package.json' || path === 'pnpm-lock.yaml')
   const sharedWebInput = paths.some(path => Object.hasOwn(policy.sharedInputs, path))
   const inertOnly = !sharedWebInput && paths.length > 0 && paths.every(isInertPath)
-  const runtimePaths = runtimeInputPaths(paths)
+  const { runtimePaths, packages } = coverageInputs(paths)
   const fullRuntime = runtimePaths.some(isFullRuntimePath)
   const modelInput = paths.some(isModelInputPath)
   const reasons = consumerReasons(paths.filter(path => !isInertPath(path) || isModelInputPath(path)))
@@ -428,7 +434,6 @@ export function classifyCiPrScope(
     windowsMode: 'skip',
   }
 
-  const packages = [...new Set(runtimePaths.map(scopedPackage).filter((value): value is string => value !== undefined))]
   const scoped = !fullRuntime
     && !modelInput
     && runtimePaths.every(path =>
@@ -540,9 +545,10 @@ function main(): void {
   })
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const baseline = execFileSync('git', ['rev-parse', `${base}^{commit}`], { encoding: 'utf8' }).trim()
+  const { runtimePaths, packages } = coverageInputs(paths)
   mkdirSync('.artifacts/gates', { recursive: true })
   writeFileSync(`.artifacts/gates/selection-${commit}.json`, JSON.stringify({
-    version: 1, kind: 'selection', phase: plans.policy, commit, baseline, paths, runtimePaths: runtimeInputPaths(paths),
+    version: 1, kind: 'selection', phase: plans.policy, commit, baseline, paths, runtimePaths,
     ...plans, executed: result, proofs,
     optionalConsumers: { android: { policy: 'diff-scoped', suite: 'android-audit', affectedRules: plans.candidate.consumerReasons.android } },
   }, null, 2) + '\n')
@@ -558,9 +564,7 @@ function main(): void {
   if (sweepNotice !== undefined && process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${sweepNotice}\n`)
   }
-  const scopedPackages = result.coverageMode === 'scoped'
-    ? [...new Set(runtimeInputPaths(paths).map(scopedPackage).filter((value): value is string => value !== undefined))]
-    : []
+  const scopedPackages = result.coverageMode === 'scoped' ? packages : []
   // Job outputs are capped at 1 MiB, so outputs and the plan carry only the
   // routing fields downstream jobs read; per-path reasons stay in the
   // uploaded selection artifact.

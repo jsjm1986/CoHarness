@@ -1,6 +1,7 @@
 import { availableParallelism } from 'node:os'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { defineConfig } from 'vitest/config'
+import { replaySuites } from './scripts/test-suite-inputs.ts'
 import { snapshotRecordPreflight } from './scripts/snapshot-preflight.ts'
 import { standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
 
@@ -39,10 +40,7 @@ export default defineConfig({
     setupFiles: ['./scripts/test-proxy-environment.ts'],
     include: [
       'scripts/**/*.snapshot.ts',
-      'scripts/session-snapshot-corpus.corpus.ts',
-      'snapshots/sdk/**/*.snapshot.ts',
-      'snapshots/acp/**/*.snapshot.ts',
-      'snapshots/session/**/*.snapshot.ts',
+      ...Object.values(replaySuites),
       'gateway/tests/**/*.snapshot.ts',
       // The assembled Web snapshot executes generated client bundles; source
       // mode remains the zero-build path, while lib mode requires a prior build.

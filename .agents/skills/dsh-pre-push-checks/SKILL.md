@@ -5,7 +5,7 @@ description: Use before pushing, force-pushing, marking ready for review, or cla
 
 # DSH Pre-Push Checks
 
-Use this skill to run relevant local evidence once before a `deepseek-harness` push. The sole ordering exception is `gh stack sync`, which may publish a cascading rebase before the rewritten layers can be validated; validate them immediately afterward and do not merge until the evidence passes. Git hooks are intentionally narrow: pre-commit fixes staged lint, checks staged whitespace, and guards vendored-source metadata; pre-push runs only the incremental repository typecheck. CI owns exhaustive coverage and the platform matrix.
+Use this skill to run relevant local evidence once before a `deepseek-harness` push. The sole ordering exception is `gh stack sync`, which may publish a cascading rebase before the rewritten layers can be validated; validate them immediately afterward and do not merge until the evidence passes. See [Git integrations](../../../docs/development.md#git-integrations) for staged checks and the ordered pre-push jobs in [lefthook.yml](../../../lefthook.yml). The private-values check uses the configured local list. The worktree test inventory runs through `verify-test-honesty` before typecheck. Typecheck builds Host and generates Typert declarations before checking Client. CI owns exhaustive coverage and the platform matrix.
 
 ## Inspect the outgoing change
 
@@ -111,7 +111,7 @@ For ordinary and standalone rebase pushes:
 
 1. Run the selected relevant checks once.
 2. Commit normally and inspect any files changed by the pre-commit fixer before continuing.
-3. Push normally, or use the exact lease for an authorized rewritten branch, so the incremental typecheck hook runs.
+3. Push normally, or use the exact lease for an authorized rewritten branch, so the pre-push jobs run.
 4. Verify the remote ref matches local `HEAD`.
 
 ```sh

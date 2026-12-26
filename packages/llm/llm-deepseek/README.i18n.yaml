@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm-deepseek/README.md
 document:
-  en: ee421077db9afde7521493a28c5f6703d9d2163d
-  zh: 395cec9da766719dc94e06d5d0898d772c7c0bf0
+  en: 811bcb564f302aacc0d0d4bd67173a31905826c1
+  zh: 3205916d31d73feaee51d8189c03ae77bc4a6a57
 /:
   en: c6924d7c0d7c82ff
   zh: 95fbf06db428f532
@@ -33,8 +33,8 @@ document:
   en: fdd8643f976eef7e
   zh: 6e21b859b6ea5992
 /deepseek-ai-dsh-llm-deepseek/use-this-package/streaming-with-thinking-and-images:
-  en: 9e69d3f8dd0469a1
-  zh: f4e2a7d8ab3d3c37
+  en: b1735c39f3c72054
+  zh: 330f038e0810a418
 /deepseek-ai-dsh-llm-deepseek/use-this-package/dynamic-configuration:
   en: 49290fc5647136b4
   zh: 96fa9ce0f9e83c13
@@ -51,8 +51,8 @@ document:
   en: 829203c4c282dc46
   zh: e05dada4a1420a95
 /deepseek-ai-dsh-llm-deepseek/understand-the-implementation/source-map:
-  en: dc2d2409ad8c41cc
-  zh: 51fc4ad65dab6378
+  en: 4d541b51514f4637
+  zh: 25b59e07ba3f651b
 /deepseek-ai-dsh-llm-deepseek/understand-the-implementation/wire-flow:
   en: 259e22305634c706
   zh: 5545dd536520e5a4

@@ -149,25 +149,38 @@ async function refresh() {
   version.textContent = `v${snapshot.version ?? ''}`
 }
 
-function setUnverifiedVisible(visible) {
-  document.getElementById('unverified-row').hidden = !visible
+const serverInput = document.getElementById('server-input')
+const addButton = document.getElementById('add-button')
+const addAnywayButton = document.getElementById('add-anyway-button')
+let inputRevision = 0
+let unverifiedAddress = null
+
+function setUnverifiedAddress(address) {
+  unverifiedAddress = address
+  document.getElementById('unverified-row').hidden = address === null
 }
 
-async function attemptAdd(value, allowUnverified) {
-  const button = document.getElementById('add-button')
-  const anyway = document.getElementById('add-anyway-button')
-  button.disabled = true
-  anyway.disabled = true
-  setUnverifiedVisible(false)
+async function attemptAdd(allowUnverified) {
+  const value = serverInput.value.trim()
+  if (addButton.disabled || value === '') return
+  if (allowUnverified && value !== unverifiedAddress) return
+  const revision = inputRevision
+  addButton.disabled = true
+  addAnywayButton.disabled = true
+  setUnverifiedAddress(null)
   setMessage(t('probing'), 'progress')
   try {
     const result = await bridge.addServer(value, allowUnverified)
+    if (revision !== inputRevision || value !== serverInput.value.trim()) {
+      // The main process saves successful additions before replying.
+      if (result.ok) await refresh()
+      return
+    }
     if (!result.ok) {
       if (result.error === 'unverified') {
         const warning = state.strings.unverified[result.reason] ?? state.strings.unverified['not-coharness']
         setMessage(warning, 'warn')
-        setUnverifiedVisible(true)
-        anyway.dataset.value = value
+        setUnverifiedAddress(value)
         return
       }
       setMessage(state.strings.errors[result.error] ?? result.error, 'error')
@@ -175,37 +188,27 @@ async function attemptAdd(value, allowUnverified) {
     }
     if (!result.entry.secure) setMessage(t('insecureHttp'), 'warn')
     else setMessage(result.existing ? t('duplicate') : t('added'), 'ok')
-    resetInput()
+    serverInput.value = ''
     await refresh()
-    await bridge.openServer(result.entry.id)
+    if (revision === inputRevision) await bridge.openServer(result.entry.id)
   } finally {
-    button.disabled = false
-    anyway.disabled = false
+    addButton.disabled = false
+    addAnywayButton.disabled = false
   }
 }
 
-function resetInput() {
-  document.getElementById('server-input').value = ''
-}
-
-async function onSubmit(event) {
-  event.preventDefault()
-  const input = document.getElementById('server-input')
-  const value = input.value.trim()
-  if (value === '') return
-  await attemptAdd(value, false)
-}
-
-document.getElementById('add-anyway-button').addEventListener('click', async (event) => {
-  const value = event.currentTarget.dataset.value ?? ''
-  if (value === '') return
-  await attemptAdd(value, true)
+serverInput.addEventListener('input', () => {
+  inputRevision++
+  setUnverifiedAddress(null)
+  setMessage('')
 })
 
-document.getElementById('server-input').addEventListener('input', () => setUnverifiedVisible(false))
-
-document.getElementById('add-form').addEventListener('submit', onSubmit)
+addAnywayButton.addEventListener('click', () => attemptAdd(true))
+document.getElementById('add-form').addEventListener('submit', (event) => {
+  event.preventDefault()
+  return attemptAdd(false)
+})
 if (typeof bridge.onFocusAddForm === 'function') {
-  bridge.onFocusAddForm(() => document.getElementById('server-input').focus())
+  bridge.onFocusAddForm(() => serverInput.focus())
 }
 void refresh()

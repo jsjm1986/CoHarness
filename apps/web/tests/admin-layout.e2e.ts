@@ -464,20 +464,73 @@ it('keeps administrative sharing actions accessible with long names', async () =
       }
     }
 
+    let projectReads = 0
+    await page.route('**/admin/api/projects', (route) => {
+      projectReads++
+      if (projectReads === 1) return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+      if (projectReads === 3) return route.fulfill({ status: 204 })
+      return route.fulfill({ json: [] })
+    })
     await page.goto(`${fixture.base}/admin/browser-profiles`)
     const manage = page.getByRole('button', { name: '管理详情' })
     await manage.waitFor()
     await checkWidths('browser-profiles')
     await page.setViewportSize({ width: 390, height: 844 })
-    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'browser-profiles.expected.md'),
-      await captureStableAria(page, '.bp-profile-list table', fixture.base), webSnapshotMode())
+    const profileTable = await captureStableAria(page, '.bp-profile-list table', fixture.base)
     await manage.click()
     await page.getByRole('heading', { name }).waitFor()
     await checkWidths('browser-profile-detail')
+    // Keep writes inside this document. The browser allows one write and denies the retry.
+    await page.evaluate(() => {
+      let permitted = true
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText() {
+            if (!permitted) return Promise.reject(new DOMException('Denied', 'NotAllowedError'))
+            permitted = false
+            return Promise.resolve()
+          },
+        },
+      })
+    })
+    const copy = page.getByRole('button', { name: '复制明文指纹 JSON' })
+    await copy.click()
+    const status = page.locator('.bp-action-row [role="status"]')
+    const copied = await status.ariaSnapshot()
+    await copy.click()
+    const denied = await page.locator('.bp-action-row [role="alert"]').ariaSnapshot()
+    expect(await status.count()).toBe(0)
+    await checkWidths('browser-profile-copy-failed')
     await page.getByRole('tab', { name: /Runtime 授权/u }).click()
+    const retry = page.getByRole('button', { name: '重试项目目录' })
+    await retry.waitFor()
+    const users = page.getByLabel('选择用户', { exact: true })
+    const addGrant = page.getByRole('button', { name: '添加授权' })
+    expect(await users.isDisabled()).toBe(true)
+    expect(await addGrant.isDisabled()).toBe(true)
+    await page.getByRole('button', { name: '撤销', exact: true }).click({ trial: true })
+    await checkWidths('browser-profile-directory-failed')
+    const failure = await page.locator('.bp-form-grid [role="alert"]').ariaSnapshot()
+    const retryAction = await retry.ariaSnapshot()
+    await retry.click()
+    await page.getByLabel('授权目标类型').selectOption('project_runtime')
+    await page.getByText('暂无可选项目').waitFor({ state: 'attached' })
+    expect(projectReads).toBe(2)
+    expect(await page.locator('.bp-form-grid [role="alert"]').count()).toBe(0)
+    const empty = await page.getByLabel('选择项目', { exact: true }).ariaSnapshot()
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'browser-profiles.expected.md'),
+      [profileTable, copied, denied, failure, retryAction, empty].join('\n'), webSnapshotMode())
     await checkWidths('browser-profile-grants')
     await page.setViewportSize({ width: 320, height: 568 })
     await page.getByRole('button', { name: '撤销', exact: true }).click({ trial: true })
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    await retry.waitFor()
+    expect(await addGrant.isDisabled()).toBe(true)
+    expect(await page.locator('.bp-form-grid [role="alert"]').ariaSnapshot()).toBe(failure)
+    await retry.click()
+    await page.getByText('暂无可选项目').waitFor({ state: 'attached' })
+    expect(projectReads).toBe(4)
     await page.getByRole('tab', { name: /审计与队列/u }).click()
     await checkWidths('browser-profile-audit')
     await page.getByRole('button', { name: '新建系统身份' }).click()
@@ -493,6 +546,7 @@ it('keeps administrative sharing actions accessible with long names', async () =
       expiresAt: new Date(Date.now() + 3600000).toISOString(), accessCount: 3, active: true,
     }
     await page.route('**/admin/api/session-shares**', route => route.fulfill({ json: { policy, items: [grant] } }))
+    await page.unroute('**/admin/api/projects')
     await page.goto(`${fixture.base}/admin/session-shares`)
     const revoke = page.getByRole('button', { name: '强制撤销' })
     await revoke.waitFor()

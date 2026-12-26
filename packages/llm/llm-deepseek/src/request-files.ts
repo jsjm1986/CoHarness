@@ -7,6 +7,7 @@ import { DispatchRefusal } from './dispatch.ts'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { FILES_API_TIMEOUT, type DeepSeekFileStore, type DeepSeekFileConnection, type DeepSeekFilePolicy, type FileRequestBackoff } from './file-store.ts'
 import type { DeepSeekFileId } from './file-id.ts'
+import { UploadIndexReads } from './upload-index.ts'
 
 /** Position of an image occurrence in the request's conversation messages. */
 export interface ImageWireLocation {
@@ -121,12 +122,13 @@ export class RequestFiles {
     const pending = versions.entries()
     const batch = new AbortController()
     const signal = AbortSignal.any([this.signal, batch.signal])
+    const reads = versions.size > 1 ? new UploadIndexReads() : undefined
     const worker = async () => {
       for (const [id, version] of pending) {
         if (signal.aborted) return
         using limit = deadline(signal, this.policy.uploadTimeoutMs, FILES_API_TIMEOUT)
         try {
-          const result = await this.files.ensureUploaded(version, this.connection, this.policy, limit.signal, this.backoff)
+          const result = await this.files.ensureUploaded(version, this.connection, this.policy, limit.signal, this.backoff, reads)
           ids.set(id, result.record.fileId)
         } catch (error) {
           const refused = error instanceof DispatchRefusal

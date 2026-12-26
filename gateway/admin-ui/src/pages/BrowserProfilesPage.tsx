@@ -1,6 +1,6 @@
 /** Administrator console for Managed Browser Profiles, persistent plaintext fingerprints, Runtime grants, and audit. */
 import { ArrowLeft, Copy, Globe, MonitorPlay, Plus, RefreshCw, RotateCcw, Shield, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import {
   checkAdminBrowserProfileProxy,
   confirmAdminBrowserLogin,
@@ -23,10 +23,7 @@ import {
   type AdminBrowserFingerprintInput,
   type AdminBrowserFingerprintView,
   type AdminBrowserProfile,
-  type AdminBrowserProfileAuditEvent,
   type AdminBrowserProfileEngineInfo,
-  type AdminBrowserProfileGrant,
-  type AdminBrowserProfileQueueEntry,
   type AdminMaintenanceSessionResponse,
   type AdminProxyExitCheckResult,
   type AdminUser,
@@ -50,6 +47,62 @@ import { zh as bpZh, en as bpEn } from './browser-profiles.copy.ts'
 import './browser-profiles.css'
 
 type DetailTab = 'overview' | 'grants' | 'policy' | 'audit'
+type ProfileAction = 'profile' | 'forceRelease' | 'restart' | 'proxy' | 'fingerprint' | 'grant' | 'policy'
+
+type Detail = Awaited<ReturnType<typeof getAdminBrowserProfileDetail>>
+type Selection = {
+  id: string
+  detail: Detail | null
+  status: 'loading' | 'ready' | 'failed' | 'releaseUnconfirmed'
+}
+
+type Directory<T> = { status: 'loading' | 'failed' } | { status: 'ready'; rows: T[] }
+
+function readUsers(signal: AbortSignal): Promise<AdminUser[]> {
+  return listUsers('organization', signal)
+}
+
+function readProjects(signal: AbortSignal): Promise<Project[]> {
+  return listProjects(undefined, undefined, signal)
+}
+
+/** Re-read only on a new system profile, explicit refresh or this directory's retry. */
+function useGrantDirectory<T>(read: (signal: AbortSignal) => Promise<T[]>, profileId: string | null, refresh: number) {
+  const [attempt, setAttempt] = useState(0)
+  const [directory, setDirectory] = useState<Directory<T>>({ status: 'loading' })
+  useLayoutEffect(() => {
+    setDirectory({ status: 'loading' })
+    if (profileId === null) return
+    const controller = new AbortController()
+    const { signal } = controller
+    void read(signal).then(rows => {
+      if (!signal.aborted) setDirectory(Array.isArray(rows) ? { status: 'ready', rows } : { status: 'failed' })
+    }, () => {
+      if (!signal.aborted) setDirectory({ status: 'failed' })
+    })
+    return () => controller.abort()
+  }, [profileId, refresh, attempt, read])
+  return { ...directory, retry: () => setAttempt(v => v + 1) }
+}
+
+function policyFromProfile(profile: AdminBrowserProfile) {
+  return {
+    disableDevtools: profile.policy.disableDevtools,
+    mode: profile.policy.urlPolicyMode,
+    allowedText: profile.policy.allowedDomains.join('\n'),
+    deniedText: profile.policy.deniedUrlPatterns.join('\n'),
+    idleMinutes: String(Math.max(1, Math.round(profile.idleReleaseSeconds / 60))),
+  }
+}
+
+/** Keep only edited fields so a new server value supplies every untouched field. */
+function changedFields<T extends object>(saved: T, draft: T): Partial<T> {
+  const edits: Partial<T> = {}
+  for (const key in draft) {
+    if (draft[key] !== saved[key]) edits[key] = draft[key]
+  }
+  return edits
+}
 
 interface FingerprintDraft {
   platform: '' | 'macOS' | 'Windows' | 'Linux'
@@ -155,6 +208,33 @@ function parseLines(raw: string): string[] {
 
 function parseTags(raw: string): string[] {
   return raw.split(/[,，\s]+/u).map(s => s.trim()).filter(Boolean)
+}
+
+function FingerprintCopyButton({ fingerprint, t }: {
+  fingerprint: AdminBrowserFingerprintView
+  t: (key: keyof typeof bpZh) => string
+}) {
+  const [state, setState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
+
+  async function copy(): Promise<void> {
+    setState('copying')
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(fingerprint, null, 2))
+    } catch {
+      // The browser may omit the clipboard API or reject the write.
+      setState('failed')
+      return
+    }
+    setState('copied')
+  }
+
+  return <>
+    <Button type="button" variant="secondary" icon={Copy} loading={state === 'copying'} onClick={() => void copy()}>
+      {t('fpCopyJson')}
+    </Button>
+    {state === 'copied' ? <span role="status">{t('fpCopied')}</span> : null}
+    {state === 'failed' ? <ErrorBanner message={t('fpCopyFailed')} /> : null}
+  </>
 }
 
 /** Live interactive maintenance viewer for Admin Google/2FA sign-in over Screencast WS. */
@@ -346,7 +426,8 @@ function MaintenanceViewer({
 }
 
 /**
- * Render the Managed Browser Profiles governance page in the Admin console.
+ * Manage one computer's browser profiles. Only the latest read can replace a selection.
+ * A write keeps its target until acknowledgement. Retrying a read never repeats a write.
  * @returns The browser profiles management page.
  */
 export function BrowserProfilesPage() {
@@ -355,13 +436,13 @@ export function BrowserProfilesPage() {
   const [items, setItems] = useState<AdminBrowserProfile[]>([])
   const [scopeFilter, setScopeFilter] = useState<'all' | 'system' | 'user'>('all')
   const [loading, setLoading] = useState(true)
+  const [listError, setListError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [reloadTick, setReloadTick] = useState(0)
 
   // Create dialog state
   const [createOpen, setCreateOpen] = useState(false)
-  const [creating, setCreating] = useState(false)
   const [createSourceKind, setCreateSourceKind] = useState<'managed' | 'mounted_host_profile'>('managed')
   const [createEngineKind, setCreateEngineKind] = useState<AdminBrowserEngineKind>('camoucat_vnc')
   const [createName, setCreateName] = useState('')
@@ -373,50 +454,57 @@ export function BrowserProfilesPage() {
   const [createFp, setCreateFp] = useState<FingerprintDraft>(emptyFingerprintDraft)
   const [createProxyCheck, setCreateProxyCheck] = useState<AdminProxyExitCheckResult | null>(null)
   const [createProxyChecking, setCreateProxyChecking] = useState(false)
+  const createProbe = useRef<AbortController | null>(null)
   const [showClashGuide, setShowClashGuide] = useState(false)
 
   // Detail view state
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selection, setSelection] = useState<Selection | null>(null)
+  const detailRequest = useRef<AbortController | null>(null)
+  const detailProfile = selection?.detail?.profile ?? null
+  const detailGrants = selection?.detail?.grants ?? []
+  const detailQueue = selection?.detail?.queue ?? []
+  const detailAudit = selection?.detail?.audit ?? []
   const [detailTab, setDetailTab] = useState<DetailTab>('overview')
-  const [detailLoading, setDetailLoading] = useState(false)
-  const [detailProfile, setDetailProfile] = useState<AdminBrowserProfile | null>(null)
-  const [detailGrants, setDetailGrants] = useState<AdminBrowserProfileGrant[]>([])
-  const [detailQueue, setDetailQueue] = useState<AdminBrowserProfileQueueEntry[]>([])
-  const [detailAudit, setDetailAudit] = useState<AdminBrowserProfileAuditEvent[]>([])
-  const [detailProxyCheck, setDetailProxyCheck] = useState<AdminProxyExitCheckResult | null>(null)
-  const [detailProxyChecking, setDetailProxyChecking] = useState(false)
+  const [lastProbe, setLastProbe] = useState<AdminProxyExitCheckResult | null>(null)
+  const detailProxyCheck = detailProfile && lastProbe
+    && lastProbe.checkedAt === detailProfile.lastProxyCheckedAt
+    && lastProbe.proxyServer === (detailProfile.fingerprint.proxyServer ?? null) ? lastProbe : null
 
   // Fingerprint editor state
-  const [editingFp, setEditingFp] = useState(false)
-  const [editFpDraft, setEditFpDraft] = useState<FingerprintDraft>(emptyFingerprintDraft)
-  const [savingFp, setSavingFp] = useState(false)
+  const [fpEditor, setFpEditor] = useState<{ edits: Partial<FingerprintDraft>; open: boolean } | null>(null)
+  const savedFp = detailProfile && draftFromFingerprint(detailProfile.fingerprint)
+  const editFpDraft = savedFp && { ...savedFp, ...fpEditor?.edits }
 
   // Maintenance session state (Screencast or zero-CDP VNC RFB)
   const [maintenanceSession, setMaintenanceSession] = useState<AdminMaintenanceSessionResponse | null>(null)
-  const [maintenanceRestarting, setMaintenanceRestarting] = useState(false)
 
   // Grants form state
-  const [users, setUsers] = useState<AdminUser[]>([])
-  const [projects, setProjects] = useState<Project[]>([])
+  const [directoryRefresh, setDirectoryRefresh] = useState(0)
+  const systemId = detailProfile?.scope === 'system' ? detailProfile.id : null
+  const users = useGrantDirectory(readUsers, systemId, directoryRefresh)
+  const projects = useGrantDirectory(readProjects, systemId, directoryRefresh)
   const [grantKind, setGrantKind] = useState<'user_runtime' | 'project_runtime'>('user_runtime')
   const [grantTargetId, setGrantTargetId] = useState('')
   const [grantAllowAgent, setGrantAllowAgent] = useState(true)
   const [grantAllowRo, setGrantAllowRo] = useState(false)
   const [grantExpiresHours, setGrantExpiresHours] = useState('')
-  const [grantBusy, setGrantBusy] = useState(false)
+  const directoriesReady = users.status === 'ready' && projects.status === 'ready'
+  const targets = directoriesReady ? (grantKind === 'user_runtime' ? users.rows : projects.rows) : []
+  const targetAvailable = targets.some(row => String(row.id) === grantTargetId)
 
   // Policy form state
-  const [policyDisableDevtools, setPolicyDisableDevtools] = useState(true)
-  const [policyMode, setPolicyMode] = useState<'denylist' | 'allowlist'>('denylist')
-  const [policyAllowedText, setPolicyAllowedText] = useState('')
-  const [policyDeniedText, setPolicyDeniedText] = useState('')
-  const [policyIdleMinutes, setPolicyIdleMinutes] = useState('30')
-  const [savingPolicy, setSavingPolicy] = useState(false)
+  const [policyEdits, setPolicyEdits] = useState<Partial<ReturnType<typeof policyFromProfile>>>({})
+  const savedPolicy = detailProfile && policyFromProfile(detailProfile)
+  const policy = savedPolicy && { ...savedPolicy, ...policyEdits }
 
   // Confirmations
   const [confirmReset, setConfirmReset] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [actionBusy, setActionBusy] = useState(false)
+  const writeRequest = useRef<AbortController | null>(null)
+  const [pending, setPending] = useState<ProfileAction | 'create' | null>(null)
+  const creating = pending === 'create'
+  const writing = pending !== null
+  const actionsDisabled = writing || selection?.status !== 'ready'
 
   useEffect(() => {
     const controller = new AbortController()
@@ -432,10 +520,10 @@ export function BrowserProfilesPage() {
           setCreateEngineKind('chromium_lite')
         }
         setItems(Array.isArray(list.items) ? list.items : [])
-        setError('')
+        setListError('')
       })
       .catch((cause: unknown) => {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('readFailed'))
+        if (!controller.signal.aborted) setListError(cause instanceof Error ? cause.message : t('readFailed'))
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
@@ -443,47 +531,121 @@ export function BrowserProfilesPage() {
     return () => controller.abort()
   }, [scopeFilter, reloadTick, t])
 
-  const loadDetail = useCallback(async (profileId: string) => {
-    setDetailLoading(true)
+  useLayoutEffect(() => () => {
+    detailRequest.current?.abort()
+    writeRequest.current?.abort()
+    createProbe.current?.abort()
+  }, [])
+
+  async function loadDetail(id: string, previous: Detail | null): Promise<void> {
+    detailRequest.current?.abort()
+    detailRequest.current = new AbortController()
+    const { signal } = detailRequest.current
+    setSelection({ id, detail: previous, status: 'loading' })
     try {
-      const [detail, userList, projectList] = await Promise.all([
-        getAdminBrowserProfileDetail(profileId),
-        users.length > 0 ? Promise.resolve(users) : listUsers('organization').catch(() => [] as AdminUser[]),
-        projects.length > 0 ? Promise.resolve(projects) : listProjects().catch(() => [] as Project[]),
-      ])
-      setDetailProfile(detail.profile)
-      setDetailGrants(Array.isArray(detail.grants) ? detail.grants : [])
-      setDetailQueue(Array.isArray(detail.queue) ? detail.queue : [])
-      setDetailAudit(Array.isArray(detail.audit) ? detail.audit : [])
-      if (users.length === 0 && userList.length > 0) setUsers(userList)
-      if (projects.length === 0 && projectList.length > 0) setProjects(projectList)
-      setEditFpDraft(draftFromFingerprint(detail.profile.fingerprint))
-      setPolicyDisableDevtools(detail.profile.policy.disableDevtools)
-      setPolicyMode(detail.profile.policy.urlPolicyMode)
-      setPolicyAllowedText(detail.profile.policy.allowedDomains.join('\n'))
-      setPolicyDeniedText(detail.profile.policy.deniedUrlPatterns.join('\n'))
-      setPolicyIdleMinutes(String(Math.max(1, Math.round(detail.profile.idleReleaseSeconds / 60))))
-      setError('')
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('readFailed'))
-    } finally {
-      setDetailLoading(false)
+      const detail = await getAdminBrowserProfileDetail(id, signal)
+      if (signal.aborted) return
+      if (detail.profile.id !== id) {
+        setSelection({ id, detail: previous, status: 'failed' })
+        return
+      }
+      setSelection({
+        id, status: 'ready',
+        detail: {
+          profile: detail.profile,
+          grants: Array.isArray(detail.grants) ? detail.grants : [],
+          queue: Array.isArray(detail.queue) ? detail.queue : [],
+          audit: Array.isArray(detail.audit) ? detail.audit : [],
+        },
+      })
+    } catch {
+      if (!signal.aborted) setSelection({ id, detail: previous, status: 'failed' })
     }
-  }, [projects, t, users])
+  }
 
-  useEffect(() => {
-    if (selectedId !== null) void loadDetail(selectedId)
-  }, [selectedId, loadDetail])
+  function selectProfile(id: string | null) {
+    detailRequest.current?.abort()
+    setDetailTab('overview')
+    setMaintenanceSession(null)
+    setLastProbe(null)
+    setFpEditor(null)
+    setPolicyEdits({})
+    setGrantKind('user_runtime')
+    setGrantTargetId('')
+    setGrantAllowAgent(true)
+    setGrantAllowRo(false)
+    setGrantExpiresHours('')
+    setConfirmReset(false)
+    setConfirmDelete(false)
+    setError('')
+    setNotice('')
+    if (id === null) setSelection(null)
+    else void loadDetail(id, null)
+  }
 
-  async function handleCreate(): Promise<void> {
-    if (creating || !createName.trim()) return
-    setCreating(true)
+  function refresh() {
+    setReloadTick(v => v + 1)
+    if (selection === null) return
+    setGrantTargetId('')
+    setDirectoryRefresh(v => v + 1)
+    void loadDetail(selection.id, selection.detail)
+  }
+
+  // The signal retires this page's callbacks only. A submitted write can still commit.
+  async function runWrite<T>(kind: ProfileAction | 'create', submit: () => Promise<T>, apply: (result: T) => void) {
+    if (writeRequest.current) return
+    writeRequest.current = new AbortController()
+    const { signal } = writeRequest.current
+    setPending(kind)
     setError('')
     setNotice('')
     try {
+      const result = await submit()
+      if (!signal.aborted) apply(result)
+    } catch (cause: unknown) {
+      if (signal.aborted) return
+      // Force release acts on the current holder, who may already have changed.
+      if (kind === 'forceRelease' && selection) setSelection({ ...selection, status: 'releaseUnconfirmed' })
+      else setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      if (!signal.aborted) {
+        writeRequest.current = null
+        setPending(null)
+        setConfirmReset(false)
+        setConfirmDelete(false)
+      }
+    }
+  }
+
+  function runAction<T>(kind: ProfileAction, submit: (id: string) => Promise<T>, apply: (result: T) => void) {
+    if (!selection?.detail || actionsDisabled) return
+    void runWrite(kind, () => submit(selection.id), apply)
+  }
+
+  function readBack() {
+    if (selection !== null) void loadDetail(selection.id, selection.detail)
+  }
+
+  function replaceProfile(profile: AdminBrowserProfile, followUp: 'list' | 'listAndDetail') {
+    if (!selection?.detail || profile.id !== selection.id) throw new Error(t('actionFailed'))
+    const detail = { ...selection.detail, profile }
+    if (followUp === 'listAndDetail') void loadDetail(selection.id, detail)
+    else setSelection({ ...selection, detail })
+    setReloadTick(v => v + 1)
+  }
+
+  function closeCreate() {
+    createProbe.current?.abort()
+    setCreateProxyChecking(false)
+    setCreateOpen(false)
+  }
+
+  function handleCreate() {
+    if (!createName.trim()) return
+    void runWrite('create', () => {
       const idleMin = Math.max(1, Math.min(1440, Number(createIdleMinutes) || 30))
       const fp = buildFingerprintInput(createFp, false)
-      const created = await createAdminBrowserProfile({
+      return createAdminBrowserProfile({
         sourceKind: createSourceKind,
         engineKind: createSourceKind === 'mounted_host_profile' && createEngineKind === 'camoucat_vnc' ? 'chromium_lite' : createEngineKind,
         displayName: createName.trim(),
@@ -496,260 +658,155 @@ export function BrowserProfilesPage() {
         ...(fp ? { fingerprint: fp } : {}),
         idleReleaseSeconds: idleMin * 60,
       })
-      setCreateOpen(false)
+    }, created => {
+      closeCreate()
       setCreateName('')
       setCreateTags('')
       setCreateNotes('')
       setCreateHostDir('')
       setCreateFp(emptyFingerprintDraft())
       setCreateProxyCheck(null)
+      selectProfile(created.profile.id)
       setNotice(t('createdNotice'))
       setReloadTick(v => v + 1)
-      setSelectedId(created.profile.id)
-      setDetailTab('overview')
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setCreating(false)
-    }
+    })
   }
 
-  async function handleSaveFingerprint(): Promise<void> {
-    if (detailProfile === null || savingFp) return
-    setSavingFp(true)
-    setError('')
-    setNotice('')
-    try {
-      const fp = buildFingerprintInput(editFpDraft, true)
-      if (fp && editFpDraft.proxyServer.trim() === (detailProfile.fingerprint.proxyServer ?? '')) delete fp.proxyServer
-      if (fp) {
-        const res = await updateAdminBrowserProfile(detailProfile.id, { fingerprint: fp })
-        setDetailProfile(res.profile)
-        setEditFpDraft(draftFromFingerprint(res.profile.fingerprint))
-      }
-      setEditingFp(false)
-      setReloadTick(v => v + 1)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setSavingFp(false)
-    }
+  function editFingerprint(draft: FingerprintDraft) {
+    if (savedFp) setFpEditor({ edits: changedFields(savedFp, draft), open: true })
   }
 
-  async function handleCopyFingerprint(): Promise<void> {
-    if (detailProfile === null) return
-    try {
-      await navigator.clipboard?.writeText(JSON.stringify(detailProfile.fingerprint, null, 2))
-      setNotice(t('fpCopied'))
-    } catch {
-      setNotice(t('fpCopied'))
-    }
+  function handleSaveFingerprint() {
+    if (!savedFp || !editFpDraft) return
+    const fp = buildFingerprintInput(editFpDraft, true)
+    if (fp && editFpDraft.proxyServer.trim() === savedFp.proxyServer) delete fp.proxyServer
+    if (!fp) return
+    runAction('fingerprint', id => updateAdminBrowserProfile(id, { fingerprint: fp }), res => {
+      replaceProfile(res.profile, 'list')
+      setFpEditor(current => {
+        if (!current || current.edits === fpEditor?.edits) return null
+        return { ...current, edits: changedFields(editFpDraft, { ...savedFp, ...current.edits }) }
+      })
+    })
   }
 
-  async function handleStartMaintenance(): Promise<void> {
-    if (detailProfile === null || actionBusy) return
-    setActionBusy(true)
-    setError('')
-    try {
-      const res = await startAdminBrowserMaintenanceSession(detailProfile.id)
-      setMaintenanceSession(res)
-      await loadDetail(detailProfile.id)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setActionBusy(false)
-    }
-  }
-
-  async function handleRestartMaintenance(): Promise<void> {
-    if (detailProfile === null || maintenanceRestarting) return
-    setMaintenanceRestarting(true)
-    setError('')
-    try {
-      const res = await restartAdminBrowserMaintenanceSession(detailProfile.id)
-      setMaintenanceSession(res)
-      await loadDetail(detailProfile.id)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setMaintenanceRestarting(false)
-    }
+  function showMaintenance(session: AdminMaintenanceSessionResponse) {
+    setMaintenanceSession(session)
+    readBack()
   }
 
   async function handleCheckCreateProxy(): Promise<void> {
     if (createProxyChecking) return
+    createProbe.current = new AbortController()
+    const { signal } = createProbe.current
     setCreateProxyChecking(true)
     setError('')
     try {
       const res = await checkAdminBrowserProxy(createFp.proxyServer.trim() || null)
-      setCreateProxyCheck(res.check)
+      if (!signal.aborted) setCreateProxyCheck(res.check)
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : t('actionFailed'))
     } finally {
-      setCreateProxyChecking(false)
+      if (!signal.aborted) setCreateProxyChecking(false)
     }
   }
 
-  async function handleCheckDetailProxy(): Promise<void> {
-    if (detailProfile === null || detailProxyChecking) return
-    setDetailProxyChecking(true)
-    setError('')
-    try {
-      const res = await checkAdminBrowserProfileProxy(detailProfile.id)
-      setDetailProxyCheck(res.check)
-      setDetailProfile(res.profile)
-      setReloadTick(v => v + 1)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setDetailProxyChecking(false)
-    }
+  function handleCheckDetailProxy() {
+    runAction('proxy', checkAdminBrowserProfileProxy, res => {
+      replaceProfile(res.profile, 'list')
+      setLastProbe(res.check)
+    })
   }
 
-  async function handleForceRelease(confirmedLease?: string): Promise<void> {
-    if (detailProfile === null || actionBusy) return
-    setActionBusy(true)
-    setError('')
-    try {
-      if (confirmedLease) await confirmAdminBrowserLogin(detailProfile.id, confirmedLease)
-      else await forceReleaseAdminBrowserProfile(detailProfile.id)
+  function handleForceRelease(confirmedLease?: string) {
+    runAction(confirmedLease ? 'profile' : 'forceRelease', async id => {
+      if (confirmedLease) await confirmAdminBrowserLogin(id, confirmedLease)
+      else await forceReleaseAdminBrowserProfile(id)
+    }, () => {
       setMaintenanceSession(null)
       setNotice(t(confirmedLease ? 'loginConfirmed' : 'forceReleasedNotice'))
-      await loadDetail(detailProfile.id)
+      readBack()
       setReloadTick(v => v + 1)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setActionBusy(false)
-    }
+    })
   }
 
-  async function handleConfirmReset(): Promise<void> {
-    if (detailProfile === null || actionBusy) return
-    setActionBusy(true)
-    setError('')
-    try {
-      await resetAdminBrowserProfile(detailProfile.id)
-      setConfirmReset(false)
+  function handleConfirmReset() {
+    runAction('profile', resetAdminBrowserProfile, () => {
       setMaintenanceSession(null)
       setNotice(t('resetDoneNotice'))
-      await loadDetail(detailProfile.id)
+      readBack()
       setReloadTick(v => v + 1)
-    } catch (cause: unknown) {
-      setConfirmReset(false)
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setActionBusy(false)
-    }
+    })
   }
 
-  async function handleToggleStatus(): Promise<void> {
-    if (detailProfile === null || actionBusy) return
-    setActionBusy(true)
-    setError('')
-    try {
-      const next = detailProfile.status === 'active' ? 'disabled' : 'active'
-      await updateAdminBrowserProfile(detailProfile.id, { status: next })
-      await loadDetail(detailProfile.id)
-      setReloadTick(v => v + 1)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setActionBusy(false)
-    }
+  function handleToggleStatus() {
+    if (!detailProfile) return
+    const status = detailProfile.status === 'active' ? 'disabled' : 'active'
+    runAction('profile', id => updateAdminBrowserProfile(id, { status }), res => {
+      replaceProfile(res.profile, 'listAndDetail')
+    })
   }
 
-  async function handleConfirmDelete(): Promise<void> {
-    if (detailProfile === null || actionBusy) return
-    setActionBusy(true)
-    setError('')
-    try {
-      await deleteAdminBrowserProfile(detailProfile.id)
-      setConfirmDelete(false)
-      setMaintenanceSession(null)
-      setSelectedId(null)
-      setDetailProfile(null)
+  function handleConfirmDelete() {
+    runAction('profile', deleteAdminBrowserProfile, () => {
+      selectProfile(null)
       setNotice(t('deletedNotice'))
       setReloadTick(v => v + 1)
-    } catch (cause: unknown) {
-      setConfirmDelete(false)
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setActionBusy(false)
-    }
+    })
   }
 
-  async function handleAddGrant(): Promise<void> {
-    if (detailProfile === null || grantBusy) return
+  function handleAddGrant() {
+    if (!systemId || !targetAvailable) return
     const targetNum = Number(grantTargetId)
     if (!Number.isSafeInteger(targetNum) || targetNum <= 0) return
-    setGrantBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      const input = grantExpiresHours.trim()
-      const hours = Number(input)
-      const expiry = new Date(Date.now() + hours * 3_600_000)
-      if (input && (!/^(?:\d+\.?\d*|\.\d+)$/u.test(input) || !Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now())) {
-        setError(t('invalidGrantExpiry'))
-        return
-      }
-      const expiresAt = input ? expiry.toISOString() : null
-      await createAdminBrowserProfileGrant(detailProfile.id, {
-        targetKind: grantKind,
-        ...(grantKind === 'user_runtime' ? { targetPublicUserId: targetNum } : { targetPublicProjectId: targetNum }),
-        allowAgentUse: grantAllowAgent,
-        allowProjectRoMembers: grantKind === 'project_runtime' ? grantAllowRo : false,
-        expiresAt,
-      })
+    const input = grantExpiresHours.trim()
+    const hours = Number(input)
+    const expiry = new Date(Date.now() + hours * 3_600_000)
+    if (input && (!/^(?:\d+\.?\d*|\.\d+)$/u.test(input) || !Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now())) {
+      setNotice('')
+      setError(t('invalidGrantExpiry'))
+      return
+    }
+    const expiresAt = input ? expiry.toISOString() : null
+    runAction('grant', id => createAdminBrowserProfileGrant(id, {
+      targetKind: grantKind,
+      ...(grantKind === 'user_runtime' ? { targetPublicUserId: targetNum } : { targetPublicProjectId: targetNum }),
+      allowAgentUse: grantAllowAgent,
+      allowProjectRoMembers: grantKind === 'project_runtime' ? grantAllowRo : false,
+      expiresAt,
+    }), () => {
       setGrantTargetId('')
       setGrantExpiresHours('')
       setNotice(t('grantAddedNotice'))
-      await loadDetail(detailProfile.id)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setGrantBusy(false)
-    }
+      readBack()
+    })
   }
 
-  async function handleRevokeGrant(grantId: string): Promise<void> {
-    if (detailProfile === null || grantBusy) return
-    setGrantBusy(true)
-    setError('')
-    try {
-      await revokeAdminBrowserProfileGrant(detailProfile.id, grantId)
+  function handleRevokeGrant(grantId: string) {
+    runAction('grant', id => revokeAdminBrowserProfileGrant(id, grantId), () => {
       setNotice(t('grantRevokedNotice'))
-      await loadDetail(detailProfile.id)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setGrantBusy(false)
-    }
+      readBack()
+    })
   }
 
-  async function handleSavePolicy(): Promise<void> {
-    if (detailProfile === null || savingPolicy) return
-    setSavingPolicy(true)
-    setError('')
-    setNotice('')
-    try {
-      const idleMin = Math.max(1, Math.min(1440, Number(policyIdleMinutes) || 30))
-      await updateAdminBrowserProfile(detailProfile.id, {
-        disableDevtools: policyDisableDevtools,
-        urlPolicyMode: policyMode,
-        allowedDomains: parseLines(policyAllowedText),
-        deniedUrlPatterns: parseLines(policyDeniedText),
-        idleReleaseSeconds: idleMin * 60,
-      })
+  function editPolicy(draft: ReturnType<typeof policyFromProfile>) {
+    if (savedPolicy) setPolicyEdits(changedFields(savedPolicy, draft))
+  }
+
+  function handleSavePolicy() {
+    if (!policy || !savedPolicy) return
+    const idleMin = Math.max(1, Math.min(1440, Number(policy.idleMinutes) || 30))
+    runAction('policy', id => updateAdminBrowserProfile(id, {
+      disableDevtools: policy.disableDevtools,
+      urlPolicyMode: policy.mode,
+      allowedDomains: parseLines(policy.allowedText),
+      deniedUrlPatterns: parseLines(policy.deniedText),
+      idleReleaseSeconds: idleMin * 60,
+    }), res => {
+      replaceProfile(res.profile, 'listAndDetail')
+      setPolicyEdits(current => changedFields(policy, { ...savedPolicy, ...current }))
       setNotice(t('policySavedNotice'))
-      await loadDetail(detailProfile.id)
-      setReloadTick(v => v + 1)
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('actionFailed'))
-    } finally {
-      setSavingPolicy(false)
-    }
+    })
   }
 
   const engineLabel = (kind: AdminBrowserEngineKind | undefined): string => {
@@ -839,16 +896,17 @@ export function BrowserProfilesPage() {
         description={t('pageDescription')}
         actions={
           <div className="bp-action-row">
-            <Button type="button" variant="secondary" icon={RefreshCw} onClick={() => setReloadTick(v => v + 1)}>
+            <Button type="button" variant="secondary" icon={RefreshCw} disabled={writing} onClick={refresh}>
               {t('refresh')}
             </Button>
-            <Button type="button" variant="primary" icon={Plus} onClick={() => setCreateOpen(true)}>
+            <Button type="button" variant="primary" icon={Plus} disabled={writing} onClick={() => setCreateOpen(true)}>
               {t('createButton')}
             </Button>
           </div>
         }
       />
 
+      <ErrorBanner message={listError} />
       <ErrorBanner message={error} />
       {notice ? <p role="status">{notice}</p> : null}
 
@@ -887,7 +945,20 @@ export function BrowserProfilesPage() {
         </div>
       ) : null}
 
-      {selectedId !== null && detailProfile !== null ? (
+      {selection?.status === 'failed' || selection?.status === 'releaseUnconfirmed' ? (
+        <div className="bp-action-row">
+          <ErrorBanner message={t(selection.status === 'releaseUnconfirmed' ? 'releaseUnconfirmed' : detailProfile ? 'refreshFailed' : 'detailFailed')} />
+          <Button type="button" disabled={writing} onClick={() => void loadDetail(selection.id, selection.detail)}>
+            {t('retryDetail')}
+          </Button>
+        </div>
+      ) : null}
+      {selection?.status === 'loading' ? <LoadingState label={t('loading')} /> : null}
+      {selection && !detailProfile ? (
+        <Button type="button" disabled={writing} icon={ArrowLeft} onClick={() => selectProfile(null)}>{t('closeDetail')}</Button>
+      ) : null}
+
+      {detailProfile !== null ? (
         <Section
           className="stackedTable"
           title={detailProfile.displayName}
@@ -897,7 +968,8 @@ export function BrowserProfilesPage() {
               type="button"
               variant="secondary"
               icon={ArrowLeft}
-              onClick={() => { setSelectedId(null); setDetailProfile(null); setMaintenanceSession(null); setDetailProxyCheck(null); setEditingFp(false) }}
+              disabled={writing}
+              onClick={() => selectProfile(null)}
             >
               {t('closeDetail')}
             </Button>
@@ -921,28 +993,26 @@ export function BrowserProfilesPage() {
             ))}
           </div>
 
-          {detailLoading ? <LoadingState label={t('loading')} /> : null}
-
           {detailTab === 'overview' ? (
             <div>
               <div className="bp-action-row" style={{ marginBottom: 14 }}>
-                <Button type="button" variant="primary" icon={MonitorPlay} loading={actionBusy} onClick={() => void handleStartMaintenance()}>
+                <Button type="button" variant="primary" icon={MonitorPlay} loading={pending === 'profile'} disabled={actionsDisabled} onClick={() => runAction('profile', startAdminBrowserMaintenanceSession, showMaintenance)}>
                   {t('maintenanceStart')}
                 </Button>
                 {detailProfile.activeLease !== null ? (
-                  <Button type="button" variant="secondary" loading={actionBusy} onClick={() => void handleForceRelease()}>
+                  <Button type="button" variant="secondary" loading={pending === 'forceRelease'} disabled={actionsDisabled} onClick={() => handleForceRelease()}>
                     {t('forceRelease')}
                   </Button>
                 ) : null}
                 {detailProfile.sourceKind === 'managed' && (
-                  <Button type="button" variant="secondary" icon={RotateCcw} loading={actionBusy} onClick={() => setConfirmReset(true)}>
+                  <Button type="button" variant="secondary" icon={RotateCcw} loading={pending === 'profile'} disabled={actionsDisabled} onClick={() => setConfirmReset(true)}>
                     {t('resetSession')}
                   </Button>
                 )}
-                <Button type="button" variant="secondary" loading={actionBusy} onClick={() => void handleToggleStatus()}>
+                <Button type="button" variant="secondary" loading={pending === 'profile'} disabled={actionsDisabled} onClick={handleToggleStatus}>
                   {detailProfile.status === 'active' ? t('toggleDisable') : t('toggleEnable')}
                 </Button>
-                <Button type="button" variant="danger" icon={Trash2} loading={actionBusy} onClick={() => setConfirmDelete(true)}>
+                <Button type="button" variant="danger" icon={Trash2} loading={pending === 'profile'} disabled={actionsDisabled} onClick={() => setConfirmDelete(true)}>
                   {detailProfile.sourceKind === 'mounted_host_profile' ? t('detachProfile') : t('deleteProfile')}
                 </Button>
               </div>
@@ -962,20 +1032,20 @@ export function BrowserProfilesPage() {
                     ) : null}
                   </div>
                   <div className="bp-action-row">
-                    <Button type="button" variant="secondary" loading={detailProxyChecking} onClick={() => void handleCheckDetailProxy()}>
-                      {detailProxyChecking ? t('proxyChecking') : t('proxyCheckBtn')}
+                    <Button type="button" variant="secondary" loading={pending === 'proxy'} disabled={actionsDisabled} onClick={handleCheckDetailProxy}>
+                      {pending === 'proxy' ? t('proxyChecking') : t('proxyCheckBtn')}
                     </Button>
                     {detailProxyCheck?.suggestedTimezone ? (
                       <Button
                         type="button"
                         variant="secondary"
                         onClick={() => {
-                          setEditingFp(true)
-                          setEditFpDraft(prev => ({
-                            ...prev,
-                            timezoneId: detailProxyCheck.suggestedTimezone ?? prev.timezoneId,
+                          const draft = editFpDraft ?? draftFromFingerprint(detailProfile.fingerprint)
+                          editFingerprint({
+                            ...draft,
+                            timezoneId: detailProxyCheck.suggestedTimezone ?? draft.timezoneId,
                             ...(detailProxyCheck.suggestedLocale ? { locale: detailProxyCheck.suggestedLocale } : {}),
-                          }))
+                          })
                           setNotice(t('proxyAlignedNotice'))
                         }}
                       >
@@ -1000,48 +1070,48 @@ export function BrowserProfilesPage() {
               </div>
 
               {maintenanceSession !== null ? (
-                maintenanceSession.streamMode === 'vnc' && maintenanceSession.vncWsPath ? (
-                  <BrowserVncViewer
-                    vncWsPath={maintenanceSession.vncWsPath}
-                    vncPassword={maintenanceSession.vncPassword ?? ''}
-                    engineLabel={`${engineLabel(detailProfile.engineKind)}${maintenanceSession.vncBackend ? ` · ${maintenanceSession.vncBackend}` : ''}`}
-                    restartBusy={maintenanceRestarting}
-                    onRestart={() => void handleRestartMaintenance()}
-                    onClose={() => void handleForceRelease(maintenanceSession.lease.id)}
-                    connectingLabel={t('vncConnecting')}
-                    connectedLabel={t('vncConnected')}
-                    disconnectedLabel={t('vncDisconnected')}
-                    pasteLabel={t('vncPasteClipboard')}
-                    restartLabel={t('vncGracefulRestart')}
-                    stopLabel={t('maintenanceStop')}
-                  />
-                ) : (
-                  <MaintenanceViewer wsPath={maintenanceSession.wsPath} onClose={() => void handleForceRelease(maintenanceSession.lease.id)} t={t} />
-                )
+                <div inert={actionsDisabled} aria-busy={writing || selection?.status === 'loading'}>
+                  {maintenanceSession.streamMode === 'vnc' && maintenanceSession.vncWsPath ? (
+                    <BrowserVncViewer
+                      vncWsPath={maintenanceSession.vncWsPath}
+                      vncPassword={maintenanceSession.vncPassword ?? ''}
+                      engineLabel={`${engineLabel(detailProfile.engineKind)}${maintenanceSession.vncBackend ? ` · ${maintenanceSession.vncBackend}` : ''}`}
+                      restartBusy={pending === 'restart'}
+                      onRestart={() => runAction('restart', restartAdminBrowserMaintenanceSession, showMaintenance)}
+                      onClose={() => handleForceRelease(maintenanceSession.lease.id)}
+                      connectingLabel={t('vncConnecting')}
+                      connectedLabel={t('vncConnected')}
+                      disconnectedLabel={t('vncDisconnected')}
+                      pasteLabel={t('vncPasteClipboard')}
+                      restartLabel={t('vncGracefulRestart')}
+                      stopLabel={t('maintenanceStop')}
+                    />
+                  ) : (
+                    <MaintenanceViewer wsPath={maintenanceSession.wsPath} onClose={() => handleForceRelease(maintenanceSession.lease.id)} t={t} />
+                  )}
+                </div>
               ) : null}
 
               <div style={{ marginTop: 16 }}>
                 <div className="bp-action-row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
                   <h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>{t('fpSectionTitle')}</h3>
                   <div className="bp-action-row">
-                    <Button type="button" variant="secondary" icon={Copy} onClick={() => void handleCopyFingerprint()}>
-                      {t('fpCopyJson')}
-                    </Button>
-                    <Button type="button" variant="secondary" onClick={() => setEditingFp(v => !v)}>
+                    <FingerprintCopyButton key={`${detailProfile.id}/${detailProfile.updatedAt}`} fingerprint={detailProfile.fingerprint} t={t} />
+                    <Button type="button" variant="secondary" disabled={pending === 'fingerprint'} onClick={() => setFpEditor(current => ({ open: !current?.open, edits: current?.edits ?? {} }))}>
                       {t('fpEdit')}
                     </Button>
                   </div>
                 </div>
 
-                {editingFp ? (
+                {fpEditor?.open && editFpDraft ? (
                   <div>
                     <div className="bp-warning-box">{t('fpDriftWarning')}</div>
-                    {renderFingerprintFields(editFpDraft, setEditFpDraft)}
+                    {renderFingerprintFields(editFpDraft, editFingerprint)}
                     <div className="bp-action-row" style={{ marginTop: 12 }}>
-                      <Button type="button" variant="primary" loading={savingFp} onClick={() => void handleSaveFingerprint()}>
+                      <Button type="button" variant="primary" loading={pending === 'fingerprint'} disabled={actionsDisabled} onClick={handleSaveFingerprint}>
                         {t('fpSave')}
                       </Button>
-                      <Button type="button" variant="secondary" onClick={() => { setEditingFp(false); setEditFpDraft(draftFromFingerprint(detailProfile.fingerprint)) }}>
+                      <Button type="button" variant="secondary" disabled={pending === 'fingerprint'} onClick={() => setFpEditor(null)}>
                         Cancel
                       </Button>
                     </div>
@@ -1146,35 +1216,52 @@ export function BrowserProfilesPage() {
             <div>
               {detailProfile.scope === 'system' ? (
                 <div className="bp-form-grid" style={{ marginBottom: 16 }}>
+                  {users.status === 'loading' || projects.status === 'loading' ? (
+                    <div className="bp-form-wide"><LoadingState label={t('directoryLoading')} /></div>
+                  ) : null}
+                  {users.status === 'failed' ? (
+                    <div className="bp-form-wide bp-action-row">
+                      <ErrorBanner message={t('usersFailed')} />
+                      <Button type="button" onClick={users.retry}>{t('retryUsers')}</Button>
+                    </div>
+                  ) : null}
+                  {projects.status === 'failed' ? (
+                    <div className="bp-form-wide bp-action-row">
+                      <ErrorBanner message={t('projectsFailed')} />
+                      <Button type="button" onClick={projects.retry}>{t('retryProjects')}</Button>
+                    </div>
+                  ) : null}
                   <Field label={t('grantTargetKind')}>
-                    <select className="input" value={grantKind} onChange={e => { setGrantKind(e.target.value as 'user_runtime' | 'project_runtime'); setGrantTargetId('') }}>
+                    <select className="input" disabled={pending === 'grant'} value={grantKind} onChange={e => { setGrantKind(e.target.value as 'user_runtime' | 'project_runtime'); setGrantTargetId('') }}>
                       <option value="user_runtime">{t('grantUserRuntime')}</option>
                       <option value="project_runtime">{t('grantProjectRuntime')}</option>
                     </select>
                   </Field>
                   <Field label={grantKind === 'user_runtime' ? t('grantSelectUser') : t('grantSelectProject')}>
-                    <select className="input" value={grantTargetId} onChange={e => setGrantTargetId(e.target.value)}>
-                      <option value="">—</option>
-                      {grantKind === 'user_runtime'
-                        ? users.map(u => <option key={u.id} value={String(u.id)}>{u.displayName} (@{u.username})</option>)
-                        : projects.map(p => <option key={p.id} value={String(p.id)}>{p.name} (#{p.id})</option>)}
+                    <select className="input" disabled={pending === 'grant' || targets.length === 0} value={grantTargetId} onChange={e => setGrantTargetId(e.target.value)}>
+                      <option value="">{directoriesReady && targets.length === 0 ? t(grantKind === 'user_runtime' ? 'noUsers' : 'noProjects') : '—'}</option>
+                      {targets.map(row => (
+                        <option key={row.id} value={String(row.id)}>
+                          {'username' in row ? `${row.displayName} (@${row.username})` : `${row.name} (#${row.id})`}
+                        </option>
+                      ))}
                     </select>
                   </Field>
                   <Field label={t('grantExpiresHours')}>
-                    <input className="input" value={grantExpiresHours} placeholder="24" onChange={e => setGrantExpiresHours(e.target.value)} />
+                    <input className="input" disabled={pending === 'grant'} value={grantExpiresHours} placeholder="24" onChange={e => setGrantExpiresHours(e.target.value)} />
                   </Field>
                   <div className="bp-form-wide bp-action-row">
                     <label className="checkboxRow">
-                      <input type="checkbox" checked={grantAllowAgent} onChange={e => setGrantAllowAgent(e.target.checked)} />
+                      <input type="checkbox" disabled={pending === 'grant'} checked={grantAllowAgent} onChange={e => setGrantAllowAgent(e.target.checked)} />
                       <span>{t('grantAllowAgent')}</span>
                     </label>
                     {grantKind === 'project_runtime' ? (
                       <label className="checkboxRow">
-                        <input type="checkbox" checked={grantAllowRo} onChange={e => setGrantAllowRo(e.target.checked)} />
+                        <input type="checkbox" disabled={pending === 'grant'} checked={grantAllowRo} onChange={e => setGrantAllowRo(e.target.checked)} />
                         <span>{t('grantAllowRo')}</span>
                       </label>
                     ) : null}
-                    <Button type="button" variant="primary" loading={grantBusy} disabled={!grantTargetId} onClick={() => void handleAddGrant()}>
+                    <Button type="button" variant="primary" loading={pending === 'grant'} disabled={actionsDisabled || !targetAvailable} onClick={handleAddGrant}>
                       {t('grantAdd')}
                     </Button>
                   </div>
@@ -1202,7 +1289,7 @@ export function BrowserProfilesPage() {
                         <td data-label={t('colAgent')}>{t(g.allowAgentUse ? 'agentYes' : 'agentNo')}</td>
                         <td data-label={t('colExpires')}>{formatTime(g.expiresAt)}</td>
                         <td className="tableActionCell">
-                          <Button type="button" variant="danger" loading={grantBusy} onClick={() => void handleRevokeGrant(g.id)}>
+                          <Button type="button" variant="danger" loading={pending === 'grant'} disabled={actionsDisabled} onClick={() => handleRevokeGrant(g.id)}>
                             {t('grantRevoke')}
                           </Button>
                         </td>
@@ -1214,38 +1301,38 @@ export function BrowserProfilesPage() {
             </div>
           ) : null}
 
-          {detailTab === 'policy' ? (
+          {detailTab === 'policy' && policy ? (
             <div className="bp-form-grid">
               {detailProfile.engineKind !== 'chromium_lite' && <p className="bp-form-wide muted">{t('vncPolicy')}</p>}
               <div className="bp-form-wide">
                 <label className="checkboxRow">
-                  <input type="checkbox" checked={policyDisableDevtools} onChange={e => setPolicyDisableDevtools(e.target.checked)} />
+                  <input type="checkbox" checked={policy.disableDevtools} onChange={e => editPolicy({ ...policy, disableDevtools: e.target.checked })} />
                   <span>{t('policyDisableDevtools')}</span>
                 </label>
               </div>
               <Field label={t('policyMode')}>
-                <select className="input" value={policyMode} onChange={e => setPolicyMode(e.target.value as 'denylist' | 'allowlist')}>
+                <select className="input" value={policy.mode} onChange={e => editPolicy({ ...policy, mode: e.target.value as 'denylist' | 'allowlist' })}>
                   <option value="denylist">{t('policyModeDenylist')}</option>
                   <option value="allowlist">{t('policyModeAllowlist')}</option>
                 </select>
               </Field>
               <Field label={t('fieldIdleMinutes')}>
-                <input className="input" value={policyIdleMinutes} onChange={e => setPolicyIdleMinutes(e.target.value)} />
+                <input className="input" value={policy.idleMinutes} onChange={e => editPolicy({ ...policy, idleMinutes: e.target.value })} />
               </Field>
-              {policyMode === 'allowlist' ? (
+              {policy.mode === 'allowlist' ? (
                 <Field label={t('policyAllowedDomains')} className="bp-form-wide">
-                  <textarea className="input" rows={4} value={policyAllowedText} onChange={e => setPolicyAllowedText(e.target.value)} />
+                  <textarea className="input" rows={4} value={policy.allowedText} onChange={e => editPolicy({ ...policy, allowedText: e.target.value })} />
                 </Field>
               ) : null}
               <Field label={t('policyDeniedPatterns')} className="bp-form-wide">
-                <textarea className="input" rows={6} value={policyDeniedText} onChange={e => setPolicyDeniedText(e.target.value)} />
+                <textarea className="input" rows={6} value={policy.deniedText} onChange={e => editPolicy({ ...policy, deniedText: e.target.value })} />
               </Field>
               <div className="bp-form-wide bp-action-row">
-                <Button type="button" variant="primary" loading={savingPolicy} onClick={() => void handleSavePolicy()}>
+                <Button type="button" variant="primary" loading={pending === 'policy'} disabled={actionsDisabled} onClick={handleSavePolicy}>
                   {t('policySave')}
                 </Button>
                 {engineInfo ? (
-                  <Button type="button" variant="secondary" onClick={() => setPolicyDeniedText(engineInfo.defaultDeniedUrlPatterns.join('\n'))}>
+                  <Button type="button" variant="secondary" onClick={() => editPolicy({ ...policy, deniedText: engineInfo.defaultDeniedUrlPatterns.join('\n') })}>
                     {t('policyLoadGooglePreset')}
                   </Button>
                 ) : null}
@@ -1357,7 +1444,7 @@ export function BrowserProfilesPage() {
                       {profile.queueDepth > 0 ? <div className="muted" style={{ fontSize: 12 }}>{t('queueWaiting').replace('{count}', String(profile.queueDepth))}</div> : null}
                     </td>
                     <td className="tableActionCell">
-                      <Button type="button" variant="secondary" onClick={() => { setSelectedId(profile.id); setDetailTab('overview') }}>
+                      <Button type="button" variant="secondary" disabled={writing} onClick={() => selectProfile(profile.id)}>
                         {t('openDetail')}
                       </Button>
                     </td>
@@ -1373,11 +1460,11 @@ export function BrowserProfilesPage() {
         open={createOpen}
         wide
         title={t('createDialogTitle')}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => { if (!creating) closeCreate() }}
         footer={
           <>
-            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button type="button" variant="primary" loading={creating} disabled={!createName.trim()} onClick={() => void handleCreate()}>
+            <Button type="button" variant="secondary" disabled={creating} onClick={closeCreate}>Cancel</Button>
+            <Button type="button" variant="primary" loading={creating} disabled={!createName.trim()} onClick={handleCreate}>
               {t('createSubmit')}
             </Button>
           </>
@@ -1474,8 +1561,8 @@ export function BrowserProfilesPage() {
         title={t('resetConfirmTitle')}
         description={t('resetConfirmBody')}
         confirmLabel={t('resetConfirmAction')}
-        pending={actionBusy}
-        onConfirm={() => void handleConfirmReset()}
+        pending={writing}
+        onConfirm={handleConfirmReset}
         onClose={() => setConfirmReset(false)}
       />
 
@@ -1484,8 +1571,8 @@ export function BrowserProfilesPage() {
         title={t('deleteConfirmTitle')}
         description={detailProfile?.sourceKind === 'mounted_host_profile' ? t('deleteConfirmMounted') : t('deleteConfirmManaged')}
         confirmLabel={t('deleteConfirmAction')}
-        pending={actionBusy}
-        onConfirm={() => void handleConfirmDelete()}
+        pending={writing}
+        onConfirm={handleConfirmDelete}
         onClose={() => setConfirmDelete(false)}
       />
     </div>

@@ -20,9 +20,10 @@
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { relative, resolve } from 'node:path'
+import { matchesGlob, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { collectPluginRecords } from './plugin-record-catalog.ts'
+import { replaySuites } from './test-suite-inputs.ts'
 import { faceConfigs } from './ts-project.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -190,7 +191,9 @@ export function checkDeclaredPluginRecordWrites(
     const roots = new Set<string>()
     for (const config of configs.byPath.values()) {
       for (const file of config.fileNames) {
-        if (!isTestFile(relative(repoRoot, file).replaceAll('\\', '/'))) roots.add(resolve(file))
+        const path = relative(repoRoot, file).replaceAll('\\', '/')
+        if (path.startsWith('snapshots/') && Object.values(replaySuites).some(pattern => matchesGlob(path, pattern))) continue
+        if (!isTestFile(path)) roots.add(resolve(file))
       }
     }
     const admitted = candidates.filter(file => roots.has(resolve(repoRoot, file)))

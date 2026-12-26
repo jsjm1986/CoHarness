@@ -114,13 +114,13 @@ lefthook 在 `lefthook.yml` 中配置，作为快速的本地检查点：
 
 - `pre-commit` 对照暂存的配对文档 blob 校验暂存的配对记录，使用不加载项目的 `.oxlintrc.staged.json` 配置验证暂存文件，并通过一次有界重试应用 Oxlint 修复，在暂存文件属于 `THIRD_PARTY_NOTICES.md` 的输入时重新生成该文件，然后检查暂存 diff 中的空白错误，并运行 vendor manifest（元数据清单）守卫；
 - `pre-merge-commit` 在 Git 创建自动合并提交前执行同样以索引为准的配对检查；
-- `pre-push` 运行 `pnpm run typecheck`；该命令会先完成包含 Typert 约定生成的完整 Host lib 阶段，再运行 Client TypeScript 检查。
+- `pre-push` 依次运行私有值检查、`pnpm run verify-test-honesty` 和 `pnpm run typecheck`。类型检查先用 Typert 构建 Host，再检查 Client。
 
 vendor manifest 守卫检查 `vendor/*/src` 下的改动是否连同对应的 `vendor/README.md` manifest 更新一起暂存。请在编辑 vendor 代码前先阅读 `vendor/README.md`。
 
-除限定范围的暂存记录校验外，这些钩子有意不运行测试、快照、文档检查、构建或 `hygiene`。贡献者只运行一次[与改动行为相关的检查](../AGENTS.md#run-relevant-checks-locally)；CI 负责全量覆盖率门禁、构建产物冒烟测试，以及 Node 22.19、24 和 26 兼容性矩阵。
+测试检查扫描 worktree 源码中缺少说明的覆盖率指令和无条件跳过的测试。每类套件都必须有文件，包括网站测试和录制会话回放。静态检查无法追踪任意包装层或求值运行时条件。CI 会对提交的版本重复执行此检查。贡献者只运行一次[与改动行为相关的检查](../AGENTS.md#run-relevant-checks-locally)；CI 负责全量覆盖率门禁、构建产物冒烟测试，以及 Node 22.19、24 和 26 兼容性矩阵。
 
-pre-push hook 还会运行 `scripts/check-private-values.mjs`：如果仓库外的私有清单存在，且 `HEAD` 含有清单中的值，就拒绝推送。用 `DSH_PRIVATE_VALUES_FILE` 指定清单文件，每行一个值。
+仓库外的私有清单存在且 `HEAD` 含有清单中的值时，pre-push 脚本 `scripts/check-private-values.mjs` 会拒绝推送。用 `DSH_PRIVATE_VALUES_FILE` 指定清单文件，每行一个值。
 
 贡献者可以选择运行 `pnpm run check:all`，执行除逐文件覆盖率车道与平台矩阵外的全部本地门禁（两者由 CI 负责）。该命令独立于 Git 钩子，也不是对 agent 的指令。
 

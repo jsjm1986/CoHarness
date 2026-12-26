@@ -1,10 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdirSync, renameSync, unlinkSync } from 'node:fs'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { getEventListeners } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AttachmentId, ImageVariantId } from '@deepseek-ai/dsh-attachment'
+import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { TimeoutReason } from '@deepseek-ai/dsh-timeout'
@@ -12,6 +14,8 @@ import { DeepSeekFileStore, FILES_API_TIMEOUT, MAX_IMAGE_BYTES } from '../src/fi
 import { DeepSeekFileId } from '../src/file-id.ts'
 import { DispatchRefusal, guardDispatch } from '../src/dispatch.ts'
 import { deepSeekFileScope, DeepSeekUploadIndex } from '../src/upload-index.ts'
+import { FileResolutionFailure, RequestFiles } from '../src/request-files.ts'
+import { prepareFileIds } from '../src/images.ts'
 import { adapter, chunks, options, requestImageStore, server, user } from './helpers.ts'
 
 vi.mock('node:timers/promises', { spy: true })
@@ -76,6 +80,343 @@ function uploadFetch(now: () => number = () => NOW) {
   }) as typeof fetch
   return { fetchImpl, uploads: () => uploads }
 }
+
+describe('request image index lookups', () => {
+  const scope = deepSeekFileScope(`${CONNECTION.baseURL}/v1`, JSON.stringify(Object.entries(CONNECTION.headers)))
+  const other = deepSeekFileScope(`${CONNECTION.baseURL}/v1`, 'other')
+  const images = ['c', 'd', 'e', 'f'].map(digit => ({
+    ...VERSION,
+    attachment: { ...REF, attachmentId: AttachmentId(`sha256:${digit.repeat(64)}`) },
+    variantId: ImageVariantId(`sha256:${digit.repeat(64)}`),
+  }))
+  const versions = new Map(images.map(image => [image.attachment.attachmentId, image]))
+  const records = images.map(({ attachment, variantId }, i) => ({
+    scope, attachmentId: attachment.attachmentId, variantId, fileId: DeepSeekFileId(`file-old-${i}`),
+    bytes: 3, createdAt: NOW, expiresAt: NOW + POLICY.expiresAfterSeconds * 1_000,
+  }))
+  const encode = (rows = records) => JSON.stringify({ formatVersion: 3, records: rows })
+  const ioFailure = { code: expect.stringMatching(/^E(?:EXIST|NOTDIR|PERM|ACCES)$/u) as string }
+  const listing = (...ids: string[]) => Response.json({
+    data: ids.map(id => ({
+      id, type: 'file', size_bytes: 3, created_at: new Date(NOW).toISOString(), filename: 'dsh-old.png', mime_type: 'image/png',
+    })),
+    has_more: false,
+  })
+
+  async function fixture(text = encode(), clock = () => NOW) {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-request-index-'))
+    roots.push(dir)
+    const index = new DeepSeekUploadIndex(join(dir, 'index.json'))
+    await writeFile(index.path, text)
+    const remote = uploadFetch(clock)
+    const store = new DeepSeekFileStore({ index, fetch: remote.fetchImpl, now: clock })
+    const controller = new AbortController()
+    const request = (activity = () => {}, uploadConcurrency = 1) => new RequestFiles(
+      store, CONNECTION, { ...POLICY, uploadConcurrency }, controller.signal, activity,
+    )
+    return { index, remote, request, controller }
+  }
+
+  it('reclaims only confirmed ids in the selected namespace and keeps a concurrent replacement', async () => {
+    const first = records[0]!
+    const second = records[1]!
+    const third = records[2]!
+    const replacement = { ...first, fileId: DeepSeekFileId('file-replacement') }
+    const alias = { ...third, fileId: second.fileId }
+    const foreign = [other, deepSeekFileScope('https://other.example/v1', JSON.stringify(Object.entries(CONNECTION.headers)))]
+      .map(namespace => ({ ...second, scope: namespace }))
+    const { index, remote } = await fixture(encode([first, second, alias, records[3]!, ...foreign]))
+    const writer = new DeepSeekUploadIndex(index.path)
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(listing(second.fileId, first.fileId))
+      .mockImplementationOnce(remote.fetchImpl)
+      .mockImplementationOnce(async (input, init) => {
+        await expect(writer.get(scope, second.variantId, NOW, 0)).resolves.toEqual(second)
+        await writer.remove(scope, [first])
+        await writer.commit(replacement, NOW, 0)
+        return remote.fetchImpl(input, init)
+      })
+    const store = new DeepSeekFileStore({ index, fetch })
+    const connection = { ...CONNECTION, headers: { ...CONNECTION.headers, 'x-client': 'test' }, credentialHeaders: CONNECTION.headers }
+    await expect(store.reclaimOldestOwned(connection, 2)).resolves.toBe(2)
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'DELETE', 'DELETE'])
+    const reopened = new DeepSeekUploadIndex(index.path)
+    for (const row of [replacement, records[3]!, ...foreign]) {
+      await expect(reopened.get(row.scope, row.variantId, NOW, 0)).resolves.toEqual(row)
+    }
+    for (const row of [second, alias]) await expect(reopened.get(scope, row.variantId, NOW, 0)).resolves.toBeUndefined()
+    const resumed = new DeepSeekFileStore({ index: reopened, now: () => NOW, fetch: remote.fetchImpl })
+    await expect(resumed.ensureUploaded(images[1]!, CONNECTION, POLICY)).resolves.toMatchObject({ uploaded: true })
+    expect(remote.uploads()).toBe(1)
+  })
+
+  it.each(['server', 'unconfirmed', 'cancel'])('reconciles earlier deletions when cleanup stops (%s)', async (failure) => {
+    const { index, controller, remote } = await fixture()
+    const cancelled = new Error('stop cleanup')
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(listing(...records.map(row => row.fileId)))
+      .mockImplementationOnce(remote.fetchImpl)
+      .mockImplementationOnce(async () => {
+        if (failure === 'server') return new Response(null, { status: 503 })
+        if (failure === 'unconfirmed') return Response.json({ id: records[2]!.fileId, type: 'file_deleted' })
+        controller.abort(cancelled)
+        throw cancelled
+      })
+    const store = new DeepSeekFileStore({ index, fetch })
+    const result = store.reclaimOldestOwned(CONNECTION, records.length, controller.signal)
+    if (failure === 'cancel') await expect(result).rejects.toBe(cancelled)
+    else await expect(result).rejects.toMatchObject({ code: failure === 'server' ? 'SERVER' : 'INVALID_RESPONSE' })
+    expect(fetch).toHaveBeenCalledTimes(3)
+    const reopened = new DeepSeekUploadIndex(index.path)
+    for (const row of records.slice(1)) await expect(reopened.get(scope, row.variantId, NOW, 0)).resolves.toEqual(row)
+    await expect(reopened.get(scope, records[0]!.variantId, NOW, 0)).resolves.toBeUndefined()
+  })
+
+  it('skips the index until a deletion succeeds and reports an unavailable index afterwards', async () => {
+    const { index, remote } = await fixture()
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementation(remote.fetchImpl)
+      .mockResolvedValueOnce(listing())
+      .mockResolvedValueOnce(listing('failed'))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(listing('deleted'))
+    const store = new DeepSeekFileStore({ index: new DeepSeekUploadIndex(join(index.path, 'index.json')), fetch })
+    await expect(store.reclaimOldestOwned(CONNECTION, 1)).resolves.toBe(0)
+    await expect(store.reclaimOldestOwned(CONNECTION, 1)).rejects.toMatchObject({ code: 'SERVER' })
+    await expect(store.reclaimOldestOwned(CONNECTION, 1)).rejects.toMatchObject(ioFailure)
+    expect(fetch).toHaveBeenCalledTimes(5)
+  })
+
+  it.each(['server', 'cancel', 'refusal'])('retains a %s failure alongside an index failure', async (failure) => {
+    const { index, controller, remote } = await fixture()
+    const refused = new LlmError('Model authorization changed.', 'MODEL_FORBIDDEN')
+    const cancelled = new Error('stop cleanup')
+    let dispatched = 0
+    const dispatchRequest = guardDispatch(async (send) => {
+      if (++dispatched === 3 && failure === 'refusal') throw refused
+      return send()
+    })
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(listing('deleted', 'failed'))
+      .mockImplementationOnce(remote.fetchImpl)
+      .mockImplementationOnce(async () => {
+        if (failure === 'server') return new Response(null, { status: 503 })
+        controller.abort(cancelled)
+        throw cancelled
+      })
+    const store = new DeepSeekFileStore({ index: new DeepSeekUploadIndex(join(index.path, 'index.json')), fetch })
+    const result = store.reclaimOldestOwned({ ...CONNECTION, dispatchRequest }, 2, controller.signal)
+    if (failure === 'refusal') {
+      await expect(result).rejects.toBeInstanceOf(DispatchRefusal)
+      await expect(result).rejects.toMatchObject({ cause: { code: 'MODEL_FORBIDDEN', cause: { errors: [refused, ioFailure] } } })
+    } else if (failure === 'server') {
+      await expect(result).rejects.toMatchObject({ code: 'SERVER', cause: { errors: [{ failure: { status: 503 } }, ioFailure] } })
+    } else {
+      await expect(result).rejects.toMatchObject({ errors: [cancelled, ioFailure] })
+    }
+    expect(dispatched).toBe(3)
+  })
+
+  it('keeps a dispatch refusal ahead of a waiter deadline while the writer lock is held', async () => {
+    const { index, controller, remote } = await fixture()
+    const denied = new LlmError('Model authorization changed.', 'MODEL_FORBIDDEN')
+    let dispatched = 0
+    const dispatchRequest = guardDispatch(async (send) => {
+      if (++dispatched === 4) throw denied
+      return send()
+    })
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { message: 'stored files quota' } }, { status: 429 }))
+      .mockResolvedValueOnce(listing('file-old-0', 'file-old-1'))
+      .mockImplementationOnce(remote.fetchImpl)
+    const store = new DeepSeekFileStore({ index, fetch, now: () => NOW })
+    const connection = { ...CONNECTION, dispatchRequest }
+    const contention = vi.mocked(wait).mock.calls.length
+    const result = await withFileLock(index.path, async () => {
+      const pending = store.ensureUploaded(VERSION, connection, POLICY, controller.signal).catch((error: unknown) => error)
+      try {
+        await vi.waitFor(() => { expect(vi.mocked(wait).mock.calls.length).toBeGreaterThan(contention) })
+      } finally {
+        controller.abort(new TimeoutReason(FILES_API_TIMEOUT, POLICY.uploadTimeoutMs))
+      }
+      return { pending }
+    })
+    await vi.waitFor(async () => { expect(await index.get(scope, records[0]!.variantId, NOW, 0)).toBeUndefined() })
+    await withFileLock(index.path, async () => {
+      await expect(index.get(scope, records[1]!.variantId, NOW, 0)).resolves.toEqual(records[1])
+    })
+    expect(await result.pending).toBeInstanceOf(DispatchRefusal)
+    expect(await result.pending).toMatchObject({ cause: denied })
+    expect(dispatched).toBe(4)
+  })
+
+  it('passes a freed slot to the next upload when its owner cancels during index publication', async () => {
+    const { index, controller, remote } = await fixture(encode([records[0]!]))
+    let attempts = 0
+    let lists = 0
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (init?.method === 'POST' && ++attempts <= 2) {
+        return Response.json({ error: { message: 'stored files quota' } }, { status: 429 })
+      }
+      if (init?.method === 'GET') return listing(++lists === 1 ? 'file-old-0' : 'extra')
+      return remote.fetchImpl(input, init)
+    })
+    const store = new DeepSeekFileStore({ index, fetch, now: () => NOW })
+    const contention = vi.mocked(wait).mock.calls.length
+    const reason = new Error('cancel during reconciliation')
+    const { next } = await withFileLock(index.path, async () => {
+      const owner = store.ensureUploaded(VERSION, CONNECTION, POLICY, controller.signal)
+      const cancelled = expect(owner).rejects.toBe(reason)
+      try {
+        await vi.waitFor(() => { expect(vi.mocked(wait).mock.calls.length).toBeGreaterThan(contention) })
+        const next = store.ensureUploaded(images[1]!, CONNECTION, POLICY)
+        await vi.waitFor(() => { expect(attempts).toBe(2) })
+        return { next }
+      } finally {
+        controller.abort(reason)
+        await cancelled
+      }
+    })
+    await expect(next).resolves.toMatchObject({ uploaded: true })
+    expect(lists).toBe(1)
+    expect(attempts).toBe(3)
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(1)
+    await expect(index.get(scope, records[0]!.variantId, NOW, 0)).resolves.toBeUndefined()
+  })
+
+  it.each([1, 2])('keeps all freed slots for queued uploads after an index failure with batch size %i', async (count) => {
+    const { index, remote } = await fixture(encode([]))
+    const started = Promise.withResolvers<undefined>()
+    let attempts = 0
+    let lists = 0
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (init?.method === 'POST') {
+        if (++attempts > count + 1) return new Response(null, { status: 503 })
+        if (attempts === count + 1) started.resolve(undefined)
+        await started.promise
+        return Response.json({ error: { message: 'stored files quota' } }, { status: 429 })
+      }
+      if (init?.method === 'DELETE') return remote.fetchImpl(input, init)
+      if (++lists > 1) return listing('extra')
+      unlinkSync(index.path)
+      mkdirSync(index.path)
+      return listing(...['old-1', 'old-2'].slice(0, count))
+    })
+    const store = new DeepSeekFileStore({ index, fetch, now: () => NOW })
+    const policy = { ...POLICY, quotaCleanupBatch: count }
+    const outcomes = await Promise.allSettled(images.slice(0, count + 1).map(image => store.ensureUploaded(image, CONNECTION, policy)))
+    expect(lists).toBe(1)
+    expect(remote.fetchImpl).toHaveBeenCalledTimes(count)
+    expect(attempts).toBe(count * 2 + 1)
+    const codes = outcomes.map(outcome => outcome.status === 'rejected' ? (outcome.reason as NodeJS.ErrnoException).code : 'success')
+    expect(codes.toSorted()).toEqual(['EISDIR', ...Array<string>(count).fill('SERVER')])
+  })
+
+  it('refreshes queued lookups after quota cleanup and retries an already selected id only once', async () => {
+    const { index, remote, controller } = await fixture(encode([records[0]!, records[2]!, records[3]!]))
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementation(remote.fetchImpl)
+      .mockResolvedValueOnce(Response.json({ error: { message: 'stored files quota' } }, { status: 429 }))
+      .mockResolvedValueOnce(listing('file-old-0', 'file-old-2'))
+    const store = new DeepSeekFileStore({ index, fetch, now: () => NOW })
+    const files = new RequestFiles(store, CONNECTION, { ...POLICY, uploadConcurrency: 1 }, controller.signal, () => {})
+    const messages = [{ ...user(), content: images.map(({ attachment }) => ({ type: 'image' as const, attachment })) }]
+    const resolve = async () => {
+      files.beginAttempt()
+      return [...(await prepareFileIds(messages, versions, files)).values()]
+    }
+
+    expect(await resolve()).toEqual(['file-old-0', 'file-api-1', 'file-api-2', 'file-old-3'])
+    expect(await files.retry('file-old-0 not found')).toBe(true)
+    expect(await resolve()).toEqual(['file-api-3', 'file-api-1', 'file-api-2', 'file-old-3'])
+    expect(await files.retry('file-api-3 expired')).toBe(false)
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(['POST', 'GET', 'DELETE', 'DELETE', 'POST', 'POST', 'POST'])
+  })
+
+  it('resolves only the selected credential and refreshes the named generation on retry', async () => {
+    const foreign = records.map(record => ({ ...record, scope: other, fileId: DeepSeekFileId('file-foreign') }))
+    const { index, request, remote } = await fixture(encode([...foreign, ...records]))
+    const files = request(() => {}, 3)
+    const messages = [{ ...user(), content: [...images, images[1]!].map(({ attachment }) => ({ type: 'image' as const, attachment })) }]
+    const resolve = async () => {
+      files.beginAttempt()
+      const ids = await prepareFileIds(messages, versions, files)
+      return messages[0]!.content.map(item => ids.get(item.attachment.attachmentId))
+    }
+    expect(await resolve()).toEqual(['file-old-0', 'file-old-1', 'file-old-2', 'file-old-3', 'file-old-1'])
+    expect(remote.uploads()).toBe(0)
+    expect(await files.retry('file-old-1 expired')).toBe(true)
+    expect(await resolve()).toEqual(['file-old-0', 'file-api-1', 'file-old-2', 'file-old-3', 'file-api-1'])
+    expect(await files.retry('file-api-1 not found')).toBe(false)
+    const reopened = new DeepSeekUploadIndex(index.path)
+    await expect(reopened.get(scope, images[1]!.variantId, NOW, 0)).resolves.toBeUndefined()
+    await expect(reopened.get(other, images[1]!.variantId, NOW, 0)).resolves.toEqual(foreign[1])
+    expect(remote.uploads()).toBe(1)
+  })
+
+  it('observes an equal-length atomic replacement between two queued hits', async () => {
+    const { index, remote, request } = await fixture()
+    await writeFile(`${index.path}.next`, encode().replace('file-old-1', 'file-new-1'))
+    let completed = 0
+    const files = request(() => {
+      if (++completed === 1) renameSync(`${index.path}.next`, index.path)
+    })
+    const ids = await files.resolveAll(versions)
+    expect([...ids.values()]).toEqual(['file-old-0', 'file-new-1', 'file-old-2', 'file-old-3'])
+    expect(remote.uploads()).toBe(0)
+  })
+
+  it('applies the refresh margin at the start of each queued lookup', async () => {
+    let now = records[0]!.expiresAt - POLICY.refreshMarginSeconds * 1_000 - 1
+    const { remote, request } = await fixture(encode(), () => now)
+    const ids = await request(() => { now += 1 }).resolveAll(versions)
+    expect([...ids.values()]).toEqual(['file-old-0', 'file-api-1', 'file-api-2', 'file-api-3'])
+    expect(remote.uploads()).toBe(3)
+  })
+
+  it('repopulates a corrupt batch index without trusting a matching row beside a duplicate', async () => {
+    const { remote, request } = await fixture(encode([...records, records[3]!]))
+    const ids = await request().resolveAll(versions)
+    expect([...ids.values()]).toEqual(['file-api-1', 'file-api-2', 'file-api-3', 'file-api-4'])
+    await expect(request().resolveAll(versions)).resolves.toEqual(ids)
+    expect(remote.uploads()).toBe(4)
+  })
+
+  it('reports an unreadable index after an earlier hit without uploading', async () => {
+    const { index, remote, request } = await fixture()
+    const files = request(() => {
+      unlinkSync(index.path)
+      mkdirSync(index.path)
+    })
+    await expect(files.resolveAll(versions)).rejects.toBeInstanceOf(FileResolutionFailure)
+    expect(remote.uploads()).toBe(0)
+  })
+
+  it('stops queued lookups on caller cancellation', async () => {
+    const { controller, remote, request } = await fixture()
+    const reason = new Error('stop resolving images')
+    const activity = vi.fn(() => { controller.abort(reason) })
+    await expect(request(activity).resolveAll(versions)).rejects.toBe(reason)
+    expect(activity).toHaveBeenCalledOnce()
+    expect(remote.uploads()).toBe(0)
+  })
+
+  it.each([1, 3])('parses a stable index once per resolution with %i workers', async (workers) => {
+    const text = encode()
+    const { remote, request } = await fixture(text)
+    const files = request(() => {}, workers)
+    using parse = vi.spyOn(JSON, 'parse')
+    const parses = () => parse.mock.calls.filter(([input]) => input === text).length
+    await expect(files.resolveAll(new Map())).resolves.toEqual(new Map())
+    expect(parses()).toBe(0)
+    for (const attempt of [1, 2]) {
+      const ids = await files.resolveAll(versions)
+      expect(ids).toEqual(new Map(records.map(row => [row.attachmentId, row.fileId])))
+      expect(remote.uploads()).toBe(0)
+      expect(parses()).toBe(attempt)
+    }
+  })
+})
 
 describe('DeepSeekFileStore', () => {
   it('lets a waiting caller perform its own admission after an earlier caller was refused', async () => {
@@ -330,14 +671,23 @@ describe('DeepSeekFileStore', () => {
   ])('shares the retry budget across $errors with $retries retries', async ({ errors, retries, attempts, cleanups }) => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-file-quota-retries-'))
     roots.push(dir)
-    const fetchImpl = vi.fn<typeof fetch>()
-    for (const message of errors) fetchImpl.mockResolvedValueOnce(Response.json({ error: { message } }, { status: 429 }))
+    const responses = [...errors]
+    const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
+      if (init?.method === 'GET') return Response.json({
+        data: [{ id: 'old', type: 'file', size_bytes: 3, created_at: new Date(NOW).toISOString(), filename: 'dsh-old.png', mime_type: 'image/png' }],
+        has_more: false,
+      })
+      if (init?.method === 'DELETE') return Response.json({ id: 'old', type: 'file_deleted' })
+      return Response.json({ error: { message: responses.shift() } }, { status: 429 })
+    })
     const store = new DeepSeekFileStore({ index: new DeepSeekUploadIndex(join(dir, 'index.json')), fetch: fetchImpl })
-    const reclaim = vi.spyOn(store, 'reclaimOldestOwned').mockResolvedValue(1)
     const policy = { ...POLICY, uploadMaxRetries: retries, uploadRetryDelayMs: 1 }
     await expect(store.ensureUploaded(VERSION, CONNECTION, policy)).rejects.toMatchObject({ code: 'RATE_LIMIT' })
-    expect(fetchImpl).toHaveBeenCalledTimes(attempts)
-    expect(reclaim).toHaveBeenCalledTimes(cleanups)
+    const methods = fetchImpl.mock.calls.map(([, init]) => init?.method)
+    expect(methods.filter(method => method === 'POST')).toHaveLength(attempts)
+    expect(methods.filter(method => method === 'GET')).toHaveLength(cleanups)
+    expect(methods.filter(method => method === 'DELETE')).toHaveLength(cleanups)
+    expect(methods).toHaveLength(attempts + 2 * cleanups)
   })
 
   it('cancels a server-requested retry delay without sending the upload again', async () => {
@@ -643,25 +993,43 @@ describe('DeepSeekFileStore', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
-  it('does not persist an upload whose response is missing and retries on the next request', async () => {
+  it.each(['throw', 'rejection'])('recovers after a transport %s before receiving a response', async (failure) => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-file-store-'))
     roots.push(dir)
     const index = new DeepSeekUploadIndex(join(dir, 'index.json'))
-    const good = uploadFetch()
-    let first = true
-    const fetchImpl = vi.fn((url: string | URL | Request, init?: RequestInit) => {
-      if (first) {
-        first = false
-        return Promise.resolve(new Response('', { status: 204 }))
-      }
-      return good.fetchImpl(url, init)
-    }) as typeof fetch
+    const cause = new TypeError('connection reset')
+    const fetchImpl = vi.fn<typeof fetch>(uploadFetch().fetchImpl)
+    if (failure === 'throw') fetchImpl.mockImplementationOnce(() => { throw cause })
+    else fetchImpl.mockRejectedValueOnce(cause)
     const store = new DeepSeekFileStore({ index, now: () => NOW, fetch: fetchImpl })
-
-    await expect(store.ensureUploaded(VERSION, CONNECTION, POLICY))
-      .rejects.toBeInstanceOf(Error)
+    await expect(store.ensureUploaded(VERSION, CONNECTION, POLICY)).rejects.toMatchObject({ code: 'TRANSPORT', cause })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    await expect(stat(index.path)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(store.ensureUploaded(VERSION, CONNECTION, POLICY))
       .resolves.toMatchObject({ record: { fileId: 'file-api-1' }, uploaded: true })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves the index empty after HTTP 204 and reuses the next successful upload', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-file-store-'))
+    roots.push(dir)
+    const index = new DeepSeekUploadIndex(join(dir, 'index.json'))
+    const fetchImpl = vi.fn<typeof fetch>(uploadFetch().fetchImpl).mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const store = new DeepSeekFileStore({ index, now: () => NOW, fetch: fetchImpl })
+
+    const failure = store.ensureUploaded(VERSION, CONNECTION, POLICY)
+    await expect(failure).rejects.toBeInstanceOf(LlmError)
+    await expect(failure).rejects.toMatchObject({ code: 'INVALID_RESPONSE', failure: { status: 204 } })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    const scope = deepSeekFileScope(`${CONNECTION.baseURL}/v1`, JSON.stringify(Object.entries(CONNECTION.headers)))
+    const lookup = () => new DeepSeekUploadIndex(index.path).get(scope, VERSION.variantId, NOW, POLICY.refreshMarginSeconds * 1_000)
+    await expect(stat(index.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lookup()).resolves.toBeUndefined()
+    const recovered = await store.ensureUploaded(VERSION, CONNECTION, POLICY)
+    expect(recovered).toMatchObject({ record: { fileId: 'file-api-1', scope }, uploaded: true })
+    await expect(lookup()).resolves.toEqual(recovered.record)
+    await expect(store.ensureUploaded(VERSION, CONNECTION, POLICY)).resolves.toEqual({ record: recovered.record, uploaded: false })
+    expect(fetchImpl.mock.calls.map(([, init]) => init?.method)).toEqual(['POST', 'POST'])
   })
 
   it('rejects an upload response whose byte count differs from the request version', async () => {

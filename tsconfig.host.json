@@ -224,6 +224,9 @@
     "packages/experimental/inspector/scripts/**/*.ts",
     "packages/llm/llm-pi-ai/scripts/**/*.ts",
     "scripts/**/*.ts",
+    "snapshots/acp/**/*.snapshot.ts",
+    "snapshots/sdk/**/*.snapshot.ts",
+    "snapshots/session/**/*.snapshot.ts",
     "website/**/*.ts",
     "website/.vitepress/**/*.ts"
   ],

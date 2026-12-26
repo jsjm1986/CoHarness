@@ -35,21 +35,6 @@ export interface LibraryStep {
 }
 
 /**
- * Run one package-manager command serially with the inherited build environment.
- * @param root - Repository root supplying the command's working directory.
- * @param args - Package-manager arguments, without shell quoting.
- * @throws If the command cannot start or exits unsuccessfully.
- */
-export function runPnpmCommand(root: string, args: readonly string[]): void {
-  const [command, ...prefix] = pnpmCommand()
-  const result = spawnSync(command, [...prefix, ...args], { cwd: root, stdio: 'inherit' })
-  if (result.error !== undefined) throw result.error
-  if (result.status !== 0) {
-    throw new Error(`compile-referenced-projects: pnpm ${args.join(' ')} exited with ${String(result.status ?? result.signal)}`)
-  }
-}
-
-/**
  * Resolve the Node arguments that compile one aggregate's project references with the serial TypeScript builder.
  * @param root - Repository root containing the aggregate tsconfig.
  * @param face - Independent compiler face whose package projects are emitted.

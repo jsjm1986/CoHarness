@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { evaluateServerAdd } from '../src/main/add-server.ts'
 import type { ProbeFetch } from '../src/shared/probe-contract.ts'
 import type { ProbeResult } from '../src/shared/probe-contract.ts'
@@ -54,6 +54,31 @@ describe('evaluateServerAdd', () => {
   it('classifies network failures as unverified with detail', async () => {
     const result = await evaluateServerAdd('harness.example.com', probeReturning({ ok: false, reason: 'network', detail: 'boom' }), false, true)
     expect(result).toEqual({ kind: 'unverified', reason: 'network', detail: 'boom' })
+  })
+
+  it('requires explicit confirmation after a body timeout and probes again on confirmation', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const transport = vi.fn<ProbeFetch>(async (_url, { signal }) => ({
+      status: 200,
+      json: () => new Promise<never>((_resolve, reject) => {
+        signal.addEventListener('abort', () => { reject(new DOMException('Aborted', 'AbortError')) }, { once: true })
+      }),
+    }))
+    const decisions = vi.fn()
+    for (const [index, confirmed] of [false, true].entries()) {
+      const attempt = evaluateServerAdd('harness.example.com', transport, confirmed, true).then(decisions)
+      await vi.advanceTimersByTimeAsync(7999)
+      expect(transport).toHaveBeenCalledTimes(index + 1)
+      expect(decisions).toHaveBeenCalledTimes(index)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(decisions).toHaveBeenCalledTimes(index + 1)
+      await attempt
+    }
+    expect(decisions.mock.calls).toEqual([
+      [{ kind: 'unverified', reason: 'network', detail: 'probe timed out' }],
+      [{ kind: 'add', origin: 'https://harness.example.com', secure: true, label: 'harness.example.com' }],
+    ])
   })
 
   it('classifies a non-coharness product as unverified', async () => {

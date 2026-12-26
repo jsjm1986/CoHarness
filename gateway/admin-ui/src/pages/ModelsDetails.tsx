@@ -1,7 +1,7 @@
 /** Secondary views for model access, pricing, and personal registration history. */
 import { ClipboardList, Filter, Pencil, RefreshCw, RotateCcw, Sparkles } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
-import { decimalToMicros, microsToDecimal } from '../../../src/money.ts'
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { microsToDecimal } from '../../../src/money.ts'
 import {
   AdminRequestError, saveModel, setDigestModel,
   type AdminUser, type DigestModelSettings, type ModelGovernanceRow, type ModelRegistrationAction, type ModelRegistrationReport,
@@ -9,6 +9,7 @@ import {
 import { ModelIdentity, modelKey, OverrideSelect, RoleDefaults } from '../components/models.tsx'
 import { Button, Dialog, EmptyState, ErrorBanner, Field, IconButton, LoadingState, Section, StatusBadge, Switch } from '../components/ui.tsx'
 import { usePendingEdits } from '../pending-edits.tsx'
+import { parseModelPriceInput } from '../money.ts'
 import { modelsPageT, type ModelsPageCopyKey } from './models-page.copy.ts'
 
 /** Search fields for the personal registration view. */
@@ -24,21 +25,12 @@ export type RegistrationFilters = {
 /** Outcome of the digest settings read started when the governance tab opens. */
 export type DigestModelRead = { ok: true; settings: DigestModelSettings } | { ok: false; message: string }
 
-const PRICE_LABEL_KEYS = ['priceInput', 'priceOutput', 'priceCacheRead', 'priceCacheWrite'] as const
-
-function yuanToMicros(value: string): number {
-  const t = modelsPageT()
-  const yuan = Number(value)
-  if (!Number.isFinite(yuan) || yuan < 0) throw new Error(t('priceNotNegative'))
-  const text = value.trim()
-  const micros = /^\d+(?:\.\d+)?$/u.test(text) ? decimalToMicros(text) : Math.round(yuan * 1_000_000)
-  if (!Number.isSafeInteger(micros)) throw new Error(t('priceTooLarge'))
-  return micros
-}
-
-function microsToYuan(value: number): string {
-  return microsToDecimal(value)
-}
+const PRICE_FIELDS = [
+  { field: 'inputMicrosPerMillion', label: 'priceInput' },
+  { field: 'outputMicrosPerMillion', label: 'priceOutput' },
+  { field: 'cacheReadMicrosPerMillion', label: 'priceCacheRead' },
+  { field: 'cacheWriteMicrosPerMillion', label: 'priceCacheWrite' },
+] as const
 
 type GovernanceDetailsProps = Omit<Parameters<typeof ModelDirectory>[0], 'onEdit'> & {
   reload: () => Promise<boolean>
@@ -53,41 +45,44 @@ type GovernanceDetailsProps = Omit<Parameters<typeof ModelDirectory>[0], 'onEdit
 export function ModelsGovernanceDetails({ reload, digestRead, ...directory }: GovernanceDetailsProps) {
   const t = useMemo(() => modelsPageT(), [])
   const [modelDraft, setModelDraft] = useState<Parameters<typeof saveModel>[0] | null>(null)
-  const [error, setError] = useState('')
-  const [prices, setPrices] = useState(['0', '0', '0', '0'])
+  const [error, setError] = useState<{ message: string; priceIndex?: number }>()
+  const form = useRef<HTMLFormElement>(null)
+  const [prices, setPrices] = useState<string[]>([])
   const [modelSaving, setModelSaving] = useState(false)
   usePendingEdits(modelSaving || modelDraft !== null)
 
+  useLayoutEffect(() => {
+    if (error?.priceIndex !== undefined) form.current?.scrollIntoView({ block: 'start' })
+  }, [error])
+
   function openGovernanceEditor(model: ModelGovernanceRow) {
-    setError('')
+    setError(undefined)
     setModelDraft({ ...model, expected: model })
-    setPrices([
-      microsToYuan(model.inputMicrosPerMillion),
-      microsToYuan(model.outputMicrosPerMillion),
-      microsToYuan(model.cacheReadMicrosPerMillion),
-      microsToYuan(model.cacheWriteMicrosPerMillion),
-    ])
+    setPrices(PRICE_FIELDS.map(({ field }) => microsToDecimal(model[field])))
   }
 
   async function submitGovernance(event: FormEvent) {
     event.preventDefault()
     if (modelDraft === null) return
+    const updated = { ...modelDraft }
+    for (const [index, { field, label }] of PRICE_FIELDS.entries()) {
+      const price = parseModelPriceInput(prices[index] ?? '')
+      if (typeof price !== 'number') {
+        setError({ priceIndex: index, message: t(price === 'invalid' ? 'priceInvalid' : 'priceTooLarge', { field: t(label) }) })
+        return
+      }
+      updated[field] = price
+    }
     setModelSaving(true)
     try {
-      await saveModel({
-        ...modelDraft,
-        inputMicrosPerMillion: yuanToMicros(prices[0] ?? '0'),
-        outputMicrosPerMillion: yuanToMicros(prices[1] ?? '0'),
-        cacheReadMicrosPerMillion: yuanToMicros(prices[2] ?? '0'),
-        cacheWriteMicrosPerMillion: yuanToMicros(prices[3] ?? '0'),
-      })
+      await saveModel(updated)
       setModelDraft(null)
       await reload()
     } catch (cause) {
       if (cause instanceof AdminRequestError && cause.status === 409 && cause.code === 'settings-conflict') {
-        setError(t(await reload() ? 'governanceConflict' : 'governanceConflictReloadFailed'))
+        setError({ message: t(await reload() ? 'governanceConflict' : 'governanceConflictReloadFailed') })
       } else {
-        setError(messageFrom(cause))
+        setError({ message: messageFrom(cause) })
       }
     } finally {
       setModelSaving(false)
@@ -123,8 +118,8 @@ export function ModelsGovernanceDetails({ reload, digestRead, ...directory }: Go
         )}
       >
         {modelDraft === null ? null : (
-          <form id="model-governance-form" onSubmit={event => void submitGovernance(event)}>
-            <ErrorBanner message={error} />
+          <form id="model-governance-form" ref={form} noValidate onSubmit={event => void submitGovernance(event)}>
+            <ErrorBanner message={error?.message ?? ''} />
             <div className="modelGovernanceIdentity">
               <strong>{modelDraft.displayName}</strong>
               <span className="codeText">{modelDraft.provider}/{modelDraft.model}</span>
@@ -138,16 +133,18 @@ export function ModelsGovernanceDetails({ reload, digestRead, ...directory }: Go
             <div className="formDivider" />
             <span className="fieldLabel">{t('priceLabel')}</span>
             <div className="priceGrid formSectionSpacing">
-              {PRICE_LABEL_KEYS.map((labelKey, index) => (
-                <Field key={labelKey} label={t(labelKey)}>
+              {PRICE_FIELDS.map(({ field, label }, index) => (
+                <Field key={field} label={t(label)}>
                   <input
                     className="input"
                     required
-                    min="0"
-                    step="0.000001"
                     inputMode="decimal"
+                    aria-invalid={error?.priceIndex === index || undefined}
                     value={prices[index]}
-                    onChange={event => setPrices(prices.map((value, current) => current === index ? event.target.value : value))}
+                    onChange={event => {
+                      if (error?.priceIndex === index) setError(undefined)
+                      setPrices(prices.map((value, current) => current === index ? event.target.value : value))
+                    }}
                   />
                 </Field>
               ))}
@@ -413,10 +410,9 @@ function ModelDirectory({
 
 function PriceSummary({ row }: { row: ModelGovernanceRow }) {
   const t = useMemo(() => modelsPageT(), [])
-  const values = [row.inputMicrosPerMillion, row.outputMicrosPerMillion, row.cacheReadMicrosPerMillion, row.cacheWriteMicrosPerMillion]
   return (
     <div className="priceSummary">
-      {PRICE_LABEL_KEYS.map((labelKey, index) => <span key={labelKey}><b>{t(labelKey)}</b><span>{microsToYuan(values[index] ?? 0)}</span></span>)}
+      {PRICE_FIELDS.map(({ field, label }) => <span key={field}><b>{t(label)}</b><span>{microsToDecimal(row[field])}</span></span>)}
     </div>
   )
 }

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-20-unified-image-request-pipeline.md
 document:
-  en: b6dc0c1b2a62d919d0055877d1fb8cebafe13709
-  zh: 5551a3b7dced5a001625af14fd49fbef2f09459a
+  en: 415e0c2e5f5089034d6dd97ba900cf09a58337f0
+  zh: 6014934fc8d6e1b24b87c5c15fe3a5f7de688bc1
 /agent-note-unified-normalized-attachments-request-versions-and-provider-files:
   en: 79d1a6f50ac76c3d
   zh: 9af0070009537602
@@ -24,17 +24,17 @@ document:
   en: 1b204c138b0d8e6c
   zh: 3d6a2e82372e6825
 /agent-note-unified-normalized-attachments-request-versions-and-provider-files/decision/deepseek-files-lifecycle:
-  en: 8eb75a24a7e93798
-  zh: d85af1142971e22a
+  en: 80d40857700b9791
+  zh: 4d25ba27639370a0
 /agent-note-unified-normalized-attachments-request-versions-and-provider-files/decision/diagnostics:
   en: e4c79434bedfc385
   zh: 9e7de1061629ef5e
 /agent-note-unified-normalized-attachments-request-versions-and-provider-files/alternatives-considered:
-  en: 7bfd39c761549b85
-  zh: 6ac48c5842f7df91
+  en: ad80fb5e8a401aac
+  zh: 0f42ea34c4023202
 /agent-note-unified-normalized-attachments-request-versions-and-provider-files/verification:
-  en: 7697f72ce5a7d969
-  zh: 733ca1e0a05ae4ed
+  en: dc19fc5e4094a462
+  zh: 29d9daf4b83daec2
 /agent-note-unified-normalized-attachments-request-versions-and-provider-files/consequences:
   en: c62fa6feb34a4176
   zh: 8cc0dd6e3fd5d908

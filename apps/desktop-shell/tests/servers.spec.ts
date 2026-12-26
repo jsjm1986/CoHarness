@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ServerRegistry, partitionForServer, serverIdForOrigin } from '../src/main/servers.ts'
 
 let dir: string | undefined
@@ -61,11 +61,21 @@ describe('ServerRegistry', () => {
     const a = (await registry.add({ origin: 'https://a.example.com', label: 'A', secure: true })).entry
     const b = (await registry.add({ origin: 'https://b.example.com', label: 'B', secure: true })).entry
     expect(await registry.mostRecent()).toBeUndefined()
-    await registry.touch(a.id)
-    expect((await registry.mostRecent())?.id).toBe(a.id)
-    await new Promise(resolve => setTimeout(resolve, 5))
-    await registry.touch(b.id)
-    expect((await registry.mostRecent())?.id).toBe(b.id)
+    const openedAt = Math.max(a.addedAt, b.addedAt) + 1
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(openedAt)
+    try {
+      await registry.touch(a.id)
+      expect((await registry.mostRecent())?.id).toBe(a.id)
+      await registry.touch(b.id)
+      expect((await registry.find(b.id))?.lastOpenedAt).toBe(openedAt)
+      expect(await registry.mostRecent()).toMatchObject({ id: a.id, lastOpenedAt: openedAt })
+      clock.mockReturnValue(openedAt + 1)
+      await registry.touch(b.id)
+      expect(await registry.mostRecent()).toMatchObject({ id: b.id, lastOpenedAt: openedAt + 1 })
+      expect(await new ServerRegistry(dir!).mostRecent()).toMatchObject({ id: b.id, lastOpenedAt: openedAt + 1 })
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('recovers from a corrupt state file by quarantining it', async () => {

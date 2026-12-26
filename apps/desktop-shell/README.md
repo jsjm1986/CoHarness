@@ -8,17 +8,13 @@ without a client release — the same model as `apps/android-shell`.
 
 ## Multi-server model
 
-Nothing is hardcoded to one deployment. On first launch the shell asks for a
-server address, normalizes it, and probes `/.well-known/coharness` before
-accepting it. A failed probe does not hard-reject the address — every gateway
-deployed before the identity endpoint fails it — so the launcher shows the probe
-outcome as a warning and adds the server only after explicit confirmation. The
-window-open and navigation guards are the actual security boundary and apply
-regardless of the probe outcome. Each server lives in its own `persist:` partition keyed by
-origin hash, so cookies and storage never cross deployments, and several
-servers — plus several windows per server — stay open side by side in one
-process. Window titles carry the instance name (`[instance] document`) so
-parallel organizations stay distinguishable.
+On first launch the shell asks for a server address, normalizes it and probes `/.well-known/coharness`. Each attempt has eight seconds to receive the headers and read the complete identity. If the first attempt times out, the launcher shows a network warning and leaves the server list unchanged.
+
+If verification fails, including on gateways that predate the identity endpoint, choose **Add anyway** to confirm the address. The launcher probes once more. If that attempt also fails, it uses the host as the label for the new entry. Window and navigation guards apply regardless of the probe outcome.
+
+You can edit the address while a request is pending. Any edit clears the warning and cancels the confirmation choice, even if you type the original address again. When the request finishes, choose **Add** to check the current address. If the previous request saved a server, it appears in the list without opening a window or clearing your edit.
+
+Each server lives in its own `persist:` partition keyed by origin hash, so cookies and storage never cross deployments. Several servers and multiple windows per server can stay open in one process. Window titles carry the instance name (`[instance] document`) so parallel organizations stay distinguishable.
 
 Same-origin `window.open` becomes a shell window in the same partition (the
 multi-runtime flow depends on it); every cross-origin navigation leaves the
@@ -37,13 +33,16 @@ install. Use plain npm here. One sharp edge: the root package.json `workspaces` 
 
 ```sh
 npm ci --prefix apps/desktop-shell
-npm run dev
-npm test
-npm run dist:mac
+npm run typecheck --prefix apps/desktop-shell
+npm test --prefix apps/desktop-shell
+npm run dev --prefix apps/desktop-shell
+npm run dist:mac --prefix apps/desktop-shell
 ```
 
-End-to-end verification against a real gateway: start the shell with
-`npm run dev`, enter the gateway URL (for example a local `pnpm --dir gateway dev`
+Typecheck compiles the shell and checks its test suite separately through `tsconfig.tests.json` without emitting test files. The release workflow runs both checks before the shell tests.
+
+For end-to-end verification against a real gateway, start the shell with
+`npm run dev --prefix apps/desktop-shell`, enter the gateway URL (for example a local `pnpm --dir gateway dev`
 instance or a production deployment), and sign in. A development escape hatch
 `DSH_DESKTOP_SHELL_ALLOW_UNPROBED=1` skips the identity probe for gateways that
 predate the well-known endpoint — never ship that in a packaged build.
@@ -64,6 +63,4 @@ instructions.
 
 ## Icons
 
-`npm run icons` rasterizes the firefly artwork (`shell/firefly.svg`, shared
-with the Android shell) into `build/icon.png`, `icon.ico`, and `icon.icns`.
-Commit the regenerated outputs with any artwork change.
+From the repository root, run `npm run icons --prefix apps/desktop-shell` to render `shell/firefly.svg` into `build/icon.png` and `build/icon.ico`. On macOS, `iconutil` also generates `build/icon.icns`. When the artwork changes, regenerate all three files on macOS and commit them with the SVG.

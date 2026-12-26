@@ -8,14 +8,13 @@
 
 ## 多服务器模型
 
-壳不绑定任何部署域名。首次启动时要求输入服务器地址，规范化后先探测
-`/.well-known/coharness` 再接受。探测失败不会硬性拒绝地址——每个早于身份端点
-部署的网关都过不了探测——因此启动器改为把探测结果作为警告展示，只有在用户显式
-确认后才添加。window-open 与导航守卫才是真正的安全边界，无论探测结果如何都同样
-生效。每台服务器使用按 origin 哈希命名的独立 `persist:` 分区，cookie 与
-存储绝不跨部署串味；多台服务器——以及每台服务器的多个窗口——在单进程内
-并存。窗口标题携带实例名（`[实例名] 文档标题`），并行使用多个组织时不会
-混淆。
+首次启动时，桌面壳会提示输入服务器地址，将地址规范化后探测 `/.well-known/coharness`。每次探测从发起请求到收到响应头并读完身份信息共用 8 秒。首次探测超时后，启动器会显示网络警告，服务器列表保持不变。
+
+验证失败时，包括旧版网关缺少身份端点的情况，可点击**仍然添加**确认地址。启动器会再探测一次。如果仍然失败，新条目会使用主机名作为标签。无论探测结果如何，窗口和导航守卫始终生效。
+
+等待期间仍可编辑地址。任何编辑都会清除旧警告并使之前的确认选项失效，即使改回原地址也一样。待本次请求结束后，点击**添加**可重新验证当前地址。如果上次请求已保存服务器，该服务器会显示在列表中，启动器会保留新输入，也不会自动打开旧地址。
+
+每台服务器都有按 origin 哈希命名的独立 `persist:` 分区，不同部署的 Cookie 和存储相互隔离。一个进程可以同时打开多台服务器，每台服务器也可以打开多个窗口。窗口标题包含实例名（`[实例名] 文档标题`），方便区分不同组织。
 
 同源 `window.open` 在同一分区内打开为壳窗口（多 Runtime 流程依赖它）；
 跨源导航一律离开壳、转入系统浏览器。每次下载只打开一个系统保存对话框。点击完成通知会定位到最终文件，包括用户选定的新文件名和目录。preload 桥只转发输入事件——不向所连接的服务器暴露任何文件系统或
@@ -31,12 +30,15 @@ electron/electron-builder 闭包——install 脚本、发布年龄审查、其�
 
 ```sh
 npm ci --prefix apps/desktop-shell
-npm run dev
-npm test
-npm run dist:mac
+npm run typecheck --prefix apps/desktop-shell
+npm test --prefix apps/desktop-shell
+npm run dev --prefix apps/desktop-shell
+npm run dist:mac --prefix apps/desktop-shell
 ```
 
-端到端验证：用 `npm run dev` 启动壳，输入网关地址（本地
+类型检查先编译桌面壳，再通过 `tsconfig.tests.json` 单独检查测试套件，不输出测试文件。发布工作流在运行桌面壳测试前执行这两项检查。
+
+进行端到端验证时，用 `npm run dev --prefix apps/desktop-shell` 启动壳，输入网关地址（本地
 `pnpm --dir gateway dev` 实例或生产部署均可）并登录。开发逃生开关
 `DSH_DESKTOP_SHELL_ALLOW_UNPROBED=1` 可跳过身份探测，用于早于 well-known
 端点的网关——打包产物绝不可携带它。
@@ -55,6 +57,4 @@ sha256 校验把产物挂到草稿 release。
 
 ## 图标
 
-`npm run icons` 将萤火虫图案（`shell/firefly.svg`，与安卓壳共用）渲染为
-`build/icon.png`、`icon.ico`、`icon.icns`。图案变更后须一并提交重新生成
-的产物。
+在仓库根目录运行 `npm run icons --prefix apps/desktop-shell`，将 `shell/firefly.svg` 渲染为 `build/icon.png` 和 `build/icon.ico`。在 macOS 上，`iconutil` 还会生成 `build/icon.icns`。图案变更后，在 macOS 上重新生成这三个文件，并与 SVG 一起提交。
