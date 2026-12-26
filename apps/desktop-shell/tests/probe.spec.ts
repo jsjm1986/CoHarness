@@ -1,4 +1,4 @@
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { createServer, type RequestListener } from 'node:http'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { parseInstanceIdentity, probeServer, type ProbeFetch } from '../src/shared/probe-contract.ts'
@@ -92,6 +92,73 @@ describe('probeServer', () => {
       expect(signal.reason).toMatchObject({ message: 'probe timed out' })
       expect(result).toEqual({ ok: false, reason: 'network', detail: 'probe timed out' })
     })
+  })
+
+  it('closes a real HTTP response stalled partway through the identity', async () => {
+    const events = new EventEmitter()
+    await withServer((_req, res) => {
+      res.on('close', () => { events.emit('closed') })
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.write('{"product":')
+    }, async (origin) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      onTestFinished(() => { vi.useRealTimers() })
+      const transport: ProbeFetch = async (url, init) => {
+        const response = await fetch(url, init)
+        return { status: response.status, json: () => {
+          events.emit('reading')
+          return response.json()
+        } }
+      }
+      const closed = once(events, 'closed')
+      const result = probeServer(origin, transport, 100)
+      await once(events, 'reading')
+      await vi.advanceTimersByTimeAsync(100)
+      await expect(result).resolves.toEqual({ ok: false, reason: 'network', detail: 'probe timed out' })
+      await closed
+    })
+  })
+
+  it.each(['headers', 'body'])('stops waiting for late %s even if the transport ignores cancellation', async (phase) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const json = vi.fn(async () => {
+      await new Promise(resolve => setTimeout(resolve, 60))
+      return { product: 'coharness', version: null, release: null, instanceName: 'Late' }
+    })
+    const transport = vi.fn<ProbeFetch>(async () => {
+      await new Promise(resolve => setTimeout(resolve, phase === 'headers' ? 120 : 60))
+      return { status: 200, json }
+    })
+    const settled = vi.fn()
+    const task = probeServer('https://probe.invalid', transport, 100).then(settled)
+    const { signal } = transport.mock.calls[0]![1]
+    await vi.advanceTimersByTimeAsync(99)
+    expect(settled).not.toHaveBeenCalled()
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(settled).toHaveBeenCalledWith({ ok: false, reason: 'network', detail: 'probe timed out' })
+    expect(signal.aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(80)
+    await task
+    expect(json).toHaveBeenCalledTimes(phase === 'headers' ? 0 : 1)
+    expect(settled).toHaveBeenCalledOnce()
+  })
+
+  it('accepts a complete identity just before the deadline and disarms the timer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const identity = { product: 'coharness', version: null, release: null, instanceName: 'Ready' }
+    const transport = vi.fn<ProbeFetch>(async () => ({
+      status: 200,
+      json: () => new Promise(resolve => setTimeout(() => { resolve(identity) }, 99)),
+    }))
+    const task = probeServer('https://probe.invalid', transport, 100)
+    await vi.advanceTimersByTimeAsync(99)
+    await expect(task).resolves.toEqual({ ok: true, identity })
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(transport.mock.calls[0]![1].signal.aborted).toBe(false)
   })
 
   it('aborts a pending request at the configured deadline and reports the timeout', async () => {

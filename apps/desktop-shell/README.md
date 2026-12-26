@@ -8,17 +8,11 @@ without a client release — the same model as `apps/android-shell`.
 
 ## Multi-server model
 
-Nothing is hardcoded to one deployment. On first launch the shell asks for a
-server address, normalizes it, and probes `/.well-known/coharness` before
-accepting it. A failed probe does not hard-reject the address — every gateway
-deployed before the identity endpoint fails it — so the launcher shows the probe
-outcome as a warning and adds the server only after explicit confirmation. The
-window-open and navigation guards are the actual security boundary and apply
-regardless of the probe outcome. Each server lives in its own `persist:` partition keyed by
-origin hash, so cookies and storage never cross deployments, and several
-servers — plus several windows per server — stay open side by side in one
-process. Window titles carry the instance name (`[instance] document`) so
-parallel organizations stay distinguishable.
+On first launch the shell asks for a server address, normalizes it and probes `/.well-known/coharness`. Each attempt has eight seconds to receive the headers and read the complete identity. If the first attempt times out, the launcher shows a network warning and leaves the server list unchanged.
+
+If verification fails, including on gateways that predate the identity endpoint, choose **Add anyway** to confirm the address. The launcher probes once more. If that attempt also fails, it uses the host as the label for the new entry. Window and navigation guards apply regardless of the probe outcome.
+
+Each server lives in its own `persist:` partition keyed by origin hash, so cookies and storage never cross deployments. Several servers and multiple windows per server can stay open in one process. Window titles carry the instance name (`[instance] document`) so parallel organizations stay distinguishable.
 
 Same-origin `window.open` becomes a shell window in the same partition (the
 multi-runtime flow depends on it); every cross-origin navigation leaves the
