@@ -1,9 +1,10 @@
 /** Reject unexplained coverage suppression and unconditional test disabling. */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { matchesGlob, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import ts from 'typescript'
+import { replaySuites, websiteSpecs } from './test-suite-inputs.ts'
 
 /** One source-owned verification defect. */
 export interface TestHonestyIssue {
@@ -52,6 +53,25 @@ function precedingComments(comments: readonly Comment[], text: string, position:
   return result.join('\n')
 }
 
+const requiredSuites = {
+  ...replaySuites,
+  website: websiteSpecs,
+  desktop: 'apps/desktop-shell/tests/**/*.spec.{ts,tsx}',
+}
+type Family = keyof typeof requiredSuites | 'ordinary'
+
+function familyOf(path: string): Family | undefined {
+  if (path === replaySuites.corpus) return 'corpus'
+  if (!/\.(?:spec|e2e|snapshot)\.[cm]?[jt]sx?$/.test(path)) return undefined
+  if (/^(?:snapshots|website|apps\/desktop-shell)\//.test(path)) {
+    for (const [family, pattern] of Object.entries(requiredSuites)) {
+      if (matchesGlob(path, pattern)) return family as Family
+    }
+    if (!path.startsWith('apps/')) return undefined
+  }
+  return 'ordinary'
+}
+
 /**
  * Inspect real syntax; directives embedded in strings are not suppressions.
  * @param path - repository-relative source path.
@@ -59,6 +79,11 @@ function precedingComments(comments: readonly Comment[], text: string, position:
  * @returns violations with stable source locations.
  */
 export function inspectTestHonesty(path: string, source: string): TestHonestyIssue[] {
+  path = path.replaceAll('\\', '/')
+  // Computed imports can load .test files that are not independent Vitest entry points.
+  const suite = familyOf(path) !== undefined || /\.test\.[cm]?[jt]sx?$/.test(path)
+  // Escapes can spell a skip property without a literal "skip" in the source.
+  if (!source.includes('v8') && !(suite && (source.includes('skip') || source.includes('\\')))) return []
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true,
     path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
   const comments = commentsIn(file)
@@ -74,7 +99,7 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
       report(comment.pos, 'coverage-ignore', 'coverage ignore needs an inline or immediately preceding reason')
     }
   }
-  if (!/\.(?:spec|e2e|snapshot)\.[cm]?[jt]sx?$/.test(path)) return issues
+  if (!suite) return issues
   const testNames = new Set(['describe', 'it', 'test'])
   const namespaces = new Set<string>()
   for (const statement of file.statements) {
@@ -98,26 +123,21 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
     if (ts.isElementAccessExpression(node)) return testRoot(node.expression)
     return false
   }
-  /** Whether `branch` contains a `test.skip`/`it.skip` member anywhere inside it. */
-  const containsSkip = (branch: ts.Node): boolean => {
-    let found = false
-    const seek = (inner: ts.Node): void => {
-      if (ts.isPropertyAccessExpression(inner) && inner.name.text === 'skip' && testRoot(inner.expression)) found = true
-      if (!found) ts.forEachChild(inner, seek)
+  const isSkip = (node: ts.Node): boolean => {
+    if (ts.isPropertyAccessExpression(node)) return node.name.text === 'skip' && testRoot(node.expression)
+    if (ts.isElementAccessExpression(node)) {
+      return ts.isStringLiteral(node.argumentExpression) && node.argumentExpression.text === 'skip' && testRoot(node.expression)
     }
-    seek(branch)
-    return found
+    return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+      && node.expression.name.text === 'skipIf' && testRoot(node.expression.expression)
+      && node.arguments[0]?.kind === ts.SyntaxKind.TrueKeyword
+  }
+  const alwaysSkips = (node: ts.Node): boolean => {
+    if (ts.isConditionalExpression(node)) return alwaysSkips(node.whenTrue) && alwaysSkips(node.whenFalse)
+    return isSkip(node) || ts.forEachChild(node, alwaysSkips) === true
   }
   const visit = (node: ts.Node): void => {
-    const skip = (ts.isPropertyAccessExpression(node) && node.name.text === 'skip')
-      || (ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) && node.argumentExpression.text === 'skip')
-    // `test.skipIf(true)` is an unconditional skip: a literal-true condition
-    // never varies, so it needs the same justification as a bare skip.
-    const skipIfAlways = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-      && node.expression.name.text === 'skipIf' && testRoot(node.expression.expression)
-      && node.arguments.length > 0 && node.arguments[0]?.kind === ts.SyntaxKind.TrueKeyword
-    if ((skip && (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && testRoot(node.expression))
-      || skipIfAlways) {
+    if (isSkip(node)) {
       let descendant: ts.Node = node
       let ancestor = node.parent
       let conditional = false
@@ -128,7 +148,7 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
           const branch = descendant === ancestor.whenTrue || descendant === ancestor.whenFalse ? descendant : undefined
           const sibling = branch === undefined ? undefined
             : branch === ancestor.whenTrue ? ancestor.whenFalse : ancestor.whenTrue
-          if (sibling === undefined || !containsSkip(sibling)) conditional = true
+          if (sibling === undefined || !alwaysSkips(sibling)) conditional = true
         }
         if (ts.isIfStatement(ancestor)) conditional = true
         descendant = ancestor
@@ -148,20 +168,37 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
 /**
  * Inspect tracked and newly added source without traversing installed artifacts.
  * @param root - repository root.
- * @returns all source violations.
+ * @returns source violations and counts of files actually inspected.
  */
-export function inspectRepositoryTestHonesty(root: string): TestHonestyIssue[] {
+export function inspectRepositoryTestHonesty(root: string) {
   const paths = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.ts', '*.tsx', '*.mts', '*.cts'],
     { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0')
-    .filter(path => /^(?:packages|apps|examples|scripts|gateway|plugins)\//.test(path)
-      && !/(?:^|\/)(?:lib|dist|node_modules)\//.test(path) && !path.endsWith('.d.ts') && existsSync(resolve(root, path)))
-  if (paths.length === 0) throw new Error('verify-test-honesty: source corpus is empty')
-  return [...new Set(paths)].flatMap(path => inspectTestHonesty(path, readFileSync(resolve(root, path), 'utf8')))
+  const issues: TestHonestyIssue[] = []
+  const counts: Record<Family, number> = { ordinary: 0, corpus: 0, sdk: 0, acp: 0, session: 0, website: 0, desktop: 0 }
+  let inspected = 0
+  for (const path of new Set(paths)) {
+    if (/(?:^|\/)(?:lib|dist|node_modules)\//.test(path) || path.endsWith('.d.ts')) continue
+    const family = familyOf(path)
+    if (!/^(?:packages|apps|examples|scripts|gateway|plugins)\//.test(path)
+      && !(family && /^(?:snapshots|website)\//.test(path))) continue
+    const file = resolve(root, path)
+    if (!existsSync(file)) continue
+    issues.push(...inspectTestHonesty(path, readFileSync(file, 'utf8')))
+    inspected++
+    if (family) counts[family]++
+  }
+  if (inspected === 0) throw new Error('verify-test-honesty: source corpus is empty')
+  for (const [family, count] of Object.entries(counts)) {
+    if (count === 0) throw new Error(`verify-test-honesty: ${family} test inventory is empty`)
+  }
+  return { issues, counts, inspected }
 }
 
 function main(): void {
   const { values } = parseArgs({ options: { root: { type: 'string' } }, allowPositionals: false })
-  const issues = inspectRepositoryTestHonesty(resolve(values.root ?? resolve(import.meta.dirname, '..')))
+  const { issues, counts, inspected } = inspectRepositoryTestHonesty(resolve(values.root ?? resolve(import.meta.dirname, '..')))
+  const summary = Object.entries(counts).map(([name, count]) => `${name}=${count}`).join(', ')
+  console.log(`verify-test-honesty: inspected ${inspected} files (${summary}).`)
   if (issues.length > 0) {
     for (const issue of issues) console.error(`${issue.path}:${issue.line}: ${issue.rule}: ${issue.message}`)
     process.exitCode = 1

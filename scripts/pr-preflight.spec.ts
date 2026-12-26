@@ -96,6 +96,15 @@ function state(root: string): { head: string; index: string; status: string } {
 }
 
 describe('local PR preflight', () => {
+  it('selects test honesty for the replay corpus without a conventional test suffix', { timeout: 60_000 }, () => {
+    const { root, base } = fixture()
+    symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+    write(root, 'scripts/session-snapshot-corpus.corpus.ts', 'it.skip("case", fn)')
+    const { report } = runPrPreflight(['--base', base, '--check'], root)
+    expect(report.diagnostics).toEqual([])
+    expect(report.executedChecks.map(check => check.id)).toContain('test-honesty')
+  })
+
   it('identifies untracked keyless smoke tests that would land in the provider suite', () => {
     const { root, base } = fixture()
     const path = 'apps/cli/tests/alternate/keyless-smoke.e2e.ts'

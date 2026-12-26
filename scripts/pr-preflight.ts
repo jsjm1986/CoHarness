@@ -9,6 +9,7 @@ import { load as parseYaml } from 'js-yaml'
 import { readChangeScope, type ChangeScopeReport } from './change-scope.ts'
 import { resolveCiPrScopePlans, type CiPrScope, type CiPrScopePlans } from './ci-pr-scope.ts'
 import { classifyCiPrProofs, type CiPrProofs } from './ci-pr-proofs.ts'
+import { affectsTestHonesty } from './test-suite-inputs.ts'
 import { isUnroutedKeylessSuite } from './keyless-e2e-suites.ts'
 import { verifyConsumerReferences } from './ci-consumer-relations.ts'
 import { loadWebTestPolicy, WEB_TESTS_ROOT } from './web-test-policy.ts'
@@ -146,10 +147,6 @@ function isPackageSource(path: string): boolean {
 
 function isWorkspaceConstraintInput(path: string): boolean {
   return /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|pnpm-workspace\.yaml)$/.test(path)
-}
-
-function isTestFile(path: string): boolean {
-  return /\.(?:spec|test|e2e|snapshot)\.tsx?$/.test(path)
 }
 
 function isActiveAgentNote(path: string): boolean {
@@ -385,7 +382,7 @@ function mechanicalChecks(report: PrPreflightReport): MechanicalCheck[] {
   if (report.paths.some(path => isPackageSource(path) || /^scripts\/coverage-.*\.ts$/.test(path))) {
     checks.push({ id: 'coverage-exclusions', script: 'scripts/verify-coverage-exclusions.ts', args: [] })
   }
-  if (report.paths.some(isTestFile)) {
+  if (report.paths.some(affectsTestHonesty)) {
     checks.push({ id: 'test-honesty', script: 'scripts/verify-test-honesty.ts', args: [] })
   }
   if (report.paths.some(isActiveAgentNote)) {
