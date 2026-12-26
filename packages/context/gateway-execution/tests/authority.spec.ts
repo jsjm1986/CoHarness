@@ -183,6 +183,33 @@ function observation(
 }
 
 describe('managed execution identity', () => {
+  it('rechecks authority after reconnecting before stamping new work and releases cancelled callers', async () => {
+    const f = await fixture({ config: { reconnectDelayMs: 1 } })
+    const watch = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>()
+    f.responses.set('/watch', async (_body, init) => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        watch.resolve(controller)
+        init?.signal?.addEventListener('abort', () => { controller.error(init.signal?.reason) }, { once: true })
+      },
+    })))
+    f.stream.error(new Error('lost authorization watch'))
+    const reconnect = await watch.promise
+    const signal = new AbortController()
+    const input = createUserMessage({ content: [{ type: 'text', text: 'inventory' }], source: { kind: 'user' } })
+    f.setPrincipal({ ...principal(), signal: signal.signal })
+    const stopped = f.ctx.executionAuthority.stamp(f.agent.session, input)
+    signal.abort()
+    await expect(stopped).rejects.toThrow('unavailable')
+    f.setPrincipal(principal())
+    const stamp = f.ctx.executionAuthority.stamp(f.agent.session, input)
+    await nextTurn()
+    expect(f.requests.filter(row => row.path.endsWith('/input'))).toHaveLength(0)
+    f.responses.set('/input', async () => Response.json({ inputId: A }))
+    reconnect.enqueue(new TextEncoder().encode('{"type":"ready"}\n'))
+    expect((await stamp).source).toMatchObject({ gatewayExecutionInput: A })
+    expect(f.requests.filter(row => row.path.endsWith('/input'))).toHaveLength(1)
+  })
+
   it.each([true, false])('adopts a prepared personal draft with combined input admission enabled=%s', async (combined) => {
     const f = await fixture(), caller = principal()
     const session = f.ctx.sessions.create(SessionId('prepared-draft'), { meta: { draft: true } })

@@ -37,7 +37,7 @@ async function setup() {
 
 it('takes a single multi-target snapshot without listing, reuses reply routes and reports unchanged cursors', async () => {
   const { a, waits, observe, exec } = await setup()
-  waits.remember(a, 'reply:', 'b', 'followup')
+  waits.remember(a, 'reply:1234567890abcdef', 'b', 'followup')
   observe.mockResolvedValueOnce(running)
   const result = await waits.wait([{ threadId: 'queue:Tests', afterCursor: '1-running' }, { threadId: 'chat:Build' }], 0, exec(a))
   expect(result).toEqual({ reason: 'snapshot', threads: [
@@ -48,6 +48,18 @@ it('takes a single multi-target snapshot without listing, reuses reply routes an
     { action: 'wait', source: 'a', target: 'c', requestId: 'second', timeoutMs: 0, afterCursor: '1-running' },
     { action: 'wait', source: 'a', target: 'b', requestId: 'followup', timeoutMs: 0 },
   ])
+  await waits.wait([{ threadId: 'reply:1234567890abcdef' }], 0, exec(a))
+  expect(observe.mock.lastCall![0]).toMatchObject({ target: 'b', requestId: 'followup' })
+  waits.remember(a, 'reply:fedcba0987654321', 'b', 'another')
+  await expect(waits.wait([{ threadId: 'reply:1234567890abcdef' }], 0, exec(a))).rejects.toThrow('recent task')
+})
+
+it('expires an old follow-up alias even after losing the original contact on restart', async () => {
+  const { a, waits, wait } = await setup()
+  waits.remember(a, 'reply:1111111111111111', 'd', 'first')
+  waits.remember(a, 'reply:2222222222222222', 'd', 'second')
+  await expect(wait(a, ['reply:1111111111111111'])).rejects.toThrow('recent task')
+  await expect(wait(a, ['reply:2222222222222222'])).resolves.toMatchObject({ reason: 'turnCompleted' })
 })
 
 it('wakes on the first action, aborts the remaining requests, then gathers the other result', async () => {

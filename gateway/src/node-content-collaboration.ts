@@ -8,6 +8,7 @@ import type { NodeContentBinding, NodeContentStore } from './node-content-store.
 import { NodeContentUnavailable } from './node-content-store.ts'
 import { transaction, type Queryable } from './postgres/database.ts'
 import { literalLikePattern } from './postgres/literal-like-pattern.ts'
+import { directoryTitleJoin } from './postgres/directory-title.ts'
 import { publicNumber } from './postgres/runtime-context.ts'
 import type { RuntimeId } from './runtime-catalog.ts'
 import { readProjectActivity, readProjectActivityMembers } from './node-content-activity.ts'
@@ -349,15 +350,16 @@ export class NodeContentCollaboration {
     const rows=await read(async tx=>(await tx.query<{
       id:string; title:string|null; cwd:string|null; creator_user_id:string; visibility:Visibility; name:string
       ms:string; blank:boolean; visible_content_seq:string|null; prompt_ms:string|null
-    }>(`SELECT c.id,c.title,c.cwd,r.creator_user_id,r.visibility,node_content.project_name_at(s.organization_id,s.project_id,s.runtime_id,$10) name,floor(extract(epoch FROM c.updated_at)*1000)::bigint::text ms,
+    }>(`SELECT c.id,COALESCE(latest.title,c.title) title,c.cwd,r.creator_user_id,r.visibility,node_content.project_name_at(s.organization_id,s.project_id,s.runtime_id,$10) name,floor(extract(epoch FROM c.updated_at)*1000)::bigint::text ms,
       NOT c.has_visible_content blank,c.visible_content_seq::text,(extract(epoch FROM c.last_prompt_at)*1000)::bigint::text prompt_ms
       FROM node_content.conversation_sessions c
+      ${directoryTitleJoin('node_content', 'c')}
       JOIN node_content.conversation_sessions r ON r.organization_id=c.organization_id AND r.runtime_id=c.runtime_id AND r.id=c.root_session_id
       JOIN node_content.spaces s ON s.runtime_id=r.runtime_id AND s.organization_id=r.organization_id
       WHERE c.organization_id=$1 AND c.runtime_id=$2 AND c.status<>'deleted'
         AND (c.parent_session_id IS NULL OR (c.seed_length IS NOT NULL AND c.origin IS DISTINCT FROM 'subagent' AND COALESCE(c.delegation_depth,0)=0))
         AND ${visible} AND ${liveRoot}
-        AND ($5='' OR c.title ILIKE $6 OR c.cwd ILIKE $6 OR c.id ILIKE $6)
+        AND ($5='' OR COALESCE(latest.title,c.title) ILIKE $6 OR c.cwd ILIKE $6 OR c.id ILIKE $6)
         ${query.workspaceId===undefined?'':`AND EXISTS(SELECT FROM node_content.workspace_catalog w
           CROSS JOIN LATERAL jsonb_array_elements(w.items) item
           WHERE w.organization_id=c.organization_id AND w.project_id=c.project_id AND w.runtime_id=c.runtime_id

@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId, SessionSeq, type TurnEndReason } from '@deepseek-ai/dsh-session'
+import SessionStore, { SessionId, SessionSeq, type TurnEndReason, type UserMessage } from '@deepseek-ai/dsh-session'
 import { expect, it, onTestFinished } from 'vitest'
 import { RpcId } from '../src/api/rpc.ts'
 import { sessionPromptStatusRequestSchema } from '../src/api/sessions.schema.ts'
@@ -9,6 +9,36 @@ import { PromptWatches } from '../src/prompt-watches.ts'
 const id = RpcId('thread-message-NEW_TASK-' + 'a'.repeat(64))
 const key = 'actor-bound'
 const options = { timeoutMs: 2000 }
+
+it('allows results to wake their own sender but queues them during inbound tasks and changes of operator', async () => {
+  const { session, task, watches, end } = await setup()
+  const prompt = (userId: number) => createUserMessage({
+    source: { kind: 'user', rpcId: RpcId('direct'), participant: {
+      userId, username: 'operator', displayName: 'Operator', role: 'user',
+      scope: { kind: 'project', projectId: 1, projectName: 'Release', mode: 'rw' },
+    } },
+    content: [{ type: 'text', text: 'Review' }],
+  })
+  const accept = (data: UserMessage) => {
+    watches.accept(session, session.append('user/message', data, { surfaceOp: 'append' }))
+  }
+  expect(watches.canSteerResult(session, [], 1)).toBe(false)
+  accept(prompt(1))
+  expect(watches.canSteerResult(session, [], 1)).toBe(true)
+  expect(watches.canSteerResult(session, [], 2)).toBe(false)
+  expect(watches.canSteerResult(session, [prompt(2)], 1)).toBe(false)
+  accept(prompt(2))
+  expect(watches.canSteerResult(session, [], 1)).toBe(false)
+  expect(watches.canSteerResult(session, [], 2)).toBe(false)
+  end()
+  accept(task)
+  expect(watches.canSteerResult(session, [], undefined)).toBe(false)
+  end()
+  accept(createUserMessage({ source: { kind: 'user', rpcId: RpcId('personal') }, content: [{ type: 'text', text: 'Ask' }] }))
+  expect(watches.canSteerResult(session, [], undefined)).toBe(true)
+  end()
+  expect(watches.canSteerResult(session, [], undefined)).toBe(false)
+})
 
 async function setup() {
   const ctx = new Context()

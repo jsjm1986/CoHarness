@@ -40,6 +40,7 @@
     "test:local-web-assembly": "tsx --tsconfig tsconfig.run.json tests/run-local-web-assembly.mjs src",
     "test:built-web-assembly": "npm run test:built-thread-web-assembly && node tests/run-local-web-assembly.mjs lib",
     "test:local-document-web-assembly": "tsx --tsconfig tsconfig.run.json tests/run-local-web-assembly.mjs src documents",
+    "test:live-thread-web-assembly": "npm run build && node tests/run-local-web-assembly.mjs lib live-threads",
     "test:built-thread-web-assembly": "npm run build && node tests/run-local-web-assembly.mjs lib threads",
     "test:built-document-web-assembly": "npm run build && node tests/run-local-web-assembly.mjs lib documents",
     "test:built-archive-ui": "node tests/run-built-archive-ui.mjs"

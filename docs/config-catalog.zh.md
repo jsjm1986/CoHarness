@@ -5122,7 +5122,7 @@ export type ShellDialect = 'bash' | 'pwsh'
 ## `@deepseek-ai/dsh-thread-messaging`
 
 - `inject`: `apiProxy` · `settings` · `workspaceRegistry` · `sessionProjections` · `sessionReferenceResolver`
-- `source`: [`packages/session/thread-messaging/src/index.ts:77`](../packages/session/thread-messaging/src/index.ts)
+- `source`: [`packages/session/thread-messaging/src/index.ts:78`](../packages/session/thread-messaging/src/index.ts)
 
 ```ts config-catalog
 /** Limits automatic exchanges between two root Agents for one task. */

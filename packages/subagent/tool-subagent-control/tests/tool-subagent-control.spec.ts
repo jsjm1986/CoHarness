@@ -305,14 +305,15 @@ describe('dsh-tool-subagent-control', () => {
     parent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Ask Build for help' }] }))
     await parent.whenIdle()
     expect(JSON.stringify(adapter.requests[0]!.messages)).toContain('Contact a named chat')
-    for (const agent of ['chat:Build', 'queue:Build', 'reply:']) {
+    const addresses = ['chat:Build', 'queue:Build', 'reply:', 'reply:0123456789abcdef']
+    for (const agent of addresses) {
       const result = await callTool(ctx, 'send_message', { agent, message: 'Check the build' }, parent)
       expect(result.isError).toBe(false)
       expect(send).toHaveBeenLastCalledWith(agent, 'Check the build', expect.objectContaining({ agent: parent }))
     }
     remove()
     expect((await callTool(ctx, 'send_message', { agent: 'chat:Build', message: 'Test' }, parent)).isError).toBe(true)
-    expect(send).toHaveBeenCalledTimes(3)
+    expect(send).toHaveBeenCalledTimes(addresses.length)
   })
 
   it('reports a delivery failure as an errored, not-delivered result', async () => {

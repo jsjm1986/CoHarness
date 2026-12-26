@@ -294,6 +294,8 @@ describe('thread message access and prompt admission', () => {
     expect((await f.post({ ...followup, target: targetId('another') })).status).toBe(403)
     expect((await f.post(followup)).status).toBe(200)
     expect(receipt(3).delivery.step).toBe(3)
+    expect(f.messages[3]!.body.payload.mode).toBe('queue')
+    expect(f.messages[3]!.body.payload.content[0]!.text).toContain('reply:' + f.messages[3]!.body.payload.requestId.slice(-16))
     const report = { ...answer, ...receipt(3), message: 'Tests passed' }
     expect((await f.post(report)).status).toBe(200)
     expect(receipt(4).delivery.step).toBe(4)

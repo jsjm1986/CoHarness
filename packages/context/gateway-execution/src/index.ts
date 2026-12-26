@@ -147,6 +147,7 @@ export class GatewayExecution extends ExecutionAuthority {
   private readonly verification?: GatewaySshAuthorization
   private verificationWatching = false
   private watching = false
+  private readonly watchWaiters = new Set<() => void>()
   private watchGeneration = 0
 
   constructor(ctx: Context, config: Config = {}) {
@@ -733,6 +734,7 @@ export class GatewayExecution extends ExecutionAuthority {
   async stamp(session: Session, message: UserMessage): Promise<UserMessage> {
     const principal = this.admissionPrincipal()
     if (principal === undefined) throw this.denied('execute', 'A verified interactive caller is required.')
+    if (!this.watching && this.watchGeneration > 0) await this.waitForReconnection(principal)
     const previousInputId = executionInputOf(message)
     const registerRoot = principal.claims.personalDraft === 'admit-input' && previousInputId === undefined
       && this.unregisteredDrafts.has(session) && !this.registration.has(session.id)
@@ -1248,6 +1250,26 @@ export class GatewayExecution extends ExecutionAuthority {
     } finally { timer.abort() }
   }
 
+  /** Do not admit work into a disconnected execution stream. The original authority bounds the wait. */
+  private async waitForReconnection(principal: GatewayRequestPrincipal): Promise<void> {
+    const remaining = principal.claims.expiresAt - Date.now()
+    if (remaining <= 0) throw this.denied('execute', 'Gateway execution authorization expired.')
+    const signal = AbortSignal.any([this.lifetime.signal, principal.signal ?? this.lifetime.signal, AbortSignal.timeout(remaining)])
+    const gate = Promise.withResolvers<void>()
+    const wake = () => { gate.resolve() }
+    this.watchWaiters.add(wake)
+    signal.addEventListener('abort', wake, { once: true })
+    try {
+      if (!signal.aborted) await gate.promise
+      if (signal.aborted || !this.watching || principal.claims.expiresAt <= Date.now()) {
+        throw this.denied('execute', 'Gateway execution authorization is unavailable.')
+      }
+    } finally {
+      signal.removeEventListener('abort', wake)
+      this.watchWaiters.delete(wake)
+    }
+  }
+
   private async watch(reconnectDelayMs: number): Promise<void> {
     const signal = this.lifetime.signal
     while (!signal.aborted) {
@@ -1277,6 +1299,7 @@ export class GatewayExecution extends ExecutionAuthority {
                 this.watchGeneration++
                 this.verificationWatching = !!this.verification && 'verification' in update && update.verification === true
                 this.watching = true
+                for (const wake of this.watchWaiters) wake()
                 if (project) ctx.emit('project-questions/changed')
               } else if (this.verificationWatching && update.type === 'verification/changed') {
                 this.verification?.invalidate()

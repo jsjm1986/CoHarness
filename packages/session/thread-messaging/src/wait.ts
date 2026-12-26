@@ -5,7 +5,7 @@ import { defineTool, ToolArgsError, ToolContextUnavailableError, type ToolRunCon
 import type { AgentRequest, AgentResult } from './protocol.ts'
 
 type Target = { threadId: string; afterCursor?: string }
-type Receipt = { address: string; requestId: string }
+type Receipt = { address: string; followup?: string; requestId: string }
 type Observe = (request: AgentRequest, agent: Agent, signal: AbortSignal) => Promise<AgentResult>
 type Observation = { threadId: string; status: string; cursor?: string; changed?: boolean }
 type WaitResult = {
@@ -33,10 +33,11 @@ export class ThreadWaits {
   remember(agent: Agent, address: string, target: string, requestId: string): void {
     const recent = this.receipts.get(agent) ?? new Map<string, Receipt>()
     const previous = recent.get(target)
-    if (address === 'reply:' && previous) address = previous.address
+    const followup = address.startsWith('reply:') && address.length > 'reply:'.length ? address : undefined
+    if (address.startsWith('reply:') && previous && !previous.address.startsWith('reply:')) address = previous.address
     for (const [id, item] of recent) if (item.address === address) recent.delete(id)
     recent.delete(target)
-    recent.set(target, { address, requestId })
+    recent.set(target, { address, requestId, ...followup === undefined ? {} : { followup } })
     if (recent.size > maxTargets) {
       for (const id of recent.keys()) {
         recent.delete(id)
@@ -54,7 +55,7 @@ export class ThreadWaits {
     scope.tools.register(defineTool({
       name: 'wait_threads',
       description: 'Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. '
-        + 'Use the exact original chat: or queue: address. Returns status only. A reply arrives separately. '
+        + 'Use the original chat: or queue: address or the full reply: address from your latest follow-up. Returns status only. A reply arrives separately. '
         + 'Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.',
       parameters: {
         targets: {
@@ -62,7 +63,7 @@ export class ThreadWaits {
           items: {
             type: 'object', additionalProperties: false,
             properties: {
-              threadId: { type: 'string', required: true, description: 'Original chat: or queue: address from send_message.' },
+              threadId: { type: 'string', required: true, description: 'Original chat: or queue: address or full reply: address from your latest follow-up.' },
               afterCursor: { type: 'string', description: 'Previous status cursor for this same task.' },
             },
           },
@@ -126,7 +127,8 @@ export class ThreadWaits {
     const recent = this.receipts.get(agent)
     const peers = new Set<string>()
     const tasks = targets.map((item) => {
-      const found = recent && [...recent].find(([id, receipt]) => item.threadId === receipt.address || id === item.threadId)
+      const found = recent && [...recent].find(([id, receipt]) =>
+        item.threadId === receipt.address || item.threadId === receipt.followup || id === item.threadId)
       if (!found || (item.afterCursor?.length ?? 0) > 128) throw new ToolArgsError(['Use a recent task address and its cursor'])
       const [target, { requestId }] = found
       if (peers.has(target) || this.reaches(target, source)) throw new ToolArgsError(['Duplicate or circular chat wait'])

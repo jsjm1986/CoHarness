@@ -36,7 +36,9 @@ The local filesystem and grant loader use the host filesystem’s canonical path
 
 ## Boundary (honest limits)
 
-This gate covers the **structured-path fs tools** above. It intentionally does **not** parse `bash` (arbitrary `cd`/commands) or the workspace/host API surface (`workspace.create`, `host.listDirectory`). Those are bounded by:
+While a forwarded task or result is the latest instruction, the guard permits reads of granted files, signed replies and, for results, `wait_threads`. Commands, edits, history searches and delegation require a direct instruction in this conversation. The normal directory checks still apply to reads.
+
+For direct instructions the gate covers the **structured-path fs tools** above. It intentionally does **not** parse `bash` (arbitrary `cd`/commands) or the workspace/host API surface (`workspace.create`, `host.listDirectory`). Those are bounded by:
 
 - the dsh `ctx.sandbox` layer, and
 - **on Linux production, the systemd mount-namespace** confinement per instance (the authoritative read+write boundary).

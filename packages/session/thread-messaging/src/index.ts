@@ -17,7 +17,7 @@ import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import s from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import {
-  COLLABORATION_PREFIX, RESULT_PREFIX, type AgentRequest, type AgentResult, type CollaborationRoute,
+  instruction, type AgentRequest, type AgentResult, type CollaborationRoute,
   type ThreadMessageRequest, type ThreadMessageResult, type ThreadMessageSettings,
 } from './protocol.ts'
 import { chatRoute } from './tool.ts'
@@ -70,7 +70,8 @@ const resultSchemas = {
 type LocalRow = Pick<SessionSummary, 'sessionId' | 'cwd' | 'origin' | 'sshTarget' | 'blank' | 'executionRestriction' | 'projectId'>
 
 function refusal(reason: string): never {
-  throw new Error(`Thread messaging is unavailable or access was refused (${reason}).`)
+  const action = reason === 'gateway HTTP 403' ? ' Stop this task. Do not retry or use another address.' : ''
+  throw new Error(`Thread messaging is unavailable or access was refused (${reason}).` + action)
 }
 
 /** Limits automatic exchanges between two root Agents for one task. */
@@ -242,11 +243,11 @@ export default class ThreadMessaging extends TypertRemoteService {
         // The inbox compares content separately. A second answer cannot fork the exchange by changing its text.
         const requestId = RpcId('thread-message-' + type + '-' + digest)
         const signature = sign(request.source, request.target, digest, step, createHash('sha256').update(request.message).digest('hex'))
-        const text = (type === 'NEW_TASK' ? COLLABORATION_PREFIX : RESULT_PREFIX)
+        const text = instruction(type, digest)
           + '\n' + JSON.stringify({ type, source: request.source, step, signature }) + '\nPayload:\n'
         const receipt = await ctx.apiProxy.sessions.prompt({
           rpcId: RpcId('thread-message-' + randomUUID()),
-          payload: { sessionId: row.sessionId, mode: request.mode, durable: true, requestId,
+          payload: { sessionId: row.sessionId, mode: type === 'NEW_TASK' ? 'queue' : request.mode, durable: true, requestId,
             content: [{ type: 'text', text }, { type: 'text', text: request.message }] },
         })
         if (!receipt.result.ok) refusal('target prompt refused')

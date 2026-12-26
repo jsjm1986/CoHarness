@@ -82,6 +82,31 @@ describePg('Runtime-qualified PostgreSQL Session storage', () => {
     expect((await owner.repository.load(id))?.events).toEqual(events)
   })
 
+  it('routes title searches to the last rename in the same Runtime without changing the creation header', async () => {
+    const id = randomUUID()
+    for (const owner of owners.slice(0, 2)) {
+      const title = 'Release ' + owner.runtimeId
+      const initial = header(owner, id, { title: 'Original ' + id })
+      const events = body(owner)
+      const key = randomUUID()
+      await owner.repository.append(id, key, events, initial)
+      const rename = (seq: number, title: string) => ({
+        seq, type: 'session/title', time: 2000, data: { title, messageSeqs: [], source: { kind: 'user' } },
+      })
+      await owner.repository.append(id, randomUUID(), [rename(4, 'Retired ' + id), rename(5, title)])
+      expect(await owner.repository.append(id, key, events, initial)).toBe('duplicate')
+    }
+    for (const owner of owners.slice(0, 2)) {
+      const service = new PostgresCollaborationService(owner.context)
+      const search = (query: string) => service.listAccountConversations(owner.publicId,
+        { runtimeId: owner.runtimeId, query, afterTime: null, afterId: '', limit: 10 })
+      const title = 'Release ' + owner.runtimeId
+      expect(await search(title)).toMatchObject([{ sessionId: id, title }])
+      expect(await search('Retired ' + id)).toEqual([])
+      expect(await search('Original ' + id)).toEqual([])
+    }
+  })
+
   it('keeps the first and last turns within the 2000 marker limit for a cold 4000-turn Session', async () => {
     const owner = owners[0]!, id = randomUUID()
     const events = Array.from({ length: 4000 }, (_, seq) => ({ seq, time: 1000 + seq, type: 'turn/start', data: { turn: seq + 1 } }))

@@ -11,7 +11,7 @@ kind: "package-reference"
 
 本工具不执行生命周期路由：驻留、冷恢复与授权都归 subagent 服务所有。`agent` 参数是 `list_agents` 给出的名称：root 为 `lead`，也可以是 `reviewer/checker` 这样的以斜杠分隔的完整路径；与任何成员名称都不匹配的文本会被当作会话 id，因此持久化 id 同样可用。`ctx.subagents.resolveName()` 把该参数映射为会话 id，但不授予权限——随后由 `ctx.subagents.sendMessage()` 执行鉴权：调用方必须是在线的树 root 或驻留的可继续成员，目标必须属于同一棵树。正在执行轮次的目标会经 Steer 在最近的 step 边界收到消息；inactive 目标会经继续执行生命周期开启或恢复轮次，且只有冷目标会在树 root 之下物化，它自己的创建祖先可以保持离线。每条消息都以 `Agent <sender-name> sent a message:` 开头，并记录为 `{ kind: 'agent-message', form: 'relay', senderSessionId: sender.id }`；该归属由服务推导，绝不视为权限。本工具会转发其执行信号，该信号只在 inbox 接受之前掌管准入；目标一旦接受消息，便无法再通过本工具取消。本次调用不会返回回复：通过目标 id 查看其 transcript（文本记录）才是了解它做了什么的真源，回复是另一条显式指定目标的 `send_message`。失败——不受支持的目标、不在调用方树中的目标、未命中的名称、历史不可用或准入被拒——会变为出错的工具结果，并明确说明消息未送达。
 
-启用可选的 [Web 通信插件](../../session/thread-messaging/README.zh.md)后，`subagent/chat-route` 通过 `subagent:identity` 为根智能体提供指引，负责解析 `chat:`、`queue:`、`reply:` 地址。智能体沿用 `send_message(agent, message)` 的参数和审批检查。普通名称和会话 ID 仍按上文的同树规则校验。
+启用可选的 [Web 通信插件](../../session/thread-messaging/README.zh.md)后，`subagent/chat-route` 通过 `subagent:identity` 为根智能体提供指引，负责解析 `chat:`、`queue:`、`reply:<id>` 地址。回信地址取自对应的签名消息头。智能体沿用 `send_message(agent, message)` 的参数和审批检查。普通名称和会话 ID 仍按上文的同树规则校验。
 
 加载 Web 对话路由时，同一预设还注册 [`wait_threads`](../../session/thread-messaging/README.zh.md#model-experience)。根智能体只能观察自己已投递的任务。等待工具返回状态，回信仍由收件箱投递。
 

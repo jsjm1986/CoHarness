@@ -29,7 +29,8 @@ function response(text: string, releaseFile?: string): ReplayEntry {
 }
 
 function toolCall(call: string, agent: string, message: string, releaseFile?: string): ReplayEntry {
-  return callTool(call, 'send_message', { agent, message }, releaseFile)
+  const address = agent === 'reply:' ? '{{fromRequest:reply:[0-9a-f]{16}}}' : agent
+  return callTool(call, 'send_message', { agent: address, message }, releaseFile)
 }
 
 function callTool(call: string, name: string, input: object, releaseFile?: string): ReplayEntry {
@@ -234,11 +235,11 @@ it.skipIf(mode === 'record')('keeps one durable reply when the sender closes the
   expect([...original.errors.pageErrors, ...errors.pageErrors]).toEqual([])
 })
 
-it.skipIf(mode === 'record')('finds a cold chat by session ID, steers its next step and queues a separate turn', async () => {
+it.skipIf(mode === 'record')('finds a cold chat by session ID and processes each incoming task in its own turn', async () => {
   const { scaffold, ctx, source, destination, release } = await pair(file => ({
     outgoing: [
       toolCall('start', 'chat:recipient', 'Check the build'),
-      toolCall('steer', 'chat:recipient', 'Check the tests too'),
+      toolCall('second', 'chat:recipient', 'Check the tests too'),
       toolCall('queue', 'queue:recipient', 'Then review the release'),
       response('Sent'),
     ],
@@ -264,16 +265,17 @@ it.skipIf(mode === 'record')('finds a cold chat by session ID, steers its next s
   await submit('Ask recipient to check the build and tests, then queue a release review.')
   try {
     await expect.poll(() => tools.length).toBe(3)
-    expect(tools).toEqual(['start', 'steer', 'queue'])
+    expect(tools).toEqual(['start', 'second', 'queue'])
     await expect.poll(() => events).toEqual(['turn/start', 'Check the build'])
   } finally {
     await writeFile(release, '')
   }
-  await expect.poll(() => events.length).toBe(7)
+  await expect.poll(() => events.length).toBe(9)
   // Final answers in another chat stay there unless its agent explicitly sends a reply.
   expect(sourceTurns).toBe(1)
   expect(events).toEqual([
-    'turn/start', 'Check the build', 'Check the tests too', 'turn/end',
+    'turn/start', 'Check the build', 'turn/end',
+    'turn/start', 'Check the tests too', 'turn/end',
     'turn/start', 'Then review the release', 'turn/end',
   ])
 })

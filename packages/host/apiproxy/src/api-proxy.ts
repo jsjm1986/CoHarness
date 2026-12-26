@@ -22,7 +22,7 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path
 import { z as zod } from 'zod'
 import { symbols, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller'
-import { executionAuthorityOf, type ExecutionInheritance } from '@deepseek-ai/dsh-execution-authority'
+import { executionAuthorityOf, sameExecutionAuthority, type ExecutionInheritance } from '@deepseek-ai/dsh-execution-authority'
 import { AgentExecutionRestrictedError, installModelSelection } from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentSetup, ModelSelection, ModelSelectionRef, AgentOptions, AgentStatus } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
@@ -189,7 +189,7 @@ import { approvalResponsePayloadSchema } from './api/approvals.schema.ts'
 import { promptInputJson, promptProofJson } from './api/prompt-wire.ts'
 import type { ResponseValue } from './api/rpc-map.ts'
 import { PromptWatches } from './prompt-watches.ts'
-import { promptFingerprint, promptReceipt, promptReceiptKey, promptReceiptProjection } from './prompt-receipts.ts'
+import { promptFingerprint, promptReceipt, promptReceiptKey, promptReceiptProjection, unenteredGatewayClaim } from './prompt-receipts.ts'
 import { inboxProjectionDefinition } from './inbox-projection.ts'
 import { modelSelectionProjectionDefinition } from './model-selection-projection.ts'
 import { imageLimitsProjectionSchema, sessionListMetadataProjectionSchema } from './api/sessions.schema.ts'
@@ -2515,7 +2515,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   ctx.on('session/event', (session, event) => {
     clearHistoryTail(session.id)
     promptWatches.accept(session, event)
-    if (event.type === 'agent/inbox/spliced' && event.data.outcome === 'canceled') {
+    // An abort between claim and user/message leaves no running task to finish.
+    if (event.type === 'agent/inbox/spliced' && event.data.outcome === 'canceled'
+      || event.type === 'turn/end' && event.data.reason.kind === 'aborted') {
       const queued = ctx.get('sessionProjections')?.stateOf(session, 'queuedInbox')
       if (queued) promptWatches.cancelMissing(session, queued.items)
     }
@@ -6048,12 +6050,21 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const admissionRequested = observe === undefined ? 0 : performance.now()
         const admit = async (): Promise<RpcResponse<{ accepted: true }>> => {
           observe?.('admissionWait', performance.now() - admissionRequested)
+          let retrySequence: number | undefined
           if (receipt !== undefined) {
             const state = ctx.get('sessionProjections')?.stateOf(agent.session, 'acceptedPromptReceipts')
             if (state === undefined || ctx.get('sessionPersistence') === undefined) return unavailable()
             const previous = promptReceipt(state, receipt.key)
-            if (previous !== undefined) return previous.digest === receipt.digest ? confirm()
-              : err(request, { code: 'bad-request', message: 'This request ID already belongs to different input.', details: { issues: [] } })
+            if (previous !== undefined) {
+              if (previous.digest !== receipt.digest) return err(request, {
+                code: 'bad-request', message: 'This request ID already belongs to different input.', details: { issues: [] },
+              })
+              if (!executionAuthorityOf(ctx) || agent.status !== 'idle') return confirm()
+              retrySequence = agent.session.seq
+              try {
+                if (!await unenteredGatewayClaim(agent.session, previous.seq)) return await confirm()
+              } catch { return unavailable() }
+            }
           }
           try {
             if (hasImage) {
@@ -6086,13 +6097,20 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             // mid-request admits no input.
             const archived = archivedInputError(sessionId)
             if (archived !== undefined) return err(request, archived)
+            // Stamping can wait for reconnection while another instruction changes the Session.
+            if (retrySequence !== undefined) {
+              if (!execution || !sameExecutionAuthority(executionAuthorityOf(ctx), execution)) return unavailable()
+              if (agent.session.seq !== retrySequence || agent.status !== 'idle') return await confirm()
+            }
             const appendStarted = observe === undefined ? 0 : performance.now()
             let published: number | undefined
             if (observe !== undefined) promptAppends.set(agent, (messageId) => {
               if (messageId === message.id) published = performance.now()
             })
             try {
-              if (mode === 'steer') agent.steer(message)
+              const steer = !requestId?.startsWith('thread-message-MESSAGE-')
+                || promptWatches.canSteerResult(agent.session, agent.inbox.nextStep, participant?.userId)
+              if (mode === 'steer' && steer) agent.steer(message)
               else agent.followup(message)
             } finally {
               if (observe !== undefined) {

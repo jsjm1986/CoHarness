@@ -2801,7 +2801,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 ### `wait_threads`
 
-等待最近联系的最多八个对话中的任一对话完成、停止或需要审批和用户输入。使用原始的 `chat:` 或 `queue:` 地址。工具仅返回状态，回信单独送达。将 `timeoutMs` 设为 0 可立即查询。再次等待时移除已完成的目标。
+等待最近联系的最多八个对话中的任一对话完成、停止或需要审批和用户输入。使用原始的 `chat:`、`queue:` 地址或最近一次追问用的 `reply:<id>` 地址。工具仅返回状态，回信单独送达。将 `timeoutMs` 设为 0 可立即查询。再次等待时移除已完成的目标。
 
 ```json
 {
@@ -2815,7 +2815,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
         "properties": {
           "threadId": {
             "type": "string",
-            "description": "Original chat: or queue: address from send_message."
+            "description": "Original chat: or queue: address or full reply: address from your latest follow-up."
           },
           "afterCursor": {
             "type": "string",

@@ -70,6 +70,8 @@ The launch credential carries the Gateway’s `HGW_PLUGIN_INSTALL_SOURCES` polic
 <a id="revocation-and-cancellation"></a>
 ## Revocation and cancellation
 
+After an established update stream disconnects, new inputs wait for reconnection within the caller’s authorization lifetime. Cancellation and shutdown release the wait. The Gateway verifies each input again before admission.
+
 Authorization requires a ready Gateway update stream. A participant invalidation rechecks each affected execution scope and stops its current turn, jobs, and tool calls without cancelling an independent request by another qualified user. A lost stream stops every active scope. Each pending permission check also retains matching user or project invalidations until it settles, including checks owned by idle Agents. Responses from an obsolete stream generation, invalidated participant, changed scope, disposed Agent, or cancelled operation cannot authorize execution. Accepted queue entries survive an individual actor’s cancellation and remain parked until a new waking send; reconnection does not replay effects.
 
 An idle Agent's owned running or stopping jobs retain their required qualifications until they settle. When its last owned job settles, the provider clears cached qualifications for that idle Agent. Revocation stops those jobs through the existing Jobs service and waits within `jobStopTimeoutMs`; a job that remains active produces a cleanup failure, not a successful-stop result.

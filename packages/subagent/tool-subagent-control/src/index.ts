@@ -92,7 +92,7 @@ export function apply(ctx: Context): void {
       if (!sender) {
         throw new Error('send_message requires a calling agent (exec.agent was undefined)')
       }
-      if (args.agent.startsWith('chat:') || args.agent.startsWith('queue:') || args.agent === 'reply:') {
+      if (args.agent.startsWith('chat:') || args.agent.startsWith('queue:') || args.agent.startsWith('reply:')) {
         const route = ctx.bail('subagent/chat-route')
         if (route) return { messageId: await route.send(args.agent, args.message, exec) }
       }

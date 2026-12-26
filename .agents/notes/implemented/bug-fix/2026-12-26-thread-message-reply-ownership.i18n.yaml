@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-26-thread-message-reply-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-26-thread-message-reply-ownership.md
+document:
+  en: fa45ff6e65b45e48c8020b9e57821d8cf1692f2a
+  zh: fb901374eb186764fc51afeba95073e07c4d44ad
+/agent-note-keep-cross-chat-replies-with-the-originating-task:
+  en: f732f0442f57baec
+  zh: 5d9735531f54ddad
+/agent-note-keep-cross-chat-replies-with-the-originating-task/problem:
+  en: e4a7d5bc08f69393
+  zh: 0705f7b62c1a81da
+/agent-note-keep-cross-chat-replies-with-the-originating-task/decision:
+  en: 5780b35194f38416
+  zh: 99aacd85fe9b2ade
+/agent-note-keep-cross-chat-replies-with-the-originating-task/alternatives-considered:
+  en: d53040c23d962c0d
+  zh: 639dd437b2979741
+/agent-note-keep-cross-chat-replies-with-the-originating-task/consequences:
+  en: 7a4759fee5022ada
+  zh: 46d6bb1df4fed826

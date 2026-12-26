@@ -301,15 +301,20 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       expect(await append.json()).toMatchObject({result:'inserted'})
       const loaded=await fetch(endpoint+'load?sessionId='+sessionId,{headers})
       expect(await loaded.json()).toMatchObject({header:{id:sessionId},events:[event,follow]})
+      const renamed = 'Dispatch ' + randomUUID()
+      await repository.append(sessionId, randomUUID(), [{ seq: 2, time: 1003, type: 'session/title',
+        data: { title: renamed, source: { kind: 'user' }, messageSeqs: [] } }])
+      expect(await localAcl.listProjectRows(Number(owner.public_id), { limit: 2, q: renamed }))
+        .toMatchObject([{ sessionId, title: renamed }])
       const watchProbe=projectQuestionWatchProbe(control,monitor,new URL('../execution/watch',endpoint),headers,
         {organizationId:org,projectId:projectNumber,runtimeId:b.runtimeId,generation:1})
       const nodeDecisions=await verifyAtomicProjectDecision(context,content,'node_content',store,b,owner,member,watchProbe)
       await control.query('UPDATE harness.computer_use_permissions SET enabled=false WHERE organization_id=$1 AND node_id=$2 AND user_id=$3',[org,node,member.id])
       await expect(localAcl.access(Number(member.public_id),b.runtimeId,sessionId,'read')).rejects.toThrow()
-      await expect(repository.append(sessionId,randomUUID(),[{...event,seq:2,data:{source:{kind:'user',participant:{userId:Number(member.public_id)}},content:[]}}])).rejects.toThrow()
+      await expect(repository.append(sessionId,randomUUID(),[{...event,seq:3,data:{source:{kind:'user',participant:{userId:Number(member.public_id)}},content:[]}}])).rejects.toThrow()
       await store.write(b,async()=>{},2)
       await expect(repository.readCatalogSnapshot(catalogScope, sessionId)).rejects.toBeInstanceOf(NodeContentUnavailable)
-      await expect(repository.append(sessionId,randomUUID(),[{...follow,seq:2}])).rejects.toBeInstanceOf(NodeContentUnavailable)
+      await expect(repository.append(sessionId,randomUUID(),[{...follow,seq:3}])).rejects.toBeInstanceOf(NodeContentUnavailable)
       await expect(store.read({...b,writerEpoch:'2'},async()=>{})).rejects.toBeInstanceOf(NodeContentUnavailable)
       expect(()=>new PostgresConversationStore(control).forRuntime(scope,subject)).toThrow(NodeContentUnavailable)
       const old = new PostgresConversationStore(control).forRuntime(scope)
@@ -320,7 +325,8 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       }
       expect((await control.query('SELECT name FROM harness.projects WHERE id=$1',[b.projectId])).rows[0].name).not.toBe(privateName)
       expect((await content.query("SELECT to_regnamespace('harness') n")).rows[0].n).toBeNull()
-      expect((await content.query('SELECT count(*)::int n FROM node_content.conversation_events WHERE session_id=$1',[sessionId])).rows[0].n).toBe(2)
+      expect((await content.query('SELECT event_type FROM node_content.conversation_events WHERE session_id=$1 ORDER BY seq',
+        [sessionId])).rows.map(row => row.event_type)).toEqual(['user/message', 'assistant/message', 'session/title'])
       const legacy = await transaction(control,async tx=>{
         const project=(await tx.query<{id:string}>('INSERT INTO harness.projects(organization_id,name,created_by,owner_user_id) VALUES($1,$2,$3,$3) RETURNING id',[org,'Legacy project',owner.id])).rows[0]!.id
         await tx.query('INSERT INTO harness.project_mounts(organization_id,project_id,node_id,local_path,canonical_path) VALUES($1,$2,$3,$4,$4)',[org,project,node,'/legacy'])

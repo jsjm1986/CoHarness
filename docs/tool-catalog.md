@@ -2795,7 +2795,7 @@ The globally named control tools over continuable background subagents: provider
 
 ### `wait_threads`
 
-Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Use the exact original chat: or queue: address. Returns status only. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.
+Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Use the original chat: or queue: address or the full reply: address from your latest follow-up. Returns status only. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.
 
 ```json
 {
@@ -2809,7 +2809,7 @@ Wait for any of up to eight recently contacted chats to finish, stop or need app
         "properties": {
           "threadId": {
             "type": "string",
-            "description": "Original chat: or queue: address from send_message."
+            "description": "Original chat: or queue: address or full reply: address from your latest follow-up."
           },
           "afterCursor": {
             "type": "string",

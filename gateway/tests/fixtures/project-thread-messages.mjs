@@ -1,6 +1,7 @@
 /** Two authenticated project members using the managed Web profile and a deterministic loopback model. */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { ends, prompts, results, texts, threadClient } from './project-thread-client.mjs'
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -49,44 +50,13 @@ export async function startThreadModel(governance, projectId) {
   return server
 }
 
-const ends = events => events.filter(event => event.type === 'turn/end').length
-const results = events => events.filter(event => event.type === 'tool/result').map(event => event.data.message)
-const prompts = events => events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')
-const texts = events => prompts(events).map(event => event.data.content.at(-1).text)
-
 /**
  * Check both histories after every decision, including refusals and duplicate admission.
  * @param fixture - selected account cookies, project URL, sender id and transcript.
  */
-export async function verifyProjectThreads({ owner, peer, otherOwner, otherPeer, other, userId, runtimeUrl, transcript, makeReadOnly, observeCapacity }) {
-  async function call(cookie, method, payload) {
-    const url = runtimeUrl('/api/' + method, cookie === otherOwner || cookie === otherPeer ? other : undefined)
-    const response = await fetch(url, { method: 'POST', headers: { origin: url.origin, cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'client-request', method, rpcId: randomUUID(), payload }) })
-    assert.equal(response.status, 200, method)
-    return (await response.json()).result
-  }
-  async function rpc(...request) {
-    const result = await call(...request)
-    assert.equal(result.ok, true, JSON.stringify(result.error))
-    return result.value
-  }
-  const settings = async (cookie, request) => (await rpc(cookie, 'threadMessages/request', { args: { request } })).settings
-  const enable = (cookie, value) => settings(cookie, { action: 'configure', field: 'collaborators', value })
-  const create = async (cookie, visibility) => (await rpc(cookie, 'session.create', { visibility })).sessionId
-  const input = (sessionId, text) => ({ sessionId, mode: 'steer', durable: true, requestId: randomUUID(), content: [{ type: 'text', text }] })
-  async function history(cookie, sessionId) {
-    const events = []
-    let beforeSeq
-    for (;;) {
-      const page = await rpc(cookie, 'session.history', { sessionId, detail: 'full', beforeSeq })
-      events.unshift(...page.records.map(row => row.event))
-      if (!page.hasMore) return events
-      const next = page.records[0].event.seq
-      assert.ok(beforeSeq === undefined || next < beforeSeq)
-      beforeSeq = next
-    }
-  }
+export async function verifyProjectThreads(fixture) {
+  const { owner, peer, otherOwner, otherPeer, userId, transcript, makeReadOnly, observeCapacity } = fixture
+  const { call, rpc, settings, enable, create, input, history } = threadClient(fixture)
   async function until(cookie, id, settled) {
     const end = performance.now() + 30_000
     do {

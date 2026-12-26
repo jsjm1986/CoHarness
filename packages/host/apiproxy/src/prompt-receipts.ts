@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { admittedPrompts } from '@deepseek-ai/dsh-session/surface'
+import { SessionLogOffset, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { SessionProjectionStateMap } from '@deepseek-ai/dsh-session-projection/types'
@@ -44,6 +45,27 @@ export function promptReceipt(receipts: Receipts | undefined, key: string): Batc
     if (marker !== undefined) return marker
   }
   return undefined
+}
+
+/**
+ * An execution hook can abort after claiming one attested input but before recording a step.
+ * Only a fresh, authorized submission of the identical request can retry that unentered claim.
+ * @param session - live destination under its prompt admission lock.
+ * @param seq - insertion recorded for the matching submitter, request ID and digest.
+ * @returns whether this receipt ends in an unambiguous failed claim with no later activity.
+ */
+export async function unenteredGatewayClaim(session: Session, seq: number): Promise<boolean> {
+  if (session.seq !== seq + 4 || !session.isOwnSeq(SessionSeq(seq))) return false
+  const [insertion, start, claim, end] = await session.readonlyView().readEvents(SessionLogOffset(seq), session.seq)
+  if (session.seq !== seq + 4) return false
+  if (insertion?.type !== 'agent/inbox/spliced' || insertion.data.start !== 0 || (insertion.data.removedCount ?? 0) !== 0
+    || insertion.data.inserted.length !== 1 || start?.type !== 'turn/start'
+    || claim?.type !== 'agent/inbox/spliced' || claim.data.target !== insertion.data.target || claim.data.start !== 0
+    || claim.data.removedCount !== 1 || claim.data.inserted.length !== 0 || claim.data.outcome !== undefined
+    || end?.type !== 'turn/end' || end.data.turn !== start.data.turn || end.data.reason.kind !== 'aborted'
+    || end.data.reason.reason.kind !== 'hook') return false
+  const source = insertion.data.inserted[0]?.source
+  return source?.kind === 'user' && 'gatewayExecutionInput' in source && typeof source.gatewayExecutionInput === 'string'
 }
 
 /**

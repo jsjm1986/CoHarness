@@ -7,7 +7,7 @@ import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { COLLABORATION_PREFIX, RESULT_PREFIX } from '../src/protocol.ts'
+import { COLLABORATION_PREFIX, RESULT_PREFIX, instruction, replyAddress } from '../src/protocol.ts'
 import { chatRoute } from '../src/tool.ts'
 
 const settings = { enabled: true, crossProject: false, collaborators: false }
@@ -81,7 +81,7 @@ describe('send_message chat addresses', () => {
     prompt(COLLABORATION_PREFIX + '\n{"type":"NEW_TASK","source":"bound","signature":"proof","step":1}\nPayload:\n', rpc, 'Build')
     execute.mockResolvedValue({ settings, accepted: true })
     await expect(send()).rejects.toThrow('Forwarded')
-    expect(await send('reply:', 'Done')).toBe(requestId)
+    expect(await send(replyAddress(requestId), 'Done')).toBe(requestId)
     expect(execute).toHaveBeenCalledWith({ action: 'send', source: agent.id, requestId,
       target: 'bound', message: 'Done', mode: 'steer' }, agent, signal,
     { kind: 'reply', step: 1, signature: 'proof', bodyHash: createHash('sha256').update('Build').digest('hex') })
@@ -89,7 +89,7 @@ describe('send_message chat addresses', () => {
     const header = (step: number) => RESULT_PREFIX + '\n' + JSON.stringify({ type: 'MESSAGE', source: 'peer', signature: 'proof2', step })
     prompt(header(2), result, 'Need a build id')
     await expect(send()).rejects.toThrow('Forwarded')
-    await expect(send('reply:', 'Check build 7')).resolves.toBe(requestId)
+    await expect(send(replyAddress(requestId), 'Check build 7')).resolves.toBe(requestId)
     expect(execute.mock.lastCall![0]).toMatchObject({ target: 'peer', message: 'Check build 7' })
     prompt(header(4), result, 'Done')
     await expect(send('reply:')).rejects.toThrow('limit')
@@ -99,6 +99,46 @@ describe('send_message chat addresses', () => {
     prompt('  ' + COLLABORATION_PREFIX)
     await expect(send()).rejects.toThrow()
     expect(execute).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a cancelled delivery out of the next task and refuses ambiguous unaddressed replies', async () => {
+    const { session, execute, prompt, send } = await setup()
+    const task = (id: string, source: string) => prompt(instruction('NEW_TASK', id) + '\n'
+      + JSON.stringify({ type: 'NEW_TASK', step: 1, source, signature: 'proof' }), 'thread-message-NEW_TASK-' + id, source)
+    const east = '1'.repeat(64), west = '2'.repeat(64)
+    task(east, 'east')
+    session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+    session.append('turn/start', { turn: 2 })
+    task(west, 'west')
+    await expect(send(replyAddress(east))).rejects.toThrow('exact reply')
+    await expect(send('reply:')).rejects.toThrow('exact reply')
+    expect(execute).not.toHaveBeenCalled()
+    execute.mockResolvedValue({ settings, accepted: true })
+    await expect(send(replyAddress(west))).resolves.toBe(west)
+    expect(execute.mock.calls[0]![0]).toMatchObject({ target: 'west', requestId: west })
+  })
+
+  it('selects a specific result among multiple current peers until new human input arrives', async () => {
+    const { session, execute, prompt, send } = await setup()
+    const first = 'a'.repeat(64), second = 'b'.repeat(64)
+    const inbound = 'c'.repeat(64)
+    prompt(instruction('NEW_TASK', inbound) + '\n' + JSON.stringify({ type: 'NEW_TASK', step: 1, source: 'other', signature: 'proof' }),
+      'thread-message-NEW_TASK-' + inbound, 'Review')
+    for (const id of [first, second]) {
+      prompt(instruction('MESSAGE', id) + '\n' + JSON.stringify({ type: 'MESSAGE', step: 2, source: id, signature: 'proof' }),
+        'thread-message-MESSAGE-' + id, 'Ready')
+      session.append('user/message', createUserMessage({
+        source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'Updated project context' }],
+      }), { surfaceOp: 'append' })
+    }
+    execute.mockResolvedValue({ settings, accepted: true })
+    await expect(send('reply:')).rejects.toThrow('exact reply')
+    await expect(send(replyAddress(inbound))).rejects.toThrow()
+    await expect(send(replyAddress(first))).resolves.toBe(first)
+    expect(execute.mock.calls[0]![0]).toMatchObject({ target: first, requestId: first })
+    prompt('Stop')
+    await expect(send(replyAddress(second))).rejects.toThrow()
+    expect(execute).toHaveBeenCalledTimes(1)
   })
 
   it('requires an active direct user prompt, a target and a non-empty task', async () => {

@@ -75,7 +75,17 @@ await pool.query(`INSERT INTO harness.computer_use_permissions(organization_id,n
   ON CONFLICT(organization_id,node_id,user_id) DO UPDATE SET enabled=true`, [context.organizationId, context.nodeId])
 const keys = loadPrincipalKeys(cfg.principalKeyDir, cfg.organizationSlug, 300000)
 const governance = new PostgresModelGovernanceService(context, new OrganizationModelCredentialCipher(loadOrganizationModelCredentialKey(cfg.organizationModelCredentialKeyFile)), 'UTC')
-const threadModel = threads
+const liveThreads = threads && process.env.LOCAL_WEB_LIVE_THREADS === '1'
+let members
+if (liveThreads) {
+  const reviewer = await users.create({ username: 'reviewer', password: 'fixture-password' })
+  await users.changeOwnPassword(reviewer.id, 'fixture-password')
+  await projects.setMember(selectedProject.id, reviewer.id, 'rw')
+  members = { peer: (await users.getByUsername('peer')).id, reviewer: reviewer.id }
+  const { configureLiveModel } = await import('./live-project-thread-messages.mjs')
+  await configureLiveModel(governance, repo, selectedProject.id)
+}
+const threadModel = threads && !liveThreads
   ? await (await import('./project-thread-messages.mjs')).startThreadModel(governance, selectedProject.id) : undefined
 const resources = new NodeResourceBudget(pool, context.organizationId, context.nodeId, { ...cfg.resourceBudget, sampleMs: 20, staleMs: 300000 })
 await resources.configure()
@@ -104,7 +114,10 @@ if (threads) {
   const peer = await users.getByUsername('peer')
   await projects.setMember(otherProject.id, user.id, 'rw')
   await projects.setMember(otherProject.id, peer.id, 'rw')
-  await governance.setProjectAccess(otherProject.id, 'org-review', 'review', true)
+  if (liveThreads) {
+    const { provider, model } = await import('./live-project-thread-messages.mjs')
+    await governance.setProjectAccess(otherProject.id, provider, model, true)
+  } else await governance.setProjectAccess(otherProject.id, 'org-review', 'review', true)
   const second = { kind: 'project', id: otherProject.id }
   await manager.stateOf(second)
   const storage = await manager.storageOf(second)
@@ -276,5 +289,5 @@ process.on('message', input => {
 })
 process.once('disconnect', () => { void stop().then(() => process.exit(0), () => process.exit(1)) })
 reply({ kind: 'ready', backendPort: server.address().port, intakePort: intake.address().port, dshHome,
-  userId: personalOwner.id, homePath: runtimeStorage.homePath, projectPath: selectedProject.path,
+  members, userId: personalOwner.id, homePath: runtimeStorage.homePath, projectPath: selectedProject.path,
   projectId: selectedProject.id, scope: target.kind, runtimeId: runtimeStorage.runtimeId, foreignHomePath, other })

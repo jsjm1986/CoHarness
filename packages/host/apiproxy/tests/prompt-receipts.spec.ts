@@ -7,7 +7,7 @@ import { admittedPrompts } from '@deepseek-ai/dsh-session/surface'
 import { promptInputJson } from '../src/api/prompt-wire.ts'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { UserDocIdType } from '@deepseek-ai/dsh-userdoc'
-import { promptFingerprint, promptReceipt, promptReceiptProjection } from '../src/prompt-receipts.ts'
+import { promptFingerprint, promptReceipt, promptReceiptProjection, unenteredGatewayClaim } from '../src/prompt-receipts.ts'
 
 function splicedEvent(inserted: { source: Record<string, unknown> }[]): SessionEvent {
   return { type: 'agent/inbox/spliced', seq: 1, data: { target: 'next-turn', start: 0, removedCount: 0, inserted } } as SessionEvent
@@ -27,6 +27,29 @@ function accepted(seq: number, operation = seq): SessionEvent {
 
 it('does not acknowledge input before the Session has a receipt projection', () => {
   expect(promptReceipt(undefined, promptFingerprint('pending'))).toBeUndefined()
+})
+
+it('only retries a single attested claim interrupted by a hook before the step entered history', async () => {
+  const ctx = new Context()
+  try {
+    await ctx.plugin(SessionStore)
+    const session = ctx.sessions.create()
+    const insert = splicedEvent([{ source: { kind: 'user', gatewayExecutionInput: 'attested' } }])
+    if (insert.type !== 'agent/inbox/spliced') throw new Error('inbox event required')
+    for (const cause of ['user', 'hook'] as const) {
+      const seq = session.append(insert.type, insert.data).seq
+      session.append('turn/start', { turn: 1 })
+      session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [], removedCount: 1 })
+      session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: cause === 'user'
+        ? { kind: 'user' } : { kind: 'hook', reason: 'lost watch' } } })
+      expect(await unenteredGatewayClaim(session, seq)).toBe(cause === 'hook')
+      const checking = unenteredGatewayClaim(session, seq)
+      session.append('turn/start', { turn: 2 })
+      expect(await checking).toBe(false)
+      expect(await unenteredGatewayClaim(session, seq)).toBe(false)
+      session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    }
+  } finally { await ctx.fiber.dispose() }
 })
 
 it('reuses prior receipt batches and finds the latest acceptance without changing earlier snapshots', () => {

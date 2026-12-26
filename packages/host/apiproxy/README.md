@@ -17,6 +17,8 @@ The versioned prepare endpoints accept native `session.create` and `session.hist
 
 Retrying the same draft creation reuses any pending or completed workspace attachment. A failed attachment can be retried without recreating the Session.
 
+A fresh authenticated retry can reclaim a lone Gateway input when the latest turn stopped in a hook immediately after claiming it, before the first step. The submitter, request ID and content must match. A cancellation, a recorded step or later work preserves the existing receipt. A watch reports the aborted claim as `interrupted` until a new admission succeeds. Other queued tasks keep their status. A chat result can wake a wait only while its sender still owns the turn.
+
 After a Runtime replacement, receipt lookup may return `unknown` for an unmaterialized project draft whose creator still holds an active reservation. A queued replay reconstructs the same Session from its reserved directory, visibility, composition, and saved model choice. Prompt admission checks the current model policy. If the choice is denied, the creator can select an allowed model and send the retained text. A receipt check leaves the draft unmaterialized.
 
 A durable prompt with a versioned operation UUID reports Host admission elapsed times in `x-dsh-host-admission-ms`. Fields distinguish Session authority, Agent readiness, waiting for per-Agent admission, stamping execution identity, inbox append, flush and verification. Within `inboxAppend`, `inboxPublish` ends at the insertion notification and `inboxWake` measures the remaining synchronous work in the call. The fields carry durations in milliseconds.

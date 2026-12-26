@@ -1076,7 +1076,7 @@
     },
     {
       "name": "wait_threads",
-      "description": "Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Use the exact original chat: or queue: address. Returns status only. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.",
+      "description": "Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Use the original chat: or queue: address or the full reply: address from your latest follow-up. Returns status only. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1088,7 +1088,7 @@
               "properties": {
                 "threadId": {
                   "type": "string",
-                  "description": "Original chat: or queue: address from send_message."
+                  "description": "Original chat: or queue: address or full reply: address from your latest follow-up."
                 },
                 "afterCursor": {
                   "type": "string",

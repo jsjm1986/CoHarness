@@ -20,7 +20,8 @@ assert.ok(documentCase === undefined || documentCase === 'normal')
 assert.ok(directoryCase === undefined || directoryCase === 'readonly' || directoryCase === 'empty' || directoryCase === 'replacement')
 const baseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 assert.ok(baseUrl)
-const threads = process.argv[3] === 'threads'
+const liveThreads = process.argv[3] === 'live-threads'
+const threads = liveThreads || process.argv[3] === 'threads'
 const moduleUrl = name => plane === 'lib' && process.env.LOCAL_WEB_GATEWAY_ARTIFACT !== undefined
   ? pathToFileURL(join(process.env.LOCAL_WEB_GATEWAY_ARTIFACT, `${name}.js`))
   : new URL(`../${plane}/${name}.${plane === 'src' ? 'ts' : 'js'}`, import.meta.url)
@@ -118,6 +119,7 @@ try {
           fileURLToPath(new URL('./fixtures/local-runtime-web-gateway.mjs', import.meta.url))], {
           stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env: {
             ...process.env, HGW_TEST_DATABASE_URL: databaseUrl, LOCAL_WEB_THREADS: threads ? '1' : undefined,
+            LOCAL_WEB_LIVE_THREADS: liveThreads ? '1' : undefined,
             LOCAL_WEB_OTHER_PORT: otherRelay && String(otherRelay.port),
             LOCAL_WEB_PLANE: plane, LOCAL_WEB_ROOT: root, LOCAL_WEB_ORGANIZATION: slug, LOCAL_WEB_SCOPE: scope, LOCAL_WEB_DOCUMENT_CASE: documentCase,
             DATABASE_URL: 'synthetic-database', CLOUD_CREDENTIALS: 'synthetic-cloud',
@@ -267,11 +269,13 @@ try {
       const before = await active.command('status'); assert.equal(before.state, 'ready'); assert.equal(before.resident, 1)
       transcript.push(`${scope}: signed-in Gateway serves the real Web profile after registered readiness.`)
       if (threads) {
-        const { verifyProjectThreads } = await import('./fixtures/project-thread-messages.mjs')
+        const { verifyProjectThreads } = liveThreads ? await import('./fixtures/live-project-thread-messages.mjs')
+          : await import('./fixtures/project-thread-messages.mjs')
         const other = active.ready.other
         assert.notEqual(other.runtimeId, active.ready.runtimeId)
         await verifyProjectThreads({ owner: cookie, peer: await select(await login('peer')), userId: active.ready.userId,
           other, otherOwner: await select(await login('fixture'), other), otherPeer: await select(await login('peer'), other),
+          ...liveThreads ? { reviewer: await select(await login('reviewer')), members: active.ready.members } : {},
           runtimeUrl, transcript, makeReadOnly: () => active.command('read-only'),
           observeCapacity: () => active.command('observe-capacity') })
         continue
@@ -495,7 +499,7 @@ try {
     }
   }
   const actual = transcript.join('\n') + '\n'
-  const expected = threads ? 'project-thread-messages' : documentCase === undefined
+  const expected = liveThreads ? 'live-project-thread-messages' : threads ? 'project-thread-messages' : documentCase === undefined
     ? directoryCase === undefined ? 'local-runtime-web-assembly' : `directory-${directoryCase}-web-assembly`
     : 'managed-document-web-assembly'
   assert.equal(actual, await readFile(new URL(`./expected/${expected}.expected.md`, import.meta.url), 'utf8'))

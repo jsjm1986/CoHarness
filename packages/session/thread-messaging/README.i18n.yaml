@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/thread-messaging/README.md
 document:
-  en: b65c6a57e4205a9d9ea0b5a41251213eaae6f57f
-  zh: 5e88a6b85496c2e8b84ec95f42cf0b46abf2ad7c
+  en: 006c7b2a35102165b3dd8a6ad49dc6d095ef3bc2
+  zh: e5c52db80710731d3d03db0f6f7511bb07cc8892
 /:
   en: 52c542570b107a92
   zh: 46f0c438f6057a7b
@@ -21,8 +21,8 @@ document:
   en: 24b06f030db4fd35
   zh: dac94e5474d5a0a0
 /deepseek-ai-dsh-thread-messaging/understand-the-implementation:
-  en: d1743b3b5a00f59d
-  zh: d058c419cfd64273
+  en: 79c01b37048ff273
+  zh: a99b470bf5b63129
 /deepseek-ai-dsh-thread-messaging/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -30,8 +30,8 @@ document:
   en: 95560edc17c03cb2
   zh: 6c5c4284ed6e0b24
 /deepseek-ai-dsh-thread-messaging/model-experience/tool-schema-and-delivery/what-the-model-sees:
-  en: 92ab1dbd79ccc87d
-  zh: 2a7f6f01c94c7087
+  en: 086be472c2c0506c
+  zh: e142836fac4a8a80
 /deepseek-ai-dsh-thread-messaging/model-experience/tool-schema-and-delivery/token-effect:
   en: c99c62fe110130c0
   zh: b48116d0b2b70532
@@ -39,8 +39,8 @@ document:
   en: 3da36572cfc58853
   zh: 2947ddfc31e7a746
 /deepseek-ai-dsh-thread-messaging/known-limitations-and-deferred-work:
-  en: d24020f91fb59811
-  zh: 07df0f1ba8e67afd
+  en: 0f3cdbd552877c30
+  zh: 431eaa09318df1b5
 /deepseek-ai-dsh-thread-messaging/known-limitations-and-deferred-work/dev-note:
   en: 324d63e9e07ae7a9
   zh: daab389b6bd74071
