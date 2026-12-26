@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/image/image-generation/README.md
 document:
-  en: 7466ae4bfe688a32fbcafe5f82d5544d039ec5bc
-  zh: f883fea5467553f9b0eae010ce8813db22ea782a
+  en: d3dfb3854dd67ac733a45f130b6f28f14c396763
+  zh: 60fb0fe29cc426dfc3ec14c5aacd8c1220b222bb
 /:
   en: 4a3e68801ec7792e
   zh: 4322450cac56d6cc
@@ -24,8 +24,8 @@ document:
   en: 2000fc2ff80a3157
   zh: a554136e9bdb7d05
 /deepseek-ai-dsh-image-generation/understand-the-implementation:
-  en: f4fb3bd770a0a7c7
-  zh: 3feaba526fa0def3
+  en: fda372f5f720b569
+  zh: a44f248cf611e62c
 /deepseek-ai-dsh-image-generation/further-exploration:
   en: fccbfa6807580456
   zh: f9fee19379820849

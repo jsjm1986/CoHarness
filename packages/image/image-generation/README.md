@@ -68,7 +68,7 @@ A model entry may set `imageApi` to one of these names when a gateway needs anot
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-`generate()` prepares the `image-generation` model operation, appends the secret-free request to the session as `image/generation-request`, and runs it. The model adapter owns endpoint and key; `prepareImageRequest()` owns the transport. An image request is never repeated, because a provider may charge for each attempt. Only a missing path (404, 405, or a web page) moves on to the next base URL. Status reads and downloads are free and are repeated a few times.
+`generate()` prepares the `image-generation` model operation, appends the secret-free request to the session as `image/generation-request`, and runs it. The model adapter owns endpoint and key; `prepareImageRequest()` owns the transport. An image request is never repeated, because a provider may charge for each attempt. Only HTTP 404, HTTP 405 or an HTTP 200 response with both an HTML media type and an HTML document prefix selects the next base URL. A generic media type alone never triggers another submission. Status reads and downloads are free and are repeated a few times.
 
 A provider may host the finished image elsewhere. That file is fetched without the key, and only from a public address or the endpoint's own origin. Local proxy tools that answer DNS from `198.18.0.0/15` are accepted for HTTPS, where the certificate proves the host. A FLUX job is collected only from the origin that accepted it or another HTTPS host of FLUX's own domain.
 
