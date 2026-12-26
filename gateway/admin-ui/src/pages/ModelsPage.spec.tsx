@@ -467,6 +467,75 @@ describe('ModelsPage', () => {
     })
   })
 
+  describe('model prices', () => {
+    async function openPrices(english = false) {
+      const user = userEvent.setup()
+      render(<ModelsPage />)
+      await screen.findByText('组织主连接')
+      await user.click(screen.getByRole('button', { name: english ? 'Access and pricing' : '权限与计价' }))
+      const name = english ? 'Configure model governance' : '配置模型治理'
+      await user.click((await screen.findAllByRole('button', { name }))[0]!)
+      const dialog = within(screen.getByRole('dialog', { name }))
+      const save = dialog.getByRole('button', { name: english ? 'Save governance settings' : '保存治理配置' })
+      async function change(label: string, value: string) {
+        const field = dialog.getByRole<HTMLInputElement>('textbox', { name: label })
+        await user.clear(field)
+        if (value) await user.type(field, value)
+        return field
+      }
+      return { user, dialog, change, save }
+    }
+
+    it('sends the same integer at a half micro-unit with or without the leading zero', async () => {
+      const { user, change, save } = await openPrices()
+      await change('输入', '0.0001245')
+      await change('输出', '.0001245')
+      await change('缓存读取', ' .5 ')
+      await change('缓存写入', '0.9999995')
+      await user.click(save)
+      expect(api.saveModel).toHaveBeenCalledExactlyOnceWith({
+        ...models[0], expected: models[0], inputMicrosPerMillion: 125, outputMicrosPerMillion: 125,
+        cacheReadMicrosPerMillion: 500_000, cacheWriteMicrosPerMillion: 1_000_000,
+      })
+    })
+
+    it.each([
+      ['输入', '   '], ['输出', '1e3'], ['缓存读取', '0x10'], ['缓存写入', '1.'], ['缓存写入', ''],
+    ])('keeps the draft and blocks submission for %s set to %j', async (label, text) => {
+      const { user, dialog, change, save } = await openPrices()
+      const field = await change(label, text)
+      await user.click(save)
+      expect(api.saveModel).not.toHaveBeenCalled()
+      expect(dialog.getByRole('alert').textContent).toContain(label + '单价')
+      expect(field.getAttribute('aria-invalid')).toBe('true')
+      expect(field.value).toBe(text)
+      expect(save.hasAttribute('disabled')).toBe(false)
+    })
+
+    it('reports the field in English when rounding would exceed the safe range and permits correction', async () => {
+      const key = 'coharness-admin-language'
+      const previous = localStorage.getItem(key)
+      localStorage.setItem(key, 'en')
+      try {
+        const { user, dialog, change, save } = await openPrices(true)
+        await change('Output', '9007199254.7409915')
+        await user.click(save)
+        expect(api.saveModel).not.toHaveBeenCalled()
+        expect(dialog.getByRole('alert').textContent).toContain('Output unit price exceeds')
+        const corrected = await change('Output', '9007199254.740991')
+        expect(corrected.hasAttribute('aria-invalid')).toBe(false)
+        expect(dialog.queryByRole('alert')).toBeNull()
+        await user.click(save)
+        expect(api.saveModel).toHaveBeenCalledExactlyOnceWith({
+          ...models[0], expected: models[0], outputMicrosPerMillion: Number.MAX_SAFE_INTEGER,
+        })
+      } finally {
+        if (previous === null) localStorage.removeItem(key)
+        else localStorage.setItem(key, previous)
+      }
+    })
+  })
+
   it.each(['refreshed', 'unavailable'] as const)('retains a conflicting model draft when the catalog is %s', async refresh => {
     const original = models[0]!
     const current = { ...original, outputMicrosPerMillion: 3_500_000 }
