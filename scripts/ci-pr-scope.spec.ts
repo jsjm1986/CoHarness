@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  classifyCiPrScope, classifyWebVerification, clientSurfacePackages, prScopeWebSweepNotice, resolveCiPrScopePlans,
+  classifyCiPrScope, classifyWebVerification, clientSurfacePackages, coverageInputs, prScopeWebSweepNotice, resolveCiPrScopePlans,
 } from './ci-pr-scope.ts'
 import scopePolicy from './ci-scope-policy.json' with { type: 'json' }
 import { exactScenarioFiles, loadWebTestPolicy, scanGoldenOwners } from './web-test-policy.ts'
@@ -639,6 +639,17 @@ describe('web verification tier selection', () => {
 describe('authoritative candidate scope resolution', () => {
   const root = process.cwd()
   const policy = loadWebTestPolicy(root)
+
+  it('keeps the first occurrence of each runtime package and excludes accompanying prose', () => {
+    const runtimePaths = [
+      'packages/util/timeout/tests/index.spec.ts', 'packages/util/brand/src/index.ts',
+      'packages/util/timeout/src/index.ts', 'apps/web/tests/goal-bar.e2e.ts',
+    ]
+    expect(coverageInputs([...runtimePaths, 'packages/util/other/tests/guide.md', 'docs/testing.md'])).toEqual({
+      runtimePaths, packages: ['util/timeout', 'util/brand'],
+    })
+    expect(coverageInputs(['docs/testing.md'])).toEqual({ runtimePaths: [], packages: [] })
+  })
 
   it('uses candidate selection by default for scoped packages with accompanying inert prose', () => {
     const plan = resolveCiPrScopePlans(['packages/util/timeout/src/index.ts', 'docs/testing.md'], '', root, {})

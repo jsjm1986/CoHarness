@@ -14,7 +14,7 @@ Status: implemented
 
 候选选择器已成为权威默认策略。临时冻结的迁移基线与影子并集脚手架已在跨多批已提交历史回放确认候选策略零未解释漏选后退役；`DSH_CI_SCOPE_POLICY` 仅接受省略或 `candidate`，并在遇到过期值时显式报错。
 
-[本地预检](../../../../scripts/pr-preflight.ts)报告未提交与已提交范围、公开检查（涉及 Gateway 时包含 `gateway/test:postgres`）、覆盖全部确定性源码面目录与图谱生成器的生成物工作、双语配对和缺失引用。默认只读。`--check` 针对变更路径执行与 CI 同构的登记机械检查（生成器、双语配对、变更文件类型感知 Oxlint、`verify-no-unknown-casts`、`verify-export-jsdoc`、`check-workspace-constraints`、`verify-coverage-exclusions`、`verify-test-honesty` 和活跃 Agent Note 检查），不执行产品库存；`--fix-generated` 仅调用登记的确定性生成器，并在不存在新增断言时清理已退役的 `no-unknown-casts` 基线条目。两者均不确认译文语义或刷新预期输出。报告始终明确产品检查未执行；没有完整输入和环境身份的证据不可复用。
+[本地预检](../../../../scripts/pr-preflight.ts)报告未提交与已提交范围、公开检查（涉及 Gateway 时包含 `gateway/test:postgres`）、覆盖全部确定性源码面目录与图谱生成器的生成物工作、双语配对和缺失引用。它复用 CI 的包选择逻辑并固定解析后的基准提交，以免本地引用移动改变[增量比较](../../../../docs/testing.zh.md)的起点。默认只读。`--check` 针对变更路径执行与 CI 同构的登记机械检查（生成器、双语配对、变更文件类型感知 Oxlint、`verify-no-unknown-casts`、`verify-export-jsdoc`、`check-workspace-constraints`、`verify-coverage-exclusions`、`verify-test-honesty` 和活跃 Agent Note 检查），不执行产品库存；`--fix-generated` 仅调用登记的确定性生成器，并在不存在新增断言时清理已退役的 `no-unknown-casts` 基线条目。两者均不确认译文语义或刷新预期输出。报告始终明确产品检查未执行；没有完整输入和环境身份的证据不可复用。
 
 工作流客体检查同时覆盖工作流入口和随其打包的工作区源码。即使入口文件本身没有变化，调整 LLM 模块的导入顺序也可能改变生成文件中的代码顺序。
 

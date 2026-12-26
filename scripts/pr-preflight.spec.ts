@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { gatesForMode } from './run-gates.ts'
 import { planPrPreflight, runPrPreflight, type PrPreflightReport } from './pr-preflight.ts'
 
 const repository = resolve(import.meta.dirname, '..')
@@ -139,9 +140,72 @@ describe('local PR preflight', () => {
     expect(report.scope.paths).toMatchObject({ committed: ['committed-runtime.unknown'], staged: ['staged-runtime.unknown'], unstaged: ['docs/guide.md'], untracked: ['untracked-runtime.unknown'] })
     expect(report.paths).toEqual(['committed-runtime.unknown', 'docs/guide.md', 'staged-runtime.unknown', 'untracked-runtime.unknown'])
     expect(report.runtimeSelection).toMatchObject({ reason: 'full', coverageMode: 'full' })
+    const coverage = report.requiredCommands.find(command => command.id === 'coverage')
+    expect(coverage?.args).toEqual(['run', 'check:ci:coverage'])
+    expect(coverage?.env).toEqual({})
     expect(report.validation).toEqual({ mechanical: 'not-run', productChecks: 'not-run' })
     expect(report.localEvidence.reusable).toBe(false)
     expect(state(root)).toEqual(before)
+  })
+
+  it('feeds the scoped coverage planner the resolved base and only runtime packages', () => {
+    const { root, base: mergeBase } = fixture()
+    const base = git(root, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'divergent base')
+    git(root, 'branch', 'preflight-base', base)
+    write(root, 'packages/util/timeout/src/index.ts', 'export const limit = 1\r\n')
+    for (const name of ['docs/testing', 'packages/util/other/tests/guide']) {
+      write(root, name + '.md', '# Guide\n')
+      write(root, name + '.zh.md', '# 指南\n')
+      write(root, name + '.i18n.yaml', 'fixture record\n')
+    }
+    commit(root)
+    const report = planPrPreflight('refs/heads/preflight-base', root, { DSH_INCREMENTAL_BASE: 'wrong', DSH_SCOPED_PACKAGES: 'wrong' })
+    expect(report.scope.resolved).toMatchObject({ baseSha: base, mergeBaseSha: mergeBase })
+    expect(report.diagnostics).toEqual([])
+    const command = report.requiredCommands.find(item => item.id === 'coverage')
+    expect(command?.args).toEqual(['run', 'check:ci:coverage:scoped'])
+    expect(command?.env.DSH_SCOPED_PACKAGES).toBe('["util/timeout"]')
+    try {
+      vi.stubEnv('npm_execpath', '/fixture/pnpm.cjs')
+      vi.stubEnv('DSH_INCREMENTAL_BASE', undefined)
+      vi.stubEnv('DSH_SCOPED_PACKAGES', command?.env.DSH_SCOPED_PACKAGES)
+      expect(() => gatesForMode('ci-coverage-scoped')).toThrow('DSH_INCREMENTAL_BASE')
+      vi.stubEnv('DSH_INCREMENTAL_BASE', command?.env.DSH_INCREMENTAL_BASE)
+      const gates = gatesForMode('ci-coverage-scoped')
+      expect(gates.find(gate => gate.id === 'coverage')?.args).toContain('packages/util/timeout/tests')
+      expect(gates.find(gate => gate.id === 'coverage-incremental')?.args.at(-1)).toBe(base)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect(existsSync(join(root, '.product-check-ran'))).toBe(false)
+  })
+
+  it('distinguishes uncommitted inputs from committed test-only scoped coverage', () => {
+    const { root, base } = fixture()
+    write(root, 'packages/util/timeout/tests/index.spec.ts', 'export {}\n')
+    const dirty = plan(base, root)
+    expect(dirty.scope.paths.committed).toEqual([])
+    const command = dirty.requiredCommands.find(item => item.id === 'coverage')
+    expect(command?.env).toEqual({ DSH_INCREMENTAL_BASE: base, DSH_SCOPED_PACKAGES: '["util/timeout"]' })
+    expect(command?.reason).toContain('Uncommitted')
+    commit(root)
+    const clean = plan(base, root)
+    expect(clean.runtimeSelection?.changedSourceFiles).toEqual([])
+    const coverage = clean.requiredCommands.find(item => item.id === 'coverage')
+    expect(coverage?.env).toEqual({ DSH_INCREMENTAL_BASE: base, DSH_SCOPED_PACKAGES: '["util/timeout"]' })
+    expect(coverage?.reason).toContain('base...HEAD')
+    expect(coverage?.reason).not.toContain('Uncommitted')
+    expect(clean.validation.productChecks).toBe('not-run')
+
+    const source = 'packages/util/brand/src/index.ts'
+    write(root, source, 'export const brand = 1\n')
+    git(root, 'add', source)
+    write(root, source, 'export const brand = 2\n')
+    const mixed = plan(base, root)
+    expect(mixed.scope.paths).toMatchObject({ staged: [source], unstaged: [source] })
+    const selected = mixed.requiredCommands.find(item => item.id === 'coverage')
+    expect(selected?.reason).toContain('Uncommitted')
+    expect(selected?.env.DSH_SCOPED_PACKAGES).toBe('["util/brand","util/timeout"]')
   })
 
   it('keeps documentation-only paths narrow and reports complete named pairs', () => {

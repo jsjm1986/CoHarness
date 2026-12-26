@@ -927,6 +927,11 @@ describe('web verification lanes', () => {
 })
 
 describe('scoped coverage lane', () => {
+  beforeEach(() => {
+    vi.stubEnv('DSH_INCREMENTAL_BASE', undefined)
+    vi.stubEnv('DSH_SCOPED_PACKAGES', undefined)
+  })
+
   it('runs the changed packages and the incremental gate in the scoped coverage lane', () => {
     const gates = withPnpmEntrypoint(() => withEnv('DSH_SCOPED_PACKAGES', 'session/session-format,core/session', () =>
       withEnv('DSH_INCREMENTAL_BASE', 'abcdef0123', () =>
