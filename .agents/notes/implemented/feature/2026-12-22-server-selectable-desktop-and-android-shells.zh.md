@@ -16,6 +16,8 @@ CoHarness 是开源软件，每个组织部署自己的网关域名，但安卓�
 
 安卓壳在运行时而非构建时选择服务器。`ServerConfigActivity` 是启动入口：管理服务器列表、探测候选地址，并在已有活跃服务器时直接转发进壳，长按应用图标的 shortcut 是返回入口。`MainActivity` 在桥初始化前通过 Builder 构造 `CapConfig`。Builder 不从 `capacitor.config.json` 继承任何值，因此每个声明值都被显式复制——包括携带推送展示选项的 plugins 对象，以及 Builder 默认值与解析值相反的日志和初始焦点标志。移动端同时只保有一台活跃服务器；跨 origin 切换整体替换 WebView 存储。推送注册保持 Web 层驱动，跟随所配置的服务器；没有厂商推送凭据的自托管部署使用 UnifiedPush。
 
+桌面图标生成脚本读取 `apps/desktop-shell/shell/firefly.svg`，贡献者无需检出 Android 项目即可重新生成桌面图标。Android 启动器保留独立的图案文件，为自适应图标蒙版留出边距。
+
 ## 考虑过的方案
 
 **按部署做构建时品牌定制。**为每个组织重新构建壳会把分发问题重新推给每个部署者，也无法服务同属两个组织的用户。

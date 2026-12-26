@@ -16,6 +16,8 @@ The desktop shell at `apps/desktop-shell` is a thin Electron application that lo
 
 The Android shell chooses its server at runtime instead of build time. `ServerConfigActivity` is the launcher entry: it manages the server list, probes candidates, and forwards straight into the shell once an active server exists, with an app-icon shortcut as the way back in. `MainActivity` constructs its `CapConfig` through the Builder before the bridge initializes. The Builder inherits nothing from `capacitor.config.json`, so every declared value is copied explicitly — including the plugins object that carries the push presentation options and the logging and initial-focus flags whose Builder defaults invert the parsed ones. Mobile keeps one active server at a time; crossing origins replaces the WebView storage wholesale. Push registration stays web-layer driven and follows whatever server is configured, and self-hosted deployments without vendor push credentials use UnifiedPush.
 
+The desktop icon renderer reads `apps/desktop-shell/shell/firefly.svg` so contributors can regenerate the desktop assets without an Android checkout. The Android launcher keeps its own artwork with room for its adaptive icon mask.
+
 ## Alternatives considered
 
 **Build-time branding per deployment.** Rebuilding the shell for every organization reintroduces the distribution problem for every deployer and cannot serve users who belong to two organizations at once.

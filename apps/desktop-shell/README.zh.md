@@ -58,6 +58,4 @@ sha256 校验把产物挂到草稿 release。
 
 ## 图标
 
-`npm run icons` 将萤火虫图案（`shell/firefly.svg`，与安卓壳共用）渲染为
-`build/icon.png`、`icon.ico`、`icon.icns`。图案变更后须一并提交重新生成
-的产物。
+在仓库根目录运行 `npm run icons --prefix apps/desktop-shell`，将 `shell/firefly.svg` 渲染为 `build/icon.png` 和 `build/icon.ico`。在 macOS 上，`iconutil` 还会生成 `build/icon.icns`。图案变更后，在 macOS 上重新生成这三个文件，并与 SVG 一起提交。

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop-shell/README.md
 document:
-  en: 267b4187044aa8ad35b245b82a9c46eed9388fb5
-  zh: 464b8ac6021ffa9ef9b091d9c84c4e32766a2720
+  en: 4781600a7dfc6321509fc461f52878a3de2a081f
+  zh: 7bed231427bec14572cc4a87cba45b0f56936735
 /coharness-desktop-shell:
   en: 39ee63b544e1e9bb
   zh: 345c0a663abfdd21
@@ -18,5 +18,5 @@ document:
   en: a1a14c2d032ad332
   zh: f61dad454323874f
 /coharness-desktop-shell/icons:
-  en: d561cd947bfdd242
-  zh: 54a95c7435eb1788
+  en: 5fbd7121c04813f3
+  zh: e73adc2470d9c9a6

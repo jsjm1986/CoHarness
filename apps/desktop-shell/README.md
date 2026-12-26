@@ -67,6 +67,4 @@ instructions.
 
 ## Icons
 
-`npm run icons` rasterizes the firefly artwork (`shell/firefly.svg`, shared
-with the Android shell) into `build/icon.png`, `icon.ico`, and `icon.icns`.
-Commit the regenerated outputs with any artwork change.
+From the repository root, run `npm run icons --prefix apps/desktop-shell` to render `shell/firefly.svg` into `build/icon.png` and `build/icon.ico`. On macOS, `iconutil` also generates `build/icon.icns`. When the artwork changes, regenerate all three files on macOS and commit them with the SVG.
