@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DeploymentContextSnapshot, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import type { UserDocLocationPage } from '@deepseek-ai/dsh-userdoc'
 import type { UserDocDirectoryIdType, UserDocDirectoryRef, UserDocScope } from '../src/client/documents-client.ts'
 import { en } from '../src/client/locales.ts'
 import { SaveToDocumentsDialog } from '../src/client/SaveToDocumentsDialog.tsx'
@@ -540,6 +541,8 @@ describe('SaveToDocumentsDialog', () => {
       fileName: 'doc.md',
       fileNameError: false,
       loadingScopes: false,
+      moreScopes: false,
+      scopePageFailed: false,
       scopes: [
         { key: 'p', kind: 'personal' as const, label: 'Personal Documents', description: 'Mac Mini', scope: { kind: 'personal' as const } },
         { key: 'p2', kind: 'project' as const, label: 'Alpha', scope: { kind: 'project' as const, projectId: 1 } },
@@ -575,6 +578,7 @@ describe('SaveToDocumentsDialog', () => {
         onToggleNewFolder={onToggleNewFolder}
         onNewFolderNameChange={onNewFolderNameChange}
         onCreateFolder={onCreateFolder}
+        onLoadMoreScopes={vi.fn()}
         onRetryFolders={onRetryFolders}
         onSubmit={onSubmit}
         onCancelSave={onCancelSave}
@@ -627,6 +631,7 @@ describe('SaveToDocumentsDialog', () => {
         onToggleNewFolder={onToggleNewFolder}
         onNewFolderNameChange={onNewFolderNameChange}
         onCreateFolder={onCreateFolder}
+        onLoadMoreScopes={vi.fn()}
         onRetryFolders={onRetryFolders}
         onSubmit={onSubmit}
         onCancelSave={onCancelSave}
@@ -666,6 +671,7 @@ describe('SaveToDocumentsDialog', () => {
           onToggleNewFolder={onToggleNewFolder}
           onNewFolderNameChange={onNewFolderNameChange}
           onCreateFolder={onCreateFolder}
+          onLoadMoreScopes={vi.fn()}
           onRetryFolders={onRetryFolders}
           onSubmit={onSubmit}
           onCancelSave={onCancelSave}
@@ -679,4 +685,167 @@ describe('SaveToDocumentsDialog', () => {
     fireEvent.click(screen.getAllByText('Cancel').at(-1)!)
     expect(onCancelSave).toHaveBeenCalledTimes(1)
   })
+})
+
+it.each(['resolve', 'reject'] as const)('keeps the next upload destination when a previous folder request ends in %s', async (outcome) => {
+  const deferred = Promise.withResolvers<UserDocDirectoryRef>()
+  const client = makeClient({ createDirectory: vi.fn(() => deferred.promise) })
+  const { store } = makeStore({ createClient: () => client })
+  const open = async (fileName: string) => {
+    store.open({ kind: 'text', fileName, mediaType: 'text/plain', text: 'hello' })
+    await waitFor(() => { expect(store.state.getSnapshot().loadingFolders).toBe(false) })
+  }
+  await open('initial.txt')
+  store.setNewFolderName('old')
+  const pending = store.createFolder()
+  store.close()
+  await open('second.txt')
+  store.selectFolder('reports' as UserDocDirectoryIdType)
+  client.listDirectories.mockResolvedValueOnce({
+    directories: [{ directoryId: 'old' as UserDocDirectoryIdType, name: 'old', path: '/docs/old', modifiedAt: 1 }],
+  })
+  if (outcome === 'resolve') deferred.resolve({ directoryId: 'old' as UserDocDirectoryIdType, name: 'old', path: '/docs/old', modifiedAt: 1 })
+  else deferred.reject(new Error('old directory unavailable'))
+  await pending
+  expect(store.state.getSnapshot().error).toBeNull()
+  await store.submit()
+  expect(client.upload.mock.calls[0]?.[0].name).toBe('second.txt')
+  store.dispose()
+  expect(client.upload.mock.calls[0]?.[1]).toBe('reports')
+})
+
+it('save dialog can find the only writable destination on page two', async () => {
+  const readLocations = vi
+    .fn()
+    .mockResolvedValueOnce({
+      nextCursor: 'two',
+      items: [
+        {
+          name: 'ro',
+          nodeName: 'A',
+          mode: 'ro',
+          scope: { kind: 'project', projectId: 7, nodeId: NODE_A, nodeName: 'A' },
+        },
+      ],
+    })
+    .mockResolvedValueOnce({
+      nextCursor: null,
+      items: [
+        {
+          name: 'rw',
+          nodeName: 'B',
+          mode: 'rw',
+          scope: { kind: 'project', projectId: 8, nodeId: NODE_B, nodeName: 'B' },
+        },
+      ],
+    })
+  const { store } = makeStore({ readLocations })
+  store.open({ kind: 'text', fileName: 'second.txt', mediaType: 'text/plain', text: 'hello' })
+  await waitFor(() => { expect(store.state.getSnapshot().loadingScopes).toBe(false) })
+  expect(readLocations).toHaveBeenLastCalledWith(expect.any(AbortSignal), 'two')
+  expect(store.state.getSnapshot().scopes.map(option => option.label)).toEqual(['rw'])
+  const empty = store.state.getSnapshot().noWritableScope
+  store.dispose()
+  expect(empty).toBe(false)
+})
+
+it.each(['network', 'repeated cursor'])('blocks writes until a writable destination is known after a %s failure', async (failure) => {
+  const first: UserDocLocationPage = { items: [], nextCursor: 'two' }
+  const retry = Promise.withResolvers<UserDocLocationPage>()
+  const readLocations = vi.fn<NonNullable<SaveToDocumentsDeps['readLocations']>>().mockResolvedValueOnce(first)
+  if (failure === 'network') readLocations.mockRejectedValueOnce(new Error('offline'))
+  else readLocations.mockResolvedValueOnce(first)
+  readLocations.mockReturnValueOnce(retry.promise)
+  const { store, client } = makeStore({ readLocations })
+  try {
+    store.open({ kind: 'text', fileName: 'team.txt', mediaType: 'text/plain', text: 'test' })
+    await waitFor(() => { expect(store.state.getSnapshot().scopePageFailed).toBe(true) })
+    const view = () => (
+      <SaveToDocumentsDialog
+        state={store.state.getSnapshot()} toast={null} t={translate}
+        onLoadMoreScopes={() => { store.loadMoreScopes() }} onClose={vi.fn()} onFileNameChange={vi.fn()}
+        onSelectScope={vi.fn()} onSelectFolder={vi.fn()} onToggleNewFolder={vi.fn()} onNewFolderNameChange={vi.fn()}
+        onCreateFolder={vi.fn()} onRetryFolders={vi.fn()} onSubmit={vi.fn()} onCancelSave={vi.fn()}
+        onDismissToast={vi.fn()} onOpenDocuments={vi.fn()}
+      />
+    )
+    const { rerender } = render(view())
+    const save = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Save' })
+    expect(screen.getByText(translate('save.scope.loadFailed'))).toBeTruthy()
+    expect(save().disabled).toBe(true)
+    store.setNewFolderName('team')
+    await store.createFolder()
+    await store.submit()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    store.loadMoreScopes()
+    rerender(view())
+    expect(screen.queryByText('New folder')).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'More document locations' }).disabled).toBe(true)
+    await store.createFolder()
+    await store.submit()
+    expect(client.createDirectory).not.toHaveBeenCalled()
+    expect(client.upload).not.toHaveBeenCalled()
+    expect(readLocations).toHaveBeenCalledTimes(3)
+    expect(readLocations).toHaveBeenLastCalledWith(expect.any(AbortSignal), 'two')
+    retry.resolve({
+      items: [{ mode: 'rw', name: 'mine', nodeName: 'A', scope: { kind: 'personal', nodeId: NODE_A } }],
+      nextCursor: 'three',
+    })
+    await waitFor(() => { expect(store.state.getSnapshot().loadingFolders).toBe(false) })
+    rerender(view())
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'More document locations' }).disabled).toBe(false)
+    expect(save().disabled).toBe(false)
+    expect(screen.getByText('New folder')).toBeTruthy()
+  } finally {
+    store.dispose()
+  }
+})
+
+it('ignores a page fetched for a previously closed save dialog', async () => {
+  const stale = Promise.withResolvers<UserDocLocationPage>()
+  const readLocations = vi.fn<NonNullable<SaveToDocumentsDeps['readLocations']>>()
+    .mockResolvedValueOnce({ items: [], nextCursor: 'two' })
+    .mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(undefined)
+  const { store } = makeStore({ readLocations })
+  try {
+    store.open({ kind: 'text', fileName: 'old.txt', mediaType: 'text/plain', text: 'a' })
+    await waitFor(() => { expect(readLocations).toHaveBeenCalledTimes(2) })
+    store.close()
+    store.open({ kind: 'text', fileName: 'new.txt', mediaType: 'text/plain', text: 'b' })
+    await waitFor(() => { expect(store.state.getSnapshot().loadingFolders).toBe(false) })
+    expect(readLocations).toHaveBeenLastCalledWith(expect.any(AbortSignal), undefined)
+    const current = store.state.getSnapshot()
+    await act(async () => { stale.resolve({ items: [], nextCursor: null }) })
+    expect(store.state.getSnapshot()).toBe(current)
+  } finally {
+    store.dispose()
+  }
+})
+
+it('retains the selected folder across a failed continuation and retry', async () => {
+  const personal = { mode: 'rw', name: 'mine', nodeName: 'A', scope: { kind: 'personal', nodeId: NODE_A, nodeName: 'A' } }
+  const project = { mode: 'rw', name: 'reports', nodeName: 'B', scope: { kind: 'project', projectId: 8, nodeId: NODE_B, nodeName: 'B' } }
+  const readLocations = vi.fn()
+    .mockResolvedValueOnce({ nextCursor: 'more', items: [personal] })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ nextCursor: null, items: [project] })
+  const { store } = makeStore({ readLocations })
+  try {
+    store.open({ kind: 'text', fileName: 'note.txt', mediaType: 'text/plain', text: 'test' })
+    await waitFor(() => { expect(store.state.getSnapshot().loadingFolders).toBe(false) })
+    const key = store.state.getSnapshot().selectedScopeKey
+    store.selectFolder('reports' as UserDocDirectoryIdType)
+    store.loadMoreScopes()
+    await waitFor(() => { expect(store.state.getSnapshot().scopePageFailed).toBe(true) })
+    expect(store.state.getSnapshot().noWritableScope).toBe(false)
+    store.loadMoreScopes()
+    await waitFor(() => { expect(store.state.getSnapshot().scopes).toHaveLength(2) })
+    expect(readLocations).toHaveBeenLastCalledWith(expect.any(AbortSignal), 'more')
+    expect(store.state.getSnapshot()).toMatchObject({
+      selectedScopeKey: key, selectedDirectoryId: 'reports', scopePageFailed: false, moreScopes: false,
+    })
+  } finally {
+    store.dispose()
+  }
 })

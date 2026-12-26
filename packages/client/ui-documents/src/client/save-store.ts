@@ -56,6 +56,8 @@ export interface SaveToDocumentsState {
   readonly fileName: string
   readonly fileNameError: boolean
   readonly loadingScopes: boolean
+  readonly moreScopes: boolean
+  readonly scopePageFailed: boolean
   readonly scopes: readonly SaveDestinationScopeOption[]
   readonly selectedScopeKey: string | null
   readonly readOnlyFallback: boolean
@@ -88,7 +90,7 @@ export interface SaveToDocumentsDeps {
     UserDocClient,
     'capabilities' | 'listDirectories' | 'listScopeDirectories' | 'createDirectory' | 'createScopeDirectory' | 'upload' | 'uploadToScope'
   >
-  readonly readLocations?: (signal: AbortSignal) => Promise<UserDocLocationPage | undefined>
+  readonly readLocations?: (signal: AbortSignal, cursor?: string) => Promise<UserDocLocationPage | undefined>
   readonly readProjectNames?: (nodeId: string, projectIds: readonly number[], signal: AbortSignal) => Promise<Map<number, string>>
   readonly readScope?: (signal: AbortSignal) => Promise<{ readonly scope: DocumentsWorkspaceScope; readonly available: boolean }>
   readonly fetcher?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
@@ -106,6 +108,8 @@ const INITIAL_STATE: SaveToDocumentsState = {
   fileName: '',
   fileNameError: false,
   loadingScopes: false,
+  moreScopes: false,
+  scopePageFailed: false,
   scopes: [],
   selectedScopeKey: null,
   readOnlyFallback: false,
@@ -198,6 +202,8 @@ export class SaveToDocumentsStore implements UserDocSaveService {
   private toastSeq = 0
   private scopeGeneration = 0
   private folderGeneration = 0
+  private nextScopeCursor: string | undefined
+  private createAbort: AbortController | undefined
   private scopeAbort: AbortController | undefined
   private folderAbort: AbortController | undefined
   private saveAbort: AbortController | undefined
@@ -227,7 +233,7 @@ export class SaveToDocumentsStore implements UserDocSaveService {
     void this.loadScopes()
   }
 
-  /** Close the dialog, aborting any pending scope/folder read or active upload. */
+  /** Close the dialog and cancel location reads, folder creation and uploads. */
   close(): void {
     this.cancelInFlight()
     this.state.set(INITIAL_STATE)
@@ -259,7 +265,9 @@ export class SaveToDocumentsStore implements UserDocSaveService {
     if (current.saving || current.selectedScopeKey === key) return
     const target = current.scopes.find(item => item.key === key)
     if (target === undefined) return
+    this.createAbort?.abort()
     this.patchState({
+      creatingFolder: false,
       selectedScopeKey: key,
       selectedDirectoryId: ROOT_DIRECTORY_ID,
       newFolderOpen: false,
@@ -275,7 +283,8 @@ export class SaveToDocumentsStore implements UserDocSaveService {
    * @param directoryId - destination directory id (`''` for root).
    */
   selectFolder(directoryId: UserDocDirectoryIdType): void {
-    this.patchState({ selectedDirectoryId: directoryId, error: null })
+    this.createAbort?.abort()
+    this.patchState({ creatingFolder: false, selectedDirectoryId: directoryId, error: null })
   }
 
   /**
@@ -309,7 +318,8 @@ export class SaveToDocumentsStore implements UserDocSaveService {
   /** Create a new folder under the currently selected directory and select it. */
   async createFolder(): Promise<void> {
     const current = this.state.getSnapshot()
-    if (current.creatingFolder || current.saving) return
+    if (!current.open || current.creatingFolder || current.saving || current.noWritableScope
+      || (current.scopes.length === 0 && (current.scopePageFailed || current.loadingScopes))) return
     const name = current.newFolderName.trim()
     if (!isValidDocumentEntryName(name)) {
       this.patchState({ newFolderError: true })
@@ -317,12 +327,15 @@ export class SaveToDocumentsStore implements UserDocSaveService {
     }
     const scope = current.scopes.find(item => item.key === current.selectedScopeKey)?.scope
     const parentId = current.selectedDirectoryId
-    this.patchState({ creatingFolder: true, error: null })
     const controller = new AbortController()
+    this.createAbort = controller
+    this.patchState({ creatingFolder: true, error: null })
     try {
-      const created = scope === undefined
-        ? await this.client.createDirectory(parentId, name, controller.signal)
-        : await this.client.createScopeDirectory(scope, parentId, name, controller.signal)
+      const request = scope === undefined
+        ? this.client.createDirectory(parentId, name, controller.signal)
+        : this.client.createScopeDirectory(scope, parentId, name, controller.signal)
+      const created = await request
+      if (controller.signal.aborted) return
       this.patchState({
         creatingFolder: false,
         newFolderOpen: false,
@@ -332,7 +345,9 @@ export class SaveToDocumentsStore implements UserDocSaveService {
       })
       await this.loadFolders(scope, created.directoryId)
     } catch (error: unknown) {
-      this.patchState({ creatingFolder: false, error: messageOf(error) })
+      if (!controller.signal.aborted) this.patchState({ creatingFolder: false, error: messageOf(error) })
+    } finally {
+      if (this.createAbort === controller) this.createAbort = undefined
     }
   }
 
@@ -346,7 +361,8 @@ export class SaveToDocumentsStore implements UserDocSaveService {
   /** Transfer the source into the chosen destination space & folder via `resumable-v1`. */
   async submit(): Promise<void> {
     const current = this.state.getSnapshot()
-    if (!current.open || current.source === null || current.saving || current.noWritableScope) return
+    if (!current.open || current.source === null || current.saving || current.creatingFolder || current.noWritableScope
+      || current.loadingScopes || (current.scopePageFailed && current.scopes.length === 0)) return
     const trimmedName = current.fileName.trim()
     if (!isValidDocumentEntryName(trimmedName)) {
       this.patchState({ fileNameError: true })
@@ -405,12 +421,26 @@ export class SaveToDocumentsStore implements UserDocSaveService {
   }
 
   private cancelInFlight(): void {
+    this.nextScopeCursor = undefined
+    this.createAbort?.abort()
+    this.createAbort = undefined
     this.scopeAbort?.abort()
     this.scopeAbort = undefined
     this.folderAbort?.abort()
     this.folderAbort = undefined
     this.saveAbort?.abort()
     this.saveAbort = undefined
+  }
+
+  /** Continue from the first unread page, retaining the chosen directory when appending. */
+  loadMoreScopes(): void {
+    const current = this.state.getSnapshot()
+    if (!current.open || current.loadingScopes || !current.moreScopes || current.saving || current.creatingFolder) return
+    this.patchState({
+      loadingScopes: true, scopePageFailed: false,
+      loadingFolders: current.scopes.length === 0 || current.loadingFolders,
+    })
+    void this.loadScopes()
   }
 
   private async loadScopes(): Promise<void> {
@@ -421,8 +451,9 @@ export class SaveToDocumentsStore implements UserDocSaveService {
     const deployment = this.deps.getDeployment()
     const allowedNodeId = deployment.aggregateComputers ? undefined : deployment.context?.entry.nodeId
 
-    const [locations, scopeRead] = await Promise.all([
-      (this.deps.readLocations ?? readDocumentLocations)(controller.signal).catch(() => undefined),
+    const readPage = this.deps.readLocations ?? readDocumentLocations
+    const [initialPage, scopeRead] = await Promise.all([
+      readPage(controller.signal, this.nextScopeCursor).catch(() => undefined),
       (this.deps.readScope ?? readDocumentsScopeResult)(controller.signal).catch(() => ({ scope: { kind: 'personal' as const }, available: false })),
     ])
     if (isStale()) return
@@ -430,10 +461,27 @@ export class SaveToDocumentsStore implements UserDocSaveService {
     const currentScope = scopeRead.scope
     const currentReadOnly = currentScope.kind === 'project' && currentScope.mode === 'ro'
 
-    if (locations !== undefined) {
-      const filtered = locations.items.filter(item =>
-        item.mode === 'rw' && (allowedNodeId === undefined || item.scope.nodeId === allowedNodeId),
-      )
+    if (initialPage !== undefined || this.nextScopeCursor !== undefined) {
+      let page = initialPage
+      const seen = new Set<string>()
+      const writable = (item: UserDocLocationPage['items'][number]): boolean =>
+        item.mode === 'rw' && (allowedNodeId === undefined || item.scope.nodeId === allowedNodeId)
+      // Skip read-only pages. Once there is a choice the user controls further reads.
+      while (page !== undefined && !page.items.some(writable) && page.nextCursor !== null) {
+        const cursor = page.nextCursor
+        if (seen.has(cursor)) { page = undefined; break }
+        seen.add(cursor)
+        this.nextScopeCursor = cursor
+        page = await readPage(controller.signal, cursor).catch(() => undefined)
+        if (isStale()) return
+      }
+      if (page === undefined) {
+        this.patchState({ loadingScopes: false, loadingFolders: false, moreScopes: true, scopePageFailed: true })
+        return
+      }
+      this.nextScopeCursor = page.nextCursor ?? undefined
+      const moreScopes = this.nextScopeCursor !== undefined
+      const filtered = page.items.filter(writable)
       const pendingByNode = new Map<string, number[]>()
       for (const item of filtered) {
         if (item.metadataOnNode === true && item.scope.kind === 'project' && item.scope.nodeId !== undefined) {
@@ -467,12 +515,19 @@ export class SaveToDocumentsStore implements UserDocSaveService {
           scope,
         }
       })
+      const previous = this.state.getSnapshot().scopes
+      if (previous.length > 0) {
+        const existing = new Set(previous.map(option => option.key))
+        this.patchState({ loadingScopes: false, moreScopes, scopes: [...previous, ...options.filter(option => !existing.has(option.key))] })
+        return
+      }
       const [first] = options
       if (first === undefined) {
         this.patchState({
           loadingScopes: false,
           loadingFolders: false,
           noWritableScope: true,
+          moreScopes: false,
           scopes: [],
           selectedScopeKey: null,
         })
@@ -481,6 +536,7 @@ export class SaveToDocumentsStore implements UserDocSaveService {
       const preferred = pickDefaultScope(first, options, currentScope, currentReadOnly)
       this.patchState({
         loadingScopes: false,
+        moreScopes,
         scopes: options,
         selectedScopeKey: preferred.key,
         readOnlyFallback: currentReadOnly,

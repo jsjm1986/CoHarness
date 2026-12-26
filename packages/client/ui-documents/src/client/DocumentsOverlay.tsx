@@ -19,6 +19,7 @@ export interface SaveToDocumentsActions {
   readonly setNewFolderOpen: (open: boolean) => void
   readonly setNewFolderName: (value: string) => void
   readonly createFolder: () => void
+  readonly loadMoreScopes: () => void
   readonly retryFolders: () => void
   readonly submit: () => void
   readonly cancelSave: () => void
@@ -69,6 +70,7 @@ function SaveToDocumentsOverlaySlot({
       onToggleNewFolder={actions.setNewFolderOpen}
       onNewFolderNameChange={actions.setNewFolderName}
       onCreateFolder={actions.createFolder}
+      onLoadMoreScopes={actions.loadMoreScopes}
       onRetryFolders={actions.retryFolders}
       onSubmit={actions.submit}
       onCancelSave={actions.cancelSave}

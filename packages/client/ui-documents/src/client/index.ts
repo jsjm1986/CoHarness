@@ -87,6 +87,7 @@ export function apply(ctx: ClientContext): void {
     setNewFolderOpen: (open) => { saveStore.setNewFolderOpen(open) },
     setNewFolderName: (value) => { saveStore.setNewFolderName(value) },
     createFolder: () => { void saveStore.createFolder() },
+    loadMoreScopes: () => { saveStore.loadMoreScopes() },
     retryFolders: () => { saveStore.retryFolders() },
     submit: () => { void saveStore.submit() },
     cancelSave: () => { saveStore.cancelSave() },

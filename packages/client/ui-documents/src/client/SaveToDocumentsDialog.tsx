@@ -30,6 +30,7 @@ export interface SaveToDocumentsDialogProps {
   readonly onToggleNewFolder: (open: boolean) => void
   readonly onNewFolderNameChange: (value: string) => void
   readonly onCreateFolder: () => void
+  readonly onLoadMoreScopes: () => void
   readonly onRetryFolders: () => void
   readonly onSubmit: () => void
   readonly onCancelSave: () => void
@@ -55,6 +56,7 @@ export function SaveToDocumentsDialog({
   onToggleNewFolder,
   onNewFolderNameChange,
   onCreateFolder,
+  onLoadMoreScopes,
   onRetryFolders,
   onSubmit,
   onCancelSave,
@@ -69,6 +71,7 @@ export function SaveToDocumentsDialog({
     && !state.loadingScopes
     && !state.loadingFolders
     && !state.noWritableScope
+    && (!state.scopePageFailed || hasScopes)
     && state.fileName.trim().length > 0
 
   const progressText = state.progress === null
@@ -135,7 +138,16 @@ export function SaveToDocumentsDialog({
             <p className={css.errorBanner} role="alert">{t('save.failed', { message: state.error })}</p>
           )}
 
-          {!state.noWritableScope && (
+          {state.moreScopes && (
+            <div className={css.folderNotice}>
+              {state.scopePageFailed && <span role="alert">{t('save.scope.loadFailed')}</span>}
+              <Button variant="ghost" size="sm" disabled={busy || state.loadingScopes} onClick={onLoadMoreScopes}>
+                {state.scopePageFailed ? t('scope.retry') : t('computer.more')}
+              </Button>
+            </div>
+          )}
+
+          {!state.noWritableScope && (!state.scopePageFailed || hasScopes) && (
             <div className={hasScopes ? css.columns : css.singleColumn}>
               {hasScopes && (
                 <DocumentDestinationPicker
