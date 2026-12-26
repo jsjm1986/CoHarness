@@ -4297,12 +4297,6 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       const origin = req.headers.origin
       if (origin !== undefined && !cfg.publicOrigins.includes(origin)) { upgradeStatus = 403; socket.destroy(); return }
       if (pathname === '/api/browser-profiles/ws' || pathname === '/api/browser-profiles/vnc') {
-        if (deps.browserProfiles === undefined || !deps.browserProfiles.enabled) {
-          upgradeStatus = 503
-          const body = '{"error":"browser-profiles-unavailable"}'
-          socket.end(`HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
-          return
-        }
         if (requestUrl.searchParams.has('dshShare')) {
           upgradeStatus = 403
           const body = '{"error":"browser-profile-share-forbidden"}'
@@ -4321,9 +4315,20 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
           socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
           return
         }
+        if ((requestUrl.searchParams.has('dshRuntime') || requestUrl.searchParams.has('dshNode'))
+          && await deps.nodeServiceProxy?.upgrade(req, socket, head, session.user)) {
+          upgradeStatus = 101
+          return
+        }
+        if (deps.browserProfiles === undefined || !deps.browserProfiles.enabled) {
+          upgradeStatus = 503
+          const body = '{"error":"browser-profiles-unavailable"}'
+          socket.end(`HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+          return
+        }
         const accepted = pathname === '/api/browser-profiles/vnc'
-          ? await deps.browserProfiles.broker.acceptVncUpgrade(req, socket, head, ticket)
-          : await deps.browserProfiles.broker.acceptUpgrade(req, socket, head, ticket)
+          ? await deps.browserProfiles.broker.acceptVncUpgrade(req, socket, head, ticket, session.user.id)
+          : await deps.browserProfiles.broker.acceptUpgrade(req, socket, head, ticket, session.user.id)
         upgradeStatus = accepted ? 101 : 403
         return
       }

@@ -1076,6 +1076,7 @@ export function createRuntimeApiHandler(
           ? undefined
           : assertionFor(req, deps.principals, subject, true)
         const value = await handleRuntimeBrowserProfiles(deps.browserProfiles, {
+          authorizeExecution: sessionId => execution.authorize(subject, { sessionId, capability: 'execute' }),
           req, url, body, subject, ...(claims === undefined ? {} : { claims }), context: deps.context,
         })
         if (value === undefined) return false

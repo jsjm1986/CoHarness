@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/tool-catalog.md
 document:
-  en: 183be1d349f9ef4e7417b1f43c3d247da10b6131
-  zh: dd2da5fe7f627bf0aac6882c6717fe8753337409
+  en: f63565b208698f3cd2e4f31bb4dc854545cfba68
+  zh: e1f3bbcc3799c07206a0a1bddd491563ace6e198
 /:
   en: 0be8ffbf23193557
   zh: ce2c69aa86875171
@@ -12,8 +12,8 @@ document:
   en: ddbe8316ec6b1363
   zh: b2d705c03641df84
 /tool-schema-catalog/tool-package-map:
-  en: 2e26e33f371254c5
-  zh: c87756a6ce069f5f
+  en: 05fa84d922a213d4
+  zh: 04a097867a072ea4
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -213,8 +213,8 @@ document:
   en: 3c7e79fad704c1ec
   zh: 49e7b009339a70ee
 /tool-schema-catalog/deepseek-ai-dsh-tool-browser-profile/browser-profile-use:
-  en: aec7b2bae6903345
-  zh: 9b36420b282a6663
+  en: 6ed6131d73337409
+  zh: eeaf312273d37a9a
 /tool-schema-catalog/deepseek-ai-dsh-tool-lsp:
   en: 32982123b1f0e5bc
   zh: 32982123b1f0e5bc

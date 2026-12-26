@@ -58,18 +58,27 @@ Mount alongside `gatewayRuntime` in a managed Runtime composition:
 <a id="model-experience"></a>
 ## Model Experience
 
-None directly; model tools live in `@deepseek-ai/dsh-tool-browser-profile`.
+### Authorization results
+
+#### What the model sees
+
+The tools show identities available to the caller. Background project tasks require verified execution actors and current memberships. The Gateway denies `browser_profile_use` when authorization is missing.
+
+#### Token effect
+
+The provider adds no prompt text. Authorization determines how many identities the tools return.
 
 #### KV Cache effect
 
-This provider adds no prompt text or tools.
+Access checks leave the request prefix unchanged.
+
+## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
-## Known Limitations and Deferred Work
 
 - **Gateway required** — standalone local CLI runs without `gatewayRuntime` cannot use this provider.
 
 <a id="dev-note"></a>
-## Dev Note
+### Dev Note
 
 None.

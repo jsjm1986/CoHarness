@@ -266,7 +266,7 @@ export class GatewayBrowserProfiles extends BrowserProfiles {
     }
     return {
       releasedLeaseId: typeof payload.releasedLeaseId === 'string' ? BrowserLeaseId(payload.releasedLeaseId) : null,
-      promotedNext: payload.promotedLease !== null && payload.promotedLease !== undefined,
+      promotedNext: payload.promotedNext === true,
     }
   }
 

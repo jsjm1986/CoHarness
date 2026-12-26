@@ -14,16 +14,33 @@ vi.mock('./pages/UsagePage.tsx', () => ({ UsagePage: () => <h1>用量页面</h1>
 vi.mock('./pages/AuditPage.tsx', () => ({ AuditPage: () => <h1>审计页面</h1> }))
 vi.mock('./pages/ArchivesPage.tsx', () => ({ ArchivesPage: () => <h1>归档页面</h1> }))
 vi.mock('./pages/SessionSharesPage.tsx', () => ({ SessionSharesPage: () => <h1>会话分享页面</h1> }))
-vi.mock('./pages/BrowserProfilesPage.tsx', () => ({ BrowserProfilesPage: () => <h1>浏览器身份页面</h1> }))
 vi.mock('./pages/TerminalsPage.tsx', () => ({ TerminalsPage: () => <h1>终端页面</h1> }))
 vi.mock('./pages/DesktopsPage.tsx', () => ({ DesktopsPage: () => <h1>桌面页面</h1> }))
 
 describe('App', () => {
+  const entry = { nodeId: '10000000-0000-4000-8000-000000000001', name: 'Center' }
+  const nodeId = '61f22202-1c02-4a3c-8d34-f11222333444'
+  const base = `/admin/computers/${nodeId}`
+  const engineUrl = `/admin/api/browser-profiles/engine?dshNode=${nodeId}`
+  const listUrl = `/admin/api/browser-profiles?dshNode=${nodeId}`
+
   beforeEach(() => {
     window.history.replaceState({}, '', '/admin/')
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/account/api/deployment/context') return Response.json({
+        entry, mode: 'multi', revision: '1', primary: { ...entry, origin: 'https://primary.test' },
+        scope: 'organization', role: 'primary', refreshAfterMs: 30000, legacyMigrationRequired: false,
+      })
+      if (url === engineUrl) return Response.json({
+        enabled: true, nodeId, engine: { available: true, executablePath: '/usr/bin/chromium', hasXvfb: true },
+        hostMountAllowedRoots: [], defaultDeniedUrlPatterns: [],
+      })
+      if (url === listUrl) return Response.json({ items: [], nodeId })
+      throw new Error(`Unexpected Admin request ${url}`)
+    }))
   })
 
-  afterEach(() => cleanup())
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
   it('keeps every destination reachable through the desktop nav or compact mobile menu', async () => {
     render(<App />)
@@ -78,7 +95,6 @@ describe('App', () => {
       view.unmount()
       expect(document.documentElement.lang).toBe(previousLang)
     } finally {
-      vi.unstubAllGlobals()
       document.documentElement.lang = previousLang
     }
   })
@@ -91,7 +107,6 @@ describe('App', () => {
   })
 
   it('retains the selected computer across existing Admin navigation', async () => {
-    const base = '/admin/computers/61f22202-1c02-4a3c-8d34-f11222333444'
     window.history.replaceState({}, '', `${base}/`)
     render(<App />)
     const desktop = screen.getAllByRole('navigation', { name: '管理导航' })[0]!
@@ -100,6 +115,21 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: '项目页面' })).toBeTruthy()
     expect(window.location.pathname).toBe(`${base}/projects`)
     expect(within(desktop).getByRole('link', { name: '用户' }).getAttribute('href')).toBe(`${base}`)
+  })
+
+  it('loads browser identities and engine status for the selected computer from the mobile menu', async () => {
+    window.history.replaceState({}, '', `${base}/projects`)
+    render(<App />)
+    await userEvent.click(screen.getByRole('button', { name: '更多管理功能' }))
+    const menu = within(screen.getByRole('dialog', { name: '更多管理功能' }))
+    await userEvent.click(menu.getByRole('link', { name: '浏览器身份' }))
+    expect(await screen.findByTestId('engine-status')).toBeTruthy()
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(expect.arrayContaining([
+      '/account/api/deployment/context', engineUrl, listUrl,
+    ]))
+    expect(screen.getByText('暂无受管浏览器身份')).toBeTruthy()
+    expect(window.location.pathname).toBe(`${base}/browser-profiles`)
+    expect(screen.queryByRole('dialog', { name: '更多管理功能' })).toBeNull()
   })
 
   it('refuses an invalid computer address before mounting management pages', () => {

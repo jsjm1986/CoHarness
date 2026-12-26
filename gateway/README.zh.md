@@ -187,6 +187,15 @@ Windows 上的维护回放给各自的临时目录设置 Gateway 的私有 ACL�
 
 读取触发的目录索引写入独立于读取响应申请当前维护准入。变更请求保留已获准的写入计数，直到处理器结束；其延后索引更新在入队时独立保留写入计数，包括等待前序投递的时间。维护期间拒绝新的索引对齐，同时允许已接收的变更及其投递完整结束。队列始终保留原请求参与者。
 
+<a id="shared-sign-in-state"></a>
+## 共享登录状态
+
+`HGW_BROWSER_PROFILES` 默认为 `on`。设为 `off` 时，网关拒绝启动、维护和连接浏览器。每个身份的数据只存在所属节点。已授权成员可在同一根会话共同查看，其他会话按先后顺序等待。管理员强制释放、撤权或授权到期后，失去资格的窗口会断开。登录完成后点击“完成登录并释放”才会记录确认时间。
+
+将 `HGW_TEST_CHROME_PATH` 指向 Chrome，并用 `HGW_TEST_DATABASE_URL` 指定可丢弃的测试数据库。在 `gateway/` 中运行 `npx vitest run tests/browser-profiles-postgres.spec.ts`。测试使用本机回环页面验证管理员登录、项目成员协作和跨会话交接。桌面共享见[原生 Linux VNC 测试](deploy/browser-vnc/README.zh.md#native-linux-without-docker)。
+
+重置只清理网关托管的登录数据。宿主机目录可解绑，无法远程重置。需要限制网址或开发者工具的身份使用 `chromium_lite`。VNC 仅提供人工控制，要求独立的 Xvfb 桌面或 Docker 容器。机器级共享桌面无法隔离不同身份，因此不可用。
+
 <a id="performance-and-runtime-admission"></a>
 ## 性能与 Runtime 准入
 

@@ -871,15 +871,16 @@ instances.prepareRecovery = async runtime => await governanceRebuild?.execution.
 const collaborationReadCache = new CollaborationReadCache()
 const unsubscribeReadCache = localAccessMonitor.subscribe((subject) => {
   if (subject.browserProfileId !== undefined) {
-    void browserProfiles.invalidateProfile(subject.browserProfileId)
+    void browserProfiles.invalidateProfile(subject.browserProfileId).catch(error => console.warn('[browser-profiles] invalidation failed', error))
     return
   }
+  void browserProfiles.recheckAccess().catch(error => console.warn('[browser-profiles] access check failed', error))
   if (subject.shareId !== undefined || subject.sharePolicy === true) return
   collaborationReadCache.invalidate(subject)
 })
 const invalidateAccess: GatewayAccessInvalidation = (subject) => {
   if (subject.browserProfileId !== undefined) {
-    void browserProfiles.invalidateProfile(subject.browserProfileId)
+    void browserProfiles.invalidateProfile(subject.browserProfileId).catch(error => console.warn('[browser-profiles] invalidation failed', error))
     return
   }
   if (subject.shareId === undefined && subject.sharePolicy !== true) collaborationReadCache.invalidate(subject)

@@ -1075,6 +1075,9 @@ importers:
       '@deepseek-ai/dsh-bash-sandbox':
         specifier: workspace:*
         version: link:../packages/shell/bash-sandbox
+      '@deepseek-ai/dsh-browser-profile-gateway':
+        specifier: workspace:*
+        version: link:../packages/browser-use/browser-profile-gateway
       '@deepseek-ai/dsh-client-connection':
         specifier: workspace:*
         version: link:../packages/client/connection
@@ -1360,6 +1363,9 @@ importers:
       '@deepseek-ai/dsh-tool-bash-persistent':
         specifier: workspace:*
         version: link:../packages/shell/tool-bash-persistent
+      '@deepseek-ai/dsh-tool-browser-profile':
+        specifier: workspace:*
+        version: link:../packages/browser-use/tool-browser-profile
       '@deepseek-ai/dsh-tool-call-timeout-policy':
         specifier: workspace:*
         version: link:../packages/guard/timeout-policy

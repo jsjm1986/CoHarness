@@ -61,7 +61,11 @@ function errorMessage(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback
 }
 
-/** Render the interactive managed Chromium canvas, tabs, queue card, and handoff bar. */
+/**
+ * Render one shared browser or its queue status.
+ * @param props - Identity, root session, display capabilities and user actions.
+ * @returns The interactive viewer or its waiting and recovery controls.
+ */
 export function ManagedBrowserSurface({
   profile,
   sessionId,
@@ -82,6 +86,10 @@ export function ManagedBrowserSurface({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const lastMoveSentRef = useRef(0)
+  const waiting = useRef<string | null>(null)
+  const attempt = useRef(0)
+  const ending = useRef(false)
+  const mounted = useRef(false)
   const onRefreshProfilesRef = useRef(onRefreshProfiles)
   onRefreshProfilesRef.current = onRefreshProfiles
   const tRef = useRef(t)
@@ -93,7 +101,7 @@ export function ManagedBrowserSurface({
   const [wsPath, setWsPath] = useState<string | null>(null)
   const [vncPassword, setVncPassword] = useState('')
   const [lease, setLease] = useState<ManagedBrowserLease | null>(null)
-  const [queueInfo, setQueueInfo] = useState<{ position: number; holder: string } | null>(null)
+  const [queueInfo, setQueueInfo] = useState<{ id: string; position: number; holder: string } | null>(null)
   const [tabs, setTabs] = useState<readonly TabInfo[]>([])
   const [urlDraft, setUrlDraft] = useState('')
   const [frameSize, setFrameSize] = useState<{ w: number; h: number }>({
@@ -103,23 +111,36 @@ export function ManagedBrowserSurface({
   const [connectAttempt, setConnectAttempt] = useState(0)
 
   const acquire = useCallback(async () => {
+    if (ending.current) return
+    const request = ++attempt.current
     if (!engineAvailable) {
       setPhase('error')
       setErrorText(tRef.current('managed.engineMissing'))
       return
     }
-    setPhase('connecting')
-    setErrorText('')
-    setNoticeText('')
+    if (!waiting.current) {
+      setPhase('connecting')
+      setErrorText('')
+      setNoticeText('')
+    }
     try {
       const res = await acquireManagedBrowserLease(profile.id, sessionId, 'human')
+      if (request !== attempt.current) {
+        if (res.status === 'queued' && !mounted.current && res.queueId !== waiting.current) {
+          await cancelManagedBrowserQueue(profile.id, sessionId, res.queueId)
+        }
+        return
+      }
       if (res.status === 'queued') {
+        setNoticeText('')
+        waiting.current = res.queueId
         setPhase('queued')
         setWsPath(null)
         setLease(null)
-        setQueueInfo({ position: res.position, holder: res.holderUsername ?? '—' })
+        setQueueInfo({ id: res.queueId, position: res.position, holder: res.holderUsername ?? '—' })
         return
       }
+      waiting.current = null
       setQueueInfo(null)
       setLease(res.lease)
       if (res.streamMode === 'vnc' && res.vncWsPath) {
@@ -134,20 +155,39 @@ export function ManagedBrowserSurface({
       setPhase('active')
       onRefreshProfilesRef.current()
     } catch (error) {
+      if (request !== attempt.current) return
+      if (waiting.current) {
+        setNoticeText(errorMessage(error, tRef.current('managed.disconnected')))
+        return
+      }
       setPhase('error')
       setErrorText(errorMessage(error, tRef.current('managed.disconnected')))
     }
   }, [engineAvailable, profile.id, sessionId])
 
   useEffect(() => {
+    mounted.current = true
     void acquire()
-  }, [acquire, connectAttempt])
+    return () => {
+      mounted.current = false
+      ++attempt.current
+      const id = waiting.current
+      waiting.current = null
+      if (id) void cancelManagedBrowserQueue(profile.id, sessionId, id).catch(() => {
+        // The unmounted view cannot retry. Refresh the catalog to show the outstanding wait.
+        onRefreshProfilesRef.current()
+      })
+    }
+  }, [acquire, connectAttempt, profile.id, sessionId])
 
   // While strictly queued, poll politely every 4s until promoted (zero preview exposure).
   useEffect(() => {
     if (phase === 'queued') {
+      let pending = false
       const timer = window.setInterval(() => {
-        void acquire()
+        if (pending) return
+        pending = true
+        void acquire().finally(() => { pending = false })
       }, 4_000)
       return () => { window.clearInterval(timer) }
     }
@@ -159,6 +199,7 @@ export function ManagedBrowserSurface({
     const ws = new WebSocket(buildManagedBrowserWsUrl(wsPath))
     wsRef.current = ws
     ws.onmessage = (event) => {
+      if (wsRef.current !== ws) return
       try {
         const msg = JSON.parse(String(event.data)) as {
           type?: string
@@ -167,7 +208,7 @@ export function ManagedBrowserSurface({
           height?: number
           tabs?: TabInfo[]
           controlOwner?: 'human' | 'agent'
-          reason?: string | null
+          handoffReason?: string | null
           message?: string
         }
         if (msg.type === 'frame' && typeof msg.data === 'string' && canvasRef.current !== null) {
@@ -175,7 +216,7 @@ export function ManagedBrowserSurface({
           img.onload = () => {
             const canvas = canvasRef.current
             /* v8 ignore next -- unmount race before async image decode settles */
-            if (canvas === null) return
+            if (canvas === null || wsRef.current !== ws) return
             const w = msg.width ?? img.width
             const h = msg.height ?? img.height
             if (canvas.width !== w || canvas.height !== h) {
@@ -190,14 +231,14 @@ export function ManagedBrowserSurface({
           setTabs(msg.tabs)
           const active = msg.tabs.find(tab => tab.active)
           if (active?.url) setUrlDraft(active.url)
-        } else if (msg.type === 'control' && (msg.controlOwner === 'human' || msg.controlOwner === 'agent')) {
+        } else if ((msg.type === 'control' || msg.type === 'state') && (msg.controlOwner === 'human' || msg.controlOwner === 'agent')) {
           const nextOwner = msg.controlOwner
           setLease(prev => (prev === null
             ? /* v8 ignore next -- lease is set before socket opens */ null
             : {
               ...prev,
               controlOwner: nextOwner,
-              handoffReason: msg.reason ?? null,
+              handoffReason: msg.handoffReason ?? null,
             }))
         } else if (msg.type === 'notice' && typeof msg.message === 'string') {
           setNoticeText(msg.message)
@@ -210,6 +251,11 @@ export function ManagedBrowserSurface({
       /* v8 ignore next -- guard against late close after unmount */
       if (wsRef.current === ws) {
         wsRef.current = null
+        const canvas = canvasRef.current
+        if (canvas) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
+        setTabs([])
+        setUrlDraft('')
+        onRefreshProfilesRef.current()
         setNoticeText(prev => prev || tRef.current('managed.disconnected'))
       }
     }
@@ -217,7 +263,7 @@ export function ManagedBrowserSurface({
       if (wsRef.current === ws) wsRef.current = null
       ws.close()
     }
-  }, [phase, wsPath])
+  }, [phase, streamMode, wsPath])
 
   const sendCmd = useCallback((cmd: Record<string, unknown>) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -263,33 +309,43 @@ export function ManagedBrowserSurface({
     })
   }
 
+  const handingOff = useRef(false)
   const handleHandoff = async (nextOwner: 'human' | 'agent') => {
+    if (handingOff.current) return
+    handingOff.current = true
     try {
-      const res = await handoffManagedBrowserLease(profile.id, sessionId, nextOwner)
+      const res = await handoffManagedBrowserLease(profile.id, sessionId, nextOwner, undefined, lease?.id)
       setLease(res.lease)
-      sendCmd({ type: 'handoff', controlOwner: nextOwner })
+      setNoticeText('')
     } catch (error) {
       setNoticeText(errorMessage(error, t('managed.disconnected')))
+    } finally {
+      handingOff.current = false
     }
   }
 
-  const handleRelease = async () => {
+  const leave = async (action: 'release' | 'cancel', id: string) => {
+    if (ending.current) return
+    ending.current = true
+    ++attempt.current
     try {
-      await releaseManagedBrowserLease(profile.id, sessionId)
-    } catch {
-      // Ignore already-released races.
+      if (action === 'cancel') {
+        const result = await cancelManagedBrowserQueue(profile.id, sessionId, id)
+        if (!result.cancelled && result.promoted) {
+          ending.current = false
+          await acquire()
+          return
+        }
+        waiting.current = null
+      } else {
+        await releaseManagedBrowserLease(profile.id, sessionId, id)
+      }
+    } catch (error) {
+      ending.current = false
+      setNoticeText(errorMessage(error, t('managed.disconnected')))
+      return
     }
     wsRef.current?.close()
-    onRefreshProfiles()
-    onReleased()
-  }
-
-  const handleCancelQueue = async () => {
-    try {
-      await cancelManagedBrowserQueue(profile.id, sessionId)
-    } catch {
-      // Ignore already-cancelled races.
-    }
     onRefreshProfiles()
     onReleased()
   }
@@ -302,7 +358,8 @@ export function ManagedBrowserSurface({
       <section className={css.queueCard} data-testid="managed-browser-queue">
         <p className={css.queueTitle}>{t('managed.queueTitle')}</p>
         <p className={css.queueDetail}>{detail}</p>
-        <Button variant="soft" size="sm" onClick={() => void handleCancelQueue()}>
+        {noticeText && <p role="alert">{noticeText}</p>}
+        <Button variant="soft" size="sm" onClick={() => void leave('cancel', queueInfo.id)}>
           {t('managed.queueCancel')}
         </Button>
       </section>
@@ -337,17 +394,20 @@ export function ManagedBrowserSurface({
             <button type="button" className={css.identityAction} onClick={() => void handleHandoff('human')}>
               {t('managed.takeOver')}
             </button>
-          ) : profile.allowAgentUse ? (
+          ) : lease !== null && profile.allowAgentUse && streamMode !== 'vnc' ? (
             <button type="button" className={css.identityAction} onClick={() => void handleHandoff('agent')}>
               {t('managed.handToAgent')}
             </button>
           ) : null}
-          <button type="button" className={css.identityAction} onClick={() => void handleRelease()}>
-            {t('managed.releaseBtn')}
-          </button>
+          {lease !== null && (
+            <button type="button" className={css.identityAction} onClick={() => void leave('release', lease.id)}>
+              {t('managed.releaseBtn')}
+            </button>
+          )}
         </span>
       </div>
 
+      {streamMode === 'vnc' && noticeText && <div role="status">{noticeText}</div>}
       {streamMode === 'vnc' && wsPath !== null ? (
         <ManagedBrowserVncCanvas
           vncWsPath={wsPath}
@@ -496,6 +556,8 @@ export function ManagedProfileModal({
   const [engineKind, setEngineKind] = useState<ManagedBrowserEngineKind>(inspected?.engineKind ?? 'chromium_lite')
   const [siteTags, setSiteTags] = useState(inspected?.siteTags.join(', ') ?? '')
   const [notes, setNotes] = useState(inspected?.notes ?? '')
+  const [acceptVnc, setAcceptVnc] = useState(false)
+  const needsVncConsent = engineKind !== 'chromium_lite' && (modal.kind === 'create' || inspected?.policy?.disableDevtools === true)
   const [editingFp, setEditingFp] = useState(modal.kind === 'create')
   const [platform, setPlatform] = useState<'' | 'macOS' | 'Windows' | 'Linux'>(inspected?.fingerprint.platform ?? '')
   const [locale, setLocale] = useState(inspected?.fingerprint.locale ?? '')
@@ -514,7 +576,9 @@ export function ManagedProfileModal({
     if (locale.trim()) out.locale = locale.trim()
     if (timezoneId.trim()) out.timezoneId = timezoneId.trim()
     if (userAgent.trim()) out.userAgent = userAgent.trim()
-    if (proxyServer.trim()) out.proxyServer = proxyServer.trim()
+    if (proxyServer.trim() !== (inspected?.fingerprint.proxyServer ?? '')) {
+      out.proxyServer = proxyServer.trim() || null
+    }
     return Object.keys(out).length === 0 ? undefined : out
   }
 
@@ -528,6 +592,7 @@ export function ManagedProfileModal({
         const res = await createPersonalBrowserProfile({
           displayName: displayName.trim(),
           engineKind,
+          ...(needsVncConsent && acceptVnc ? { disableDevtools: false } : {}),
           siteTags: tags,
           notes: notes.trim() || null,
           ...(fp ? { fingerprint: fp } : {}),
@@ -537,9 +602,10 @@ export function ManagedProfileModal({
       } else {
         await updatePersonalBrowserProfile(modal.profile.id, {
           displayName: displayName.trim() || modal.profile.displayName,
+          ...(needsVncConsent && acceptVnc ? { disableDevtools: false } : {}),
           siteTags: tags,
           notes: notes.trim() || null,
-          fingerprint: { ...fp, proxyServer: proxyServer.trim() || null },
+          ...(fp ? { fingerprint: fp } : {}),
         })
         onChanged(modal.profile.id)
         onClose()
@@ -631,7 +697,9 @@ export function ManagedProfileModal({
                 <span className={css.modalLabel}>{t('managed.modalWebgl')}</span>
                 <div className={css.fpMono}>
                   {`${modal.profile.fingerprint.webglVendor ?? ''} / ${modal.profile.fingerprint.webglRenderer}`}
-                  {modal.profile.fingerprint.audioSampleRate ? ` · ${modal.profile.fingerprint.audioSampleRate}Hz/${modal.profile.fingerprint.audioMaxChannelCount ?? 2}ch` : ''}
+                  {modal.profile.fingerprint.audioSampleRate ? t('managed.audioFormat')
+                    .replace('{rate}', String(modal.profile.fingerprint.audioSampleRate))
+                    .replace('{channels}', String(modal.profile.fingerprint.audioMaxChannelCount ?? 2)) : ''}
                 </div>
               </div>
             ) : null}
@@ -669,6 +737,12 @@ export function ManagedProfileModal({
                 </select>
               </div>
             ) : null}
+            {needsVncConsent && (
+              <label className={css.modalFieldWide}>
+                <input type="checkbox" checked={acceptVnc} onChange={(event) => { setAcceptVnc(event.currentTarget.checked) }} />
+                {t('managed.vncConsent')}
+              </label>
+            )}
             <div className={css.modalField}>
               <label className={css.modalLabel}>{t('managed.modalTags')}</label>
               <input className={css.modalInput} value={siteTags} placeholder={t('managed.tagsPlaceholder')} onChange={(e) => { setSiteTags(e.target.value) }} />
@@ -732,7 +806,7 @@ export function ManagedProfileModal({
             </>
           ) : null}
           {canEdit && (modal.kind === 'create' || editingFp) ? (
-            <Button variant="primary" size="sm" disabled={busy || (modal.kind === 'create' && !displayName.trim())} onClick={() => void handleSubmit()}>
+            <Button variant="primary" size="sm" disabled={busy || (needsVncConsent && !acceptVnc) || (modal.kind === 'create' && !displayName.trim())} onClick={() => void handleSubmit()}>
               {modal.kind === 'create' ? t('managed.modalCreate') : t('managed.modalSave')}
             </Button>
           ) : null}

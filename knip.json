@@ -36,6 +36,7 @@
   "workspaces": {
     "gateway": {
       "entry": ["src/**/*.ts", "scripts/**/*.mjs", "tests/**/*.{ts,mjs}"],
+      "ignoreBinaries": ["Xvfb", "openbox", "x11vnc"],
       "project": ["src/**/*.ts", "scripts/**/*.mjs", "tests/**/*.{ts,mjs}"]
     },
     "packages/util/package-manifest": {

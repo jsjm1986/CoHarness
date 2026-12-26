@@ -136,8 +136,8 @@ describe('GatewayBrowserProfiles', () => {
       }
       if (path.endsWith('/lease/release')) {
         return jsonResponse(releaseNull
-          ? { releasedLeaseId: null, promotedLease: null }
-          : { releasedLeaseId: '22222222-2222-4222-8222-222222222222', promotedLease: { id: 'next' } })
+          ? { releasedLeaseId: null, promotedNext: false }
+          : { releasedLeaseId: '22222222-2222-4222-8222-222222222222', promotedNext: true })
       }
       if (path.endsWith('/queue/cancel')) {
         return jsonResponse({ cancelled: true })

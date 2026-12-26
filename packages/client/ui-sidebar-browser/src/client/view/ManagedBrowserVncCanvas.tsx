@@ -22,17 +22,14 @@ export type SidebarVncFactory = (target: HTMLElement, wsUrl: string, password: s
 
 /* v8 ignore start -- browser-only dynamic import of @novnc/novnc; tests inject createRfb */
 const defaultCreateRfb: SidebarVncFactory = async (target, wsUrl, password) => {
-  const rfbModule = await import('@novnc/novnc/lib/rfb.js')
-  const nested = rfbModule.default as { default?: typeof rfbModule.default }
-  const RFB = nested.default ?? rfbModule.default
+  const { RFB } = await import('../browser/rfb.ts')
   return new RFB(target, wsUrl, password ? { credentials: { password } } : undefined)
 }
 /* v8 ignore stop */
 
 /**
  * Render an isolated zero-CDP headed browser inside the right sidebar via `@novnc/novnc`.
- * Lazily imports `@novnc/novnc` only when a VNC session mounts and dynamically toggles
- * `viewOnly` when Agent control is active.
+ * Load the viewer only when the user enters a VNC session.
  * @param props - VNC WebSocket path, password, viewOnly flag, labels, and optional RFB factory.
  * @returns Interactive VNC canvas container.
  */

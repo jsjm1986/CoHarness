@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Isolated virtual-display container base image used by Managed Browser Profiles on macOS and Windows nodes (and optional on Linux) to run L2 (`chromium_headed_vnc`) and L3 (`camoucat_vnc`, `fingerprint_chromium_vnc`) zero-CDP headed browsers without opening desktop windows or stealing OS focus.
+Each managed VNC identity gets a private virtual display. Members of one authorized root session can watch it together. VNC supports human control only. Use Chromium Lite when site or developer tools restrictions apply.
 
 ## Build the image
 
@@ -18,14 +18,15 @@ Download the matching architecture release from [daijro/camoucat Releases](https
 
 - Linux x64 / Windows Docker: `camoucat-<ver>-lin.x86_64.zip`
 - Linux ARM64 / Apple Silicon Docker: `camoucat-<ver>-lin.arm64.zip`
-- Native macOS ARM64 / Windows x64 (`HGW_BROWSER_VNC_BACKEND=native_headed`): matching `mac.arm64` / `win.x86_64` archive.
 
 Override paths explicitly with `HGW_BROWSER_CAMOUCAT_DOCKER_DIR` (container mount) or `HGW_BROWSER_CAMOUCAT_PATH` (native).
 
-## Native Linux (`ubuntu`) without Docker
+## Native Linux without Docker
 
 ```sh
 sudo apt-get install -y xvfb x11vnc openbox xdotool libgl1-mesa-dri libegl1 fonts-wqy-zenhei
 ```
 
-Gateway auto-selects `xvfb_native` on Linux when `Xvfb` and `x11vnc` are installed.
+The shared machine desktop (`native_headed`) is unavailable. On Linux, Gateway automatically selects `xvfb_native` when it can run `Xvfb`, `openbox` and `x11vnc` from its `PATH`. If any program is missing or lacks execute permission, automatic selection falls back to a ready Docker image when available.
+
+For the native desktop test, install the workspace and Gateway dependencies and run as a non-root user with sandboxed Chrome or Chromium. Set `HGW_TEST_DATABASE_URL` to a disposable PostgreSQL database ending in `_test`. From `gateway/`, run `HGW_TEST_XVFB_CHROME_PATH=/usr/bin/chromium npx vitest run tests/browser-profiles-postgres.spec.ts -t 'private Linux Xvfb'` with your browser path. The test starts two Xvfb displays, sends input through the sidebar noVNC client, and checks shared viewing, membership removal, handoff and independent identities on loopback pages.

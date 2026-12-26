@@ -1,0 +1,4 @@
+- paragraph: Waiting in queue for this browser profile
+- paragraph: "Queue position #2 (currently used by Bob; no screen content is shared while queued)"
+- alert: Queue service unavailable
+- button "Leave queue"

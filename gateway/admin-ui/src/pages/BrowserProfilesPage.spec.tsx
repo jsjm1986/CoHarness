@@ -46,6 +46,7 @@ vi.mock('../api.ts', async (importOriginal) => {
     updateAdminBrowserProfile: vi.fn(),
     deleteAdminBrowserProfile: vi.fn(),
     resetAdminBrowserProfile: vi.fn(),
+    confirmAdminBrowserLogin: vi.fn(),
     forceReleaseAdminBrowserProfile: vi.fn(),
     startAdminBrowserMaintenanceSession: vi.fn(),
     restartAdminBrowserMaintenanceSession: vi.fn(),
@@ -79,6 +80,7 @@ const sampleProfile: api.AdminBrowserProfile = {
     version: 1,
     seed: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
     fingerprintSeed: 1847291042,
+    proxyServer: 'http://proxy.example:8080',
     enforcementLevel: 'cpp_kernel',
     platform: 'macOS',
     platformString: 'MacIntel',
@@ -286,12 +288,28 @@ describe('BrowserProfilesPage', () => {
     await userEvent.click(screen.getByRole('tab', { name: /Runtime 授权/ }))
     const select = screen.getByLabelText('选择用户')
     await userEvent.selectOptions(select, '7')
+    const expiry = screen.getByPlaceholderText('24')
+    for (const invalid of ['0', '-1', 'oops']) {
+      await userEvent.type(expiry, invalid)
+      await userEvent.click(screen.getByRole('button', { name: '添加授权' }))
+      expect(api.createAdminBrowserProfileGrant).not.toHaveBeenCalled()
+      await userEvent.clear(expiry)
+    }
     await userEvent.click(screen.getByRole('button', { name: '添加授权' }))
     expect(api.createAdminBrowserProfileGrant).toHaveBeenCalledWith(sampleProfile.id, expect.objectContaining({
       targetKind: 'user_runtime',
       targetPublicUserId: 7,
       allowAgentUse: true,
     }))
+  })
+
+  it('preserves proxy credentials when saving a fingerprint with the displayed proxy unchanged', async () => {
+    render(<BrowserProfilesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '管理详情' }))
+    await userEvent.click(await screen.findByRole('button', { name: '编辑指纹' }))
+    await userEvent.click(screen.getByRole('button', { name: '保存指纹' }))
+    expect(api.updateAdminBrowserProfile).toHaveBeenCalledOnce()
+    expect(vi.mocked(api.updateAdminBrowserProfile).mock.calls[0]![1].fingerprint).not.toHaveProperty('proxyServer')
   })
 
   it('creates a camoucat_vnc profile with proxy risk check, geo alignment, Clash guide, and supports reset confirmation', async () => {
@@ -351,6 +369,7 @@ describe('BrowserProfilesPage', () => {
     expect(fakeRfbInstances[1]!.url).toContain('/api/browser-profiles/vnc?ticket=tkt-vnc-2')
 
     await userEvent.click(within(vncViewer).getByRole('button', { name: '完成登录并释放' }))
-    expect(api.forceReleaseAdminBrowserProfile).toHaveBeenCalledWith(sampleProfile.id)
+    expect(api.confirmAdminBrowserLogin).toHaveBeenCalledWith(sampleProfile.id, 'lease-m1')
+    expect(api.forceReleaseAdminBrowserProfile).not.toHaveBeenCalled()
   })
 })

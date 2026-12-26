@@ -1,0 +1,11 @@
+- id: llm-deepseek
+  disabled: true
+
+- id: sdk-jsonrpc-server
+  inject: [sdkAppStartup, loader, browserProfiles]
+
+- insert:
+    - id: browser-profile-fixture
+      name: './plugin.mjs'
+    - id: tool-browser-profile
+      name: '@deepseek-ai/dsh-tool-browser-profile'

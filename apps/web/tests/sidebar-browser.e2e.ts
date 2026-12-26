@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import type { Browser } from 'playwright'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { launchWebScaffold, seedSession, watchConsole, type WebScaffold } from './scaffold.ts'
+import { captureStableAria, compareOrRefreshGolden, launchWebScaffold, seedSession, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
 import { saveFailureShot } from './support.ts'
 import { auditResponsiveControl } from './responsive-controls.ts'
 import { captureTextContrast, expectTextContrast } from './text-contrast.ts'
@@ -57,6 +57,47 @@ describe('web e2e: Session-owned Browser', () => {
         }
       }
     }
+  })
+
+  it.skipIf(webSnapshotMode() === 'record')('keeps the managed browser queue visible until a retry succeeds', async () => {
+    if (scaffold === undefined) throw new Error('Web scaffold is unavailable')
+    const page = await browser!.newPage({ locale: 'en-US', viewport: { width: 1440, height: 1000 } })
+    const id = '11111111-1111-4111-8111-111111111111'
+    const queueId = '22222222-2222-4222-8222-222222222222'
+    const cancellations: unknown[] = []
+    try {
+      await page.route('**/account/api/browser-profiles**', async (route) => {
+        const path = new URL(route.request().url()).pathname
+        if (path.endsWith('/lease/acquire')) {
+          await route.fulfill({ json: { status: 'queued', queueId, position: 2, aheadCount: 1, holderUsername: 'Bob' } })
+        } else if (path.endsWith('/queue/cancel')) {
+          cancellations.push(route.request().postDataJSON())
+          await route.fulfill(cancellations.length === 1
+            ? { status: 503, json: { message: 'Queue service unavailable' } }
+            : { json: { cancelled: true, promoted: false } })
+        } else {
+          await route.fulfill({ json: {
+            items: [{ id, displayName: 'Operations', scope: 'system', engineKind: 'chromium_lite',
+              fingerprint: { viewport: { width: 1200, height: 800 } }, activeLease: { actorUsername: 'Bob' } }],
+            engineAvailable: true, canCreatePersonal: false,
+          } })
+        }
+      })
+      await page.goto(scaffold.authenticatedUrl, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('link', { name: 'Local preview', exact: true }).click()
+      await page.getByLabel('Browser identity').selectOption(id)
+      const queue = page.getByTestId('managed-browser-queue')
+      const cancel = queue.getByRole('button', { name: 'Leave queue' })
+      await cancel.click()
+      await queue.getByRole('alert').waitFor()
+      const warning = await captureStableAria(page, '[data-testid="managed-browser-queue"]', scaffold.workspaceCwd)
+      await compareOrRefreshGolden(fileURLToPath(new URL('./snapshots/sidebar-browser/queue.expected.md', import.meta.url)), warning, webSnapshotMode())
+      expect(await page.getByTestId('managed-browser-stage').count()).toBe(0)
+      await cancel.click()
+      await queue.waitFor({ state: 'detached' })
+      await page.frameLocator('[data-sidebar-browser-frame]').getByRole('heading', { name: 'First local page' }).waitFor()
+      expect(cancellations).toMatchObject([{ queueId }, { queueId }])
+    } finally { await page.context().close() }
   })
 
   it('opens the first conversation link in Browser without opening a new tab', async () => {
@@ -190,15 +231,22 @@ describe('web e2e: Session-owned Browser', () => {
       expect(failedRequest.failure()).not.toBeNull()
       expect(await addressField.inputValue()).toBe(failedUrl)
       expect(await iframe.getAttribute('src')).toBe(failedUrl)
-      await expectViewportFit(page, panel, [addressField, panel.getByRole('button', { name: 'Reload', exact: true })])
+      const reload = panel.getByRole('button', { name: 'Reload', exact: true })
+      await expectViewportFit(page, panel, [addressField, reload])
       await auditResponsiveControl(page, iframe, 'browser-network-failed-frame', 'center')
       const failedScreenshots = process.env.DSH_MOBILE_SCREENSHOTS
       if (failedScreenshots !== undefined) {
         await mkdir(failedScreenshots, { recursive: true })
         await page.screenshot({ path: join(failedScreenshots, `browser-network-failed-${responsiveBrowserName}-${name}.png`), animations: 'disabled' })
       }
-      // Browsers suppress iframe error events; the failed transport does not imply an application error banner.
-      await panel.getByRole('button', { name: 'Reload', exact: true }).click()
+      // Centering the failed iframe scrolls the toolbar offscreen on short displays. Reveal and
+      // hit-test Reload before clicking so Chrome routes the pointer to the toolbar after scrolling.
+      await auditResponsiveControl(page, reload, 'browser-network-reload', 'center')
+      const [reloaded] = await Promise.all([
+        page.waitForResponse(response => response.url() === failedUrl && response.request().isNavigationRequest()),
+        reload.click(),
+      ])
+      expect(reloaded.ok()).toBe(true)
       await frame.getByRole('heading', { name: 'First local page' }).waitFor()
       await addressField.fill(target)
       await panel.getByRole('button', { name: 'Go', exact: true }).click()

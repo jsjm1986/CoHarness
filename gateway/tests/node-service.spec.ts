@@ -3,7 +3,7 @@ import { fork } from 'node:child_process'
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
-import { Socket } from 'node:net'
+import { createServer as createTcpServer, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ClientRequest, createServer, type Agent, type Server } from 'node:http'
@@ -12,6 +12,10 @@ import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import WebSocket, { WebSocketServer } from 'ws'
+import { GatewayBrowserStreamBroker } from '../src/browser-profile-broker.ts'
+import { ManagedBrowserDaemon } from '../src/browser-profile-daemon.ts'
+import { BrowserProfileService } from '../src/browser-profiles.ts'
+import { createBrowserProfileController } from '../src/browser-profile-api.ts'
 import { AuthService } from '../src/auth.ts'
 import { AuditService } from '../src/audit.ts'
 import { UserService } from '../src/users.ts'
@@ -1275,6 +1279,73 @@ it('forwards the existing browser WebSocket upgrade and byte stream to the selec
   ws.send('remote-event')
   expect((await reply).toString()).toBe('remote-event')
   expect(f.counters().localCalls).toBe(0)
+})
+
+it.each([
+  ['ws', 'session'], ['vnc', 'session'], ['ws', 'admin_maintenance'], ['vnc', 'admin_maintenance'],
+] as const)('delivers managed browser %s tickets for %s only to the selected node', async (stream, holderKind) => {
+  const f = await fixture()
+  const local = vi.fn(async (_req: unknown, socket: Duplex) => { socket.destroy(); return false })
+  const service = vi.mockObject(BrowserProfileService.prototype)
+  Object.defineProperty(service, 'nodeId', { value: f.nodeId })
+  service.authorizeViewer.mockResolvedValue(true)
+  vi.mocked(service.getProfile, { partial: true, deep: true }).mockResolvedValue({
+    status: 'active', engineKind: stream === 'ws' ? 'chromium_lite' : 'chromium_headed_vnc',
+    activeLease: { id: 'lease', fencing: 1, controlOwner: 'human' },
+  })
+  vi.mocked(service.getRawFingerprintForLaunch, { partial: true }).mockResolvedValue({})
+  const desktop = createTcpServer(socket => { socket.write('RFB 003.008\n') })
+  if (stream === 'vnc') {
+    await new Promise<void>(resolve => { desktop.listen(0, '127.0.0.1', resolve) })
+    releases.push(() => new Promise<void>(resolve => { desktop.close(() => { resolve() }) }))
+  }
+  const daemon = vi.mockObject(ManagedBrowserDaemon.prototype)
+  daemon.ownsLease.mockReturnValue(true)
+  daemon.listTabs.mockReturnValue([])
+  vi.mocked(daemon.attachInteractiveViewer, { partial: true }).mockResolvedValue({ detach: vi.fn(), replayFrame: vi.fn() })
+  if (stream === 'vnc') {
+    vi.mocked(daemon.ensureVncRunning, { partial: true }).mockResolvedValue({
+      vncHost: '127.0.0.1', vncPort: (desktop.address() as AddressInfo).port,
+    })
+  }
+  const remote = createBrowserProfileController({
+    enabled: true, nodeId: f.nodeId, hostMountAllowedRoots: [], service,
+    createDaemon: () => daemon, createBroker: () => new GatewayBrowserStreamBroker(service, daemon),
+  })
+  releases.push(() => remote.dispose())
+  const runtimeId = holderKind === 'session' ? f.environment.id : null
+  const { ticket } = remote.broker.reserveTicket({
+    organizationId: 'org', profileId: 'profile', leaseId: 'lease', fencing: 1, holderKind, holderKey: 'key',
+    actorUserId: 'actor', runtimeId, rootSessionId: runtimeId ? 'root' : null,
+    streamMode: stream === 'ws' ? 'screencast' : 'vnc',
+  })
+  const centerBroker = vi.mockObject(GatewayBrowserStreamBroker.prototype)
+  centerBroker.acceptUpgrade.mockImplementation(local)
+  centerBroker.acceptVncUpgrade.mockImplementation(local)
+  f.centerDeps.browserProfiles = { ...remote, broker: centerBroker }
+  f.remoteDeps.browserProfiles = remote
+  const target = runtimeId ? `dshRuntime=${runtimeId}` : `dshNode=${f.nodeId}`
+  const path = `/api/browser-profiles/${stream}?${target}&ticket=${ticket}`
+  const ws = new WebSocket(f.base.replace('http:', 'ws:') + path, { headers: { cookie: f.cookie, origin: f.base } })
+  const closed = new Promise<void>(resolve => { ws.once('close', () => { resolve() }) })
+  releases.push(async () => { ws.terminate(); await closed })
+  const received = await new Promise<string>((resolve, reject) => {
+    ws.once('message', data => { resolve(data.toString()) })
+    ws.once('error', reject)
+  })
+  if (stream === 'ws') expect(JSON.parse(received)).toMatchObject({ type: 'state', leaseId: 'lease', holderKind })
+  else expect(received).toBe('RFB 003.008\n')
+  expect(service.authorizeViewer).toHaveBeenCalledWith(expect.objectContaining({ ticket }), f.admin.id)
+  expect(local).not.toHaveBeenCalled()
+})
+
+it('rejects a node-only browser maintenance stream for a non-admin before forwarding', async () => {
+  const f = await fixture()
+  const path = `/api/browser-profiles/ws?dshNode=${f.nodeId}&ticket=unused`
+  const ws = new WebSocket(f.base.replace('http:', 'ws:') + path, { headers: { cookie: await f.login('other'), origin: f.base } })
+  const error = await new Promise<Error>(resolve => { ws.once('error', resolve) })
+  expect(error.message).toMatch(/Unexpected server response: 403/u)
+  expect(f.proxy.diagnostics().upgradeTotal).toBe(0)
 })
 
 it('opens the browser event stream after a completed HTTP request fills the node service limit', async () => {

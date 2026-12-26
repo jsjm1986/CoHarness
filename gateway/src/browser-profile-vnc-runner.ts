@@ -5,11 +5,13 @@
  * @module
  */
 
-import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
+import { promisify } from 'node:util'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { connect as netConnect, createServer } from 'node:net'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
   buildCamoucatLaunchPayload,
@@ -65,6 +67,29 @@ export interface RunningVncBrowserSession {
 }
 
 const DEFAULT_VNC_STARTUP_TIMEOUT_MS = 25_000
+const execute = promisify(execFile)
+
+async function docker(args: string[], timeout = 15_000): Promise<void> {
+  try {
+    await execute('docker', args, { timeout, killSignal: 'SIGKILL' })
+  } catch {
+    // Command arguments may contain a private password or proxy address.
+    throw new BrowserProfileError(503, 'docker-failed', 'Browser container operation failed')
+  }
+}
+
+async function stopChild(child: ChildProcess | undefined): Promise<void> {
+  if (!child?.pid) return
+  const exited = () => child.exitCode !== null || child.signalCode !== null
+  for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+    if (exited()) return
+    const exit = once(child, 'exit', { signal: AbortSignal.timeout(2_000) })
+    child.kill(signal)
+    await exit.catch(error => { if (error.name !== 'AbortError') throw error })
+  }
+  if (!exited()) throw new BrowserProfileError(503, 'display-stop-timeout', 'Browser display process is still running')
+}
+
 
 /** Locate a native Camoucat executable on macOS, Linux, or Windows. */
 export function detectCamoucatExecutable(configured?: string): string | undefined {
@@ -138,23 +163,32 @@ export function detectFingerprintChromiumExecutable(configured?: string): string
 }
 
 /** Check whether Docker CLI & daemon are responsive on this host. */
-export function probeDockerAvailable(): boolean {
-  const res = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], { timeout: 3_000, stdio: 'ignore' })
-  return res.status === 0
+export async function probeDockerAvailable(): Promise<boolean> {
+  return docker(['info', '--format', '{{.ServerVersion}}'], 3_000).then(() => true, () => false)
 }
 
 /** Check whether a specific local Docker image exists on this host. */
-export function probeDockerImage(image: string): boolean {
-  const res = spawnSync('docker', ['image', 'inspect', image], { timeout: 3_000, stdio: 'ignore' })
-  return res.status === 0
+export async function probeDockerImage(image: string): Promise<boolean> {
+  return docker(['image', 'inspect', image], 3_000).then(() => true, () => false)
 }
 
-/** Check whether native Linux Xvfb + x11vnc binaries are installed. */
+/**
+ * Check the same search path used when starting the private Linux desktop.
+ * @returns Whether the display server, window manager and VNC server are executable.
+ */
 export function probeNativeXvfbVnc(): boolean {
   if (process.platform !== 'linux') return false
-  const hasXvfb = existsSync('/usr/bin/Xvfb') || existsSync('/usr/local/bin/Xvfb')
-  const hasX11Vnc = existsSync('/usr/bin/x11vnc') || existsSync('/usr/local/bin/x11vnc')
-  return hasXvfb && hasX11Vnc
+  const dirs = (process.env.PATH ?? '/usr/bin:/bin').split(':')
+  return ['Xvfb', 'openbox', 'x11vnc'].every(program => dirs.some(dir => {
+    const file = join(dir, program)
+    try {
+      accessSync(file, constants.X_OK)
+      return statSync(file).isFile()
+    } catch {
+      // Missing or inaccessible candidates do not prevent searching later PATH entries.
+      return false
+    }
+  }))
 }
 
 /** Choose the effective VNC display backend given host capabilities and explicit config. */
@@ -165,11 +199,10 @@ export function resolveVncBackend(
   if (preference !== 'auto') {
     if (preference === 'xvfb_native') return caps.hasXvfb ? 'xvfb_native' : null
     if (preference === 'docker_xvfb') return caps.dockerImageReady ? 'docker_xvfb' : null
-    return caps.hasNativeVnc ? 'native_headed' : null
+    return null // A machine-wide desktop cannot provide per-profile isolation.
   }
   if (caps.hasXvfb) return 'xvfb_native'
   if (caps.dockerImageReady) return 'docker_xvfb'
-  if (caps.hasNativeVnc) return 'native_headed'
   return null
 }
 
@@ -220,6 +253,7 @@ export function buildDockerVncRunArgs(options: {
   readonly vncHostPort: number
   readonly vncPassword: string
   readonly profileDir: string
+  readonly profileDirectory?: string
   readonly fingerprint: BrowserFingerprintConfig
   readonly camoucatDockerDir?: string
   readonly chromiumDockerDir?: string
@@ -259,12 +293,14 @@ export function buildDockerVncRunArgs(options: {
     const chromiumArgs = engineKind === 'fingerprint_chromium_vnc'
       ? buildFingerprintChromiumArgs({
           userDataDir: '/profile',
+          ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
           fingerprint,
           startUrl,
           rewriteLoopbackProxyHost: 'host.docker.internal',
         })
       : [
           '--user-data-dir=/profile',
+          ...(options.profileDirectory ? [`--profile-directory=${options.profileDirectory}`] : []),
           '--no-first-run',
           '--no-default-browser-check',
           '--disable-default-apps',
@@ -281,13 +317,13 @@ export function buildDockerVncRunArgs(options: {
 }
 
 /** Probe all L1/L2/L3 engine capabilities on the current node host. */
-export function probeHostBrowserEngines(
+export async function probeHostBrowserEngines(
   chromeExe: string | undefined,
   config: VncBrowserRunnerConfig,
-): HostBrowserEngineProbe {
+): Promise<HostBrowserEngineProbe> {
   const hasXvfb = probeNativeXvfbVnc()
-  const hasDocker = probeDockerAvailable()
-  const dockerImageReady = hasDocker && probeDockerImage(config.vncDockerImage)
+  const hasDocker = await probeDockerAvailable()
+  const dockerImageReady = hasDocker && await probeDockerImage(config.vncDockerImage)
   const hasNativeVnc = Boolean(config.nativeVncHost && config.nativeVncPort)
   const resolvedVncBackend = resolveVncBackend(config.vncDisplayBackend, { hasXvfb, dockerImageReady, hasNativeVnc })
   const camoucatPath = detectCamoucatExecutable(config.camoucatExecutablePath) ?? null
@@ -297,12 +333,9 @@ export function probeHostBrowserEngines(
   const l1Available = chromeExe !== undefined
   const camoucatAvailable = (resolvedVncBackend === 'docker_xvfb' && camoucatDockerDir !== null)
     || (resolvedVncBackend === 'xvfb_native' && camoucatPath !== null)
-    || (resolvedVncBackend === 'native_headed' && camoucatPath !== null)
   const fpChromiumAvailable = (resolvedVncBackend === 'xvfb_native' && fingerprintChromiumPath !== null)
-    || (resolvedVncBackend === 'native_headed' && fingerprintChromiumPath !== null)
     || (resolvedVncBackend === 'docker_xvfb' && fingerprintChromiumPath !== null && process.platform === 'linux')
   const headedChromeAvailable = (resolvedVncBackend === 'xvfb_native' && chromeExe !== undefined)
-    || (resolvedVncBackend === 'native_headed' && chromeExe !== undefined)
 
   return {
     available: l1Available || camoucatAvailable || fpChromiumAvailable || headedChromeAvailable,
@@ -323,13 +356,13 @@ export function probeHostBrowserEngines(
         available: headedChromeAvailable,
         detail: headedChromeAvailable
           ? `Zero-CDP headed Chrome via ${resolvedVncBackend}`
-          : 'Requires Chrome + native Xvfb/x11vnc (Linux) or configured host VNC (HGW_BROWSER_NATIVE_VNC_*)',
+          : 'Requires Chrome, Xvfb, openbox and x11vnc on Linux',
       },
       camoucat_vnc: {
         available: camoucatAvailable,
         detail: camoucatAvailable
           ? `Camoucat C++ anti-detect kernel via ${resolvedVncBackend}`
-          : `Requires Camoucat binary (${process.platform === 'linux' ? 'HGW_BROWSER_CAMOUCAT_PATH + Xvfb/x11vnc' : `Docker image ${config.vncDockerImage} + HGW_BROWSER_CAMOUCAT_DOCKER_DIR`})`,
+          : `Requires Camoucat binary (${process.platform === 'linux' ? 'HGW_BROWSER_CAMOUCAT_PATH + Xvfb/openbox/x11vnc' : `Docker image ${config.vncDockerImage} + HGW_BROWSER_CAMOUCAT_DOCKER_DIR`})`,
       },
       fingerprint_chromium_vnc: {
         available: fpChromiumAvailable,
@@ -363,7 +396,7 @@ export async function launchVncBrowserSession(options: {
     writeFingerprintManifest(userDataDir, fingerprint)
   }
 
-  const probe = probeHostBrowserEngines(chromeExecutablePath, config)
+  const probe = await probeHostBrowserEngines(chromeExecutablePath, config)
   const backend = probe.resolvedVncBackend
   if (backend === null || !probe.engines[engineKind].available) {
     throw new BrowserProfileError(503, 'engine-unavailable', `Engine ${engineKind} is unavailable on this node: ${probe.engines[engineKind].detail}`)
@@ -374,8 +407,7 @@ export async function launchVncBrowserSession(options: {
 
   if (backend === 'docker_xvfb') {
     const vncHostPort = await findFreeLoopbackPort()
-    const containerName = `dsh-bp-${profile.id.slice(0, 12)}`
-    spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore' })
+    const containerName = `dsh-bp-${profile.id}-${randomBytes(6).toString('hex')}`
     const dockerArgs = buildDockerVncRunArgs({
       containerName,
       image: config.vncDockerImage,
@@ -383,13 +415,14 @@ export async function launchVncBrowserSession(options: {
       vncHostPort,
       vncPassword,
       profileDir: userDataDir,
+      ...(profile.hostProfileDirectory ? { profileDirectory: profile.hostProfileDirectory } : {}),
       fingerprint,
       ...(probe.camoucatDockerDir ? { camoucatDockerDir: probe.camoucatDockerDir } : {}),
       ...(probe.fingerprintChromiumPath ? { chromiumDockerDir: dirname(probe.fingerprintChromiumPath) } : {}),
       startUrl,
     })
     try {
-      execFileSync('docker', dockerArgs, { stdio: 'pipe', timeout: 15_000 })
+      await docker(dockerArgs)
       const ready = await waitRfbBanner('127.0.0.1', vncHostPort, timeoutMs)
       if (!ready) {
         throw new BrowserProfileError(504, 'vnc-startup-timeout', `VNC container ${containerName} did not expose RFB within ${timeoutMs}ms`)
@@ -403,43 +436,63 @@ export async function launchVncBrowserSession(options: {
         vncPassword,
         containerName,
         stop: async () => {
-          spawnSync('docker', ['stop', '-t', '12', containerName], { stdio: 'ignore' })
-          spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore' })
+          await docker(['stop', '-t', '12', containerName], 20_000)
+          await docker(['rm', containerName])
         },
       }
     } catch (error) {
-      spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore' })
+      await docker(['rm', '-f', containerName]).catch(() => console.warn('[browser-profiles] failed container cleanup', containerName))
       throw error
     }
   }
 
   if (backend === 'xvfb_native') {
     const vncPort = await findFreeLoopbackPort()
-    const displayNum = 100 + (vncPort % 90)
-    const display = `:${displayNum}`
-    const passFile = join(userDataDir, '.dsh-vncpass')
-    execFileSync('x11vnc', ['-storepasswd', vncPassword, passFile], { stdio: 'ignore' })
-    const xvfb = spawn('Xvfb', [display, '-screen', '0', `${fingerprint.screen.width}x${fingerprint.screen.height}x24`, '-ac', '+extension', 'GLX', '+render', '-noreset'], { stdio: 'ignore' })
+    const privateDir = mkdtempSync(join(tmpdir(), 'dsh-browser-display-'))
+    const passFile = join(privateDir, 'vnc-pass')
+    const authority = join(privateDir, 'Xauthority')
+    let xvfb: ChildProcess | undefined
     let openbox: ChildProcess | undefined
     let x11vnc: ChildProcess | undefined
     let browser: ChildProcess | undefined
+    let display = ''
+    const displayEnv = () => ({ ...process.env, DISPLAY: display, XAUTHORITY: authority })
     const cleanupChildren = async (): Promise<void> => {
-      if (browser && browser.exitCode === null) {
-        spawnSync('xdotool', ['key', '--clearmodifiers', 'ctrl+q'], { env: { ...process.env, DISPLAY: display }, stdio: 'ignore' })
-        await new Promise(r => setTimeout(r, 2_000))
-        if (browser.exitCode === null) { try { browser.kill('SIGTERM') } catch {} }
-        await new Promise(r => setTimeout(r, 1_500))
-        if (browser.exitCode === null) { try { browser.kill('SIGKILL') } catch {} }
+      if (display && browser?.pid && browser.exitCode === null && browser.signalCode === null && xvfb?.exitCode === null && xvfb.signalCode === null) {
+        await execute('xdotool', ['key', '--clearmodifiers', 'ctrl+q'], { env: displayEnv(), timeout: 2_000 })
+          .catch(() => undefined) // The process exit below also covers desktops without xdotool.
+        if (browser.exitCode === null && browser.signalCode === null) {
+          await once(browser, 'exit', { signal: AbortSignal.timeout(2_000) }).catch(() => undefined)
+        }
       }
-      for (const proc of [x11vnc, openbox, xvfb]) {
-        if (proc && proc.exitCode === null) { try { proc.kill('SIGTERM') } catch {} }
-      }
-      try { rmSync(passFile, { force: true }) } catch {}
+      const results = await Promise.allSettled([browser, x11vnc, openbox, xvfb].map(stopChild))
+      rmSync(privateDir, { recursive: true, force: true })
+      const failed = results.find(result => result.status === 'rejected')
+      if (failed) throw failed.reason
     }
     try {
-      await new Promise(r => setTimeout(r, 400))
-      openbox = spawn('openbox', [], { env: { ...process.env, DISPLAY: display }, stdio: 'ignore' })
-      x11vnc = spawn('x11vnc', ['-display', display, '-localhost', '-rfbport', String(vncPort), '-forever', '-shared', '-noxdamage', '-rfbauth', passFile, '-quiet'], { stdio: 'ignore' })
+      await execute('x11vnc', ['-storepasswd', vncPassword, passFile], { timeout: timeoutMs })
+        .catch(() => { throw new BrowserProfileError(503, 'display-auth-failed', 'Failed to prepare display authentication') })
+      // Xvfb allocates its display atomically. An empty display number in Xauthority
+      // matches the server-selected number; this cookie belongs only to this launch.
+      const cookie = randomBytes(16)
+      const name = Buffer.from('MIT-MAGIC-COOKIE-1')
+      writeFileSync(authority, Buffer.concat([Buffer.from([255, 255, 0, 0, 0, 0, 0, name.length]), name, Buffer.from([0, cookie.length]), cookie]), { mode: 0o600 })
+      xvfb = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', `${fingerprint.screen.width}x${fingerprint.screen.height}x24`,
+        '-auth', authority, '-nolisten', 'tcp', '+extension', 'GLX', '+render', '-noreset'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] })
+      const pipe = xvfb.stdio[3]!
+      const readySignal = AbortSignal.timeout(timeoutMs)
+      const [buffer] = await Promise.race([
+        once(pipe, 'data', { signal: readySignal }),
+        once(xvfb, 'exit', { signal: readySignal }).then(() => { throw new Error('Display server exited during startup') }),
+      ])
+      const number = String(buffer).trim()
+      if (!/^\d+$/u.test(number) || xvfb.exitCode !== null || xvfb.signalCode !== null) throw new Error('No private display allocated')
+      display = ':' + number
+      openbox = spawn('openbox', [], { env: displayEnv(), stdio: 'ignore' })
+      await once(openbox, 'spawn')
+      x11vnc = spawn('x11vnc', ['-display', display, '-localhost', '-rfbport', String(vncPort), '-forever', '-shared', '-noxdamage', '-rfbauth', passFile, '-quiet'], { env: displayEnv(), stdio: 'ignore' })
+      await once(x11vnc, 'spawn')
       if (engineKind === 'camoucat_vnc') {
         const bin = probe.camoucatPath!
         const rootDir = dirname(bin)
@@ -447,8 +500,7 @@ export async function launchVncBrowserSession(options: {
         browser = spawn(bin, ['-no-remote', '-profile', userDataDir, startUrl], {
           cwd: rootDir,
           env: {
-            ...process.env,
-            DISPLAY: display,
+            ...displayEnv(),
             CAMOU_CONFIG_1: JSON.stringify(payload.camouConfig),
             CAMOU_PREFS_1: JSON.stringify(payload.camouPrefs),
             FONTCONFIG_PATH: join(rootDir, 'fontconfig', payload.fontOs),
@@ -464,7 +516,7 @@ export async function launchVncBrowserSession(options: {
           fingerprint,
           startUrl,
         })
-        browser = spawn(bin, args, { env: { ...process.env, DISPLAY: display, TZ: fingerprint.timezoneId }, stdio: 'ignore' })
+        browser = spawn(bin, args, { env: { ...displayEnv(), TZ: fingerprint.timezoneId }, stdio: 'ignore' })
       } else {
         const bin = chromeExecutablePath!
         const args = [
@@ -478,10 +530,11 @@ export async function launchVncBrowserSession(options: {
           ...(fingerprint.proxyServer ? [`--proxy-server=${fingerprint.proxyServer}`] : []),
           startUrl,
         ]
-        browser = spawn(bin, args, { env: { ...process.env, DISPLAY: display, TZ: fingerprint.timezoneId }, stdio: 'ignore' })
+        browser = spawn(bin, args, { env: { ...displayEnv(), TZ: fingerprint.timezoneId }, stdio: 'ignore' })
       }
+      await once(browser, 'spawn')
       const ready = await waitRfbBanner('127.0.0.1', vncPort, timeoutMs)
-      if (!ready) throw new BrowserProfileError(504, 'vnc-startup-timeout', `x11vnc did not become ready on port ${vncPort}`)
+      if (!ready || [xvfb, openbox, x11vnc, browser].some(child => child.exitCode !== null || child.signalCode !== null)) throw new BrowserProfileError(504, 'vnc-startup-timeout', `x11vnc did not become ready on port ${vncPort}`)
       return {
         profileId: profile.id,
         engineKind,
@@ -497,51 +550,5 @@ export async function launchVncBrowserSession(options: {
     }
   }
 
-  // Native headed fallback (e.g., dedicated Windows VPS with TightVNC/UltraVNC or macOS Screen Sharing).
-  if (!config.nativeVncHost || !config.nativeVncPort) {
-    throw new BrowserProfileError(503, 'native-vnc-unconfigured', 'Configure HGW_BROWSER_NATIVE_VNC_HOST and HGW_BROWSER_NATIVE_VNC_PORT for native_headed mode')
-  }
-  let browser: ChildProcess
-  if (engineKind === 'camoucat_vnc') {
-    const bin = probe.camoucatPath!
-    const rootDir = dirname(bin)
-    const payload = buildCamoucatLaunchPayload(fingerprint)
-    browser = spawn(bin, ['-no-remote', '-profile', userDataDir, startUrl], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        CAMOU_CONFIG_1: JSON.stringify(payload.camouConfig),
-        CAMOU_PREFS_1: JSON.stringify(payload.camouPrefs),
-      },
-      stdio: 'ignore',
-    })
-  } else if (engineKind === 'fingerprint_chromium_vnc') {
-    const bin = probe.fingerprintChromiumPath!
-    browser = spawn(bin, buildFingerprintChromiumArgs({ userDataDir, fingerprint, startUrl }), {
-      env: { ...process.env, TZ: fingerprint.timezoneId },
-      stdio: 'ignore',
-    })
-  } else {
-    browser = spawn(chromeExecutablePath!, [
-      `--user-data-dir=${userDataDir}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      `--lang=${fingerprint.locale}`,
-      ...(fingerprint.proxyServer ? [`--proxy-server=${fingerprint.proxyServer}`] : []),
-      startUrl,
-    ], { env: { ...process.env, TZ: fingerprint.timezoneId }, stdio: 'ignore' })
-  }
-  return {
-    profileId: profile.id,
-    engineKind,
-    backend,
-    vncHost: config.nativeVncHost,
-    vncPort: config.nativeVncPort,
-    vncPassword: config.nativeVncPassword ?? '',
-    stop: async () => {
-      if (browser.exitCode === null) { try { browser.kill('SIGTERM') } catch {} }
-      await new Promise(r => setTimeout(r, 2_000))
-      if (browser.exitCode === null) { try { browser.kill('SIGKILL') } catch {} }
-    },
-  }
+  throw new BrowserProfileError(503, 'display-not-isolated', 'Shared machine desktops do not isolate browser profiles')
 }

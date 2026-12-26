@@ -35,7 +35,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`, `terminal_list`, `terminal_open`, `terminal_read`, `terminal_send`, `terminal_signal` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `ctx.systemPrompt`, `ctx.jobs at call time for run_in_background` | `tool/call`, `tool/result` | - | The six terminal tools are opt-in and complement one-shot shell/filesystem tools. `terminal_send(run_in_background: true)` registers with `ctx.jobs`; TUI, named key sequences, BEL, resize, auto-start, and cross-agent sharing are absent from the schema. |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`, `get_goal`, `update_goal` | `ctx.tools`, `ctx.agents`, `ctx.goals`, `ctx.systemPrompt`, `a calling Agent in an authorized open turn` | `tool/call`, `goal/change for mutations`, `tool/result` | - | create, edit, pause, and resume require direct-human root authority; complete and blocked also accept the exact current goal round. The default blocked lower bound is three admitted rounds. |
 | `@deepseek-ai/dsh-tool-schedule` | `schedule_create`, `schedule_delete`, `schedule_list`, `schedule_update` | `ctx.tools`, `ctx.schedule` | `tool/call`, `Schedule storage domain create, update, or delete`, `tool/result` | - | A preset or Agent scope mounts this package; the preset decides which agents receive the four management tools. Each call acts on the calling Agent's Session. Accepts after_seconds, explicit absolute at, bounded fixed-rate every_seconds, daily and weekly local times in an explicit IANA zone, and cron as a five-field expression. Management uses the Host storage domain; due messages resume the original Session. |
-| `@deepseek-ai/dsh-tool-browser-profile` | `browser_profile_handoff`, `browser_profile_list`, `browser_profile_use` | `ctx.tools`, `ctx.browserProfiles`, `an owning Agent session` | `tool/call`, `tool/result` | - | Exposes browser_profile_list, browser_profile_use, and browser_profile_handoff over ctx.browserProfiles. Acquires exclusive root-session leases returning lease-gated Filtered CDP endpoints without exposing cookies or passwords. |
+| `@deepseek-ai/dsh-tool-browser-profile` | `browser_profile_handoff`, `browser_profile_list`, `browser_profile_use` | `ctx.tools`, `ctx.browserProfiles`, `an owning Agent session` | `tool/call`, `tool/result` | - | Exposes browser_profile_list, browser_profile_use, and browser_profile_handoff over ctx.browserProfiles. Returns lease and queue status for the root session. Connection URLs and credentials stay out of tool results. |
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.workingDirectory`, `ctx.tools`, `ctx.lsp`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | The lsp tool keeps provider selection and language-server subprocesses behind ctx.lsp, so its model-visible schema stays stable across providers. Requires a registered provider (e.g. `@deepseek-ai/dsh-lsp-stdio`) at runtime; without one, a query returns the structured `LSP_UNAVAILABLE` error rather than changing the schema. |
 | `@deepseek-ai/dsh-tool-memory` | `memory_delete`, `memory_read`, `memory_save`, `memory_search` | `ctx.memory`, `ctx.tools`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `memory/changed` | - | In a project-space runtime (Gateway-managed sessions) the scope parameter is omitted from every schema and each tool addresses the shared project scope; the catalog above shows the personal-space variant shipped by the CLI presets. |
 | `@deepseek-ai/dsh-tool-document` | `document_convert`, `document_recalculate`, `document_render` | `ctx.workingDirectory`, `ctx.tools`, `ctx.fs`, `ctx.agents`, `ctx.officeKit`, `ctx.attachments and ctx.llm for document_render` | `tool/call`, `tool/result with rendered image attachments`, `temporary converted files in the Office kit output store` | - | Loads after the office skill or a previous document or Office tool declaration. PDF rendering can use Poppler or LibreOffice Kit. |
@@ -1875,7 +1875,7 @@ Source: [`packages/browser-use/tool-browser-profile/src/index.ts`](../packages/b
 
 ### `browser_profile_use`
 
-Acquire or reuse the exclusive lease for one authorized browser profile and obtain its lease-gated Filtered CDP endpoint. If another session currently uses the profile, joins the FIFO queue and returns your queue position.
+Acquire or reuse a browser profile for this session. The sidebar shares the same signed-in browser. If another session currently uses the profile, joins the FIFO queue and returns your queue position.
 
 ```json
 {
@@ -1898,7 +1898,7 @@ Acquire or reuse the exclusive lease for one authorized browser profile and obta
 
 Source: [`packages/browser-use/tool-browser-profile/src/index.ts`](../packages/browser-use/tool-browser-profile/src/index.ts)
 
-Exposes browser_profile_list, browser_profile_use, and browser_profile_handoff over ctx.browserProfiles. Acquires exclusive root-session leases returning lease-gated Filtered CDP endpoints without exposing cookies or passwords.
+Exposes browser_profile_list, browser_profile_use, and browser_profile_handoff over ctx.browserProfiles. Returns lease and queue status for the root session. Connection URLs and credentials stay out of tool results.
 
 <a id="deepseek-aidsh-tool-lsp"></a>
 

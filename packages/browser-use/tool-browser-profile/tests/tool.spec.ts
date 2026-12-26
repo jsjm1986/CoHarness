@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { BrowserLeaseId, BrowserProfileId } from '@deepseek-ai/dsh-browser-profile'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { describe, expect, it, vi } from 'vitest'
 import * as toolPlugin from '../src/index.ts'
 
@@ -165,10 +165,16 @@ describe('@deepseek-ai/dsh-tool-browser-profile', () => {
     ctx.provide('browserProfiles', { list, acquire, handoff, release, cancelQueue } as never)
     await ctx.plugin(toolPlugin)
 
-    const runCtx = (agent: unknown) => ({
+    const runCtx = (agent: unknown): ToolRunContext => ({
       agent: agent as never,
       signal: new AbortController().signal,
-      callId: 'c1' as never,
+      callId: 'c1' as ToolRunContext['callId'],
+      rootCallId: 'c1' as ToolRunContext['callId'],
+      token: Symbol() as ToolRunContext['token'],
+      name: 'browser_profile_use',
+      arguments: {},
+      deferContext: vi.fn(),
+      concludeTurn: vi.fn(),
     })
 
     const listTool = ctx.tools.get('browser_profile_list')!
@@ -201,6 +207,8 @@ describe('@deepseek-ai/dsh-tool-browser-profile', () => {
     await expect(useTool.execute({ profileId: 'not-a-uuid' }, runCtx(rootAgent))).rejects.toThrow(/invalid profileId/)
 
     const useOut = await useTool.execute({ profileId: String(pid), reason: 'open analytics' }, runCtx(childAgent))
+    expect(JSON.stringify([useOut, useTool.output.render({ profileId: String(pid) }, useOut as never)]))
+      .not.toMatch(/cdpHttpEndpoint|cdpWsEndpoint|127\.0\.0\.1|\/cdp\//u)
     expect((useTool.output.render({ profileId: String(pid) }, useOut as never)[0] as { text: string }).text).toContain('reused session lease')
     expect((useTool.output.render({ profileId: String(pid) }, {
       ...(useOut as object),

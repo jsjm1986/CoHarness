@@ -18,6 +18,7 @@ import {
   type BrowserControlOwner,
   type BrowserProfileService,
   type BrowserProfileView,
+  type LeaseAcquireResult,
   type BrowserSessionCaller,
 } from './browser-profiles.ts'
 import type { GatewayPrincipalClaims } from './principal.ts'
@@ -76,12 +77,15 @@ const createGrantBodySchema = z.object({
 }).strict()
 
 const sessionLeaseBodySchema = z.object({
+  queueId: uuidSchema.optional(),
+  leaseId: uuidSchema.optional(),
   sessionId: z.string().min(1).max(512),
   controlOwner: z.enum(['human', 'agent']).optional(),
   reason: z.string().max(500).optional(),
 }).strict()
 
 const handoffBodySchema = z.object({
+  leaseId: uuidSchema.optional(),
   sessionId: z.string().min(1).max(512),
   controlOwner: z.enum(['human', 'agent']),
   reason: z.string().max(500).optional(),
@@ -108,6 +112,7 @@ export interface GatewayBrowserProfileController {
   readonly broker: GatewayBrowserStreamBroker
   refreshLiveCache(profileId: string): Promise<void>
   invalidateProfile(profileId: string): Promise<void>
+  recheckAccess(): Promise<void>
   sweepIdleLeases(): Promise<void>
   dispose(): Promise<void>
 }
@@ -127,36 +132,86 @@ export function createBrowserProfileController(options: {
   type LiveLeaseEntry = NonNullable<ReturnType<ManagedBrowserDaemonCallbacks['getLiveLeaseContext']>>
   const liveLeaseCache = new Map<string, LiveLeaseEntry>()
 
+  const updates = new Map<string, Promise<void>>()
+  const deadlines = new Map<string, { at: number; timer: NodeJS.Timeout }>()
+  let disposed = false
   const daemon = options.createDaemon({
+    onAgentActivity: (id, leaseId, fencing) => {
+      void options.service.touchAgentLease(id, leaseId, fencing).catch(error => console.warn('[browser-profiles] activity update failed', error))
+    },
     onAudit: (ev) => {
       void options.service.recordAudit({ ...ev, nodeId: options.nodeId }).catch(() => {})
     },
-    getLiveLeaseContext: (profileId) => liveLeaseCache.get(profileId),
+    getLiveLeaseContext: (profileId) => {
+      const deadline = deadlines.get(profileId)
+      return disposed || (deadline && deadline.at <= Date.now()) ? undefined : liveLeaseCache.get(profileId)
+    },
   })
 
-  const syncProfileCache = async (profileId: string): Promise<void> => {
-    const profile = await options.service.getProfile(profileId).catch(() => null)
-    if (profile === null || profile.status !== 'active' || profile.activeLease === null) {
-      liveLeaseCache.delete(profileId)
-      daemon.revokeCdpProxyForProfile(profileId)
-      broker.disconnectProfile(profileId, profile === null || profile.status !== 'active' ? 'profile-disabled' : 'lease-released')
-      return
-    }
-    daemon.updateLivePolicy(profileId, profile.policy)
-    liveLeaseCache.set(profileId, {
-      leaseId: profile.activeLease.id,
-      fencing: profile.activeLease.fencing,
-      holderKind: profile.activeLease.holderKind,
-      controlOwner: profile.activeLease.controlOwner,
-      actorUserId: profile.activeLease.actorUserId,
-      runtimeId: profile.activeLease.runtimeId,
-      rootSessionId: profile.activeLease.rootSessionId,
-      policy: profile.policy,
-    })
+  const retire = async (id: string, reason: string) => {
+    liveLeaseCache.delete(id)
+    clearTimeout(deadlines.get(id)?.timer)
+    deadlines.delete(id)
+    broker.disconnectProfile(id, reason)
+    await daemon.stopProfile(id)
   }
 
-  const broker = options.createBroker(daemon, (profileId) => { void syncProfileCache(profileId) })
+  const synchronize = async (id: string) => {
+    if (disposed) return
+    const previous = liveLeaseCache.get(id)
+    let deadline: number | null
+    let profile: BrowserProfileView | null
+    try {
+      deadline = await options.service.reconcileAccess(id)
+      profile = await options.service.getProfile(id)
+    } catch (error) {
+      await retire(id, 'access-unavailable')
+      if (error instanceof BrowserProfileError && error.status === 404) return
+      throw error
+    }
+    const lease = profile?.activeLease
+    if (!profile || profile.status !== 'active' || !lease || disposed) {
+      await retire(id, 'lease-released')
+      return
+    }
+    if (previous && (previous.leaseId !== lease.id || previous.fencing !== lease.fencing ||
+      JSON.stringify(previous.policy) !== JSON.stringify(profile.policy))) {
+      // Keep the durable login, never another root session's open pages or subscriptions.
+      await retire(id, 'lease-changed')
+    } else if (previous?.controlOwner === 'agent' && lease.controlOwner !== 'agent') {
+      daemon.revokeCdpProxyForProfile(id)
+    }
+    if (disposed) return
+    clearTimeout(deadlines.get(id)?.timer)
+    deadlines.delete(id)
+    if (deadline !== null) {
+      const timer = setTimeout(() => refreshInBackground(id), Math.min(2_147_483_647, Math.max(0, deadline - Date.now()))).unref()
+      deadlines.set(id, { at: deadline, timer })
+    }
+    await broker.recheckViewers(id)
+    if (disposed) return
+    liveLeaseCache.set(id, {
+      leaseId: lease.id, fencing: lease.fencing, holderKind: lease.holderKind,
+      controlOwner: lease.controlOwner, actorUserId: lease.actorUserId, runtimeId: lease.runtimeId,
+      rootSessionId: lease.rootSessionId, policy: profile.policy,
+    })
+    if (previous?.leaseId === lease.id && previous.controlOwner !== lease.controlOwner) {
+      broker.broadcastControlState(id, lease.controlOwner, lease.handoffReason)
+    }
+  }
 
+  const syncProfileCache = (id: string): Promise<void> => {
+    const next = (updates.get(id) ?? Promise.resolve()).then(() => synchronize(id), () => synchronize(id))
+    updates.set(id, next)
+    return next.finally(() => { if (updates.get(id) === next) updates.delete(id) })
+  }
+  const refreshInBackground = (id: string) => {
+    void syncProfileCache(id).catch(error => console.warn('[browser-profiles] access refresh failed', error))
+  }
+  const broker = options.createBroker(daemon, refreshInBackground)
+  const recheckAccess = async () => {
+    await Promise.all([...liveLeaseCache.keys()].map(syncProfileCache))
+  }
   return {
     enabled: options.enabled,
     hostMountAllowedRoots: options.hostMountAllowedRoots,
@@ -164,29 +219,17 @@ export function createBrowserProfileController(options: {
     daemon,
     broker,
     refreshLiveCache: syncProfileCache,
-    async invalidateProfile(profileId: string): Promise<void> {
-      const profile = await options.service.getProfile(profileId).catch(() => null)
-      if (profile === null || profile.status !== 'active') {
-        liveLeaseCache.delete(profileId)
-        broker.disconnectProfile(profileId, 'profile-invalidated')
-        await daemon.stopProfile(profileId)
-        return
-      }
-      daemon.updateLivePolicy(profileId, profile.policy)
-      await syncProfileCache(profileId)
-    },
+    invalidateProfile: syncProfileCache,
+    recheckAccess,
     async sweepIdleLeases(): Promise<void> {
-      const released = await options.service.expireIdleLeases(options.nodeId).catch(() => [])
-      for (const profileId of released) {
-        await syncProfileCache(profileId)
-        const current = await options.service.getProfile(profileId).catch(() => null)
-        if (current?.activeLease === null) {
-          // Gracefully flush cookies/WAL via Browser.close when nobody is queued.
-          await daemon.stopProfile(profileId)
-        }
-      }
+      const released = await options.service.expireIdleLeases(options.nodeId)
+      await Promise.all([...new Set([...released, ...liveLeaseCache.keys()])].map(syncProfileCache))
     },
     async dispose(): Promise<void> {
+      disposed = true
+      for (const { timer } of deadlines.values()) clearTimeout(timer)
+      deadlines.clear()
+      await Promise.allSettled(updates.values())
       broker.dispose()
       await daemon.dispose()
     },
@@ -213,6 +256,77 @@ async function resolveProjectUuid(pool: PostgresRuntimeContext['pool'], organiza
   return rows[0].id
 }
 
+type Acquired = Extract<LeaseAcquireResult, { status: 'acquired' }>
+
+async function prepareLease<T>(controller: GatewayBrowserProfileController, result: Acquired,
+  run: (profile: BrowserProfileView, fp: NonNullable<Awaited<ReturnType<BrowserProfileService['getRawFingerprintForLaunch']>>>) => Promise<T>,
+): Promise<T> {
+  const { profileId, id, fencing, holderKey, actorUserId } = result.lease
+  try {
+    await controller.refreshLiveCache(profileId)
+    const profile = await controller.service.getProfile(profileId)
+    const fp = await controller.service.getRawFingerprintForLaunch(profileId)
+    if (!profile || !fp || profile.activeLease?.id !== id || profile.activeLease.fencing !== fencing ||
+      !controller.daemon.ownsLease({ profileId, leaseId: id, fencing })) {
+      throw new BrowserProfileError(409, 'lease-changed', 'Browser lease changed before startup')
+    }
+    const value = await run(profile, fp)
+    if (!controller.daemon.ownsLease({ profileId, leaseId: id, fencing })) {
+      throw new BrowserProfileError(409, 'lease-changed', 'Browser lease changed during startup')
+    }
+    return value
+  } catch (error) {
+    // A promoted waiter reuses the lease row even when this is its first launch.
+    const emptySession = result.lease.holderKind === 'session' && !controller.daemon.hasBrowser(profileId)
+    if (!result.reused || emptySession) {
+      await controller.service.releaseLease(profileId, { actorUserId, holderKey, expectedId: id, expectedFencing: fencing, reason: 'startup-failed' })
+      await controller.refreshLiveCache(profileId)
+    }
+    throw error
+  }
+}
+
+async function startViewer(controller: GatewayBrowserProfileController, result: Acquired, actorUserId: string, restart = false) {
+  const { lease } = result
+  return prepareLease(controller, result, async (profile, fp) => {
+    if (restart) {
+      controller.broker.disconnectProfile(profile.id, 'maintenance-restart')
+      await controller.daemon.stopProfile(profile.id)
+    }
+    const vnc = profile.engineKind === 'chromium_lite' ? undefined : await controller.daemon.ensureVncRunning(profile, fp)
+    if (!vnc) await controller.daemon.ensureRunning(profile, fp)
+    const streamMode = vnc ? 'vnc' : 'screencast'
+    const { ticket } = controller.broker.reserveTicket({
+      organizationId: profile.organizationId, profileId: profile.id, leaseId: lease.id, fencing: lease.fencing,
+      holderKey: lease.holderKey, holderKind: lease.holderKind, actorUserId, runtimeId: lease.runtimeId,
+      rootSessionId: lease.rootSessionId, streamMode, releaseOnFailure: !result.reused,
+    })
+    const params = new URLSearchParams({ ticket })
+    if (lease.runtimeId) params.set('dshRuntime', lease.runtimeId)
+    else params.set('dshNode', profile.nodeId)
+    const wsPath = '/api/browser-profiles/' + (vnc ? 'vnc' : 'ws') + '?' + params
+    return {
+      status: 200,
+      body: {
+        status: 'acquired', reused: result.reused, lease, engineKind: profile.engineKind,
+        streamMode, streamTicket: ticket, wsPath,
+        ...(restart ? { restarted: true } : {}),
+        ...(vnc ? { vncBackend: vnc.backend, vncPassword: vnc.vncPassword, vncWsPath: wsPath } : {}),
+      },
+    }
+  })
+}
+
+async function resetManaged(controller: GatewayBrowserProfileController, profile: BrowserProfileView,
+  actor: string, mode: 'admin_maintenance' | 'human') {
+  await controller.service.resetSession(profile.id, actor, mode, async () => {
+    await controller.invalidateProfile(profile.id)
+    await controller.daemon.resetProfileSessionData(profile)
+  })
+  await controller.refreshLiveCache(profile.id)
+  return { status: 200, body: { reset: true, profile: await controller.service.getProfile(profile.id) } }
+}
+
 /** Handle `/admin/api/browser-profiles*` requests. Returns `{ status, body }` or `undefined` if unmatched. */
 export async function handleAdminBrowserProfiles(
   controller: GatewayBrowserProfileController,
@@ -229,7 +343,7 @@ export async function handleAdminBrowserProfiles(
   if (pathname !== '/admin/api/browser-profiles' && !pathname.startsWith('/admin/api/browser-profiles/')) return undefined
 
   if (pathname === '/admin/api/browser-profiles/engine' && method === 'GET') {
-    const engine = controller.daemon.probeHostEngine()
+    const engine = await controller.daemon.probeHostEngine()
     return {
       status: 200,
       body: {
@@ -242,6 +356,8 @@ export async function handleAdminBrowserProfiles(
       },
     }
   }
+
+  if (!controller.enabled && method !== 'GET') throw new BrowserProfileError(503, 'browser-profiles-disabled', 'Managed browser profiles are disabled on this node')
 
   if (pathname === '/admin/api/browser-profiles/proxy-check' && method === 'POST') {
     const data = parseJsonBody(body, proxyCheckBodySchema)
@@ -290,10 +406,11 @@ export async function handleAdminBrowserProfiles(
   if (idMatch === null || !UUID_RE.test(idMatch[1]!)) return undefined
   const profileId = idMatch[1]!
   const subpath = idMatch[2] ?? ''
+  const localProfile = await controller.service.getProfile(profileId)
+  if (!localProfile || localProfile.nodeId !== context.nodeId) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found on this node')
 
   if (subpath === '' && method === 'GET') {
-    const profile = await controller.service.getProfile(profileId)
-    if (profile === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
+    const profile = localProfile
     const [grants, queue, audit] = await Promise.all([
       controller.service.listGrants(profileId),
       controller.service.listQueue(profileId),
@@ -311,28 +428,12 @@ export async function handleAdminBrowserProfiles(
 
   if (subpath === '' && method === 'DELETE') {
     const deleted = await controller.service.deleteProfile(profileId, adminUserId, 'admin_maintenance')
-    controller.broker.disconnectProfile(profileId, 'profile-deleted')
+    await controller.invalidateProfile(profileId)
     await controller.daemon.deleteManagedProfileStorage({ id: profileId, ...deleted })
     return { status: 200, body: { deleted: true, sourceKind: deleted.sourceKind } }
   }
 
-  if (subpath === 'reset' && method === 'POST') {
-    const profile = await controller.service.getProfile(profileId)
-    if (profile === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
-    await controller.service.releaseLease(profileId, { force: true, actorUserId: adminUserId, reason: 'admin-reset' })
-    controller.broker.disconnectProfile(profileId, 'profile-reset')
-    await controller.daemon.resetProfileSessionData(profile)
-    await controller.service.recordAudit({
-      profileId,
-      nodeId: profile.nodeId,
-      actorUserId: adminUserId,
-      actorMode: 'admin_maintenance',
-      eventType: 'profile.reset',
-      detail: { sourceKind: profile.sourceKind },
-    })
-    await controller.refreshLiveCache(profileId)
-    return { status: 200, body: { reset: true, profile: await controller.service.getProfile(profileId) } }
-  }
+  if (subpath === 'reset' && method === 'POST') return resetManaged(controller, localProfile, adminUserId, 'admin_maintenance')
 
   if (subpath === 'proxy-check' && method === 'POST') {
     const data = parseJsonBody(body, proxyCheckBodySchema)
@@ -344,137 +445,27 @@ export async function handleAdminBrowserProfiles(
     return { status: 200, body: { check, profile: recorded.profile, collisions: recorded.collisions } }
   }
 
-  if (subpath === 'maintenance-session' && method === 'POST') {
-    const result = await controller.service.acquireAdminMaintenanceLease(profileId, adminUserId)
-    if (result.status === 'queued') {
-      return { status: 409, body: { error: 'profile-in-use', ...result } }
-    }
+  if (subpath === 'maintenance-confirm' && method === 'POST') {
+    const { leaseId } = parseJsonBody(body, z.object({ leaseId: uuidSchema }).strict())
+    await controller.service.markVerifiedLogin(profileId, adminUserId, leaseId)
     await controller.refreshLiveCache(profileId)
-    await controller.service.markVerifiedLogin(profileId)
-    const profile = await controller.service.getProfile(profileId)
-    const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
-    if (profile === null || rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
-    if (profile.engineKind !== 'chromium_lite') {
-      const vncSession = await controller.daemon.ensureVncRunning(profile, rawFp)
-      const vncTicket = controller.broker.reserveTicket({
-        organizationId: context.organizationId,
-        profileId,
-        leaseId: result.lease.id,
-        fencing: result.lease.fencing,
-        holderKey: result.lease.holderKey,
-        holderKind: 'admin_maintenance',
-        actorUserId: adminUserId,
-        runtimeId: null,
-        rootSessionId: null,
-        streamMode: 'vnc',
-      })
-      return {
-        status: 200,
-        body: {
-          lease: result.lease,
-          engineKind: profile.engineKind,
-          streamMode: 'vnc',
-          vncBackend: vncSession.backend,
-          vncPassword: vncSession.vncPassword,
-          streamTicket: vncTicket.ticket,
-          vncWsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
-          wsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
-        },
-      }
-    }
-    const ticket = controller.broker.reserveTicket({
-      organizationId: context.organizationId,
-      profileId,
-      leaseId: result.lease.id,
-      fencing: result.lease.fencing,
-      holderKey: result.lease.holderKey,
-      holderKind: 'admin_maintenance',
-      actorUserId: adminUserId,
-      runtimeId: null,
-      rootSessionId: null,
-      streamMode: 'screencast',
-    })
-    return {
-      status: 200,
-      body: {
-        lease: result.lease,
-        engineKind: profile.engineKind,
-        streamMode: 'screencast',
-        streamTicket: ticket.ticket,
-        wsPath: `/api/browser-profiles/ws?ticket=${ticket.ticket}`,
-      },
-    }
+    return { status: 200, body: { verified: true } }
   }
 
-  if (subpath === 'maintenance-restart' && method === 'POST') {
-    const profile = await controller.service.getProfile(profileId)
-    const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
-    if (profile === null || rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
-    controller.broker.disconnectProfile(profileId, 'maintenance-restart')
-    await controller.daemon.stopProfile(profileId)
+  if ((subpath === 'maintenance-session' || subpath === 'maintenance-restart') && method === 'POST') {
+    const restart = subpath === 'maintenance-restart'
+    if (restart && (localProfile.activeLease?.holderKind !== 'admin_maintenance' ||
+      localProfile.activeLease.actorUserId !== adminUserId)) {
+      throw new BrowserProfileError(409, 'maintenance-required', 'Restart requires your active maintenance session')
+    }
     const result = await controller.service.acquireAdminMaintenanceLease(profileId, adminUserId)
-    if (result.status === 'queued') {
-      return { status: 409, body: { error: 'profile-in-use', ...result } }
-    }
-    await controller.refreshLiveCache(profileId)
-    if (profile.engineKind !== 'chromium_lite') {
-      const vncSession = await controller.daemon.ensureVncRunning(profile, rawFp)
-      const vncTicket = controller.broker.reserveTicket({
-        organizationId: context.organizationId,
-        profileId,
-        leaseId: result.lease.id,
-        fencing: result.lease.fencing,
-        holderKey: result.lease.holderKey,
-        holderKind: 'admin_maintenance',
-        actorUserId: adminUserId,
-        runtimeId: null,
-        rootSessionId: null,
-        streamMode: 'vnc',
-      })
-      return {
-        status: 200,
-        body: {
-          restarted: true,
-          lease: result.lease,
-          engineKind: profile.engineKind,
-          streamMode: 'vnc',
-          vncBackend: vncSession.backend,
-          vncPassword: vncSession.vncPassword,
-          streamTicket: vncTicket.ticket,
-          vncWsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
-          wsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
-        },
-      }
-    }
-    const ticket = controller.broker.reserveTicket({
-      organizationId: context.organizationId,
-      profileId,
-      leaseId: result.lease.id,
-      fencing: result.lease.fencing,
-      holderKey: result.lease.holderKey,
-      holderKind: 'admin_maintenance',
-      actorUserId: adminUserId,
-      runtimeId: null,
-      rootSessionId: null,
-      streamMode: 'screencast',
-    })
-    return {
-      status: 200,
-      body: {
-        restarted: true,
-        lease: result.lease,
-        engineKind: profile.engineKind,
-        streamMode: 'screencast',
-        streamTicket: ticket.ticket,
-        wsPath: `/api/browser-profiles/ws?ticket=${ticket.ticket}`,
-      },
-    }
+    if (result.status === 'queued') throw new BrowserProfileError(409, 'profile-in-use', 'Browser is occupied')
+    return startViewer(controller, result, adminUserId, restart)
   }
 
   if (subpath === 'force-release' && method === 'POST') {
     const res = await controller.service.releaseLease(profileId, { force: true, actorUserId: adminUserId, reason: 'admin-force-release' })
     await controller.refreshLiveCache(profileId)
-    if (res.promotedLease === null) await controller.daemon.stopProfile(profileId)
     return { status: 200, body: res }
   }
 
@@ -502,6 +493,7 @@ export async function handleAdminBrowserProfiles(
       ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt } : {}),
       grantedByUserId: adminUserId,
     })
+    await controller.invalidateProfile(profileId)
     return { status: 201, body: { grant } }
   }
 
@@ -582,17 +574,21 @@ export async function handleAccountBrowserProfiles(
   if (pathname === '/account/api/browser-profiles' && method === 'GET') {
     const sessionId = searchParams.get('sessionId')?.trim() || '__sidebar__'
     const items = await controller.service.listAuthorizedForSession(makeCaller(sessionId))
-    const engine = controller.daemon.probeHostEngine()
+    const engine = await controller.daemon.probeHostEngine()
     // Strip other users' private session details when occupied (strict exclusive queuing privacy).
-    const sanitized = items.map((p): BrowserProfileView => p.callerHoldsLease ? p : {
+    const sanitized = items.map((p): BrowserProfileView => ({
       ...p,
-      activeLease: p.activeLease === null ? null : {
+      storageSubpath: null,
+      hostUserDataDir: null,
+      hostProfileDirectory: null,
+      ipCollisions: [],
+      activeLease: p.callerHoldsLease || p.activeLease === null ? p.activeLease : {
         ...p.activeLease,
         rootSessionId: null,
         runtimeId: null,
         handoffReason: null,
       },
-    })
+    }))
     return {
       status: 200,
       body: {
@@ -649,25 +645,11 @@ export async function handleAccountBrowserProfiles(
     }
     if (!action && method === 'DELETE') {
       const deleted = await controller.service.deleteProfile(profileId, userId, 'human')
-      controller.broker.disconnectProfile(profileId, 'profile-deleted')
+      await controller.invalidateProfile(profileId)
       await controller.daemon.deleteManagedProfileStorage({ id: profileId, ...deleted })
       return { status: 200, body: { deleted: true } }
     }
-    if (action === 'reset' && method === 'POST') {
-      await controller.service.releaseLease(profileId, { force: true, actorUserId: userId, reason: 'owner-reset' })
-      controller.broker.disconnectProfile(profileId, 'profile-reset')
-      await controller.daemon.resetProfileSessionData(profile)
-      await controller.service.recordAudit({
-        profileId,
-        nodeId: profile.nodeId,
-        actorUserId: userId,
-        runtimeId,
-        actorMode: 'human',
-        eventType: 'profile.reset',
-      })
-      await controller.refreshLiveCache(profileId)
-      return { status: 200, body: { reset: true, profile: await controller.service.getProfile(profileId) } }
-    }
+    if (action === 'reset' && method === 'POST') return resetManaged(controller, profile, userId, 'human')
   }
 
   const opMatch = /^\/account\/api\/browser-profiles\/([0-9a-f-]+)\/(lease\/acquire|lease\/handoff|lease\/release|queue\/cancel|proxy-check)$/iu.exec(pathname)
@@ -684,8 +666,8 @@ export async function handleAccountBrowserProfiles(
     const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
     if (rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
     const check = await probeProxyExit(data.proxyServer !== undefined ? data.proxyServer : (rawFp.proxyServer ?? null))
-    const recorded = await controller.service.recordProxyCheckResult(profileId, userId, 'human', check)
-    return { status: 200, body: { check, profile: recorded.profile, collisions: recorded.collisions } }
+    await controller.service.recordProxyCheckResult(profileId, userId, 'human', check)
+    return { status: 200, body: { check } }
   }
 
   if (op === 'lease/acquire') {
@@ -694,72 +676,14 @@ export async function handleAccountBrowserProfiles(
     const caller = makeCaller(data.sessionId)
     const result = await controller.service.acquireSessionLease(profileId, caller, data.controlOwner ?? 'human')
     if (result.status === 'queued') return { status: 200, body: result }
-    await controller.refreshLiveCache(profileId)
-    const profile = await controller.service.getProfile(profileId)
-    const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
-    if (profile === null || rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
-    if (profile.engineKind !== 'chromium_lite') {
-      const vncSession = await controller.daemon.ensureVncRunning(profile, rawFp)
-      const vncTicket = controller.broker.reserveTicket({
-        organizationId: context.organizationId,
-        profileId,
-        leaseId: result.lease.id,
-        fencing: result.lease.fencing,
-        holderKey: result.lease.holderKey,
-        holderKind: 'session',
-        actorUserId: userId,
-        runtimeId,
-        rootSessionId: data.sessionId,
-        streamMode: 'vnc',
-      })
-      return {
-        status: 200,
-        body: {
-          status: 'acquired',
-          lease: result.lease,
-          reused: result.reused,
-          engineKind: profile.engineKind,
-          streamMode: 'vnc',
-          vncBackend: vncSession.backend,
-          vncPassword: vncSession.vncPassword,
-          streamTicket: vncTicket.ticket,
-          vncWsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
-          wsPath: `/api/browser-profiles/vnc?ticket=${vncTicket.ticket}`,
-        },
-      }
-    }
-    const ticket = controller.broker.reserveTicket({
-      organizationId: context.organizationId,
-      profileId,
-      leaseId: result.lease.id,
-      fencing: result.lease.fencing,
-      holderKey: result.lease.holderKey,
-      holderKind: 'session',
-      actorUserId: userId,
-      runtimeId,
-      rootSessionId: data.sessionId,
-      streamMode: 'screencast',
-    })
-    return {
-      status: 200,
-      body: {
-        status: 'acquired',
-        lease: result.lease,
-        reused: result.reused,
-        engineKind: profile.engineKind,
-        streamMode: 'screencast',
-        streamTicket: ticket.ticket,
-        wsPath: `/api/browser-profiles/ws?ticket=${ticket.ticket}`,
-      },
-    }
+    return startViewer(controller, result, userId)
   }
 
   if (op === 'lease/handoff') {
     const data = parseJsonBody(body, handoffBodySchema)
     await assertNoActiveRwShare(context.pool, context.organizationId, runtimeId, data.sessionId)
     const holderKey = browserLeaseHolderKey({ kind: 'session', organizationId: context.organizationId, runtimeId, rootSessionId: data.sessionId })
-    const lease = await controller.service.handoffLease(profileId, holderKey, userId, data.controlOwner, data.reason)
-    controller.broker.broadcastControlState(profileId, lease.controlOwner, lease.handoffReason)
+    const lease = await controller.service.handoffLease(profileId, holderKey, userId, data.controlOwner, data.reason, data.leaseId)
     await controller.refreshLiveCache(profileId)
     return { status: 200, body: { lease } }
   }
@@ -767,17 +691,17 @@ export async function handleAccountBrowserProfiles(
   if (op === 'lease/release') {
     const data = parseJsonBody(body, sessionLeaseBodySchema)
     const holderKey = browserLeaseHolderKey({ kind: 'session', organizationId: context.organizationId, runtimeId, rootSessionId: data.sessionId })
-    const res = await controller.service.releaseLease(profileId, { holderKey, actorUserId: userId, reason: data.reason ?? 'user-release' })
+    const res = await controller.service.releaseLease(profileId, { holderKey, actorUserId: userId, expectedId: data.leaseId, reason: data.reason ?? 'user-release' })
     await controller.refreshLiveCache(profileId)
-    if (res.promotedLease === null) await controller.daemon.stopProfile(profileId)
-    return { status: 200, body: res }
+    return { status: 200, body: { releasedLeaseId: res.releasedLeaseId } }
   }
 
   if (op === 'queue/cancel') {
     const data = parseJsonBody(body, sessionLeaseBodySchema)
     const holderKey = browserLeaseHolderKey({ kind: 'session', organizationId: context.organizationId, runtimeId, rootSessionId: data.sessionId })
-    const cancelled = await controller.service.cancelQueue(profileId, holderKey)
-    return { status: 200, body: { cancelled } }
+    const cancelled = await controller.service.cancelQueue(profileId, holderKey, data.queueId)
+    const promoted = !cancelled && data.queueId !== undefined && await controller.service.holdsPromotedLease(profileId, holderKey, data.queueId)
+    return { status: 200, body: { cancelled, promoted } }
   }
 
   return undefined
@@ -795,6 +719,7 @@ export async function handleRuntimeBrowserProfiles(
     readonly url: URL
     readonly body: string
     readonly subject: RuntimeCredentialSubject
+    readonly authorizeExecution?: (sessionId: string) => Promise<import('./execution-identity.ts').ExecutionIdentityState>
     readonly claims?: GatewayPrincipalClaims
     readonly context: Pick<PostgresRuntimeContext, 'pool' | 'nodeId'>
   },
@@ -816,57 +741,40 @@ export async function handleRuntimeBrowserProfiles(
 
   const runtimeKind = subject.target.kind === 'project' ? 'project' : 'user'
   const projectId = runtimeKind === 'project' ? (subject.projectInternalId ?? null) : null
-  const projectRole: 'rw' | 'ro' = claims?.scope.kind === 'project' ? claims.scope.mode : 'rw'
-
   const assertSessionShareFree = (sessionId: string): Promise<void> =>
     assertNoActiveRwShare(context.pool, subject.organizationId, subject.target.runtimeId!, sessionId)
 
-  const resolveActorUserId = async (sessionId: string): Promise<string> => {
-    if (claims !== undefined) {
-      return resolveUserUuid(context.pool, subject.organizationId, claims.user.id)
-    }
+  const resolveCaller = async (sessionId: string): Promise<BrowserSessionCaller> => {
+    const base = {
+      organizationId: subject.organizationId, nodeId: context.nodeId, runtimeId: subject.target.runtimeId!,
+      runtimeKind, projectId, rootSessionId: sessionId,
+    } as const
     if (runtimeKind === 'user') {
-      if (subject.userInternalId) return subject.userInternalId
-      return resolveUserUuid(context.pool, subject.organizationId, subject.target.id)
+      const userId = subject.userInternalId ?? await resolveUserUuid(context.pool, subject.organizationId, subject.target.id)
+      return { ...base, userId }
     }
-    if (projectId === null) {
-      throw new BrowserProfileError(403, 'project-context-required', 'Project runtime context is missing projectInternalId')
+    if (!projectId) throw new BrowserProfileError(403, 'project-context-required', 'Missing project context')
+    const execution = !claims && sessionId !== '__runtime__' ? await request.authorizeExecution?.(sessionId) : undefined
+    const actor = claims?.user.id ?? execution?.primaryActorUserId
+    if (!actor || execution?.unverifiedHistory || (execution && !execution.actors.some(a => a.userId === actor))) {
+      throw new BrowserProfileError(403, 'actor-not-resolved', 'A verified project session actor is required')
     }
-    if (sessionId && sessionId !== '__runtime__') {
-      const sessRes = await context.pool.query<{ creator_user_id: string | null }>(
-        `SELECT creator_user_id FROM harness.conversation_sessions
-         WHERE organization_id = $1 AND runtime_id = $2 AND session_id = $3 LIMIT 1`,
-        [subject.organizationId, subject.target.runtimeId, sessionId],
-      )
-      if (sessRes.rows[0]?.creator_user_id) return sessRes.rows[0].creator_user_id
-    }
-    const memberRes = await context.pool.query<{ user_id: string }>(
-      `SELECT m.user_id FROM harness.project_members m
-       JOIN harness.users u ON u.id = m.user_id AND u.deleted_at IS NULL AND u.status = 'active'
-       WHERE m.organization_id = $1 AND m.project_id = $2 AND m.mode = 'rw'
-       ORDER BY m.created_at ASC LIMIT 1`,
-      [subject.organizationId, projectId],
-    )
-    if (memberRes.rows[0]?.user_id) return memberRes.rows[0].user_id
-    throw new BrowserProfileError(403, 'actor-not-resolved', 'Unable to resolve an authorized user for this project runtime')
+    const actors = execution ? execution.actors.map(a => a.userId) : [actor]
+    const { rows } = await context.pool.query<{ id: string; public_id: string; access_mode: 'ro' | 'rw' }>(
+      `SELECT u.id, u.public_id, m.access_mode FROM harness.project_members m
+       JOIN harness.users u ON u.id = m.user_id AND u.organization_id = m.organization_id
+       WHERE m.organization_id = $1 AND m.project_id = $2 AND u.public_id = ANY($3::bigint[])
+         AND u.deleted_at IS NULL AND u.status = 'active'`, [subject.organizationId, projectId, actors])
+    const primary = rows.find(row => Number(row.public_id) === actor)
+    if (!primary || rows.length !== new Set(actors).size) throw new BrowserProfileError(403, 'membership-required', 'Project membership is no longer active')
+    const readOnly = rows.some(row => row.access_mode === 'ro') || (claims?.scope.kind === 'project' && claims.scope.mode === 'ro')
+    return { ...base, userId: primary.id, projectRole: readOnly ? 'ro' : 'rw' }
   }
-
-  const makeCaller = (sessionId: string, userId: string): BrowserSessionCaller => ({
-    organizationId: subject.organizationId,
-    nodeId: context.nodeId,
-    runtimeId: subject.target.runtimeId!,
-    runtimeKind,
-    userId,
-    projectId,
-    projectRole,
-    rootSessionId: sessionId,
-  })
 
   if (url.pathname === prefix && req.method === 'GET') {
     const sessionId = url.searchParams.get('sessionId')?.trim() || '__runtime__'
     await assertSessionShareFree(sessionId)
-    const userId = await resolveActorUserId(sessionId)
-    const items = await controller.service.listAuthorizedForSession(makeCaller(sessionId, userId))
+    const items = await controller.service.listAuthorizedForSession(await resolveCaller(sessionId))
     return {
       items: items.map(p => ({
         id: p.id,
@@ -901,58 +809,55 @@ export async function handleRuntimeBrowserProfiles(
   if (op === 'lease/acquire') {
     const data = parseJsonBody(body, sessionLeaseBodySchema)
     await assertSessionShareFree(data.sessionId)
-    const userId = await resolveActorUserId(data.sessionId)
-    const caller = makeCaller(data.sessionId, userId)
+    const caller = await resolveCaller(data.sessionId)
+    const { userId } = caller
     const result = await controller.service.acquireSessionLease(profileId, caller, 'agent')
     if (result.status === 'queued') return result
 
-    // If same session previously held human control, transition control to agent cleanly for this tool execution.
-    let lease = result.lease
-    if (lease.controlOwner !== 'agent') {
-      lease = await controller.service.handoffLease(profileId, lease.holderKey, userId, 'agent', data.reason ?? 'agent-browser-use')
-      controller.broker.broadcastControlState(profileId, lease.controlOwner, lease.handoffReason)
-    }
-    await controller.refreshLiveCache(profileId)
-    const profile = await controller.service.getProfile(profileId)
-    const rawFp = await controller.service.getRawFingerprintForLaunch(profileId)
-    if (profile === null || rawFp === null) throw new BrowserProfileError(404, 'profile-not-found', 'Browser profile not found')
+    return prepareLease(controller, result, async (profile, rawFp) => {
+      // If same session previously held human control, transition control to agent cleanly for this tool execution.
+      let lease = result.lease
+      if (profile.engineKind === 'chromium_lite' && lease.controlOwner !== 'agent') {
+        lease = await controller.service.handoffLease(profileId, lease.holderKey, userId, 'agent', data.reason ?? 'agent-browser-use', lease.id)
+      }
+      await controller.refreshLiveCache(profileId)
+      if (profile.engineKind !== 'chromium_lite') {
+        const vncSession = await controller.daemon.ensureVncRunning(profile, rawFp)
+        return {
+          status: 'acquired',
+          lease,
+          reused: result.reused,
+          engineKind: profile.engineKind,
+          agentMode: 'vnc_headed',
+          vncBackend: vncSession.backend,
+          cdpHttpEndpoint: null,
+          cdpWsEndpoint: null,
+        }
+      }
 
-    if (profile.engineKind !== 'chromium_lite') {
-      const vncSession = await controller.daemon.ensureVncRunning(profile, rawFp)
+      const cdp = await controller.daemon.issueFilteredCdpEndpoint(profile, rawFp, {
+        leaseId: lease.id,
+        fencing: lease.fencing,
+        actorUserId: userId,
+        runtimeId: caller.runtimeId,
+        rootSessionId: caller.rootSessionId,
+      })
       return {
         status: 'acquired',
         lease,
         reused: result.reused,
         engineKind: profile.engineKind,
-        agentMode: 'vnc_headed',
-        vncBackend: vncSession.backend,
-        cdpHttpEndpoint: null,
-        cdpWsEndpoint: null,
+        agentMode: 'cdp',
+        cdpHttpEndpoint: cdp.httpEndpoint,
+        cdpWsEndpoint: cdp.wsEndpoint,
       }
-    }
-
-    const cdp = await controller.daemon.issueFilteredCdpEndpoint(profile, rawFp, {
-      leaseId: lease.id,
-      fencing: lease.fencing,
-      actorUserId: userId,
-      runtimeId: caller.runtimeId,
-      rootSessionId: caller.rootSessionId,
     })
-    return {
-      status: 'acquired',
-      lease,
-      reused: result.reused,
-      engineKind: profile.engineKind,
-      agentMode: 'cdp',
-      cdpHttpEndpoint: cdp.httpEndpoint,
-      cdpWsEndpoint: cdp.wsEndpoint,
-    }
   }
 
   if (op === 'lease/handoff') {
     const data = parseJsonBody(body, handoffBodySchema)
     await assertSessionShareFree(data.sessionId)
-    const userId = await resolveActorUserId(data.sessionId)
+    const { userId } = await resolveCaller(data.sessionId)
     const holderKey = browserLeaseHolderKey({
       kind: 'session',
       organizationId: subject.organizationId,
@@ -960,14 +865,13 @@ export async function handleRuntimeBrowserProfiles(
       rootSessionId: data.sessionId,
     })
     const lease = await controller.service.handoffLease(profileId, holderKey, userId, data.controlOwner as BrowserControlOwner, data.reason)
-    controller.broker.broadcastControlState(profileId, lease.controlOwner, lease.handoffReason)
     await controller.refreshLiveCache(profileId)
     return { lease }
   }
 
   if (op === 'lease/release') {
     const data = parseJsonBody(body, sessionLeaseBodySchema)
-    const userId = await resolveActorUserId(data.sessionId)
+    const { userId } = await resolveCaller(data.sessionId)
     const holderKey = browserLeaseHolderKey({
       kind: 'session',
       organizationId: subject.organizationId,
@@ -976,12 +880,12 @@ export async function handleRuntimeBrowserProfiles(
     })
     const res = await controller.service.releaseLease(profileId, { holderKey, actorUserId: userId, reason: data.reason ?? 'agent-release' })
     await controller.refreshLiveCache(profileId)
-    if (res.promotedLease === null) await controller.daemon.stopProfile(profileId)
-    return res
+    return { releasedLeaseId: res.releasedLeaseId, promotedNext: res.promotedLease !== null }
   }
 
   if (op === 'queue/cancel') {
     const data = parseJsonBody(body, sessionLeaseBodySchema)
+    await resolveCaller(data.sessionId)
     const holderKey = browserLeaseHolderKey({
       kind: 'session',
       organizationId: subject.organizationId,

@@ -11,6 +11,7 @@
 import { execFile } from 'node:child_process'
 import { resolveTxt } from 'node:dns/promises'
 import { promisify } from 'node:util'
+import { sanitizeProxyForDisplay } from './browser-profile-fingerprint.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -171,19 +172,18 @@ export async function probeProxyExit(
   const now = deps.now ?? (() => new Date())
   const normalizedProxy = proxyServer?.trim() ? proxyServer.trim() : null
 
-  let lastError: unknown
   let trace: { readonly ip: string; readonly countryCode: string | null; readonly colo: string | null } | undefined
   for (const url of TRACE_URLS) {
     try {
       const raw = await fetchTrace(normalizedProxy, url, 8_000)
       trace = parseCloudflareTrace(raw)
       break
-    } catch (error) {
-      lastError = error
+    } catch {
+      // Probe errors can contain the complete proxy command. Try the next trace host.
     }
   }
   if (trace === undefined) {
-    throw new Error(`Proxy exit probe failed: ${lastError instanceof Error ? lastError.message : String(lastError)}`)
+    throw new Error('Proxy exit probe failed')
   }
 
   const { asn, org } = await lookupExitIpAsn(trace.ip, resolveTxtFn)
@@ -191,7 +191,7 @@ export async function probeProxyExit(
   const geo = trace.countryCode ? COUNTRY_GEO_DEFAULTS[trace.countryCode] : undefined
 
   return {
-    proxyServer: normalizedProxy,
+    proxyServer: normalizedProxy === null ? null : sanitizeProxyForDisplay(normalizedProxy),
     exitIp: trace.ip,
     countryCode: trace.countryCode,
     colo: trace.colo,

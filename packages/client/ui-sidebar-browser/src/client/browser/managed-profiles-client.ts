@@ -76,6 +76,7 @@ export interface ManagedBrowserProfileItem {
   readonly scope: 'system' | 'user'
   readonly sourceKind: 'managed' | 'mounted_host_profile'
   readonly engineKind?: ManagedBrowserEngineKind
+  readonly policy?: { readonly disableDevtools: boolean }
   readonly displayName: string
   readonly siteTags: readonly string[]
   readonly notes: string | null
@@ -241,6 +242,7 @@ export async function listManagedBrowserProfiles(
 export function createPersonalBrowserProfile(input: {
   readonly displayName: string
   readonly engineKind?: ManagedBrowserEngineKind
+  readonly disableDevtools?: boolean
   readonly siteTags?: readonly string[]
   readonly notes?: string | null
   readonly fingerprint?: ManagedFingerprintPatch
@@ -262,6 +264,7 @@ export function updatePersonalBrowserProfile(
   profileId: string,
   patch: {
     readonly displayName?: string
+    readonly disableDevtools?: boolean
     readonly siteTags?: readonly string[]
     readonly notes?: string | null
     readonly fingerprint?: ManagedFingerprintPatch
@@ -323,6 +326,7 @@ export function acquireManagedBrowserLease(
  * @param sessionId - active conversation session identifier.
  * @param controlOwner - next active controller.
  * @param reason - optional handoff explanation.
+ * @param leaseId - Only change control of the lease displayed by this window.
  * @returns updated exclusive lease view.
  */
 export function handoffManagedBrowserLease(
@@ -330,10 +334,11 @@ export function handoffManagedBrowserLease(
   sessionId: string,
   controlOwner: 'human' | 'agent',
   reason?: string,
+  leaseId?: string,
 ): Promise<{ readonly lease: ManagedBrowserLease }> {
   return fetchJson(scopedAccountUrl(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/lease/handoff`), {
     method: 'POST',
-    body: JSON.stringify({ sessionId, controlOwner, ...(reason ? { reason } : {}) }),
+    body: JSON.stringify({ sessionId, controlOwner, leaseId, ...(reason ? { reason } : {}) }),
   })
 }
 
@@ -341,15 +346,17 @@ export function handoffManagedBrowserLease(
  * Release the caller's active lease on a managed browser profile.
  * @param profileId - target browser profile UUID.
  * @param sessionId - active conversation session identifier.
+ * @param leaseId - The lease shown in this window. Omit only when releasing by session.
  * @returns released lease ID or null if not held.
  */
 export function releaseManagedBrowserLease(
   profileId: string,
   sessionId: string,
+  leaseId?: string,
 ): Promise<{ readonly releasedLeaseId: string | null }> {
   return fetchJson(scopedAccountUrl(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/lease/release`), {
     method: 'POST',
-    body: JSON.stringify({ sessionId }),
+    body: JSON.stringify({ sessionId, leaseId }),
   })
 }
 
@@ -357,14 +364,16 @@ export function releaseManagedBrowserLease(
  * Leave the wait queue for a managed browser profile.
  * @param profileId - target browser profile UUID.
  * @param sessionId - active conversation session identifier.
- * @returns whether a queued entry was cancelled.
+ * @param queueId - Limit cancellation to this waiting entry when supplied.
+ * @returns Whether cancellation succeeded or the caller already holds the promoted lease.
  */
 export function cancelManagedBrowserQueue(
   profileId: string,
   sessionId: string,
-): Promise<{ readonly cancelled: boolean }> {
+  queueId?: string,
+): Promise<{ readonly cancelled: boolean; readonly promoted: boolean }> {
   return fetchJson(scopedAccountUrl(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/queue/cancel`), {
     method: 'POST',
-    body: JSON.stringify({ sessionId }),
+    body: JSON.stringify({ sessionId, queueId }),
   })
 }

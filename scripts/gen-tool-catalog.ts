@@ -518,7 +518,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'Exposes browser_profile_list, browser_profile_use, and browser_profile_handoff over ctx.browserProfiles. '
-      + 'Acquires exclusive root-session leases returning lease-gated Filtered CDP endpoints without exposing cookies or passwords.',
+      + 'Returns lease and queue status for the root session. Connection URLs and credentials stay out of tool results.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-lsp',

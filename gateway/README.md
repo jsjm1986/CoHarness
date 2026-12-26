@@ -187,6 +187,15 @@ Document upload and transfer metadata preserves validated optional incarnation f
 
 Catalog writes triggered by reads acquire current maintenance admission independently of the read response. Mutating requests retain their admitted writer through handler completion; their deferred catalog updates retain separate writers when queued, including time spent behind earlier deliveries. Maintenance refuses new reconciliation while already admitted mutations and their accepted deliveries finish. Original request actors remain captured throughout the queue.
 
+<a id="shared-sign-in-state"></a>
+## Shared sign-in state
+
+`HGW_BROWSER_PROFILES` defaults to `on`. Setting it to `off` blocks browser startup, maintenance and streaming. Each identity stays on its owning node. Authorized collaborators can view the same root session together. Other sessions wait in order. Force release, revocation and grant expiry disconnect viewers who lose access. The administrator confirms a login by selecting **Finish & Release**.
+
+Run the browser integration test with `HGW_TEST_CHROME_PATH` pointing to Chrome and `HGW_TEST_DATABASE_URL` selecting a disposable database. From `gateway/`, run `npx vitest run tests/browser-profiles-postgres.spec.ts`. This checks administrator sign-in, project collaboration and handoff on a loopback page. See the [native Linux VNC test](deploy/browser-vnc/README.md#native-linux-without-docker) for desktop sharing.
+
+Reset clears sign-in data only for Gateway-managed identities. A mounted host directory supports detachment only. Use `chromium_lite` for identities requiring URL or developer tools restrictions. VNC supports human control on a private Xvfb display or in a Docker container. Machine-wide desktops cannot isolate identities and are unavailable.
+
 <a id="performance-and-runtime-admission"></a>
 ## Performance and Runtime admission
 

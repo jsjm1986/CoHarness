@@ -2494,6 +2494,18 @@ export function restartAdminBrowserMaintenanceSession(
   return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/maintenance-restart`, { method: 'POST' })
 }
 
+/**
+ * Record the administrator's confirmation and finish the maintenance lease.
+ * @param profileId - Browser identity being maintained.
+ * @param leaseId - Lease shown by this window.
+ * @returns Confirmation after the lease is released.
+ */
+export function confirmAdminBrowserLogin(profileId: string, leaseId: string): Promise<{ verified: boolean }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/maintenance-confirm`, {
+    method: 'POST', body: JSON.stringify({ leaseId }),
+  })
+}
+
 /** Force-release any active lease on a browser profile. */
 export function forceReleaseAdminBrowserProfile(profileId: string): Promise<{ releasedLeaseId: string | null; promotedLease: AdminBrowserProfileLease | null }> {
   return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/force-release`, { method: 'POST' })

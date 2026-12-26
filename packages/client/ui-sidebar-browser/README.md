@@ -11,7 +11,9 @@ The address field precedes the navigation controls in reading and focus order. C
 
 ## Summary
 
-Browse HTTP(S) pages, including loopback services, inside independent right-Sidebar tabs. The default local preview uses an iframe with application-managed history in the Web application, and Gateway-managed deployments also surface an identity switcher for persistent personal and organization-granted browser profiles streamed interactively over WebSocket with explicit plaintext fingerprints, strict FIFO queuing, and human-agent control handoff. The package never injects Electron or Node access into visited content.
+Open HTTP(S) pages and local services in independent sidebar tabs. The default preview uses a sandboxed iframe without Electron or Node access. On Gateway deployments, choose a persistent personal or organization browser, inspect its fingerprint, and hand control between yourself and the agent.
+
+Authorized members of the same root session can view the browser together. Other sessions wait in order. Switching identities cancels a pending wait. Use **Release** to end a shared lease. If release fails, the window stays open and reports the error. VNC supports human control only. Personal VNC profiles require explicit consent to allow developer tools.
 
 ## Table of Contents
 

@@ -43,6 +43,17 @@ describe('browser-profile-proxy-check', () => {
     expect(await lookupExitIpAsn('2001:db8::1', resolveTxt)).toEqual({ asn: null, org: null })
   })
 
+  it('removes proxy credentials from both probe results and diagnostics', async () => {
+    const proxy = 'http://fixture:placeholder@localhost:5555'
+    const result = await probeProxyExit(proxy, {
+      fetchTrace: async () => 'ip=192.0.2.1\nloc=US\n',
+      resolveTxtRecords: async () => [],
+    })
+    expect(result.proxyServer).toBe('http://localhost:5555')
+    await expect(probeProxyExit(proxy, { fetchTrace: async () => { throw new Error(proxy) } }))
+      .rejects.not.toThrow('placeholder')
+  })
+
   it('probes exit IP with fallback URLs, recommends geo timezone/locale, and detects peer IP collisions', async () => {
     let calls = 0
     const res = await probeProxyExit('http://127.0.0.1:7897', {

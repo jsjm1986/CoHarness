@@ -1,20 +1,52 @@
-import { describe, expect, it } from 'vitest'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildCamoucatLaunchPayload,
   buildFingerprintChromiumArgs,
   fingerprintEnforcementLevel,
   generateUniqueFingerprint,
 } from '../src/browser-profile-fingerprint.ts'
-import { buildDockerVncRunArgs, resolveVncBackend } from '../src/browser-profile-vnc-runner.ts'
+import { buildDockerVncRunArgs, probeNativeXvfbVnc, resolveVncBackend } from '../src/browser-profile-vnc-runner.ts'
 
 describe('browser-profile-vnc-runner & C++ engine builders', () => {
-  it('resolves VNC display backend priority across Linux, macOS/Windows Docker, and native VNC', () => {
+  it.runIf(process.platform === 'linux')('selects the native desktop only when all three programs are executable on the Gateway PATH', () => {
+    const bin = mkdtempSync(join(tmpdir(), 'hgw-display-tools-'))
+    try {
+      vi.stubEnv('PATH', bin)
+      for (const program of ['Xvfb', 'x11vnc']) writeFileSync(join(bin, program), '', { mode: 0o700 })
+      expect(probeNativeXvfbVnc()).toBe(false)
+      const openbox = join(bin, 'openbox')
+      writeFileSync(openbox, '', { mode: 0o600 })
+      expect(probeNativeXvfbVnc()).toBe(false)
+      chmodSync(openbox, 0o700)
+      expect(probeNativeXvfbVnc()).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(bin, { recursive: true, force: true })
+    }
+  })
+
+  it('uses only isolated VNC displays even when a native desktop is configured', () => {
     expect(resolveVncBackend('auto', { hasXvfb: true, dockerImageReady: true, hasNativeVnc: true })).toBe('xvfb_native')
     expect(resolveVncBackend('auto', { hasXvfb: false, dockerImageReady: true, hasNativeVnc: true })).toBe('docker_xvfb')
-    expect(resolveVncBackend('auto', { hasXvfb: false, dockerImageReady: false, hasNativeVnc: true })).toBe('native_headed')
+    expect(resolveVncBackend('auto', { hasXvfb: false, dockerImageReady: false, hasNativeVnc: true })).toBeNull()
     expect(resolveVncBackend('auto', { hasXvfb: false, dockerImageReady: false, hasNativeVnc: false })).toBeNull()
     expect(resolveVncBackend('docker_xvfb', { hasXvfb: true, dockerImageReady: true, hasNativeVnc: false })).toBe('docker_xvfb')
     expect(resolveVncBackend('xvfb_native', { hasXvfb: false, dockerImageReady: true, hasNativeVnc: false })).toBeNull()
+  })
+
+  it('rejects explicit machine-wide desktops and launches the chosen Chrome subprofile in containers', () => {
+    expect(resolveVncBackend('native_headed', { hasXvfb: true, dockerImageReady: true, hasNativeVnc: true })).toBeNull()
+    for (const engineKind of ['chromium_headed_vnc', 'fingerprint_chromium_vnc'] as const) {
+      const args = buildDockerVncRunArgs({
+        engineKind, image: 'fixture', containerName: 'fixture', vncHostPort: 15002, vncPassword: 'fixture',
+        profileDir: '/tmp/fixture', profileDirectory: 'Profile 2', chromiumDockerDir: '/tmp/browser',
+        fingerprint: generateUniqueFingerprint({ hostPlatform: 'Linux', hostArch: 'x86' }),
+      })
+      expect(args.join(' ')).toContain('--profile-directory=Profile 2')
+    }
   })
 
   it('reports honest fingerprint enforcement tiers per engine kind', () => {

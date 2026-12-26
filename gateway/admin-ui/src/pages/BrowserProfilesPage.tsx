@@ -3,6 +3,7 @@ import { ArrowLeft, Copy, Globe, MonitorPlay, Plus, RefreshCw, RotateCcw, Shield
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import {
   checkAdminBrowserProfileProxy,
+  confirmAdminBrowserLogin,
   checkAdminBrowserProxy,
   createAdminBrowserProfile,
   createAdminBrowserProfileGrant,
@@ -520,6 +521,7 @@ export function BrowserProfilesPage() {
     setNotice('')
     try {
       const fp = buildFingerprintInput(editFpDraft, true)
+      if (fp && editFpDraft.proxyServer.trim() === (detailProfile.fingerprint.proxyServer ?? '')) delete fp.proxyServer
       if (fp) {
         const res = await updateAdminBrowserProfile(detailProfile.id, { fingerprint: fp })
         setDetailProfile(res.profile)
@@ -604,14 +606,15 @@ export function BrowserProfilesPage() {
     }
   }
 
-  async function handleForceRelease(): Promise<void> {
+  async function handleForceRelease(confirmedLease?: string): Promise<void> {
     if (detailProfile === null || actionBusy) return
     setActionBusy(true)
     setError('')
     try {
-      await forceReleaseAdminBrowserProfile(detailProfile.id)
+      if (confirmedLease) await confirmAdminBrowserLogin(detailProfile.id, confirmedLease)
+      else await forceReleaseAdminBrowserProfile(detailProfile.id)
       setMaintenanceSession(null)
-      setNotice(t('forceReleasedNotice'))
+      setNotice(t(confirmedLease ? 'loginConfirmed' : 'forceReleasedNotice'))
       await loadDetail(detailProfile.id)
       setReloadTick(v => v + 1)
     } catch (cause: unknown) {
@@ -684,10 +687,14 @@ export function BrowserProfilesPage() {
     setError('')
     setNotice('')
     try {
-      const hours = Number(grantExpiresHours)
-      const expiresAt = grantExpiresHours.trim() && Number.isFinite(hours) && hours > 0
-        ? new Date(Date.now() + hours * 3_600_000).toISOString()
-        : null
+      const input = grantExpiresHours.trim()
+      const hours = Number(input)
+      const expiry = new Date(Date.now() + hours * 3_600_000)
+      if (input && (!/^(?:\d+\.?\d*|\.\d+)$/u.test(input) || !Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now())) {
+        setError(t('invalidGrantExpiry'))
+        return
+      }
+      const expiresAt = input ? expiry.toISOString() : null
       await createAdminBrowserProfileGrant(detailProfile.id, {
         targetKind: grantKind,
         ...(grantKind === 'user_runtime' ? { targetPublicUserId: targetNum } : { targetPublicProjectId: targetNum }),
@@ -926,9 +933,11 @@ export function BrowserProfilesPage() {
                     {t('forceRelease')}
                   </Button>
                 ) : null}
-                <Button type="button" variant="secondary" icon={RotateCcw} loading={actionBusy} onClick={() => setConfirmReset(true)}>
-                  {t('resetSession')}
-                </Button>
+                {detailProfile.sourceKind === 'managed' && (
+                  <Button type="button" variant="secondary" icon={RotateCcw} loading={actionBusy} onClick={() => setConfirmReset(true)}>
+                    {t('resetSession')}
+                  </Button>
+                )}
                 <Button type="button" variant="secondary" loading={actionBusy} onClick={() => void handleToggleStatus()}>
                   {detailProfile.status === 'active' ? t('toggleDisable') : t('toggleEnable')}
                 </Button>
@@ -997,7 +1006,7 @@ export function BrowserProfilesPage() {
                     engineLabel={`${engineLabel(detailProfile.engineKind)}${maintenanceSession.vncBackend ? ` · ${maintenanceSession.vncBackend}` : ''}`}
                     restartBusy={maintenanceRestarting}
                     onRestart={() => void handleRestartMaintenance()}
-                    onClose={() => void handleForceRelease()}
+                    onClose={() => void handleForceRelease(maintenanceSession.lease.id)}
                     connectingLabel={t('vncConnecting')}
                     connectedLabel={t('vncConnected')}
                     disconnectedLabel={t('vncDisconnected')}
@@ -1006,7 +1015,7 @@ export function BrowserProfilesPage() {
                     stopLabel={t('maintenanceStop')}
                   />
                 ) : (
-                  <MaintenanceViewer wsPath={maintenanceSession.wsPath} onClose={() => void handleForceRelease()} t={t} />
+                  <MaintenanceViewer wsPath={maintenanceSession.wsPath} onClose={() => void handleForceRelease(maintenanceSession.lease.id)} t={t} />
                 )
               ) : null}
 
@@ -1206,6 +1215,7 @@ export function BrowserProfilesPage() {
 
           {detailTab === 'policy' ? (
             <div className="bp-form-grid">
+              {detailProfile.engineKind !== 'chromium_lite' && <p className="bp-form-wide muted">{t('vncPolicy')}</p>}
               <div className="bp-form-wide">
                 <label className="checkboxRow">
                   <input type="checkbox" checked={policyDisableDevtools} onChange={e => setPolicyDisableDevtools(e.target.checked)} />
@@ -1387,6 +1397,7 @@ export function BrowserProfilesPage() {
               <option value="chromium_lite">{t('engineL1Lite')}</option>
             </select>
           </Field>
+          {createEngineKind !== 'chromium_lite' && <p className="bp-form-wide muted">{t('vncPolicy')}</p>}
           <Field label={t('fieldDisplayName')}>
             <input className="input" value={createName} placeholder={t('fieldDisplayNamePlaceholder')} onChange={e => setCreateName(e.target.value)} />
           </Field>

@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleAccountBrowserProfiles, handleRuntimeBrowserProfiles, type GatewayBrowserProfileController } from '../src/browser-profile-api.ts'
 import { BrowserProfileError, type BrowserProfileView } from '../src/browser-profiles.ts'
 import { generateUniqueFingerprint, toPlaintextFingerprintView } from '../src/browser-profile-fingerprint.ts'
+import { ManagedBrowserDaemon } from '../src/browser-profile-daemon.ts'
+import * as display from '../src/browser-profile-vnc-runner.ts'
 import { DEFAULT_SENSITIVE_URL_DENYLIST } from '../src/browser-profile-policy.ts'
 import { createGatewayServer, type GatewayDeps } from '../src/server.ts'
 import type { GatewayPrincipalClaims } from '../src/principal.ts'
@@ -114,6 +116,7 @@ function makeStubController(items: BrowserProfileView[] = [sampleProfileView()])
     } as never,
     refreshLiveCache: vi.fn(async () => {}),
     invalidateProfile: vi.fn(async () => {}),
+    recheckAccess: vi.fn(async () => {}),
     sweepIdleLeases: vi.fn(async () => {}),
     dispose: vi.fn(async () => {}),
   }
@@ -148,6 +151,76 @@ describe('browser-profile-api security boundaries', () => {
   afterEach(async () => {
     for (const fn of cleanups.splice(0).reverse()) await fn()
   })
+
+  function createDaemon() {
+    const profilesRoot = mkdtempSync(join(tmpdir(), 'browser-start-'))
+    const daemon = new ManagedBrowserDaemon({ profilesRoot }, { onAudit: vi.fn(), getLiveLeaseContext: () => undefined })
+    cleanups.push(() => rmSync(profilesRoot, { recursive: true, force: true }), () => daemon.dispose())
+    return daemon
+  }
+
+  it('shares in-flight engine probes and retries after a failed probe', async () => {
+    const daemon = createDaemon()
+    const probe = vi.spyOn(display, 'probeHostBrowserEngines').mockRejectedValue(new Error('unavailable'))
+    cleanups.push(() => { probe.mockRestore() })
+    const pending = daemon.probeHostEngine()
+    expect(daemon.probeHostEngine()).toBe(pending)
+    await expect(pending).rejects.toThrow('unavailable')
+    await expect(daemon.probeHostEngine()).rejects.toThrow('unavailable')
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+
+  it('blocks unsupported desktop policies and waits for a concurrent launch to exit before stopping', async () => {
+    const daemon = createDaemon()
+    const profile = sampleProfileView({ engineKind: 'chromium_headed_vnc' })
+    const fingerprint = generateUniqueFingerprint({})
+    const launch = Promise.withResolvers<display.RunningVncBrowserSession>()
+    const start = vi.spyOn(display, 'launchVncBrowserSession').mockReturnValue(launch.promise)
+    cleanups.push(() => { start.mockRestore() })
+    await expect(daemon.ensureVncRunning(profile, fingerprint)).rejects.toMatchObject({ code: 'vnc-policy-unsupported' })
+    expect(start).not.toHaveBeenCalled()
+    const allowed = { ...profile, policy: { ...profile.policy, disableDevtools: false, deniedUrlPatterns: [] } }
+    const opening = daemon.ensureVncRunning(allowed, fingerprint)
+    const stopping = daemon.stopProfile(profile.id)
+    expect(daemon.stopProfile(profile.id)).toBe(stopping)
+    await expect(daemon.ensureVncRunning(allowed, fingerprint)).rejects.toMatchObject({ code: 'browser-stopping' })
+    const stop = vi.fn(async () => {})
+    launch.resolve({
+      profileId: profile.id, backend: 'xvfb_native', engineKind: 'chromium_headed_vnc',
+      vncHost: '127.0.0.1', vncPassword: 'fixture', vncPort: 5900, stop,
+    })
+    await expect(opening).rejects.toMatchObject({ code: 'browser-stopping' })
+    await stopping
+    expect(stop).toHaveBeenCalledOnce()
+  })
+
+  it.skipIf(!process.env.HGW_TEST_VNC_DOCKER_IMAGE)('isolates two live Docker desktops and stops them independently', async () => {
+    const start = async (id: string) => {
+      const userDataDir = mkdtempSync(join(tmpdir(), 'hgw-vnc-'))
+      cleanups.push(() => rmSync(userDataDir, { recursive: true, force: true }))
+      const session = await display.launchVncBrowserSession({
+        profile: sampleProfileView({ id, engineKind: 'camoucat_vnc', sourceKind: 'managed' }),
+        userDataDir, fingerprint: generateUniqueFingerprint({}),
+        config: { vncDisplayBackend: 'docker_xvfb', vncDockerImage: process.env.HGW_TEST_VNC_DOCKER_IMAGE! },
+      })
+      let stopped = false
+      const stop = async () => {
+        if (stopped) return
+        await session.stop()
+        stopped = true
+      }
+      cleanups.push(stop)
+      return { ...session, stop }
+    }
+    const a = await start(PROFILE_ID)
+    const b = await start('88888888-8888-4888-8888-888888888888')
+    expect(a.vncPort).not.toBe(b.vncPort)
+    expect(a.containerName).not.toBe(b.containerName)
+    expect(a.vncPassword === b.vncPassword).toBe(false)
+    await a.stop()
+    expect(await display.waitRfbBanner(a.vncHost, a.vncPort, 500)).toBe(false)
+    expect(await display.waitRfbBanner(b.vncHost, b.vncPort, 3_000)).toBe(true)
+  }, 100_000)
 
   it('rejects external session-share principals on /internal/runtime/browser-profiles with 403', async () => {
     const controller = makeStubController()

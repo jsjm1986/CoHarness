@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/browser-use/browser-profile-gateway/README.md
 document:
-  en: b46cb5eb22e475e011c40e595703aff46343a2ce
-  zh: c9009c99cf1610552d431fae52a9ffb5dc33e6b2
+  en: 4e16331f9ae7baa14be13ba6b64620f64e2b8a6e
+  zh: cca3276d67c118aab13495d69d1716856af1018c
 /:
   en: 4d1d9588f00b228b
   zh: cb7a751da58484da
@@ -13,10 +13,10 @@ document:
   zh: 36551fb4ba8d2dbf
 /deepseek-ai-dsh-browser-profile-gateway/summary:
   en: e8906d1d200cec40
-  zh: 5b041ffed2ebeb19
+  zh: e7c41545ad50537f
 /deepseek-ai-dsh-browser-profile-gateway/table-of-contents:
   en: d152484eb41ac6b4
-  zh: d1a9a346215e18e5
+  zh: 1caebc9485c1280c
 /deepseek-ai-dsh-browser-profile-gateway/use-this-package:
   en: 52e61b78d7bff7f5
   zh: bff2f3e0227be4e9
@@ -27,14 +27,23 @@ document:
   en: c13b65ee00b3c1e9
   zh: 995f75038202778a
 /deepseek-ai-dsh-browser-profile-gateway/model-experience:
-  en: 459da2b1204e5faf
-  zh: effd35839c3fecd1
-/deepseek-ai-dsh-browser-profile-gateway/model-experience/kv-cache-effect:
-  en: 54d1f6d509101cd0
-  zh: a8554acc61862b63
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-browser-profile-gateway/model-experience/authorization-results:
+  en: 0060c553ee6b9877
+  zh: 2eaf1a427ac89b24
+/deepseek-ai-dsh-browser-profile-gateway/model-experience/authorization-results/what-the-model-sees:
+  en: ddc44725572f2291
+  zh: dba292908007d254
+/deepseek-ai-dsh-browser-profile-gateway/model-experience/authorization-results/token-effect:
+  en: d4340812560a0f72
+  zh: c3bf1283a708ea6a
+/deepseek-ai-dsh-browser-profile-gateway/model-experience/authorization-results/kv-cache-effect:
+  en: 1b0d8d008e47014c
+  zh: 3f99f7d9efc57012
 /deepseek-ai-dsh-browser-profile-gateway/known-limitations-and-deferred-work:
-  en: 2bc79a7a44317040
-  zh: a2c41e91aa09121a
-/deepseek-ai-dsh-browser-profile-gateway/dev-note:
-  en: b75c8458928b72b9
-  zh: 45e76642489dcc3c
+  en: ff2a2f5b69aebfc3
+  zh: 913c95182dd742c2
+/deepseek-ai-dsh-browser-profile-gateway/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

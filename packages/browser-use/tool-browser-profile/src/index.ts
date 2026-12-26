@@ -139,7 +139,7 @@ export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'browser_profile_use',
     description:
-      'Acquire or reuse the exclusive lease for one authorized browser profile and obtain its lease-gated Filtered CDP endpoint. '
+      'Acquire or reuse a browser profile for this session. The sidebar shares the same signed-in browser. '
       + 'If another session currently uses the profile, joins the FIFO queue and returns your queue position.',
     parameters: {
       profileId: {
@@ -164,8 +164,6 @@ export function apply(ctx: Context): void {
           controlOwner: { type: 'string' },
           engineKind: { type: 'string' },
           agentMode: { type: 'string' },
-          cdpHttpEndpoint: { type: 'string' },
-          cdpWsEndpoint: { type: 'string' },
           queuePosition: { type: 'integer' },
           aheadCount: { type: 'integer' },
           holderUsername: { type: 'string' },
@@ -181,12 +179,12 @@ export function apply(ctx: Context): void {
         if (value.agentMode === 'vnc_headed') {
           return [{
             type: 'text',
-            text: `Acquired zero-CDP headed profile ${value.profileId} (${value.engineKind ?? 'vnc'}, control: ${value.controlOwner}). Use GUI/human-in-the-loop interaction or call browser_profile_handoff(handoff_human) for login/2FA without attaching CDP.`,
+            text: `Acquired zero-CDP headed profile ${value.profileId} (${value.engineKind ?? 'vnc'}, control: ${value.controlOwner}). Ask the user to operate it in the sidebar. This engine supports human control only.`,
           }]
         }
         return [{
           type: 'text',
-          text: `Acquired profile ${value.profileId} (${value.reused ? 'reused session lease' : 'new lease'}, control: ${value.controlOwner}). Filtered CDP HTTP: ${value.cdpHttpEndpoint} | WS: ${value.cdpWsEndpoint}`,
+          text: `Acquired profile ${value.profileId} (${value.reused ? 'reused session lease' : 'new lease'}, control: ${value.controlOwner}).`,
         }]
       },
     },
@@ -211,8 +209,6 @@ export function apply(ctx: Context): void {
         controlOwner: result.lease.controlOwner,
         ...(result.engineKind === undefined ? {} : { engineKind: result.engineKind }),
         ...(result.agentMode === undefined ? {} : { agentMode: result.agentMode }),
-        ...(result.cdpHttpEndpoint === null ? {} : { cdpHttpEndpoint: result.cdpHttpEndpoint }),
-        ...(result.cdpWsEndpoint === null ? {} : { cdpWsEndpoint: result.cdpWsEndpoint }),
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Attach managed browser profile', kind: 'other', rawInput: args }),

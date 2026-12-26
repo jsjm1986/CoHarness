@@ -52,18 +52,27 @@ Import `BrowserProfiles`, `BrowserProfileError`, and branded IDs from `@deepseek
 <a id="model-experience"></a>
 ## Model Experience
 
-None; this package only defines types and the abstract service interface.
+### Root session leases
+
+#### What the model sees
+
+Tools use `ctx.browserProfiles` to report available identities, control ownership and queue position. Other root sessions wait for a lease.
+
+#### Token effect
+
+The service adds no prompt text. The number of visible identities affects the length of tool results.
 
 #### KV Cache effect
 
-This package adds no prompt text or tools.
+Lease changes affect subsequent tool results only.
 
-<a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- **Same-node scope** — Phase 1 profiles bind to one compute node; cross-node forwarding is deferred.
+<a id="known-limitations-and-deferred-work"></a>
+
+- **Same-node scope** — Each profile stays on its owning compute node. The entry Gateway routes the stream to that node.
 
 <a id="dev-note"></a>
-## Dev Note
+### Dev Note
 
 None.

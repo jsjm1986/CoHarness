@@ -39,7 +39,7 @@
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`、`terminal_list`、`terminal_open`、`terminal_read`、`terminal_send`、`terminal_signal` | `ctx.workingDirectory`、`ctx.tools`、`ctx.terminals`、`ctx.systemPrompt`、`ctx.jobs at call time for run_in_background` | `tool/call`、`tool/result` | - | 这 6 个终端工具需要选择启用，用于补充一次性 bash／文件系统工具。`terminal_send(run_in_background: true)` 会注册到 `ctx.jobs`；schema 不包含 TUI、具名按键序列、BEL、调整尺寸、自动启动和跨 agent 共享。 |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`、`get_goal`、`update_goal` | `ctx.tools`、`ctx.agents`、`ctx.goals`、`ctx.systemPrompt`、`a calling Agent in an authorized open turn` | `tool/call`、`goal/change for mutations`、`tool/result` | - | create、edit、pause 和 resume 要求直接来自人类的根权限；complete 和 blocked 也接受确切的当前 Goal Round。blocked 的默认下限是 3 个获准的 Round。 |
 | `@deepseek-ai/dsh-tool-schedule` | `schedule_create`、`schedule_delete`、`schedule_list`、`schedule_update` | `ctx.tools`、`ctx.schedule` | `tool/call`、Schedule storage domain 创建、更新或删除、`tool/result` | - | preset 或 Agent scope 挂载本包；由 preset 决定哪些 agent 获得这四个管理工具。每次调用都作用于调用方 Agent 的 Session。接受 after_seconds、显式绝对 at、有界固定速率 every_seconds、带显式 IANA 时区的每日与每周本地时间，以及作为五字段表达式的 cron。管理使用宿主 storage domain；到期消息会恢复原 Session。 |
-| `@deepseek-ai/dsh-tool-browser-profile` | `browser_profile_handoff`、`browser_profile_list`、`browser_profile_use` | `ctx.tools`、`ctx.browserProfiles`、归属 Agent 会话 | `tool/call`、`tool/result` | - | 基于 `ctx.browserProfiles` 提供 `browser_profile_list`、`browser_profile_use` 与 `browser_profile_handoff`。按根会话申请独占租约并返回受租约门控的 Filtered CDP 端点，不暴露 Cookie 或密码。 |
+| `@deepseek-ai/dsh-tool-browser-profile` | `browser_profile_handoff`、`browser_profile_list`、`browser_profile_use` | `ctx.tools`、`ctx.browserProfiles`、归属 Agent 会话 | `tool/call`、`tool/result` | - | 基于 `ctx.browserProfiles` 提供 `browser_profile_list`、`browser_profile_use` 与 `browser_profile_handoff`。返回根会话的租约和排队状态。工具结果不含连接地址和凭据。 |
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.workingDirectory`、`ctx.tools`、`ctx.lsp`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，因此其模型可见 schema 在更换提供方时保持稳定。运行时要求已注册提供方，例如 `@deepseek-ai/dsh-lsp-stdio`；如果没有提供方，查询会返回结构化 `LSP_UNAVAILABLE` 错误，而不会改变 schema。 |
 | `@deepseek-ai/dsh-tool-memory` | `memory_delete`、`memory_read`、`memory_save`、`memory_search` | `ctx.memory`、`ctx.tools`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`memory/changed` | - | 在项目空间（space）运行时（Gateway 托管会话）中，每个 schema 都省略 scope 参数，各工具寻址共享的 project 作用域；上面的目录展示的是 CLI 预设发布的 personal 空间变体。 |
 | `@deepseek-ai/dsh-tool-document` | `document_convert`、`document_recalculate`、`document_render` | `ctx.workingDirectory`、`ctx.tools`、`ctx.fs`、`ctx.agents`、`ctx.officeKit`、`ctx.attachments and ctx.llm for document_render` | `tool/call`、`tool/result with rendered image attachments`、`temporary converted files in the Office kit output store` | - | 加载 office 技能后，或上一次请求头已声明文档工具或旧版 Office 工具时生效。PDF 可通过 Poppler 或 LibreOffice Kit 渲染。 |
@@ -1881,7 +1881,7 @@ Source: [`packages/browser-use/tool-browser-profile/src/index.ts`](../packages/b
 
 ### `browser_profile_use`
 
-申请或复用指定已授权浏览器身份的独占租约，并获取受租约门控的 Filtered CDP 端点。若该身份正被其他会话占用，则按 FIFO 排队并返回排队位次。
+为当前会话申请或复用浏览器身份，与侧栏共用已登录的浏览器。若该身份正被其他会话占用，则按 FIFO 排队并返回排队位次。
 
 ```json
 {
@@ -1904,7 +1904,7 @@ Source: [`packages/browser-use/tool-browser-profile/src/index.ts`](../packages/b
 
 Source: [`packages/browser-use/tool-browser-profile/src/index.ts`](../packages/browser-use/tool-browser-profile/src/index.ts)
 
-基于 `ctx.browserProfiles` 提供 `browser_profile_list`、`browser_profile_use` 与 `browser_profile_handoff`。按根会话申请独占租约并返回受租约门控的 Filtered CDP 端点，不暴露 Cookie 或密码。
+基于 `ctx.browserProfiles` 提供 `browser_profile_list`、`browser_profile_use` 与 `browser_profile_handoff`。返回根会话的租约和排队状态。工具结果不含连接地址和凭据。
 
 <a id="deepseek-aidsh-tool-lsp"></a>
 

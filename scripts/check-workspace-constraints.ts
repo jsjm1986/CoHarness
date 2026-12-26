@@ -199,6 +199,7 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-client-ui-dockkit': ['lib/**/*.css'],
   '@deepseek-ai/dsh-client-ui-plugin-manager': ['lib/client.*.js'],
   '@deepseek-ai/dsh-client-ui-remote-desktop': ['lib/client.*.js'],
+  '@deepseek-ai/dsh-client-ui-sidebar-browser': ['lib/client.rfb.js'],
   '@deepseek-ai/dsh-client-ui-sidebar-documentpreview': ['lib/client.*.js'],
   '@deepseek-ai/dsh-client-ui-sidebar-terminal': ['lib/client.*.js'],
   // Workbench loads its PDF renderer and spreadsheet parser/renderer on demand, including licensed Worker assets.

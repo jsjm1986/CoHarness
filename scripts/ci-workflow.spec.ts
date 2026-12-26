@@ -839,7 +839,7 @@ describe('CI workflow', () => {
     })
     const manifest = JSON.parse(readFileSync(resolve(root, 'gateway/package.json'), 'utf8')) as { scripts: Record<string, string> }
     expect(manifest.scripts['test:postgres']).toContain('--no-file-parallelism')
-    for (const suite of ['postgres', 'access-invalidation', 'execution', 'ssh', 'webhook', 'maintenance', 'deployment-restore']) {
+    for (const suite of ['postgres', 'browser-profiles-postgres', 'access-invalidation', 'execution', 'ssh', 'webhook', 'maintenance', 'deployment-restore']) {
       expect(manifest.scripts['test:postgres']).toContain(`tests/${suite}.spec.ts`)
       expect(manifest.scripts.test).toContain(`--exclude tests/${suite}.spec.ts`)
     }

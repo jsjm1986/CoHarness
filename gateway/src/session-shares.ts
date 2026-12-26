@@ -587,6 +587,14 @@ export class PostgresSessionShareService implements SessionShareService {
           input.ttlSeconds,
         ],
       )
+      if (input.mode === 'rw') {
+        await client.query(`SELECT harness.invalidate_access($1, jsonb_build_object('browserProfileId', profile_id::text))
+          FROM (SELECT profile_id FROM harness.browser_profile_leases
+                WHERE organization_id = $1 AND runtime_id = $2 AND root_session_id = $3 AND state = 'held'
+                UNION SELECT profile_id FROM harness.browser_profile_queue
+                WHERE organization_id = $1 AND runtime_id = $2 AND root_session_id = $3 AND state = 'queued') affected`,
+        [this.context.organizationId, input.runtimeId, input.sessionId])
+      }
       const createdId = inserted.rows[0]?.id
       if (createdId === undefined) throw new SessionShareError(500, 'internal', 'Failed to create session share.')
       const viewRow = (await client.query<ShareRowRecord>(

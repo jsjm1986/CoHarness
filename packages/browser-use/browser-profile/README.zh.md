@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-## 摘要
+## 概述
 
 本包定义 `ctx.browserProfiles` 能力接缝、品牌标识（`BrowserProfileId`、`BrowserLeaseId`）、错误类型以及独占租约模型。提供方负责浏览器进程托管、明文指纹持久化与 CDP 过滤；消费方基于此接口向模型或界面提供能力。
 
@@ -18,7 +18,7 @@ kind: "package-reference"
 - [进一步了解](#further-exploration)
 - [模型体验](#model-experience)
 - [已知限制与延后工作](#known-limitations-and-deferred-work)
-- [开发说明](#dev-note)
+- [开发备注](#dev-note)
 
 -----
 
@@ -52,18 +52,27 @@ kind: "package-reference"
 <a id="model-experience"></a>
 ## 模型体验
 
-无；本包仅定义类型与抽象服务接口。
+### 根会话租约
 
-#### KV 缓存影响
+#### 模型看到什么
 
-本包不增加提示词或工具定义。
+工具通过 `ctx.browserProfiles` 查询当前会话可以使用的身份、控制方和排队位置。其他根会话只能排队。
 
-<a id="known-limitations-and-deferred-work"></a>
+#### Token 影响
+
+接口本身不添加提示词。身份列表长度影响工具结果的长度。
+
+#### KV Cache 影响
+
+租约变化仅影响后续工具结果。
+
 ## 已知限制与延后工作
 
-- **单节点作用域** — 一期身份绑定单台计算节点，跨节点代理留待后续版本。
+<a id="known-limitations-and-deferred-work"></a>
+
+- **单节点作用域** — 身份存储在所属计算节点，入口 Gateway 将画面连接转发到该节点。
 
 <a id="dev-note"></a>
-## 开发说明
+### 开发备注
 
 无。

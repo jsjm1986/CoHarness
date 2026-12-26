@@ -66,7 +66,7 @@ function mountBody() {
       panel: { id: 'pane' as PaneId },
       tab: {
         id: TAB, kind: 'browser', title: 'Browser', contentId: 'sidebar://browser/1', visible: true,
-        navigation: { address: 'sidebar://browser/1', revision: 0 },
+        navigation: { address: 'sidebar://browser/1', params: undefined, revision: 0 },
         signal: lifetime.signal,
         actions: { bindCommands: () => () => {}, setPanelMode: vi.fn(), openResource: vi.fn(), openTab: vi.fn(), close: vi.fn() },
       },
@@ -182,6 +182,11 @@ describe('Managed browser profiles client & sidebar UI', () => {
     window.history.replaceState({}, '', '/')
   })
 
+  it('loads the VNC constructor on demand', async () => {
+    const { RFB } = await import('../src/client/browser/rfb.ts')
+    expect(typeof RFB).toBe('function')
+  })
+
   it('exercises managed-profiles-client query forwarding, error mapping, and fallback branches', async () => {
     window.history.replaceState({}, '', '/?dshTarget=project:7&dshRuntime=rt-1&dshNode=node-1')
     const fetchMock = vi.spyOn(globalThis, 'fetch')
@@ -240,6 +245,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
   it('handles empty catalog, strict queue polling, queue cancellation, engine missing, acquire error, and reconnect', async () => {
     let mode: 'empty' | 'engineMissing' | 'error' | 'nonError' | 'queued' | 'queuedNull' = 'empty'
     let failCancel = false
+    let pollCount = 0
     const heldOrgProfile: ManagedBrowserProfileItem = {
       ...orgProfile,
       id: '33333333-3333-4333-8333-333333333333',
@@ -259,6 +265,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
         }), { status: 200 })
       }
       if (url.includes('/lease/acquire')) {
+        if (mode === 'queued') pollCount++
         if (mode === 'nonError') throw 'non-error-failure'
         if (mode === 'error') return new Response(JSON.stringify({ message: 'boom' }), { status: 500 })
         return new Response(JSON.stringify({
@@ -309,15 +316,83 @@ describe('Managed browser profiles client & sidebar UI', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(screen.getByTestId('managed-browser-queue').textContent).toContain('第 2 位')
 
-    // Trigger interval poll once while queued
+    // The request is pending across two timer ticks.
     mode = 'queued'
-    await act(async () => { vi.advanceTimersByTime(4_100); await Promise.resolve(); await Promise.resolve() })
+    await act(async () => { vi.advanceTimersByTime(8_100); await Promise.resolve(); await Promise.resolve() })
+    expect(pollCount).toBe(1)
     expect(screen.getByTestId('managed-browser-queue').textContent).toContain('bob')
 
     vi.useRealTimers()
     failCancel = true
     fireEvent.click(screen.getByRole('button', { name: '取消排队' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('500')
+    expect(screen.getByTestId('managed-browser-queue')).toBeTruthy()
+    failCancel = false
+    fireEvent.click(screen.getByRole('button', { name: '取消排队' }))
     await waitFor(() => { expect(screen.queryByTestId('managed-browser-queue')).toBeNull() })
+  })
+
+  function renderQueue() {
+    const refresh = vi.fn()
+    const released = vi.fn()
+    const view = render(<ManagedBrowserSurface profile={orgProfile} sessionId="shared" engineAvailable
+      onReleased={released} onRefreshProfiles={refresh} t={((key: SidebarBrowserKey) => zh[key]) as never} />)
+    return { view, refresh, released }
+  }
+
+  const queueReceipt = { status: 'queued', queueId: 'wait-2', position: 2, holderUsername: 'Bob' }
+
+  it.each(['queued', 'acquired', 'failed'])('handles a late %s reply after switching identities without releasing a shared lease', async (outcome) => {
+    const request = Promise.withResolvers<Response>()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(request.promise).mockResolvedValueOnce(Response.json({ cancelled: true }))
+    const { view } = renderQueue()
+    expect(screen.queryByRole('button', { name: '释放占用' })).toBeNull()
+    view.unmount()
+    await act(async () => {
+      if (outcome === 'failed') request.reject(new Error('offline'))
+      else request.resolve(Response.json({ ...queueReceipt, status: outcome }))
+      await Promise.resolve()
+    })
+    expect(fetch).toHaveBeenCalledTimes(outcome === 'queued' ? 2 : 1)
+    if (outcome === 'queued') expect(fetch.mock.calls[1]?.[1]?.body).toContain('"queueId":"wait-2"')
+  })
+
+  it('refreshes the identity list if switching away cannot cancel a queued slot', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(queueReceipt)).mockRejectedValueOnce(new Error('offline'))
+    const { view, refresh } = renderQueue()
+    await screen.findByTestId('managed-browser-queue')
+    view.unmount()
+    await waitFor(() => { expect(refresh).toHaveBeenCalledOnce() })
+  })
+
+  it('retains the wait after a poll error and reconnects once if promotion overtakes cancellation', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    const poll = Promise.withResolvers<Response>()
+    const cancel = Promise.withResolvers<Response>()
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(queueReceipt))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(poll.promise)
+      .mockReturnValueOnce(cancel.promise)
+      .mockResolvedValueOnce(Response.json({ status: 'acquired', lease: { id: 'promoted', controlOwner: 'human' }, wsPath: '/ws' }))
+    vi.useFakeTimers()
+    let released: ReturnType<typeof vi.fn> | undefined
+    await act(async () => { released = renderQueue().released })
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000) })
+    expect(screen.getByRole('alert').textContent).toContain('offline')
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000) })
+    const button = screen.getByRole('button', { name: '取消排队' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await act(async () => {
+      poll.resolve(Response.json(queueReceipt))
+      await vi.advanceTimersByTimeAsync(4_000)
+    })
+    expect(fetch).toHaveBeenCalledTimes(4)
+    await act(async () => { cancel.resolve(Response.json({ cancelled: false, promoted: true })) })
+    expect(screen.getByTestId('managed-browser-stage')).toBeTruthy()
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    expect(released).not.toHaveBeenCalled()
   })
 
   it('streams interactive frames, tabs, navigation, mouse/wheel/key/IME/paste, handoff, and release', async () => {
@@ -325,7 +400,8 @@ describe('Managed browser profiles client & sidebar UI', () => {
     let handoffFail = false
     let releaseFail = false
     const drawImage = vi.fn()
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as never)
+    const clearRect = vi.fn()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage, clearRect } as never)
 
     class FakeImage {
       width = 800
@@ -396,7 +472,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
           { targetId: 't2', title: '', url: '', active: false },
         ],
       })
-      ws.emitMessage({ type: 'control', controlOwner: 'agent', reason: 'running' })
+      ws.emitMessage({ type: 'control', controlOwner: 'agent', handoffReason: 'running' })
       ws.emitMessage({ type: 'control', controlOwner: 'human' })
       ws.emitMessage({ type: 'notice', message: 'Blocked URL' })
       ws.emitMessage({ type: 'ping' })
@@ -464,19 +540,31 @@ describe('Managed browser profiles client & sidebar UI', () => {
     fireEvent.click(screen.getByRole('button', { name: '交回 Agent' }))
     const takeOver = await screen.findByRole('button', { name: '人工接管' })
     fireEvent.click(takeOver)
+    fireEvent.click(takeOver)
 
     // Socket close notification + sendCmd when closed
-    act(() => { ws.emitClose() })
+    act(() => {
+      ws.emitClose()
+      ws.emitMessage({ type: 'notice', message: 'late message' })
+    })
+    expect(screen.queryByText('late message')).toBeNull()
+    expect(clearRect).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByLabelText('刷新'))
 
-    // Release (even if server returns error)
+    expect(ws.sent.some(command => (JSON.parse(command) as { type: string }).type === 'handoff')).toBe(false)
     releaseFail = true
+    fireEvent.click(screen.getByRole('button', { name: '释放占用' }))
+    await waitFor(() => { expect(screen.getByRole('status').textContent).toContain('500') })
+    expect(screen.getByTestId('managed-browser-stage')).toBeTruthy()
+    releaseFail = false
     fireEvent.click(screen.getByRole('button', { name: '释放占用' }))
     await waitFor(() => { expect(screen.queryByTestId('managed-browser-stage')).toBeNull() })
   })
 
   it('creates, inspects, copies, edits, resets, and deletes personal browser profiles with plaintext fingerprints', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket)
+    const creations: unknown[] = []
+    const patches: string[] = []
     let failMutation = false
     let dropPersonalFromCatalog = false
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -502,12 +590,14 @@ describe('Managed browser profiles client & sidebar UI', () => {
         return new Response(JSON.stringify({ message: 'mutation-failed' }), { status: 400 })
       }
       if (url.endsWith('/personal') && method === 'POST') {
+        creations.push(JSON.parse(typeof init?.body === 'string' ? init.body : ''))
         return new Response(JSON.stringify({ profile: personalProfile }), { status: 201 })
       }
       if (url.includes('/reset') && method === 'POST') {
         return new Response(JSON.stringify({ reset: true, profile: personalProfile }), { status: 200 })
       }
       if (method === 'PATCH') {
+        patches.push(typeof init?.body === 'string' ? init.body : '')
         return new Response(JSON.stringify({ profile: personalProfile }), { status: 200 })
       }
       if (method === 'DELETE') {
@@ -539,6 +629,8 @@ describe('Managed browser profiles client & sidebar UI', () => {
     fireEvent.change(inputs[2]!, { target: { value: '个人开发' } })
     const selects = dialog.querySelectorAll('select')
     fireEvent.change(selects[0]!, { target: { value: 'camoucat_vnc' } })
+    expect(screen.getByRole('button', { name: '创建并锁定指纹' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: /允许使用开发者工具/ }))
     fireEvent.change(selects[1]!, { target: { value: 'macOS' } })
     fireEvent.change(inputs[3]!, { target: { value: 'zh-CN' } })
     fireEvent.change(inputs[4]!, { target: { value: 'Asia/Shanghai' } })
@@ -553,6 +645,9 @@ describe('Managed browser profiles client & sidebar UI', () => {
     fireEvent.click(screen.getByRole('button', { name: '创建并锁定指纹' }))
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
 
+    expect(creations[0]).not.toHaveProperty('disableDevtools')
+    expect(creations[1]).toMatchObject({ engineKind: 'camoucat_vnc', disableDevtools: false })
+
     // 2. Inspect personal profile -> copy JSON -> edit fingerprint (clearing notes & proxy -> null) -> save
     fireEvent.click(await screen.findByRole('button', { name: '明文指纹' }))
     expect((await screen.findByTestId('sidebar-plaintext-fingerprint')).textContent).toContain(personalProfile.fingerprint.seed)
@@ -560,12 +655,19 @@ describe('Managed browser profiles client & sidebar UI', () => {
     await screen.findByRole('button', { name: '已复制明文指纹 JSON' })
 
     fireEvent.click(screen.getByRole('button', { name: '编辑指纹' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(patches[0]).not.toContain('proxyServer')
+    fireEvent.click(screen.getByRole('button', { name: '明文指纹' }))
+    fireEvent.click(screen.getByRole('button', { name: '编辑指纹' }))
     const editInputs = screen.getByRole('dialog').querySelectorAll('input')
     fireEvent.change(editInputs[0]!, { target: { value: '' } })
     fireEvent.change(editInputs[2]!, { target: { value: '' } })
     fireEvent.change(editInputs[5]!, { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+
+    expect(patches[1]).toContain('"proxyServer":null')
 
     // 3. Reset error then reset success (and simulate profile vanishing from refreshed catalog)
     fireEvent.click(screen.getByRole('button', { name: '明文指纹' }))
@@ -604,7 +706,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('renders zero-CDP VNC canvas for L2/L3 engines, toggles viewOnly on handoff, and displays WebGL/Audio specs', async () => {
+  it('keeps VNC under human control and displays WebGL and audio details', async () => {
     const rfbInstances: Array<SidebarVncHandle & { disconnected: boolean }> = []
     const createRfb = vi.fn((_target: HTMLElement, _wsUrl: string, _pw: string) => {
       const handle = Object.assign(new EventTarget(), {
@@ -673,8 +775,11 @@ describe('Managed browser profiles client & sidebar UI', () => {
     expect(rfbInstances[0]!.viewOnly).toBe(false)
 
     act(() => { rfbInstances[0]!.dispatchEvent(new Event('connect')) })
-    fireEvent.click(screen.getByRole('button', { name: '交回 Agent' }))
-    await waitFor(() => { expect(rfbInstances[0]!.viewOnly).toBe(true) })
+    expect(screen.queryByRole('button', { name: '交回 Agent' })).toBeNull()
+
+    vi.mocked(globalThis.fetch).mockRejectedValueOnce(new Error('VNC release failed'))
+    fireEvent.click(screen.getByRole('button', { name: '释放占用' }))
+    expect(await screen.findByText('VNC release failed')).toBeTruthy()
 
     // Already disconnected by server -> unmount does NOT call disconnect() redundantly
     act(() => { rfbInstances[0]!.dispatchEvent(new Event('disconnect')) })
@@ -694,6 +799,9 @@ describe('Managed browser profiles client & sidebar UI', () => {
     )
     await waitFor(() => { expect(rfbInstances).toHaveLength(2) })
     act(() => { rfbInstances[1]!.dispatchEvent(new Event('connect')) })
+    activeView.rerender(<ManagedBrowserVncCanvas vncWsPath="/api/browser-profiles/vnc?ticket=live"
+      vncPassword="pw" viewOnly connectingLabel="connecting..." disconnectedLabel="disconnected!" createRfb={createRfb} />)
+    expect(rfbInstances[1]!.viewOnly).toBe(true)
     activeView.unmount()
     expect(rfbInstances[1]!.disconnected).toBe(true)
 
@@ -792,6 +900,27 @@ describe('Managed browser profiles client & sidebar UI', () => {
     )
     expect(screen.getByTestId('sidebar-plaintext-fingerprint').textContent).toContain('44100Hz/2ch')
     m2.unmount()
+  })
+
+  it('requires explicit consent before changing an existing personal VNC policy', async () => {
+    const profile: ManagedBrowserProfileItem = {
+      ...personalProfile, engineKind: 'chromium_headed_vnc', policy: { disableDevtools: true },
+    }
+    const changed = vi.fn()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ profile }))
+    render(<ManagedProfileModal modal={{ kind: 'inspect', profile }} onClose={vi.fn()} onChanged={changed}
+      t={((key: SidebarBrowserKey) => zh[key]) as never} />)
+    fireEvent.click(screen.getByRole('button', { name: '编辑指纹' }))
+    const save = screen.getByRole('button', { name: '保存' })
+    expect(save.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: /允许使用开发者工具/ }))
+    const fields = screen.getByRole('dialog').querySelectorAll('input:not([type="checkbox"])')
+    for (const index of [3, 4, 6]) fireEvent.change(fields[index]!, { target: { value: '' } })
+    fireEvent.change(screen.getByRole('dialog').querySelector('select')!, { target: { value: '' } })
+    fireEvent.click(save)
+    await waitFor(() => { expect(changed).toHaveBeenCalledWith(profile.id) })
+    expect(fetch.mock.calls[0]?.[1]?.body).toContain('"disableDevtools":false')
+    expect(fetch.mock.calls[0]?.[1]?.body).not.toContain('fingerprint')
   })
 
   it('hides managed browser switcher completely in external session-share views', async () => {

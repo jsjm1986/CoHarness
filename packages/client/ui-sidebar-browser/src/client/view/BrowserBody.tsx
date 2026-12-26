@@ -177,7 +177,7 @@ function BrowserOccurrence(props: BrowserBodyProps): ReactNode {
       ) : null}
       {selectedProfile !== null && managedCatalog !== null ? (
         <ManagedBrowserSurface
-          key={selectedProfile.id}
+          key={`${sessionId}:${selectedProfile.id}`}
           profile={selectedProfile}
           sessionId={String(sessionId)}
           engineAvailable={managedCatalog.engineAvailable}

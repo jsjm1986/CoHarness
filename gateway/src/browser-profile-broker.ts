@@ -15,6 +15,7 @@ import { connect as netConnect } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket } from 'ws'
 import { z } from 'zod'
+import { NODE_SERVICE_TARGET_HEADER } from './node-service-stream.ts'
 import type { ManagedBrowserDaemon } from './browser-profile-daemon.ts'
 import {
   BrowserProfileError,
@@ -38,6 +39,7 @@ export interface BrowserStreamTicketPayload {
   readonly runtimeId: string | null
   readonly rootSessionId: string | null
   readonly streamMode?: 'screencast' | 'vnc'
+  readonly releaseOnFailure?: boolean
 }
 
 interface PendingTicket extends BrowserStreamTicketPayload {
@@ -46,6 +48,7 @@ interface PendingTicket extends BrowserStreamTicketPayload {
 }
 
 interface ActiveViewer {
+  readonly publicId: number
   readonly profileId: string
   readonly leaseId: string
   readonly fencing: number
@@ -57,6 +60,8 @@ interface ActiveViewer {
 }
 
 interface ActiveVncViewer {
+  readonly publicId: number
+  readonly actorUserId: string
   readonly profileId: string
   readonly leaseId: string
   readonly fencing: number
@@ -101,7 +106,6 @@ const clientCommandSchema = z.discriminatedUnion('type', [
   }).strict(),
   z.object({ type: z.literal('text'), text: z.string().min(1).max(16_384) }).strict(),
   z.object({ type: z.literal('resize'), width: z.number().int().min(360).max(1920), height: z.number().int().min(320).max(1200) }).strict(),
-  z.object({ type: z.literal('handoff'), controlOwner: z.enum(['human', 'agent']), reason: z.string().max(500).optional() }).strict(),
   z.object({ type: z.literal('ping') }).strict(),
 ])
 
@@ -120,10 +124,43 @@ export class GatewayBrowserStreamBroker {
     private readonly service: BrowserProfileService,
     private readonly daemon: ManagedBrowserDaemon,
     private readonly onLeaseStateChanged?: (profileId: string) => void,
-  ) {}
+  ) {
+    for (const endpoint of [this.wss, this.vncWss]) {
+      endpoint.on('headers', headers => { headers.push(this.targetHeader) })
+    }
+  }
+
+  private get targetHeader(): string { return `${NODE_SERVICE_TARGET_HEADER}: ${this.service.nodeId}` }
+
+  private deny(socket: Duplex): false {
+    socket.end(`HTTP/1.1 403 Forbidden\r\n${this.targetHeader}\r\nConnection: close\r\n\r\n`)
+    return false
+  }
+
+  private async failedStartup(ticket: PendingTicket): Promise<void> {
+    if (!ticket.releaseOnFailure || this.viewers.get(ticket.profileId)?.size || this.vncViewers.get(ticket.profileId)?.size) return
+    await this.service.releaseLease(ticket.profileId, {
+      holderKey: ticket.holderKey, actorUserId: ticket.actorUserId, expectedId: ticket.leaseId,
+      expectedFencing: ticket.fencing, reason: 'viewer-startup-failed',
+    })
+    this.onLeaseStateChanged?.(ticket.profileId)
+  }
+
+  /** Recheck each collaborator separately when grants or membership change. */
+  async recheckViewers(id: string): Promise<void> {
+    const viewers = [...this.viewers.get(id) ?? [], ...this.vncViewers.get(id) ?? []]
+    await Promise.all(viewers.map(async viewer => {
+      if (await this.service.authorizeViewer(viewer, viewer.publicId).catch(() => false)) return
+      if ('detach' in viewer) {
+        viewer.detach()
+        viewer.ws.close(4003, 'access-revoked')
+      } else viewer.close()
+    }))
+  }
 
   /** Mint a one-time 60-second WebSocket ticket for a verified exclusive lease holder. */
   reserveTicket(payload: BrowserStreamTicketPayload): { readonly ticket: string; readonly expiresAt: string } {
+    if (!this.daemon.ownsLease(payload)) throw new BrowserProfileError(409, 'lease-changed', 'Browser lease changed')
     if (this.tickets.size >= MAX_ACTIVE_STREAMS * 2) {
       throw new BrowserProfileError(503, 'browser-stream-busy', 'Too many pending browser stream tickets')
     }
@@ -134,29 +171,27 @@ export class GatewayBrowserStreamBroker {
   }
 
   /** Accept a WebSocket upgrade for `/api/browser-profiles/ws?ticket=...` (never allows `dshShare`). */
-  async acceptUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, ticketId: string): Promise<boolean> {
+  async acceptUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, ticketId: string, publicId: number): Promise<boolean> {
     const pending = this.tickets.get(ticketId)
-    if (pending === undefined) {
-      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
-      return false
+    if (pending === undefined || pending.streamMode === 'vnc') {
+      return this.deny(socket)
     }
     this.tickets.delete(ticketId)
     clearTimeout(pending.timeout)
 
     const profile = await this.service.getProfile(pending.profileId)
     const rawFp = await this.service.getRawFingerprintForLaunch(pending.profileId)
-    if (profile === null || rawFp === null || profile.status !== 'active'
+    if (!this.daemon.ownsLease(pending) || !await this.service.authorizeViewer(pending, publicId) || profile === null || rawFp === null || profile.status !== 'active'
       || profile.activeLease === null
       || profile.activeLease.id !== pending.leaseId
       || profile.activeLease.fencing !== pending.fencing) {
-      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
-      return false
+      return this.deny(socket)
     }
 
     let attachment: Awaited<ReturnType<ManagedBrowserDaemon['attachInteractiveViewer']>>
     let clientWs: WebSocket | undefined
     const sendJson = (ws: WebSocket | undefined, payload: unknown) => {
-      if (ws !== undefined && ws.readyState === WebSocket.OPEN) {
+      if (ws !== undefined && ws.readyState === WebSocket.OPEN && this.daemon.ownsLease(pending)) {
         ws.send(JSON.stringify(payload))
       }
     }
@@ -174,16 +209,28 @@ export class GatewayBrowserStreamBroker {
         },
       })
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Failed to start managed browser'
+      await this.failedStartup(pending)
+      const msg = 'Failed to start managed browser'
       console.warn(`[browser-profiles] interactive viewer attach failed for ${pending.profileId}: ${msg}`)
       const body = JSON.stringify({ error: error instanceof BrowserProfileError ? error.code : 'browser-start-failed', message: msg })
-      socket.end(`HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+      socket.end(`HTTP/1.1 503 Service Unavailable\r\n${this.targetHeader}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
       return false
     }
 
+    if (!await this.service.authorizeViewer(pending, publicId).catch(() => false) || !this.daemon.ownsLease(pending)) {
+      attachment.detach()
+      return this.deny(socket)
+    }
+    if (socket.destroyed) {
+      attachment.detach()
+      return false
+    }
+    socket.once('close', attachment.detach)
     this.wss.handleUpgrade(req, socket, head, (ws) => {
+      socket.off('close', attachment.detach)
       clientWs = ws
       const viewer: ActiveViewer = {
+        publicId,
         profileId: pending.profileId,
         leaseId: pending.leaseId,
         fencing: pending.fencing,
@@ -210,6 +257,7 @@ export class GatewayBrowserStreamBroker {
         policy: profile.policy,
       })
       sendJson(ws, { type: 'tabs', tabs: this.daemon.listTabs(attachment.instance) })
+      attachment.replayFrame()
 
       const cleanup = () => {
         viewer.detach()
@@ -221,53 +269,57 @@ export class GatewayBrowserStreamBroker {
       ws.once('error', cleanup)
 
       ws.on('message', (raw) => {
-        void this.handleClientMessage(viewer, attachment.instance, raw.toString())
+        void this.handleClientMessage(viewer, attachment.instance, raw.toString()).catch(() => {
+          ws.close(4003, 'browser-command-failed')
+        })
       })
     })
     return true
   }
 
   /** Accept a binary RFB WebSocket upgrade for `/api/browser-profiles/vnc?ticket=...` (L2/L3 zero-CDP engines). */
-  async acceptVncUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, ticketId: string): Promise<boolean> {
+  async acceptVncUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, ticketId: string, publicId: number): Promise<boolean> {
     const pending = this.tickets.get(ticketId)
     if (pending === undefined || pending.streamMode !== 'vnc') {
-      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
-      return false
+      return this.deny(socket)
     }
     this.tickets.delete(ticketId)
     clearTimeout(pending.timeout)
 
     const profile = await this.service.getProfile(pending.profileId)
     const rawFp = await this.service.getRawFingerprintForLaunch(pending.profileId)
-    if (profile === null || rawFp === null || profile.status !== 'active'
+    if (!this.daemon.ownsLease(pending) || !await this.service.authorizeViewer(pending, publicId) || profile === null || rawFp === null || profile.status !== 'active'
       || profile.engineKind === 'chromium_lite'
       || profile.activeLease === null
       || profile.activeLease.id !== pending.leaseId
       || profile.activeLease.fencing !== pending.fencing) {
-      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
-      return false
+      return this.deny(socket)
     }
 
     let vncSession: Awaited<ReturnType<ManagedBrowserDaemon['ensureVncRunning']>>
     try {
       vncSession = await this.daemon.ensureVncRunning(profile, rawFp)
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Failed to start VNC browser'
+      await this.failedStartup(pending)
+      const msg = 'Failed to start VNC browser'
       console.warn(`[browser-profiles] VNC session attach failed for ${pending.profileId}: ${msg}`)
       const body = JSON.stringify({ error: error instanceof BrowserProfileError ? error.code : 'vnc-start-failed', message: msg })
-      socket.end(`HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+      socket.end(`HTTP/1.1 503 Service Unavailable\r\n${this.targetHeader}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
       return false
     }
 
+    if (!await this.service.authorizeViewer(pending, publicId).catch(() => false) || !this.daemon.ownsLease(pending, 'human')) {
+      return this.deny(socket)
+    }
     this.vncWss.handleUpgrade(req, socket, head, (ws) => {
       const tcp = netConnect(vncSession.vncPort, vncSession.vncHost)
       let closed = false
       const heartbeatTimer = setInterval(() => {
-        void this.service.heartbeatLease(pending.profileId, pending.holderKey, false).then((lease) => {
+        void this.service.heartbeatLease(pending.profileId, pending.holderKey, false, pending).then((lease) => {
           if (lease === null || lease.id !== pending.leaseId || lease.fencing !== pending.fencing) {
             closeAll(4003, 'lease-expired')
           }
-        }).catch(() => {})
+        }).catch(() => closeAll(4003, 'access-unavailable'))
       }, 20_000).unref()
 
       const closeAll = (code?: number, reason?: string) => {
@@ -287,6 +339,7 @@ export class GatewayBrowserStreamBroker {
       }
 
       const viewer: ActiveVncViewer = {
+        publicId, actorUserId: pending.actorUserId,
         profileId: pending.profileId,
         leaseId: pending.leaseId,
         fencing: pending.fencing,
@@ -300,15 +353,19 @@ export class GatewayBrowserStreamBroker {
       set.add(viewer)
 
       tcp.on('data', (chunk: Buffer) => {
+        if (!this.daemon.ownsLease(pending, 'human')) return closeAll(4003, 'lease-changed')
         if (ws.readyState === WebSocket.OPEN) ws.send(chunk)
       })
       ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
+        if (!this.daemon.ownsLease(pending, 'human')) return closeAll(4003, 'lease-changed')
         if (tcp.destroyed) return
         const buf = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)
         tcp.write(buf)
         // Touch lease activity opportunistically on human RFB input frames (KeyEvent=4, PointerEvent=5).
         if (buf.length > 0 && (buf[0] === 4 || buf[0] === 5)) {
-          void this.service.heartbeatLease(pending.profileId, pending.holderKey, true).catch(() => {})
+          void this.service.heartbeatLease(pending.profileId, pending.holderKey, true, pending).then(lease => {
+            if (!lease) closeAll(4003, 'lease-expired')
+          }).catch(() => closeAll(4003, 'access-unavailable'))
         }
       })
       tcp.on('close', () => closeAll())
@@ -325,7 +382,7 @@ export class GatewayBrowserStreamBroker {
     if (!set) return
     const payload = JSON.stringify({ type: 'control', controlOwner, handoffReason })
     for (const v of set) {
-      if (v.ws.readyState === WebSocket.OPEN) v.ws.send(payload)
+      if (v.ws.readyState === WebSocket.OPEN && this.daemon.ownsLease(v, controlOwner)) v.ws.send(payload)
     }
   }
 
@@ -375,26 +432,18 @@ export class GatewayBrowserStreamBroker {
     const parsed = clientCommandSchema.safeParse(parsedJson)
     if (!parsed.success) return
     const cmd = parsed.data
+    if (!this.daemon.ownsLease(viewer)) return viewer.ws.close(4003, 'lease-expired')
+    const lease = await this.service.heartbeatLease(viewer.profileId, viewer.holderKey, cmd.type !== 'ping', viewer).catch(() => null)
+    if (!lease || lease.id !== viewer.leaseId || lease.fencing !== viewer.fencing || !this.daemon.ownsLease(viewer)) {
+      viewer.ws.close(4003, 'lease-expired')
+      this.onLeaseStateChanged?.(viewer.profileId)
+      return
+    }
     if (cmd.type === 'ping') {
-      await this.service.heartbeatLease(viewer.profileId, viewer.holderKey, false).catch(() => {})
       if (viewer.ws.readyState === WebSocket.OPEN) viewer.ws.send('{"type":"pong"}')
       return
     }
 
-    const lease = await this.service.heartbeatLease(viewer.profileId, viewer.holderKey, true).catch(() => null)
-    if (lease === null || lease.id !== viewer.leaseId || lease.fencing !== viewer.fencing) {
-      try { viewer.ws.close(4003, 'lease-expired') } catch {}
-      return
-    }
-
-    if (cmd.type === 'handoff') {
-      const updated = await this.service.handoffLease(viewer.profileId, viewer.holderKey, viewer.actorUserId, cmd.controlOwner, cmd.reason)
-      this.broadcastControlState(viewer.profileId, updated.controlOwner, updated.handoffReason)
-      this.onLeaseStateChanged?.(viewer.profileId)
-      return
-    }
-
-    // While Agent owns control, human viewers stay read-only until they click Takeover (`handoff: 'human'`).
     if (lease.controlOwner !== 'human' && viewer.holderKind !== 'admin_maintenance') {
       if (viewer.ws.readyState === WebSocket.OPEN) {
         viewer.ws.send(JSON.stringify({ type: 'notice', kind: 'blocked', message: '当前由 Agent 操控，请先点击「接管」后再操作' }))

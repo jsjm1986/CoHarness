@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/deploy/browser-vnc/README.md
 document:
-  en: 0456d7b76f5d4b5a10ab94ca473c849eb6a6babf
-  zh: e3eb1de6e9c08bfbe97b1da0b8627d8db84e45ac
+  en: 7824e715fc4f4b0d31b20a477f95a9271d3d2c82
+  zh: e20b4916c6020cf4210f0e1e4e2cf7dabc1dd924
 /coharness-vnc-browser-runtime-xvfb-openbox-x11vnc:
-  en: 9ae088e651f1a0ea
-  zh: 83b40d502923abb2
+  en: 833e66a8d07334f7
+  zh: dde6280b2f464f6c
 /coharness-vnc-browser-runtime-xvfb-openbox-x11vnc/build-the-image:
   en: c17cd20fd8652379
   zh: 096ea5f5435d58e3
 /coharness-vnc-browser-runtime-xvfb-openbox-x11vnc/install-camoucat-c-anti-detect-binary:
-  en: 07a5fa950b8331e3
-  zh: 9a4bc2b54feeb660
-/coharness-vnc-browser-runtime-xvfb-openbox-x11vnc/native-linux-ubuntu-without-docker:
-  en: 9e007624263d68a5
-  zh: 717d67994125bfaa
+  en: 1e407cd6f56c126c
+  zh: 523ef0a165cd129f
+/coharness-vnc-browser-runtime-xvfb-openbox-x11vnc/native-linux-without-docker:
+  en: 904fa437c3fe2d0e
+  zh: ae9a12486e4f34bf

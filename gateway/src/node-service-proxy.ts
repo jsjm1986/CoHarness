@@ -272,7 +272,9 @@ export class GatewayNodeServiceProxy {
       return nodeId === this.directory.localNodeId ? null : { nodeId }
     }
     const managedRuntime = /^\/admin\/api\/runtimes\/([^/]+)\/(?:start|stop|restart|retire|personal-directory\/promote)$/.exec(url.pathname)?.[1]
-    if (url.pathname.startsWith('/admin/api/') && (runtime !== null || node !== null || managedRuntime !== undefined)) {
+    const maintenanceStream = node !== null && runtime === null && method === 'GET'
+      && (url.pathname === '/api/browser-profiles/ws' || url.pathname === '/api/browser-profiles/vnc')
+    if (maintenanceStream || url.pathname.startsWith('/admin/api/') && (runtime !== null || node !== null || managedRuntime !== undefined)) {
       if (actor.role !== 'admin') throw new NodeServiceError(403, 'node-service/invalid-target')
       if (this.closed) throw new NodeServiceError(503, 'node-service/closed')
       const stop = method === 'POST' && managedRuntime !== undefined && url.pathname.endsWith('/stop')
