@@ -78,8 +78,34 @@ function familyOf(path: string): Family | undefined {
   return 'ordinary'
 }
 
+function isWrapper(node: ts.Node) {
+  return ts.isParenthesizedExpression(node) || ts.isAssertionExpression(node)
+    || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node)
+}
+
+function unwrap(expression: ts.Expression): ts.Expression {
+  while (isWrapper(expression)) expression = expression.expression
+  return expression
+}
+
+function memberName(node: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text
+  const key = unwrap(node.argumentExpression)
+  return ts.isStringLiteralLike(key) ? key.text : undefined
+}
+
+/** Bind only the file containing a potential skip. Imports need local identities, never their target modules. */
+function localChecker(file: ts.SourceFile): ts.TypeChecker {
+  const options = { noLib: true, noResolve: true, types: [], allowJs: true }
+  return ts.createProgram([file.fileName], options, {
+    ...ts.createCompilerHost(options),
+    getSourceFile: name => name === file.fileName ? file : undefined,
+    resolveModuleNameLiterals: names => names.map(() => ({ resolvedModule: undefined })),
+  }).getTypeChecker()
+}
+
 /**
- * Inspect real syntax; directives embedded in strings are not suppressions.
+ * Inspect comments and static skip syntax without evaluating computed keys or conditions.
  * @param path - repository-relative source path.
  * @param source - current source text.
  * @returns violations with stable source locations.
@@ -107,6 +133,7 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
   }
   if (!suite) return issues
   const testNames = new Set(['describe', 'it', 'test'])
+  const vitestExports = new Set([...testNames, 'suite'])
   const namespaces = new Set<string>()
   for (const statement of file.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)
@@ -115,28 +142,45 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
     if (bindings !== undefined && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text)
     if (bindings !== undefined && ts.isNamedImports(bindings)) {
       for (const binding of bindings.elements) {
-        if (testNames.has(binding.propertyName?.text ?? binding.name.text)) testNames.add(binding.name.text)
+        if (vitestExports.has(binding.propertyName?.text ?? binding.name.text)) testNames.add(binding.name.text)
       }
     }
   }
-  const testRoot = (node: ts.Expression): boolean => {
-    if (ts.isIdentifier(node)) return testNames.has(node.text)
-    if (ts.isCallExpression(node)) return testRoot(node.expression)
-    if (ts.isPropertyAccessExpression(node)) {
-      return (ts.isIdentifier(node.expression) && namespaces.has(node.expression.text) && testNames.has(node.name.text))
-        || testRoot(node.expression)
+  let checker: ts.TypeChecker | undefined
+  // File-level test factories count too. A nested parameter or local may shadow one.
+  const shadowingDeclaration = (name: ts.Identifier) => {
+    checker ??= localChecker(file)
+    const local = checker.getSymbolAtLocation(name)
+    const outer = checker.resolveName(name.text, file, ts.SymbolFlags.Value | ts.SymbolFlags.Alias, false)
+    return local === outer ? undefined : local?.valueDeclaration
+  }
+  const testRoot = (expression: ts.Expression): boolean => {
+    const node = unwrap(expression)
+    if (ts.isIdentifier(node)) {
+      if (!testNames.has(node.text)) return false
+      const local = shadowingDeclaration(node)
+      if (!local) return true
+      // Only follow earlier const initializers, so a local test extension cannot introduce a cycle.
+      return ts.isVariableDeclaration(local) && ts.isVariableDeclarationList(local.parent)
+        && (local.parent.flags & ts.NodeFlags.Const) !== 0 && local.initializer !== undefined
+        && local.initializer.end <= node.pos && testRoot(local.initializer)
     }
-    if (ts.isElementAccessExpression(node)) return testRoot(node.expression)
-    return false
+    if (ts.isCallExpression(node)) return testRoot(node.expression)
+    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false
+    const receiver = unwrap(node.expression)
+    if (ts.isIdentifier(receiver) && namespaces.has(receiver.text) && !shadowingDeclaration(receiver)) {
+      const name = memberName(node)
+      return name !== undefined && vitestExports.has(name)
+    }
+    return testRoot(receiver)
   }
   const isSkip = (node: ts.Node): boolean => {
-    if (ts.isPropertyAccessExpression(node)) return node.name.text === 'skip' && testRoot(node.expression)
-    if (ts.isElementAccessExpression(node)) {
-      return ts.isStringLiteral(node.argumentExpression) && node.argumentExpression.text === 'skip' && testRoot(node.expression)
-    }
-    return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-      && node.expression.name.text === 'skipIf' && testRoot(node.expression.expression)
-      && node.arguments[0]?.kind === ts.SyntaxKind.TrueKeyword
+    const call = ts.isCallExpression(node)
+    const member = call ? unwrap(node.expression) : node
+    if (!ts.isPropertyAccessExpression(member) && !ts.isElementAccessExpression(member)) return false
+    if (memberName(member) !== (call ? 'skipIf' : 'skip')) return false
+    if (call && (!node.arguments[0] || unwrap(node.arguments[0]).kind !== ts.SyntaxKind.TrueKeyword)) return false
+    return testRoot(member.expression)
   }
   const alwaysSkips = (node: ts.Node, discarded = false): boolean => {
     if (ts.isConditionalExpression(node)) return alwaysSkips(node.whenTrue, discarded) && alwaysSkips(node.whenFalse, discarded)
@@ -162,7 +206,12 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
         descendant = ancestor
         ancestor = ancestor.parent
       }
-      const reason = precedingComments(comments, source, node.getStart(file))
+      let anchor = node
+      let reason = precedingComments(comments, source, anchor.getStart(file))
+      while (!reason && isWrapper(anchor.parent)) {
+        anchor = anchor.parent
+        reason = precedingComments(comments, source, anchor.getStart(file))
+      }
       if (!conditional && !/test-skip:\s*\S[\s\S]*(?:https?:\/\/|\.md(?:#|\b))/.test(reason)) {
         report(node.getStart(file), 'test-skip', 'unconditional skip needs test-skip: reason and a decision/issue reference')
       }

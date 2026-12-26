@@ -77,6 +77,88 @@ describe('test honesty source rules', () => {
     expect(inspectTestHonesty('packages/a/b/examples/mod/tests/mod.test.ts', 'test.skip("case", fn)')).toHaveLength(1)
   })
 
+  it.each([
+    "it['skipIf'](true)", 'it[`skip`]', 'it[`skipIf`](true)', 'it["sk\\u0069pIf"](true)',
+    "(it['skipIf'])(true)", "it[('skip' as const)]", '(it).skipIf((true as const))',
+  ])('recognizes the static skip %s with or without a reason', (skip) => {
+    const path = 'gateway/admin-ui/src/page.test.tsx'
+    const call = `${skip}("case", fn)`
+    expect(inspectTestHonesty(path, call)).toEqual([expect.objectContaining({ rule: 'test-skip', line: 1 })])
+    expect(inspectTestHonesty(path, `// test-skip: pending, docs/testing.md\r\n${call}`)).toEqual([])
+  })
+
+  it('applies the same skip rules to mixed branches, aliases and namespace members', () => {
+    const path = 'scripts/check.spec.ts'
+    const mixed = "(flag ? it['skip'] : it['skipIf'](true))('case', fn)"
+    expect(inspectTestHonesty(path, mixed).map(issue => issue.rule)).toEqual(['test-skip', 'test-skip'])
+    const imports = 'import * as v from "vitest"\r\nimport { it as check } from "vitest"\r\n'
+    const disabled = 'flag ? v["test"][`skip`] : check[`skipIf`](true)'
+    expect(inspectTestHonesty(path, imports + disabled).map(issue => issue.line)).toEqual([3, 3])
+    for (const other of ['it', 'it["skipIf"](false)', 'it[`skipIf`](flag)', 'it[key]', 'it[`skip${part}`]']) {
+      expect(inspectTestHonesty(path, `(flag ? it['skipIf'](true) : ${other})("case", fn)`), other).toEqual([])
+      expect(inspectTestHonesty(path, `${other}("case", fn)`), other).toEqual([])
+    }
+    expect(inspectTestHonesty(path, imports + 'v.helper["skipIf"](true)("case", fn)')).toEqual([])
+    expect(inspectTestHonesty(path, 'const label = "it[`skip`]()"')).toEqual([])
+  })
+
+  it('distinguishes Vitest suite exports from local aliases and unrelated globals', () => {
+    const path = 'scripts/check.spec.ts'
+    const imports = 'import * as v from "vitest"\nimport { describe as suite, suite as group } from "vitest"\n'
+    for (const root of ['suite', 'group', 'v.suite', 'v["suite"]', 'v[`it`]']) {
+      expect(inspectTestHonesty(path, imports + `${root}.skip("case", fn)`), root)
+        .toEqual([expect.objectContaining({ rule: 'test-skip' })])
+    }
+    expect(inspectTestHonesty(path, imports + 'v["group"].skip("case", fn)')).toEqual([])
+    expect(inspectTestHonesty(path, 'suite.skip("case", fn)')).toEqual([])
+    expect(inspectTestHonesty(path, 'import { it as vi, vi as helper } from "vitest"; helper.skip()')).toEqual([])
+    expect(inspectTestHonesty(path, 'import { test } from "node:test"; test.skip("case", fn)')).toHaveLength(1)
+  })
+
+  it('resolves shadowed test names at the use site without hiding unshadowed skips', () => {
+    const path = 'scripts/check.spec.ts'
+    const source = [
+      'import { it as check, suite as group } from "vitest"',
+      'import * as v from "vitest"',
+      'function use(check: Custom, group: Custom) { check["skipIf"](true); group.skip() }',
+      '{ const v = other; v["test"].skip("unrelated", fn) }',
+      'function inner({ it }: Options) { it[`skip`]() }',
+      'function register() { check["skipIf"](true)("case", fn) }',
+      'v["test"].skip("outer", fn)',
+    ].join('\r\n')
+    expect(inspectTestHonesty(path, source).map(issue => issue.line)).toEqual([6, 7])
+  })
+
+  it('keeps file-level test factories and aliases in scope inside callbacks', () => {
+    const path = 'packages/client/view/tests/page.client.spec.ts'
+    for (const binding of [
+      'const it = createClientTest(plan)', 'const it = base', 'const it = base.extend({})',
+      'const it = base.skipIf(!supported)',
+    ]) {
+      const source = `import { it as base } from "vitest"\n${binding}\ndescribe("scope", () => it.skip("case", fn))`
+      expect(inspectTestHonesty(path, source), binding).toEqual([expect.objectContaining({ rule: 'test-skip', line: 3 })])
+    }
+    expect(inspectTestHonesty(path, 'import * as test from "node:test"; test.it.skip("case", fn)')).toHaveLength(1)
+  })
+
+  it('distinguishes a nested Vitest extension from a shadowing object', () => {
+    const path = 'scripts/check.spec.ts'
+    const inside = (binding: string) => `describe("scope", () => { const it = ${binding}; it.skip("case", fn) })`
+    expect(inspectTestHonesty(path, inside('test.extend({})'))).toHaveLength(1)
+    expect(inspectTestHonesty(path, inside('other.extend({})'))).toEqual([])
+    expect(inspectTestHonesty(path, inside('{ skip: fn }'))).toEqual([])
+  })
+
+  it('keeps skip reasons adjacent through grouping but never across unrelated statements', () => {
+    const path = 'scripts/check.spec.ts'
+    const reason = '// test-skip: pending, docs/testing.md\r\n'
+    for (const skip of ['(it["skipIf"](true))', '(it[`skip`] as typeof it)', '((it.skip)!)']) {
+      const call = `${skip}("case", fn)`
+      expect(inspectTestHonesty(path, reason + call), skip).toEqual([])
+      expect(inspectTestHonesty(path, reason + 'setup();\r\n' + call), skip).toHaveLength(1)
+    }
+  })
+
   it('requires actual suites, including each replay family, even when source exists', () => {
     const root = mkdtempSync(join(tmpdir(), 'honesty-inputs-'))
     try {

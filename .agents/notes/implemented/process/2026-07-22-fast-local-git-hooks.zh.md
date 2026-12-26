@@ -14,7 +14,9 @@ agent（智能体）已经会运行能够覆盖自身改动的测试和检查，
 
 [lefthook.yml](../../../../lefthook.yml) 将两个钩子都保留为有界的本地检查点。Pre-commit 按顺序运行：暂存的 Markdown 与配对 sidecar 运行[双语配对](2026-07-02-bilingual-docs-and-pairing-gate.zh.md)索引检查——每个暂存路径都解析到所属 pair，落在配对语料之外的暂存文件会被跳过，因此只改正文、不改 sidecar 的提交无法绕过钩子；archived note 验证器守卫冻结文件；不加载项目的 [Oxlint](2026-07-29-oxlint-linter.zh.md) 配置验证改动过的 JavaScript 和 TypeScript 文件，应用带[一次有界重试](2026-08-09-oxlint-only-fix-workflow.zh.md)的安全修复，并重新暂存这些文件；第三方声明任务在其输入被暂存时重新生成[第三方声明](2026-07-30-generated-third-party-notices.zh.md)；`git diff --cached --check` 拒绝暂存 diff 中的空白错误，vendor manifest（元数据清单）守卫检查 vendor 源码元数据。Pre-push 先按可选的私有清单检查 HEAD，再对 worktree 运行与静态 CI 相同的 `verify-test-honesty` 脚本，最后运行 `pnpm run typecheck`。
 
-Pre-commit 不运行类型分析、测试、快照、文档检查、构建、`hygiene` 或门禁调度器。测试清单覆盖 Git 已跟踪的 TypeScript 文件和未被忽略的未跟踪 TypeScript 文件，任一类套件为空时检查都会失败。检查器根据声明的项目及其引用解析编译入口，无需再加载一个 TypeScript 程序。管理端使用 Vitest 的默认发现规则，因此 `.test` 与 `.spec` 入口都需要编译项目收录。全仓套用这条规则会把示例动态导入的辅助文件也算作独立套件。桌面测试使用独立的 npm 项目，因此在根目录安装依赖时无需安装 Electron。与 Vitest 共用回放和网站测试的选择规则，让两项检查都能找到这些文件，推送时也无需启动测试运行器。可选运行的 `check:all` 包脚本独立于这些钩子，从 [scripts/run-gates.ts](../../../../scripts/run-gates.ts) 中选择 `check-all` 调度器清单；它是贡献者命令，而非对 agent 的指令。
+Pre-commit 不运行类型分析、测试、快照、文档检查、构建、`hygiene` 或门禁调度器。测试清单覆盖 Git 已跟踪的 TypeScript 文件和未被忽略的未跟踪 TypeScript 文件，任一类套件为空时检查都会失败。检查编译归属只需读取声明的 TypeScript 项目配置及其引用。管理端使用 Vitest 的默认发现规则，因此 `.test` 与 `.spec` 入口都需要编译项目收录。全仓套用这条规则会把示例动态导入的辅助文件也算作独立套件。桌面测试使用独立的 npm 项目，因此在根目录安装依赖时无需安装 Electron。与 Vitest 共用回放和网站测试的选择规则，让两项检查都能找到这些文件，推送时也无需启动测试运行器。可选运行的 `check:all` 包脚本独立于这些钩子，从 [scripts/run-gates.ts](../../../../scripts/run-gates.ts) 中选择 `check-all` 调度器清单；它是贡献者命令，而非对 agent 的指令。
+
+[跳过检查](../../../../scripts/verify-test-honesty.ts)可识别通过点访问、字符串下标和无插值模板下标使用的 `skip` 与 `skipIf(true)`。遇到可能跳过测试的调用时，TypeScript 只绑定当前文件中的名称，不解析导入模块。这样既能识别文件顶层的测试工厂，也能区分嵌套作用域内的同名变量和 Vitest 绑定。三元表达式的两个分支使用同一规则。只要有一个分支会运行测试，跳过就仍有条件。检查器无法推断运行时才确定的下标、任意变量赋值和短路表达式的控制流。
 
 agent 检查待推送的 diff，并仅运行一次能够覆盖其行为的最小范围测试和检查。CI 负责全量覆盖率门禁、构建产物检查与平台矩阵。只有在明确要求、诊断 CI，或涉及全仓库的改动无法由范围更窄的证据得到可信验证时，才完整运行一遍本地检查矩阵。
 
