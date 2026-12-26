@@ -34,7 +34,7 @@ function dialogProps(overrides: Partial<SessionShareDialogProps> = {}) {
     currentUserId: 7,
     now: NOW,
     t,
-    listForSession: async () => ({ policy, items: [] }),
+    listForSession: async () => ({ canCreate: true, policy, items: [] }),
     createShare: vi.fn<SessionShareDialogProps['createShare']>(async () => receipt),
     revokeShare: vi.fn<SessionShareDialogProps['revokeShare']>(async id => sampleShare({ id, active: false, revokedAt: new Date(NOW).toISOString() })),
     listUsers: async () => [{ id: 7, username: 'lin', displayName: '林工' }, peer],
@@ -53,7 +53,7 @@ async function openDialog(overrides: Partial<SessionShareDialogProps> = {}) {
 }
 
 function listing(items: SessionShareView[], overrides: Partial<SessionSharePolicy> = {}) {
-  return { listForSession: async () => ({ policy: { ...policy, ...overrides }, items }) }
+  return { listForSession: async () => ({ canCreate: true, policy: { ...policy, ...overrides }, items }) }
 }
 
 function minutes(): HTMLInputElement {
@@ -238,16 +238,15 @@ describe('organization policy', () => {
     expect(minutes().value).toBe('240')
   })
 
-  it('keeps a duration picked before the policy arrives', async () => {
+  it('waits for policy and permissions before offering a duration', async () => {
     const read = deferred<undefined>()
     await openDialog({ listForSession: async () => {
       await read.promise
-      return { policy: { ...policy, defaultTtlSeconds: 14_400 }, items: [] }
+      return { canCreate: true, policy: { ...policy, defaultTtlSeconds: 14_400 }, items: [] }
     } })
-    expect(minutes().value).toBe('60')
-    fireEvent.change(minutes(), { target: { value: '45' } })
+    expect(screen.queryByRole('spinbutton')).toBeNull()
     await act(async () => { read.resolve(undefined) })
-    expect(minutes().value).toBe('45')
+    expect(minutes().value).toBe('240')
   })
 })
 
@@ -282,27 +281,34 @@ describe('grant list', () => {
   })
 
   it('shows loading, then the empty state', async () => {
-    const request = deferred<{ policy: SessionSharePolicy; items: SessionShareView[] }>()
+    const request = deferred<{ canCreate: boolean; policy: SessionSharePolicy; items: SessionShareView[] }>()
     await openDialog({ listForSession: () => request.promise })
     expect(screen.getByText(t('manager.loading'))).toBeTruthy()
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '生成协作分享' }).disabled).toBe(true)
-    await act(async () => { request.resolve({ policy, items: [] }) })
+    expect(screen.queryByRole('button', { name: '生成协作分享' })).toBeNull()
+    await act(async () => { request.resolve({ canCreate: true, policy, items: [] }) })
     expect(screen.queryByText(t('manager.loading'))).toBeNull()
     expect(screen.getByText('当前对话没有对外生效中的协作分享')).toBeTruthy()
   })
 
-  it('reports a load failure and applies the one-day ceiling while the policy is unknown', async () => {
+  it('keeps creation and revocation unavailable when management is denied', async () => {
     const { props } = await openDialog({
       listForSession: async () => { throw new SessionShareRequestError(403, 'forbidden') },
-      listUsers: async () => { throw new TypeError('offline') },
     })
     expect(screen.getByRole('alert').textContent).toBe('您没有此会话的分享管理权限')
-    fireEvent.change(minutes(), { target: { value: '1441' } })
-    await press('生成协作分享')
-    expect(screen.getByRole('alert').textContent).toBe('授权时长超出管理员允许范围')
-    fireEvent.change(minutes(), { target: { value: '1440' } })
-    await press('生成协作分享')
-    expect(props.createShare).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ttlSeconds: 86_400 }))
+    expect(screen.queryByRole('button', { name: '生成协作分享' })).toBeNull()
+    expect(props.createShare).not.toHaveBeenCalled()
+  })
+
+  it('keeps status visible while hiding actions unavailable to a project member', async () => {
+    const listUsers = vi.fn(async () => [])
+    await openDialog({
+      listForSession: async () => ({ canCreate: false, policy, items: [sampleShare({ canRevoke: false })] }),
+      listUsers,
+    })
+    expect(screen.getByText(t('share.form.noCreate'))).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '生成协作分享' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '立即撤销' })).toBeNull()
+    expect(listUsers).not.toHaveBeenCalled()
   })
 
   it('moves only the revoked grant to history and keeps an unrelated receipt', async () => {
@@ -337,17 +343,40 @@ describe('grant list', () => {
     expect(screen.getAllByRole<HTMLButtonElement>('button', { name: '立即撤销' }).every(button => !button.disabled)).toBe(true)
   })
 
+  it('keeps guest links available if the member directory cannot be loaded', async () => {
+    const { props } = await openDialog({ listUsers: async () => { throw new Error('offline') } })
+    fireEvent.click(screen.getByRole('radio', { name: /指定系统用户/ }))
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('radio', { name: /免登录访客/ }))
+    await press('生成协作分享')
+    expect(props.createShare).toHaveBeenCalledWith(expect.objectContaining({ audience: 'guest' }))
+  })
+
+  it.each(['resolve', 'reject'] as const)('keeps the new member list when a prior lookup ends in %s', async (outcome) => {
+    const prior = deferred<typeof peer[]>()
+    const { props, rerender } = await openDialog({
+      listUsers: vi.fn<SessionShareDialogProps['listUsers']>().mockReturnValueOnce(prior.promise).mockResolvedValue([peer]),
+    })
+    rerender(<SessionShareDialog {...props} open={false} />)
+    rerender(<SessionShareDialog {...props} />)
+    await act(async () => {})
+    await act(async () => {
+      if (outcome === 'resolve') prior.resolve([{ id: 8, username: 'former', displayName: '前成员' }])
+      else prior.reject(new Error('offline'))
+    })
+    fireEvent.click(screen.getByRole('radio', { name: /指定系统用户/ }))
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['请选择系统用户…', '外部成员 (@peer)'])
+  })
+
   it.each(['resolve', 'reject'] as const)('aborts loading on close and ignores requests that later %s', async (outcome) => {
-    const grants = deferred<{ policy: SessionSharePolicy; items: SessionShareView[] }>()
-    const users = deferred<readonly (typeof peer)[]>()
+    const grants = deferred<{ canCreate: boolean; policy: SessionSharePolicy; items: SessionShareView[] }>()
     const signals: AbortSignal[] = []
     const { props, rerender } = await openDialog({
       listForSession: (_sessionId, signal) => {
         signals.push(signal)
-        return signals.length === 1 ? grants.promise : Promise.resolve({ policy, items: [] })
+        return signals.length === 1 ? grants.promise : Promise.resolve({ canCreate: true, policy, items: [] })
       },
       listUsers: vi.fn<SessionShareDialogProps['listUsers']>()
-        .mockReturnValueOnce(users.promise)
         .mockResolvedValue([peer]),
     })
     rerender(<SessionShareDialog {...props} open={false} />)
@@ -357,13 +386,12 @@ describe('grant list', () => {
     await act(async () => {})
     await act(async () => {
       if (outcome === 'resolve') {
-        grants.resolve({ policy: { ...policy, enabled: false }, items: [sampleShare()] })
-        users.resolve([{ id: 11, username: 'stale', displayName: '过期数据' }])
+        grants.resolve({ canCreate: true, policy: { ...policy, enabled: false }, items: [sampleShare()] })
       } else {
         grants.reject(new TypeError('aborted'))
-        users.reject(new TypeError('aborted'))
       }
     })
+    expect(props.listUsers).toHaveBeenCalledOnce()
     expect(screen.getByText('生效中的分享（0）')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
     fireEvent.click(screen.getByRole('radio', { name: /指定系统用户/ }))

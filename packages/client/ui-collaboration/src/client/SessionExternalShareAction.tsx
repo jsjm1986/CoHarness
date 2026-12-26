@@ -47,7 +47,7 @@ export function SessionExternalShareAction({
   const runtimeId = collaboration.context?.environment?.id
   const summary = activeShareSummaryFor(shares, sessionId, runtimeId)
 
-  if (summary === undefined && !canShareInCurrentSpace(collaboration, shares)) return null
+  if (summary?.canRevokeAll !== true && !canShareInCurrentSpace(collaboration, shares)) return null
 
   const remaining = summary === undefined
     ? ''

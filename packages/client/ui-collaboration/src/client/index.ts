@@ -128,10 +128,8 @@ export function apply(ctx: ClientContext): void {
     return
   })
   const projectUiPolicy = ctx.get('projectUiPolicy')
-  let resetSummaryKey = (): void => {}
   ctx.effect(() => {
     let loadedSummaryKey: string | undefined
-    resetSummaryKey = (): void => { loadedSummaryKey = undefined }
     if (sessionShares.getSnapshot().isShareView) {
       void sessionShares.loadShareContext()
     } else {
@@ -175,8 +173,12 @@ export function apply(ctx: ClientContext): void {
         const nextSummaryKey = `${String(context.user.id)}:${context.environment?.id ?? (scope?.kind === 'project' ? `project:${String(scope.projectId)}` : 'personal')}`
         if (loadedSummaryKey !== nextSummaryKey) {
           loadedSummaryKey = nextSummaryKey
+          sessionShares.resetAccount(true)
           void sessionShares.loadSummary()
         }
+      } else if (loadedSummaryKey !== undefined) {
+        loadedSummaryKey = undefined
+        sessionShares.resetAccount(false)
       }
       const full = context?.user.role === 'admin' && context.fullAccess === true
       const auto = context?.autoReviewEligible === true
@@ -195,10 +197,17 @@ export function apply(ctx: ClientContext): void {
     }
     const unsubscribe = collaboration.subscribe(syncPolicy)
     const unsubscribeShares = sessionShares.subscribe(syncPolicy)
+    const refreshVisibleShares = (): void => {
+      if (loadedSummaryKey !== undefined && !document.hidden) sessionShares.refreshVisibleSummary()
+    }
+    if (typeof window !== 'undefined') window.addEventListener('focus', refreshVisibleShares)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshVisibleShares)
     syncPolicy()
     return () => {
       unsubscribe()
       unsubscribeShares()
+      if (typeof window !== 'undefined') window.removeEventListener('focus', refreshVisibleShares)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshVisibleShares)
       projectUiPolicy?.set('personal')
       projectUiPolicy?.setVerifiedAccountId(undefined)
       projectUiPolicy?.setAccountPermissions('unknown')
@@ -209,7 +218,6 @@ export function apply(ctx: ClientContext): void {
   }, 'ui-collaboration: account context')
   ctx.on('connection/will-reset', (initialConnection) => {
     if (!initialConnection && !sessionShares.getSnapshot().isShareView) {
-      resetSummaryKey()
       collaboration.invalidateContext()
     }
   })
@@ -222,7 +230,6 @@ export function apply(ctx: ClientContext): void {
       if (!collaboration.getSnapshot().contextVerified) void collaboration.load()
       return
     }
-    resetSummaryKey()
     collaboration.invalidateContext()
     void collaboration.refresh()
   })
@@ -329,6 +336,7 @@ export function apply(ctx: ClientContext): void {
   const shareOverlayInjected = (): SessionShareOverlayInjected => ({
     hooks: shareHooks,
     openSharedSession: openSharedSessionSafely,
+    retryShare: () => { void sessionShares.loadShareContext() },
     leaveShare: () => sessionShares.leaveShare(),
     closeDialog: () => { sessionShares.closeDialog() },
     listForSession: (sessionId, signal) => sessionShares.listForSession(sessionId, signal),

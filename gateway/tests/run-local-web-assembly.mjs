@@ -1,5 +1,5 @@
 /** Real PostgreSQL/Gateway/Web-profile lifecycle with stable, kernel-allocated front doors. */
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -18,16 +18,19 @@ const directoryCase = process.env.LOCAL_WEB_DIRECTORY_CASE
 const documentCase = process.env.LOCAL_WEB_DOCUMENT_CASE ?? (process.argv[3] === 'documents' ? 'normal' : undefined)
 assert.ok(documentCase === undefined || documentCase === 'normal')
 assert.ok(directoryCase === undefined || directoryCase === 'readonly' || directoryCase === 'empty' || directoryCase === 'replacement')
-const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
-assert.ok(databaseUrl)
+const baseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+assert.ok(baseUrl)
+const threads = process.argv[3] === 'threads'
 const moduleUrl = name => plane === 'lib' && process.env.LOCAL_WEB_GATEWAY_ARTIFACT !== undefined
   ? pathToFileURL(join(process.env.LOCAL_WEB_GATEWAY_ARTIFACT, `${name}.js`))
   : new URL(`../${plane}/${name}.${plane === 'src' ? 'ts' : 'js'}`, import.meta.url)
 const { createPostgresPool, runMigrations } = await import(moduleUrl('postgres/database'))
 const { LocalRuntimeOwnerStore } = await import(moduleUrl('local-runtime-owner'))
 const { LocalRuntimeControl } = await import(moduleUrl('local-runtime-control'))
+// Project turns publish immutable execution records, so the thread scenario owns its entire database.
+const isolated = threads ? await provisionPostgresTestDatabase(baseUrl) : undefined
+const databaseUrl = isolated?.url ?? baseUrl
 const pool = createPostgresPool(databaseUrl, { max: 2 })
-await runMigrations(pool, fileURLToPath(new URL('../deploy/postgres/migrations', import.meta.url)))
 
 async function relay(resolvePort) {
   const sockets = new Set()
@@ -77,7 +80,8 @@ async function assertConnectorClosed(witness) {
 
 const transcript = []
 try {
-  for (const scope of ['personal', 'project']) {
+  await runMigrations(pool, fileURLToPath(new URL('../deploy/postgres/migrations', import.meta.url)))
+  for (const scope of threads ? ['project'] : ['personal', 'project']) {
     const root = await mkdtemp(join(tmpdir(), 'hgw-web-assembly-')), slug = `web-assembly-${randomUUID()}`
     const organization = (await pool.query("INSERT INTO harness.organizations(slug,display_name) VALUES($1,'Web assembly') RETURNING id", [slug])).rows[0].id
     await pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'fixture')", [organization])
@@ -87,27 +91,35 @@ try {
     try {
       const publicRelay = await relay(), intakeRelay = await relay()
       relays.push(publicRelay, intakeRelay)
-      const runtimeRelay = await relay(async () => {
-        if (dshHome === undefined) return undefined
+      const forwardRuntime = getHome => relay(async () => {
+        const home = getHome()
+        if (home === undefined) return undefined
         let log
-        try { log = await readFile(join(dshHome, 'logs/runtime.log'), 'utf8') }
+        try { log = await readFile(join(home, 'logs/runtime.log'), 'utf8') }
         catch (error) { if (error.code === 'ENOENT') return undefined; throw error }
         const match = [...log.matchAll(/dsh web: http:\/\/127\.0\.0\.1:(\d+)/gu)].at(-1)
-        return runtimePort = match === undefined ? undefined : Number(match[1])
+        const port = match === undefined ? undefined : Number(match[1])
+        if (home === dshHome) runtimePort = port
+        return port
       })
+      const runtimeRelay = await forwardRuntime(() => dshHome)
       relays.push(runtimeRelay)
+      const otherRelay = threads ? await forwardRuntime(() => active?.ready.other.dshHome) : undefined
+      if (otherRelay) relays.push(otherRelay)
       const base = `http://127.0.0.1:${publicRelay.port}`
-      const runtimeUrl = pathname => {
+      const runtimeUrl = (pathname, selected = active.ready) => {
         const url = new URL(pathname, base)
-        url.searchParams.set('dshRuntime', active.ready.runtimeId)
-        url.searchParams.set('dshTarget', scope === 'personal' ? 'personal' : `project:${active.ready.projectId}`)
+        url.searchParams.set('dshRuntime', selected.runtimeId)
+        url.searchParams.set('dshTarget', scope === 'personal' ? 'personal' : `project:${selected.projectId}`)
         return url
       }
       async function startGateway() {
         const child = spawn(process.execPath, [...(plane === 'src' ? ['--import', import.meta.resolve('tsx/esm')] : []),
           fileURLToPath(new URL('./fixtures/local-runtime-web-gateway.mjs', import.meta.url))], {
           stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env: {
-            ...process.env, LOCAL_WEB_PLANE: plane, LOCAL_WEB_ROOT: root, LOCAL_WEB_ORGANIZATION: slug, LOCAL_WEB_SCOPE: scope, LOCAL_WEB_DOCUMENT_CASE: documentCase,
+            ...process.env, HGW_TEST_DATABASE_URL: databaseUrl, LOCAL_WEB_THREADS: threads ? '1' : undefined,
+            LOCAL_WEB_OTHER_PORT: otherRelay && String(otherRelay.port),
+            LOCAL_WEB_PLANE: plane, LOCAL_WEB_ROOT: root, LOCAL_WEB_ORGANIZATION: slug, LOCAL_WEB_SCOPE: scope, LOCAL_WEB_DOCUMENT_CASE: documentCase,
             DATABASE_URL: 'synthetic-database', CLOUD_CREDENTIALS: 'synthetic-cloud',
             LOCAL_WEB_PUBLIC_PORT: String(publicRelay.port), LOCAL_WEB_INTAKE_PORT: String(intakeRelay.port), LOCAL_WEB_RUNTIME_PORT: String(runtimeRelay.port),
             NODE_OPTIONS: undefined, NODE_PATH: undefined, TSX_TSCONFIG_PATH: plane === 'src' ? fileURLToPath(new URL('../tsconfig.run.json', import.meta.url)) : undefined,
@@ -144,14 +156,14 @@ try {
         await response.arrayBuffer(); assert.equal(response.status, 302)
         return response.headers.get('set-cookie').split(';')[0]
       }
-      async function select(cookie) {
-        const response = await fetch(runtimeUrl('/account/api/scope'), { method: 'POST', headers: { origin: base, cookie, 'content-type': 'application/json' },
-          body: JSON.stringify(scope === 'personal' ? { kind: 'personal' } : { kind: 'project', projectId: active.ready.projectId }) })
+      async function select(cookie, assignment = active.ready) {
+        const response = await fetch(runtimeUrl('/account/api/scope', assignment), { method: 'POST', headers: { origin: base, cookie, 'content-type': 'application/json' },
+          body: JSON.stringify(scope === 'personal' ? { kind: 'personal' } : { kind: 'project', projectId: assignment.projectId }) })
         const body = await response.text()
         const diagnostics = response.status === 204 ? '' : await active.command('diagnostics').then(value => value.text, error => String(error))
         assert.equal(response.status, 204, `${body}\n${diagnostics}\n${active.stderr()}`)
         const selected = new URL(response.headers.get('location'), base)
-        assert.equal(selected.searchParams.get('dshRuntime'), active.ready.runtimeId)
+        assert.equal(selected.searchParams.get('dshRuntime'), assignment.runtimeId)
         const selectionCookie = response.headers.get('set-cookie')
         return selectionCookie === null ? cookie : `${cookie}; ${selectionCookie.split(';')[0]}`
       }
@@ -254,6 +266,16 @@ try {
       assert.equal(page.status, 200); assert.match(html, /<!doctype html>/iu)
       const before = await active.command('status'); assert.equal(before.state, 'ready'); assert.equal(before.resident, 1)
       transcript.push(`${scope}: signed-in Gateway serves the real Web profile after registered readiness.`)
+      if (threads) {
+        const { verifyProjectThreads } = await import('./fixtures/project-thread-messages.mjs')
+        const other = active.ready.other
+        assert.notEqual(other.runtimeId, active.ready.runtimeId)
+        await verifyProjectThreads({ owner: cookie, peer: await select(await login('peer')), userId: active.ready.userId,
+          other, otherOwner: await select(await login('fixture'), other), otherPeer: await select(await login('peer'), other),
+          runtimeUrl, transcript, makeReadOnly: () => active.command('read-only'),
+          observeCapacity: () => active.command('observe-capacity') })
+        continue
+      }
       let asset
       if (directoryCase === undefined && documentCase === undefined) {
         const resource = [...html.matchAll(/(?:src|href)="([^"]*plugins\/combo\.js\?\?[^"]+)"/gu)]
@@ -468,13 +490,16 @@ try {
       } catch (error) { errors.push(error) }
       for (const entry of relays.reverse()) await entry.close()
       if (errors.length) throw new AggregateError(errors, `Web assembly cleanup retained its evidence in ${root}`)
-      await removeOrganization(organization); await rm(root, { recursive: true, force: true })
+      if (!isolated) await removeOrganization(organization)
+      await rm(root, { recursive: true, force: true })
     }
   }
   const actual = transcript.join('\n') + '\n'
-  const expected = documentCase === undefined
+  const expected = threads ? 'project-thread-messages' : documentCase === undefined
     ? directoryCase === undefined ? 'local-runtime-web-assembly' : `directory-${directoryCase}-web-assembly`
     : 'managed-document-web-assembly'
   assert.equal(actual, await readFile(new URL(`./expected/${expected}.expected.md`, import.meta.url), 'utf8'))
   process.stdout.write(actual)
-} finally { await pool.end() }
+} finally {
+  try { await pool.end() } finally { await isolated?.drop() }
+}

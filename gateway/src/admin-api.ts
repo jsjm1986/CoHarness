@@ -2267,7 +2267,10 @@ async function dispatch(
     if (method !== 'PUT') return false
     if (deps.sessionShares === undefined) { await reply.error(503, 'session-shares-unavailable'); return true }
     const input = parseObject(body)
-    const patch: import('./session-shares.ts').SessionSharePolicyPatch = {}
+    const expectedUpdatedAt = input.expectedUpdatedAt
+    if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== null && typeof expectedUpdatedAt !== 'string') {
+      throw new GatewayInputError('invalid expectedUpdatedAt')
+    }
     const boolField = (key: string): boolean | undefined => {
       if (!Object.hasOwn(input, key) || input[key] === undefined) return undefined
       if (typeof input[key] !== 'boolean') throw new GatewayInputError(`invalid ${key}`)
@@ -2286,7 +2289,7 @@ async function dispatch(
     const defaultTtlSeconds = intField('defaultTtlSeconds')
     try {
       const policy = await deps.sessionShares.updatePolicy(admin.id, {
-        ...patch,
+        ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
         ...(enabled === undefined ? {} : { enabled }),
         ...(allowGuestLinks === undefined ? {} : { allowGuestLinks }),
         ...(allowPersonalShares === undefined ? {} : { allowPersonalShares }),

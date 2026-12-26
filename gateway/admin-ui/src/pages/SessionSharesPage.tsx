@@ -1,6 +1,7 @@
 /** Organization governance page for time-bounded external session shares. */
 import { useEffect, useMemo, useState } from 'react'
 import {
+  AdminRequestError,
   listAdminSessionShares,
   revokeAdminSessionShare,
   updateAdminSessionSharePolicy,
@@ -63,7 +64,7 @@ export function SessionSharesPage() {
   }, [includeInactive, reload, t])
 
   async function savePolicy(): Promise<void> {
-    if (saving) return
+    if (saving || loading || policy === null) return
     const maxMin = Number(draftMaxMinutes)
     const defaultMin = Number(draftDefaultMinutes)
     if (!Number.isSafeInteger(maxMin) || maxMin < 5 || maxMin > 10_080
@@ -76,6 +77,7 @@ export function SessionSharesPage() {
     setNotice('')
     try {
       const updated = await updateAdminSessionSharePolicy({
+        expectedUpdatedAt: policy.updatedAt ?? null,
         enabled: draftEnabled,
         allowGuestLinks: draftGuest,
         allowPersonalShares: draftPersonal,
@@ -87,7 +89,9 @@ export function SessionSharesPage() {
       setNotice(t('policySaved'))
       setReload(value => value + 1)
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('readFailed'))
+      setError(cause instanceof AdminRequestError && cause.status === 409
+        ? t('policyConflict')
+        : cause instanceof Error ? cause.message : t('readFailed'))
     } finally {
       setSaving(false)
     }
@@ -218,7 +222,7 @@ export function SessionSharesPage() {
         {loading ? <LoadingState label={t('loading')} /> : items.length === 0 ? (
           <p className="muted">{includeInactive ? t('emptyAll') : t('emptyActive')}</p>
         ) : (
-          <div className="tableWrap" role="region" aria-label={t('tableAria')} tabIndex={0}>
+          <div className="tableWrap stackedTable" role="region" aria-label={t('tableAria')} tabIndex={0}>
             <table className="dataTable" aria-label={t('tableAria')}>
               <thead>
                 <tr>
@@ -248,29 +252,29 @@ export function SessionSharesPage() {
                     })
                   return (
                     <tr key={item.id}>
-                      <td>{item.sharerDisplayName} (@{item.sharerUsername})</td>
-                      <td>
+                      <td data-label={t('colSharer')}>{item.sharerDisplayName} (@{item.sharerUsername})</td>
+                      <td data-label={t('colTarget')}>
                         <div><strong>{item.sessionTitle || t('untitledSession')}</strong></div>
                         <div className="muted">{spaceLabel} · {item.nodeName}</div>
                       </td>
-                      <td>
+                      <td data-label={t('colAudience')}>
                         <div>{audienceLabel}</div>
                         <div className="muted">{item.tokenPrefix}…{item.label ? ` · ${item.label}` : ''}</div>
                       </td>
-                      <td>
+                      <td data-label={t('colMode')}>
                         <StatusBadge tone={item.mode === 'rw' ? 'warning' : 'neutral'}>
                           {item.mode === 'rw' ? t('modeRw') : t('modeRo')}
                         </StatusBadge>
                       </td>
-                      <td>
+                      <td data-label={t('colWindow')}>
                         <div>{formatTimestamp(item.expiresAt)}</div>
                         <div className="muted">
                           {t('visits', { count: String(item.accessCount) })}
                           {item.lastAccessorLabel ? ` · ${item.lastAccessorLabel}` : ''}
                         </div>
                       </td>
-                      <td><StatusBadge tone={statusTone}>{statusLabel}</StatusBadge></td>
-                      <td>
+                      <td data-label={t('colStatus')}><StatusBadge tone={statusTone}>{statusLabel}</StatusBadge></td>
+                      <td className="tableActionCell">
                         {item.active ? (
                           <Button
                             variant="danger"

@@ -128,6 +128,22 @@
   flex: none;
 }
 
+@media (max-width: 480px) {
+  .externalBar {
+    padding-inline: var(--dsw-space-3);
+  }
+
+  .externalInfo {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .externalCountdown {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Scope shell isolation strictly while viewing an external share link:
    the guest sees exactly the countdown bar plus the one shared conversation. */
 :global(html[data-dsh-share-view='true']) :global([data-app-frame]) {

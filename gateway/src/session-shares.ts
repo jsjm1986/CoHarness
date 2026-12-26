@@ -8,7 +8,7 @@ import type { UserRow } from './auth.ts'
 import type { PrincipalScope } from './principal.ts'
 import type { RuntimeId, RuntimeNodeId } from './runtime-catalog.ts'
 import type { RuntimeTarget } from './instances.ts'
-import { transaction } from './postgres/database.ts'
+import { transaction, type Queryable } from './postgres/database.ts'
 import { internalUserId, publicNumber, type PostgresRuntimeContext } from './postgres/runtime-context.ts'
 
 /** HttpOnly cookie carrying one guest share session credential. */
@@ -55,6 +55,8 @@ export interface SessionSharePolicy {
 
 /** Partial update applied by an administrator to organization share policy. */
 export interface SessionSharePolicyPatch {
+  /** Full-form saves require the version displayed to the administrator. Null means inherited defaults. */
+  readonly expectedUpdatedAt?: string | null
   readonly enabled?: boolean
   readonly allowGuestLinks?: boolean
   readonly allowPersonalShares?: boolean
@@ -93,6 +95,7 @@ export interface SessionShareView {
   readonly accessCount: number
   readonly lastAccessorLabel?: string
   readonly active: boolean
+  readonly canRevoke?: boolean
 }
 
 /** Creation result including the one-time redemption token and share path. */
@@ -104,6 +107,7 @@ export interface SessionShareCreatedView {
 
 /** Compact per-session summary powering sidebar shared-row visual indicators. */
 export interface SessionShareSummaryEntry {
+  readonly canRevokeAll: boolean
   readonly count: number
   readonly mode: SessionShareMode
   readonly soonestExpiresAt: string
@@ -185,6 +189,7 @@ export interface SessionShareService {
   }>
   listIncomingForUser(user: UserRow): Promise<SessionShareView[]>
   listForAdmin(options?: { includeInactive?: boolean; limit?: number }): Promise<SessionShareView[]>
+  revokeAllForSession(actor: UserRow, runtimeId: RuntimeId, sessionId: string): Promise<string[]>
   revokeShare(actor: UserRow, shareId: string, reason?: 'sharer' | 'admin'): Promise<SessionShareView>
   inspectToken(rawToken: string): Promise<SessionSharePublicInfo>
   redeemGuest(rawToken: string, input: {
@@ -245,7 +250,20 @@ function shareDestinationPath(input: {
   return `/?${query.toString()}`
 }
 
-interface ShareRowRecord {
+interface ShareOwners {
+  sharer_user_id: string
+  owner_user_id: string | null
+  project_owner_id: string | null
+}
+
+const SHARE_OWNERS = 's.sharer_user_id, s.owner_user_id, p.owner_user_id AS project_owner_id'
+const SHARE_PROJECT = 'LEFT JOIN harness.projects p ON p.organization_id = s.organization_id AND p.id = s.project_id'
+
+function mayRevoke(row: ShareOwners, actor: UserRow, actorId: string): boolean {
+  return actor.role === 'admin' || row.sharer_user_id === actorId || row.owner_user_id === actorId || row.project_owner_id === actorId
+}
+
+interface ShareRowRecord extends ShareOwners {
   id: string
   runtime_id: string
   runtime_kind: 'user' | 'project'
@@ -318,7 +336,7 @@ function toShareView(row: ShareRowRecord, nowMs = Date.now()): SessionShareView 
   }
 }
 
-const SHARE_VIEW_SELECT = `SELECT s.id, s.runtime_id, s.runtime_kind, e.node_id, n.name::text AS node_name,
+const SHARE_VIEW_SELECT = `SELECT ${SHARE_OWNERS}, s.id, s.runtime_id, s.runtime_kind, e.node_id, n.name::text AS node_name,
   p.public_id::text AS project_public_id, p.name::text AS project_name,
   s.session_id, s.session_title,
   sharer.public_id::text AS sharer_public_id, sharer.username::text AS sharer_username,
@@ -333,7 +351,7 @@ const SHARE_VIEW_SELECT = `SELECT s.id, s.runtime_id, s.runtime_kind, e.node_id,
   JOIN harness.runtime_environments e ON e.organization_id = s.organization_id AND e.id = s.runtime_id
   JOIN harness.compute_nodes n ON n.organization_id = e.organization_id AND n.id = e.node_id
   JOIN harness.users sharer ON sharer.organization_id = s.organization_id AND sharer.id = s.sharer_user_id
-  LEFT JOIN harness.projects p ON p.organization_id = s.organization_id AND p.id = s.project_id
+  ${SHARE_PROJECT}
   LEFT JOIN harness.users target_u ON target_u.organization_id = s.organization_id AND target_u.id = s.target_user_id`
 
 /** PostgreSQL implementation of time-bounded session sharing for one organization. */
@@ -366,7 +384,11 @@ export class PostgresSessionShareService implements SessionShareService {
   }
 
   async getPolicy(): Promise<SessionSharePolicy> {
-    const result = await this.context.pool.query<{
+    return this.readPolicy(this.context.pool)
+  }
+
+  private async readPolicy(db: Queryable): Promise<SessionSharePolicy> {
+    const result = await db.query<{
       enabled: boolean
       allow_guest_links: boolean
       allow_personal_shares: boolean
@@ -392,51 +414,59 @@ export class PostgresSessionShareService implements SessionShareService {
   }
 
   async updatePolicy(adminUserId: number, patch: SessionSharePolicyPatch): Promise<SessionSharePolicy> {
-    const current = await this.getPolicy()
-    const next: SessionSharePolicy = {
-      enabled: patch.enabled ?? current.enabled,
-      allowGuestLinks: patch.allowGuestLinks ?? current.allowGuestLinks,
-      allowPersonalShares: patch.allowPersonalShares ?? current.allowPersonalShares,
-      allowRwShares: patch.allowRwShares ?? current.allowRwShares,
-      maxTtlSeconds: patch.maxTtlSeconds ?? current.maxTtlSeconds,
-      defaultTtlSeconds: patch.defaultTtlSeconds ?? current.defaultTtlSeconds,
-    }
-    if (!Number.isSafeInteger(next.maxTtlSeconds) || next.maxTtlSeconds < MIN_SHARE_TTL_SECONDS || next.maxTtlSeconds > MAX_SHARE_TTL_SECONDS) {
-      throw new SessionShareError(400, 'invalid-share-policy', 'maxTtlSeconds must be between 300 and 604800 seconds.')
-    }
-    const clampedDefault = Math.min(next.defaultTtlSeconds, next.maxTtlSeconds)
-    if (!Number.isSafeInteger(clampedDefault) || clampedDefault < MIN_SHARE_TTL_SECONDS) {
-      throw new SessionShareError(400, 'invalid-share-policy', 'defaultTtlSeconds must be at least 300 seconds.')
-    }
-    const actorId = await internalUserId(this.context.pool, this.context.organizationId, adminUserId)
-    const result = await this.context.pool.query<{ updated_at: Date | string }>(`INSERT INTO harness.session_share_policies (
-        organization_id, enabled, allow_guest_links, allow_personal_shares, allow_rw_shares,
-        max_ttl_seconds, default_ttl_seconds, updated_at, updated_by_user_id
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8)
-      ON CONFLICT (organization_id) DO UPDATE SET
-        enabled = EXCLUDED.enabled,
-        allow_guest_links = EXCLUDED.allow_guest_links,
-        allow_personal_shares = EXCLUDED.allow_personal_shares,
-        allow_rw_shares = EXCLUDED.allow_rw_shares,
-        max_ttl_seconds = EXCLUDED.max_ttl_seconds,
-        default_ttl_seconds = EXCLUDED.default_ttl_seconds,
-        updated_at = now(),
-        updated_by_user_id = EXCLUDED.updated_by_user_id
-      RETURNING updated_at`, [
-      this.context.organizationId,
-      next.enabled,
-      next.allowGuestLinks,
-      next.allowPersonalShares,
-      next.allowRwShares,
-      next.maxTtlSeconds,
-      clampedDefault,
-      actorId,
-    ])
-    return {
-      ...next,
-      defaultTtlSeconds: clampedDefault,
-      updatedAt: toIso(result.rows[0]?.updated_at ?? new Date()),
-    }
+    return transaction(this.context.pool, async (client) => {
+      // The organization exists even before its first policy row. Lock it before
+      // reading defaults so concurrent partial writes merge against the last commit.
+      await client.query('SELECT id FROM harness.organizations WHERE id = $1 FOR NO KEY UPDATE', [this.context.organizationId])
+      const current = await this.readPolicy(client)
+      if (patch.expectedUpdatedAt !== undefined && patch.expectedUpdatedAt !== (current.updatedAt ?? null)) {
+        throw new SessionShareError(409, 'share-policy-conflict', 'Sharing policy changed. Refresh before saving.')
+      }
+      const next: SessionSharePolicy = {
+        enabled: patch.enabled ?? current.enabled,
+        allowGuestLinks: patch.allowGuestLinks ?? current.allowGuestLinks,
+        allowPersonalShares: patch.allowPersonalShares ?? current.allowPersonalShares,
+        allowRwShares: patch.allowRwShares ?? current.allowRwShares,
+        maxTtlSeconds: patch.maxTtlSeconds ?? current.maxTtlSeconds,
+        defaultTtlSeconds: patch.defaultTtlSeconds ?? current.defaultTtlSeconds,
+      }
+      if (!Number.isSafeInteger(next.maxTtlSeconds) || next.maxTtlSeconds < MIN_SHARE_TTL_SECONDS || next.maxTtlSeconds > MAX_SHARE_TTL_SECONDS) {
+        throw new SessionShareError(400, 'invalid-share-policy', 'maxTtlSeconds must be between 300 and 604800 seconds.')
+      }
+      const clampedDefault = Math.min(next.defaultTtlSeconds, next.maxTtlSeconds)
+      if (!Number.isSafeInteger(clampedDefault) || clampedDefault < MIN_SHARE_TTL_SECONDS) {
+        throw new SessionShareError(400, 'invalid-share-policy', 'defaultTtlSeconds must be at least 300 seconds.')
+      }
+      const actorId = await internalUserId(client, this.context.organizationId, adminUserId)
+      const result = await client.query<{ updated_at: Date | string }>(`INSERT INTO harness.session_share_policies (
+          organization_id, enabled, allow_guest_links, allow_personal_shares, allow_rw_shares,
+          max_ttl_seconds, default_ttl_seconds, updated_at, updated_by_user_id
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8)
+        ON CONFLICT (organization_id) DO UPDATE SET
+          enabled = EXCLUDED.enabled,
+          allow_guest_links = EXCLUDED.allow_guest_links,
+          allow_personal_shares = EXCLUDED.allow_personal_shares,
+          allow_rw_shares = EXCLUDED.allow_rw_shares,
+          max_ttl_seconds = EXCLUDED.max_ttl_seconds,
+          default_ttl_seconds = EXCLUDED.default_ttl_seconds,
+          updated_at = GREATEST(clock_timestamp(), session_share_policies.updated_at + interval '1 millisecond'),
+          updated_by_user_id = EXCLUDED.updated_by_user_id
+        RETURNING updated_at`, [
+        this.context.organizationId,
+        next.enabled,
+        next.allowGuestLinks,
+        next.allowPersonalShares,
+        next.allowRwShares,
+        next.maxTtlSeconds,
+        clampedDefault,
+        actorId,
+      ])
+      return {
+        ...next,
+        defaultTtlSeconds: clampedDefault,
+        updatedAt: toIso(result.rows[0]!.updated_at),
+      }
+    })
   }
 
   async createShare(sharer: UserRow, input: CreateSessionShareInput): Promise<SessionShareCreatedView> {
@@ -606,7 +636,7 @@ export class PostgresSessionShareService implements SessionShareService {
     })
 
     return {
-      share: created,
+      share: { ...created, canRevoke: true },
       token: rawToken,
       sharePath: `/s/${encodeURIComponent(rawToken)}`,
     }
@@ -620,7 +650,7 @@ export class PostgresSessionShareService implements SessionShareService {
       `${SHARE_VIEW_SELECT}
        WHERE s.organization_id = $1 AND s.runtime_id = $2 AND s.session_id = $3
          AND s.revoked_at IS NULL AND s.expires_at > now()
-         AND ($4::boolean OR s.sharer_user_id = $5 OR s.owner_user_id = $5
+         AND ($4::boolean OR s.sharer_user_id = $5 OR s.owner_user_id = $5 OR p.owner_user_id = $5
            OR EXISTS (
              SELECT 1 FROM harness.project_members pm
              WHERE pm.organization_id = s.organization_id AND pm.project_id = s.project_id
@@ -630,7 +660,7 @@ export class PostgresSessionShareService implements SessionShareService {
        LIMIT 100`,
       [this.context.organizationId, runtimeId, sessionId, actor.role === 'admin', actorId],
     )
-    return result.rows.map(row => toShareView(row))
+    return result.rows.map(row => ({ ...toShareView(row), canRevoke: mayRevoke(row, actor, actorId) }))
   }
 
   async listActiveSessionSummary(actor: UserRow, runtimeId: RuntimeId): Promise<{
@@ -641,14 +671,14 @@ export class PostgresSessionShareService implements SessionShareService {
     if (!UUID_RE.test(runtimeId)) return { policy, sessions: {} }
     const actorId = await internalUserId(this.context.pool, this.context.organizationId, actor.id)
     if (actorId === null) return { policy, sessions: {} }
-    const result = await this.context.pool.query<{
+    const result = await this.context.pool.query<ShareOwners & {
       session_id: string
       mode: SessionShareMode
       audience_kind: SessionShareAudience
       expires_at: Date | string
     }>(
-      `SELECT s.session_id, s.mode, s.audience_kind, s.expires_at
-       FROM harness.session_shares s
+      `SELECT ${SHARE_OWNERS}, s.session_id, s.mode, s.audience_kind, s.expires_at
+       FROM harness.session_shares s ${SHARE_PROJECT}
        WHERE s.organization_id = $1 AND s.runtime_id = $2
          AND s.revoked_at IS NULL AND s.expires_at > now()
          AND ($3::boolean OR s.sharer_user_id = $4 OR s.owner_user_id = $4
@@ -666,6 +696,7 @@ export class PostgresSessionShareService implements SessionShareService {
       if (existing === undefined) {
         sessions[row.session_id] = {
           count: 1,
+          canRevokeAll: mayRevoke(row, actor, actorId),
           mode: row.mode,
           soonestExpiresAt: expiresIso,
           latestExpiresAt: expiresIso,
@@ -675,6 +706,7 @@ export class PostgresSessionShareService implements SessionShareService {
       } else {
         sessions[row.session_id] = {
           count: existing.count + 1,
+          canRevokeAll: existing.canRevokeAll && mayRevoke(row, actor, actorId),
           mode: existing.mode === 'rw' || row.mode === 'rw' ? 'rw' : 'ro',
           soonestExpiresAt: expiresIso < existing.soonestExpiresAt ? expiresIso : existing.soonestExpiresAt,
           latestExpiresAt: expiresIso > existing.latestExpiresAt ? expiresIso : existing.latestExpiresAt,
@@ -718,51 +750,55 @@ export class PostgresSessionShareService implements SessionShareService {
     return result.rows.map(row => toShareView(row))
   }
 
+  private async revokeGrants(
+    client: Queryable, actor: UserRow,
+    target: { shareId: string; reason?: 'sharer' | 'admin' } | { runtimeId: RuntimeId; sessionId: string },
+  ): Promise<string[]> {
+    const org = this.context.organizationId
+    const actorId = await internalUserId(client, org, actor.id)
+    if (actorId === null) throw new SessionShareError(403, 'forbidden', 'Account is unavailable.')
+    const single = 'shareId' in target
+    // Lock the entire active set in a stable order. No partial revocation if
+    // even one grant belongs to an owner the caller cannot act for.
+    const { rows } = await client.query<ShareOwners & { id: string }>(
+      `SELECT s.id, ${SHARE_OWNERS} FROM harness.session_shares s ${SHARE_PROJECT}
+       WHERE s.organization_id = $1 AND ${single ? 's.id = $2' :
+         's.runtime_id = $2 AND s.session_id = $3 AND s.revoked_at IS NULL AND s.expires_at > now()'}
+       ORDER BY s.id FOR UPDATE OF s`,
+      single ? [org, target.shareId] : [org, target.runtimeId, target.sessionId],
+    )
+    if (rows.length === 0) {
+      if (single) throw new SessionShareError(404, 'share-not-found', 'Session share not found.')
+      return []
+    }
+    if (rows.some(row => !mayRevoke(row, actor, actorId))) {
+      throw new SessionShareError(403, 'forbidden', 'You cannot revoke this session share.')
+    }
+    const ids = rows.map(row => row.id)
+    await client.query(
+      `UPDATE harness.session_shares
+       SET revoked_at = COALESCE(revoked_at, now()),
+           revoked_by_user_id = COALESCE(revoked_by_user_id, $3),
+           revoke_reason = COALESCE(revoke_reason, $4, CASE WHEN $5 AND sharer_user_id <> $3 THEN 'admin' ELSE 'sharer' END)
+       WHERE organization_id = $1 AND id = ANY($2::uuid[])`,
+      [org, ids, actorId, single ? target.reason : null, actor.role === 'admin'],
+    )
+    await client.query(
+      `UPDATE harness.session_share_guests SET revoked_at = now()
+       WHERE organization_id = $1 AND share_id = ANY($2::uuid[]) AND revoked_at IS NULL`,
+      [org, ids],
+    )
+    return ids
+  }
+
+  async revokeAllForSession(actor: UserRow, runtimeId: RuntimeId, sessionId: string): Promise<string[]> {
+    return transaction(this.context.pool, client => this.revokeGrants(client, actor, { runtimeId, sessionId }))
+  }
+
   async revokeShare(actor: UserRow, shareId: string, reason?: 'sharer' | 'admin'): Promise<SessionShareView> {
     if (!UUID_RE.test(shareId)) throw new SessionShareError(400, 'invalid-share-id', 'Invalid share id.')
     return transaction(this.context.pool, async (client) => {
-      const actorId = await internalUserId(client, this.context.organizationId, actor.id)
-      if (actorId === null) throw new SessionShareError(403, 'forbidden', 'Account is unavailable.')
-      const existing = (await client.query<{
-        id: string
-        sharer_user_id: string
-        owner_user_id: string | null
-        project_id: string | null
-      }>(
-        `SELECT id, sharer_user_id, owner_user_id, project_id
-         FROM harness.session_shares
-         WHERE organization_id = $1 AND id = $2
-         FOR UPDATE`,
-        [this.context.organizationId, shareId],
-      )).rows[0]
-      if (existing === undefined) throw new SessionShareError(404, 'share-not-found', 'Session share not found.')
-      const isAdmin = actor.role === 'admin'
-      let allowed = isAdmin || existing.sharer_user_id === actorId || existing.owner_user_id === actorId
-      if (!allowed && existing.project_id !== null) {
-        const ownerCheck = await client.query<{ ok: boolean }>(
-          `SELECT (p.owner_user_id = $2) AS ok
-           FROM harness.projects p
-           WHERE p.organization_id = $1 AND p.id = $3`,
-          [this.context.organizationId, actorId, existing.project_id],
-        )
-        allowed = ownerCheck.rows[0]?.ok === true
-      }
-      if (!allowed) throw new SessionShareError(403, 'forbidden', 'You cannot revoke this session share.')
-      const revokeReason = reason ?? (isAdmin && existing.sharer_user_id !== actorId ? 'admin' : 'sharer')
-      await client.query(
-        `UPDATE harness.session_shares
-         SET revoked_at = COALESCE(revoked_at, now()),
-             revoked_by_user_id = COALESCE(revoked_by_user_id, $3),
-             revoke_reason = COALESCE(revoke_reason, $4)
-         WHERE organization_id = $1 AND id = $2`,
-        [this.context.organizationId, shareId, actorId, revokeReason],
-      )
-      await client.query(
-        `UPDATE harness.session_share_guests
-         SET revoked_at = COALESCE(revoked_at, now())
-         WHERE organization_id = $1 AND share_id = $2 AND revoked_at IS NULL`,
-        [this.context.organizationId, shareId],
-      )
+      await this.revokeGrants(client, actor, { shareId, ...(reason === undefined ? {} : { reason }) })
       const viewRow = (await client.query<ShareRowRecord>(
         `${SHARE_VIEW_SELECT} WHERE s.organization_id = $1 AND s.id = $2`,
         [this.context.organizationId, shareId],

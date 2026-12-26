@@ -15,6 +15,7 @@ const root = process.env.LOCAL_WEB_ROOT
 assert.ok(root)
 const directoryCase = process.env.LOCAL_WEB_DIRECTORY_CASE
 const documentCase = process.env.LOCAL_WEB_DOCUMENT_CASE
+const threads = process.env.LOCAL_WEB_THREADS === '1'
 assert.ok(documentCase === undefined || documentCase === 'normal')
 assert.ok(directoryCase === undefined || directoryCase === 'readonly' || directoryCase === 'empty' || directoryCase === 'replacement')
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
@@ -74,9 +75,13 @@ await pool.query(`INSERT INTO harness.computer_use_permissions(organization_id,n
   ON CONFLICT(organization_id,node_id,user_id) DO UPDATE SET enabled=true`, [context.organizationId, context.nodeId])
 const keys = loadPrincipalKeys(cfg.principalKeyDir, cfg.organizationSlug, 300000)
 const governance = new PostgresModelGovernanceService(context, new OrganizationModelCredentialCipher(loadOrganizationModelCredentialKey(cfg.organizationModelCredentialKeyFile)), 'UTC')
+const threadModel = threads
+  ? await (await import('./project-thread-messages.mjs')).startThreadModel(governance, selectedProject.id) : undefined
 const resources = new NodeResourceBudget(pool, context.organizationId, context.nodeId, { ...cfg.resourceBudget, sampleMs: 20, staleMs: 300000 })
 await resources.configure()
-await resources.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
+// Each observation admits a finite amount of work. Keep the fixture node independent of sibling CI jobs.
+const observeCapacity = () => resources.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
+await observeCapacity()
 const repository = new PostgresInstanceRepository(context, cfg.instancePortBase)
 const manager = new InstanceManager(repository, cfg, new LocalLauncher(cfg), { principalPublicKey: keys.publicKeyPem }, resources)
 const target = process.env.LOCAL_WEB_SCOPE === 'personal' ? { kind: 'user', id: personalOwner.id } : { kind: 'project', id: selectedProject.id }
@@ -93,14 +98,31 @@ await pool.query(`UPDATE harness.instances i SET port=$1
   FROM harness.${target.kind === 'user' ? 'users' : 'projects'} owner
   WHERE owner.id=${target.kind === 'user' ? 'i.user_id' : 'i.project_id'} AND owner.organization_id=i.organization_id
     AND i.organization_id=$2 AND owner.public_id=$3`, [Number(process.env.LOCAL_WEB_RUNTIME_PORT), context.organizationId, target.id])
+let otherProject, other
+if (threads) {
+  otherProject = await projects.create({ name: 'Release', createdBy: user.id })
+  const peer = await users.getByUsername('peer')
+  await projects.setMember(otherProject.id, user.id, 'rw')
+  await projects.setMember(otherProject.id, peer.id, 'rw')
+  await governance.setProjectAccess(otherProject.id, 'org-review', 'review', true)
+  const second = { kind: 'project', id: otherProject.id }
+  await manager.stateOf(second)
+  const storage = await manager.storageOf(second)
+  await pool.query('UPDATE harness.instances SET port=$1 WHERE organization_id=$2 AND runtime_id=$3',
+    [Number(process.env.LOCAL_WEB_OTHER_PORT), context.organizationId, storage.runtimeId])
+  other = { projectId: otherProject.id, runtimeId: storage.runtimeId, dshHome: storage.dshHome }
+}
 manager.beforeStart = async runtime => {
   if (runtime.kind === 'user') await writeModelGovernanceFile(cfg, governance, user)
-  else await writeProjectModelGovernanceFile(cfg, governance, { kind: 'project', id: selectedProject.id, name: selectedProject.name, path: selectedProject.path })
+  else {
+    const project = otherProject?.id === runtime.id ? otherProject : selectedProject
+    await writeProjectModelGovernanceFile(cfg, governance, { kind: 'project', id: project.id, name: project.name, path: project.path })
+  }
   writeRuntimeGrantsFile(runtime.dshHome, [{ path: runtime.homePath, mode: 'rw' }])
 }
 const monitor = new PostgresAccessMonitor(context, 60000); await monitor.synchronize()
 let documentBroker
-if (documentCase !== undefined) {
+if (documentCase !== undefined || threads) {
   const [{ LocalDocumentBroker }, { createDocumentCatalogHandlers }, { PostgresDocumentCatalogService }] = await Promise.all([
     'documents-local', 'document-catalog', 'postgres/document-catalog-service',
   ].map(load))
@@ -110,10 +132,6 @@ if (documentCase !== undefined) {
   await mkdir(join(runtimeStorage.homePath, 'documents'), { recursive: true })
   await writeFile(join(runtimeStorage.homePath, 'documents', 'provider.txt'), 'managed document bytes')
 }
-const runtime = createRuntimeApiHandler({ context, instances: repository, conversations: new PostgresConversationStore(pool),
-  principals: keys.signer, resourceBudget: resources, accessMonitor: monitor,
-  ...documentBroker === undefined ? {} : { documentStore: invocation => documentBroker.serveRuntimeStore(invocation) },
-  collaboration: new PostgresCollaborationService(context), governance })
 const cloudflareCalls = { creates: 0, tokens: 0, namedStarts: 0, namedAllocations: 0, zoneRequests: 0, zoneAborts: 0 }
 const cloudflare = createServer((req, res) => {
   req.resume()
@@ -152,6 +170,22 @@ const runtimeCatalog = new PostgresRuntimeCatalog(context, cfg.runtimeCatalog, c
 const deps = { cfg, users, auth, projects, audit, instances: manager, governance, accessMonitor: monitor,
   collaboration: new PostgresCollaborationService(context), tunnelAccess, runtimeCatalog }
 deps.runtimeRouter = new GatewayRuntimeRouter(new LocalRuntimeAdapter(deps), { catalog: runtimeCatalog, localNodeId: context.nodeId })
+const messaging = {}
+if (threads) {
+  const [{ PostgresWorkspaceCatalog }, { workbenchRows }, { PostgresAccountPreferencesService }] = await Promise.all([
+    load('workspace-catalog'), load('workbench-rows'), load('postgres/account-preferences-service'),
+  ])
+  const workspace = new PostgresWorkspaceCatalog(context, context.nodeId)
+  messaging.workspaceCatalog = workspace
+  messaging.threadMessages = { waiting: new Map(), users, settings: new PostgresAccountPreferencesService(context, cfg),
+    router: deps.runtimeRouter, catalog: runtimeCatalog, workspace, collaboration: deps.collaboration,
+    rows: workbenchRows(context, workspace, deps.collaboration, cfg.runtimeCatalog), instances: manager,
+    maxResponseBytes: cfg.upstreamResponseLimitBytes, upstreamTimeoutMs: cfg.upstreamTimeoutMs }
+}
+const runtime = createRuntimeApiHandler({ ...messaging, context, instances: repository, conversations: new PostgresConversationStore(pool),
+  principals: keys.signer, resourceBudget: resources, accessMonitor: monitor,
+  ...documentBroker === undefined ? {} : { documentStore: invocation => documentBroker.serveRuntimeStore(invocation) },
+  collaboration: deps.collaboration, governance })
 const proxies = createProxyHandlers(deps, keys.signer)
 const runtimeAssets = new RuntimeAssets({ cfg, localNodeId: context.nodeId, admission: new PostgresRuntimeAssetAdmission(context),
   instances: manager, monitor, signer: keys.signer })
@@ -199,7 +233,7 @@ let stopping
 async function stop() {
   return stopping ??= (async () => {
     await tunnelAccess.shutdown(); await runtimeAssets.close(); await manager.stopAll(); await documentBroker?.dispose(); await proxies.close()
-    for (const listener of [server, intake, cloudflare]) {
+    for (const listener of [server, intake, cloudflare, threadModel].filter(Boolean)) {
       listener.closeAllConnections(); await new Promise(resolve => listener.close(resolve))
     }
     await monitor.close(); await pool.end()
@@ -212,6 +246,13 @@ process.on('message', input => {
     if (input.kind === 'status') {
       reply({ kind: 'status', state: await manager.stateOf(target), generation: await manager.generationOf(target),
         resident: manager.capacitySnapshot().resident, admittedStarts: (await resources.snapshot()).outcomes.runtime_starts_admitted })
+    } else if (threads && input.kind === 'observe-capacity') {
+      await observeCapacity()
+      reply({ kind: input.kind })
+    } else if (threads && input.kind === 'read-only') {
+      const peer = await users.getByUsername('peer')
+      await projects.setMember(selectedProject.id, peer.id, 'ro')
+      reply({ kind: 'read-only' })
     } else if (input.kind === 'asset-state') {
       await Promise.all([...proxyWork])
       const row = (await pool.query('SELECT last_activity_at::text activity,generation::text generation FROM harness.instances WHERE runtime_id=$1', [runtimeStorage.runtimeId])).rows[0]
@@ -236,4 +277,4 @@ process.on('message', input => {
 process.once('disconnect', () => { void stop().then(() => process.exit(0), () => process.exit(1)) })
 reply({ kind: 'ready', backendPort: server.address().port, intakePort: intake.address().port, dshHome,
   userId: personalOwner.id, homePath: runtimeStorage.homePath, projectPath: selectedProject.path,
-  projectId: selectedProject.id, scope: target.kind, runtimeId: runtimeStorage.runtimeId, foreignHomePath })
+  projectId: selectedProject.id, scope: target.kind, runtimeId: runtimeStorage.runtimeId, foreignHomePath, other })

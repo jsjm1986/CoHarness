@@ -134,6 +134,8 @@ Each verified connection emits `connection/will-reset` before connected state an
 <a id="workspace-and-session-lists"></a>
 ## Workspace and Session lists
 
+When live traffic references a missing Session during a list refresh, the client combines the new IDs into one follow-up read. IDs already returned by the first read or resolved by a Host event need no follow-up. After a failed read, the next live event can trigger another attempt.
+
 Changes to a remote Workspace first prepare its owning Runtime and send its original Workspace ID. Only a non-blank Session summary from that Runtime can clear its draft.
 
 Authenticated Web clients keep a 24-hour sidebar preview for each account, runtime and scope. A live Host list confirms membership before a saved conversation body can open. Only Host-confirmed workspace edits and archive state enter the saved sidebar. The browser removes both storage tiers on logout or account change.

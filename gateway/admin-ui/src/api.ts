@@ -2131,7 +2131,7 @@ export function listAdminSessionShares(
  * @returns persisted policy.
  */
 export function updateAdminSessionSharePolicy(
-  patch: Partial<Omit<AdminSessionSharePolicy, 'updatedAt'>>,
+  patch: Partial<Omit<AdminSessionSharePolicy, 'updatedAt'>> & { expectedUpdatedAt: string | null },
 ): Promise<{ policy: AdminSessionSharePolicy }> {
   return request('/admin/api/session-shares/policy', {
     method: 'PUT',

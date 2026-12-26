@@ -145,7 +145,7 @@ export function SessionShareRowMenuItem({
   const shares = useSessionShares(snapshot => snapshot)
   const runtimeId = collaboration.context?.environment?.id
   const summary = activeShareSummaryFor(shares, sessionId, runtimeId)
-  if (summary === undefined && !canShareInCurrentSpace(collaboration, shares)) return null
+  if (summary?.canRevokeAll !== true && !canShareInCurrentSpace(collaboration, shares)) return null
   return (
     <MenuItemButton
       icon={<IconCollaborateOutline16 />}

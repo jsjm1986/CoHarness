@@ -65,6 +65,14 @@ describe('SessionSharesPage', () => {
 
   afterEach(() => { cleanup() })
 
+  it('asks the operator to refresh when an earlier administrator changed the policy', async () => {
+    vi.mocked(api.updateAdminSessionSharePolicy).mockRejectedValueOnce(new api.AdminRequestError(409, 'conflict'))
+    render(<SessionSharesPage />)
+    await screen.findByText('线上发布检查')
+    await userEvent.click(screen.getByRole('button', { name: '保存策略' }))
+    expect(await screen.findByText(/其他管理员已修改分享策略/)).toBeTruthy()
+  })
+
   it('loads organization share policy and active grants, saves policy updates, and force-revokes grants', async () => {
     render(<SessionSharesPage />)
     expect(await screen.findByText('线上发布检查')).toBeTruthy()
@@ -74,6 +82,7 @@ describe('SessionSharesPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '保存策略' }))
     expect(api.updateAdminSessionSharePolicy).toHaveBeenCalledWith(expect.objectContaining({
       enabled: true,
+      expectedUpdatedAt: null,
       allowRwShares: false,
     }))
     expect(await screen.findByRole('status')).toBeTruthy()

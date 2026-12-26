@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/README.md
 document:
-  en: fc3f0e933513ac68e21e327bc1736edf552bf4c3
-  zh: 8911aec0f023655e7d0f1869785b5a4ce6d43c97
+  en: 1d9acd80258aa4bfd601ddb22ad97aebced2c0db
+  zh: 98dcb85fb6395f4e78e27dba4576d8fb109ac4c5
 /harness-gateway:
   en: d06b73ef2a831bb8
   zh: 8a3e3f0d5c13677e
 /harness-gateway/toolchain:
-  en: 7fb43f78ed350446
-  zh: 47dd5ecae3d97e27
+  en: c78bd1ed1435efc2
+  zh: 3a14b7251f75e2ae
 /harness-gateway/configuration-environment-variables-see-src-config-ts:
   en: f67c2b84b82aff7d
   zh: f95f88f93c37bb8f
 /harness-gateway/shared-sign-in-state:
-  en: f32a56b403d5fc4a
-  zh: 9f2f90beb68a2ed2
+  en: 3a8cfbb9171cbe22
+  zh: 9e14d5ff76db0b9d
 /harness-gateway/performance-and-runtime-admission:
   en: d1f67ea61f51670c
   zh: a6c25959cb2cba8b
@@ -30,8 +30,8 @@ document:
   en: d13a61b43e53835b
   zh: c9ccfd202b449bfa
 /harness-gateway/admin-console-and-project-grants:
-  en: 7d4d62058933f59e
-  zh: 818b3ef9ff5501d1
+  en: ed1fa7299c88a7b2
+  zh: a08485ae939124f3
 /harness-gateway/admin-console-and-project-grants/project-progress:
   en: 0a2585a4651ef1b9
   zh: 57d3c29c085257a0
@@ -48,8 +48,8 @@ document:
   en: 95426cf76de9ff78
   zh: abc25a543641da4c
 /harness-gateway/project-collaborative-conversations:
-  en: 710355cb35bb7039
-  zh: 83a4f9e74e5fb683
+  en: 122688d75da7d7c3
+  zh: 6e71a82fec3989cb
 /harness-gateway/model-governance-and-usage-accounting:
   en: 0a56af406e653c8a
   zh: 85ba0d894de0ccfb

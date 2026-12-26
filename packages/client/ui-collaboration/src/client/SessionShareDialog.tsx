@@ -18,6 +18,7 @@ import {
   type SessionShareAudience,
   type SessionShareCreatedView,
   type SessionShareMode,
+  type SessionShareListing,
   type SessionSharePolicy,
   type SessionShareView,
 } from './session-shares-client.ts'
@@ -34,7 +35,7 @@ export interface SessionShareDialogProps {
   readonly currentUserId?: number | undefined
   readonly now: number
   readonly t: (key: CollaborationKey, params?: Record<string, string | number>) => string
-  readonly listForSession: (sessionId: SessionId, signal: AbortSignal) => Promise<{ policy: SessionSharePolicy; items: SessionShareView[] }>
+  readonly listForSession: (sessionId: SessionId, signal: AbortSignal) => Promise<SessionShareListing>
   readonly createShare: (input: CreateSessionSharePayload) => Promise<SessionShareCreatedView>
   readonly revokeShare: (shareId: string) => Promise<SessionShareView>
   readonly listUsers: () => Promise<readonly UserSummary[]>
@@ -74,6 +75,7 @@ export function SessionShareDialog({
   open, sessionId, sessionTitle, currentUserId, now, t,
   listForSession, createShare, revokeShare, listUsers, onToast, onClose,
 }: SessionShareDialogProps) {
+  const [canCreate, setCanCreate] = useState(false)
   const [policy, setPolicy] = useState<SessionSharePolicy | null>(null)
   const [items, setItems] = useState<readonly SessionShareView[]>([])
   const [users, setUsers] = useState<readonly UserSummary[]>([])
@@ -93,11 +95,19 @@ export function SessionShareDialog({
 
   const reload = useCallback((signal: AbortSignal) => {
     setLoading(true)
+    setCanCreate(false)
+    setItems([])
     setError(null)
     void listForSession(sessionId, signal)
       .then((result) => {
         if (signal.aborted) return
         setPolicy(result.policy)
+        setCanCreate(result.canCreate)
+        if (result.canCreate && result.policy.enabled) {
+          void listUsers().then((list) => {
+            if (!signal.aborted) setUsers(list.filter(entry => entry.id !== currentUserId))
+          }).catch(() => { if (!signal.aborted) setUsers([]) })
+        }
         setItems(result.items)
         if (!result.policy.allowGuestLinks) setAudience('user')
         if (!result.policy.allowRwShares) setMode('ro')
@@ -108,25 +118,20 @@ export function SessionShareDialog({
       .finally(() => {
         if (!signal.aborted) setLoading(false)
       })
-  }, [listForSession, sessionId, t])
+  }, [listForSession, listUsers, currentUserId, sessionId, t])
 
   useEffect(() => {
     if (!open) return
     const controller = new AbortController()
     setCreated(null)
+    setUsers([])
+    setTargetUserId('')
     setPasscode('')
     setLabel('')
     setDurationMinutes(null)
     reload(controller.signal)
-    void listUsers()
-      .then((list) => {
-        if (!controller.signal.aborted) {
-          setUsers(list.filter(entry => entry.id !== currentUserId))
-        }
-      })
-      .catch(() => undefined)
     return () => { controller.abort() }
-  }, [open, reload, listUsers, currentUserId])
+  }, [open, reload])
 
   const maxMinutes = policy === null ? 1440 : Math.max(5, Math.floor(policy.maxTtlSeconds / 60))
   const durationMinutes = chosenMinutes
@@ -136,9 +141,9 @@ export function SessionShareDialog({
     [maxMinutes],
   )
 
-  const handleCreate = async (): Promise<void> => {
+  const handleCreate = async (maxTtlSeconds: number): Promise<void> => {
     const ttlSeconds = Math.round(durationMinutes * 60)
-    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 300 || ttlSeconds > (policy?.maxTtlSeconds ?? 86_400)) {
+    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 300 || ttlSeconds > maxTtlSeconds) {
       setError(t('share.error.invalidTtl'))
       return
     }
@@ -222,14 +227,14 @@ export function SessionShareDialog({
         {error !== null && <div className={css.error} role="alert">{error}</div>}
 
         {created !== null && (
-          <div className={css.receipt} data-dsh-share-receipt="true">
-            <div className={css.receiptTitle}>
-              <IconLinkOutline14 size={14} aria-hidden />
-              <span>{t('share.receipt.title')}</span>
-            </div>
-            <div className={css.receiptRow}>
-              <span className={css.receiptUrl} title={fullCreatedUrl}>{fullCreatedUrl}</span>
+          <div key={created.share.id} className={css.receipt} data-dsh-share-receipt="true">
+            <div className={css.receiptHeader}>
+              <div className={css.receiptTitle}>
+                <IconLinkOutline14 size={14} aria-hidden />
+                <span>{t('share.receipt.title')}</span>
+              </div>
               <Button
+                autoFocus
                 variant="primary"
                 size="sm"
                 icon={<IconCopyOutline16 size={14} />}
@@ -238,6 +243,7 @@ export function SessionShareDialog({
                 {t('share.receipt.copy')}
               </Button>
             </div>
+            <span className={css.receiptUrl}>{fullCreatedUrl}</span>
             <p className={css.receiptHint}>{t('share.receipt.onceHint')}</p>
           </div>
         )}
@@ -247,7 +253,7 @@ export function SessionShareDialog({
             <IconShieldAlertOutline16 size={16} className={css.riskIcon} aria-hidden />
             <span>{t('share.error.disabled')}</span>
           </div>
-        ) : (
+        ) : policy === null || !canCreate ? (loading || error !== null ? null : <p className={css.empty}>{t('share.form.noCreate')}</p>) : (
           <section className={css.section}>
             <h3 className={css.sectionTitle}>{t('share.form.heading')}</h3>
 
@@ -256,7 +262,7 @@ export function SessionShareDialog({
                 type="button"
                 role="radio"
                 aria-checked={audience === 'guest'}
-                disabled={policy?.allowGuestLinks === false}
+                disabled={!policy.allowGuestLinks}
                 className={clsx(css.optionCard, audience === 'guest' && css.optionSelected)}
                 onClick={() => { setAudience('guest') }}
               >
@@ -314,7 +320,7 @@ export function SessionShareDialog({
                 type="button"
                 role="radio"
                 aria-checked={mode === 'rw'}
-                disabled={policy?.allowRwShares === false}
+                disabled={!policy.allowRwShares}
                 className={clsx(css.optionCard, mode === 'rw' && css.optionSelectedWarn)}
                 onClick={() => { setMode('rw') }}
               >
@@ -415,7 +421,7 @@ export function SessionShareDialog({
               <Button
                 variant="primary"
                 disabled={submitting || loading}
-                onClick={() => { void handleCreate() }}
+                onClick={() => { void handleCreate(policy.maxTtlSeconds) }}
               >
                 {submitting ? t('share.form.creating') : t('share.form.submit')}
               </Button>
@@ -461,7 +467,7 @@ export function SessionShareDialog({
                       {` · ${item.tokenPrefix}…`}
                     </div>
                   </div>
-                  <Button
+                  {item.canRevoke === true && <Button
                     variant="outline"
                     size="sm"
                     className={css.dangerButton}
@@ -469,7 +475,7 @@ export function SessionShareDialog({
                     onClick={() => { void handleRevoke(item.id) }}
                   >
                     {revokingId === item.id ? t('share.list.revoking') : t('share.list.revoke')}
-                  </Button>
+                  </Button>}
                 </div>
               ))}
             </div>

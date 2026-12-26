@@ -22,6 +22,8 @@ import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { PostgresProjectService } from '../src/postgres/project-service.ts'
 import type { PostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { PostgresUserService } from '../src/postgres/user-service.ts'
+import { PostgresSessionShareService, SHARE_COOKIE } from '../src/session-shares.ts'
+import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { createProxyHandlers } from '../src/proxy.ts'
 import { GatewayPrincipalSigner, PRINCIPAL_HEADER } from '../src/principal.ts'
 import { createGatewayServer, type GatewayDeps } from '../src/server.ts'
@@ -145,6 +147,7 @@ async function fixture(options: {
       cfg, users, projects: new PostgresProjectService(owner, cfg),
       auth: new PostgresAuthService(owner, cfg), audit: new PostgresAuditService(owner),
       collaboration: new PostgresCollaborationService(owner), accessMonitor: monitor,
+      sessionShares: new PostgresSessionShareService(owner),
       ...(primaryInstances === undefined ? {} : { readiness: () => monitor.checkControlReadiness() }),
       instances: primaryInstances ?? {
         stopReasonOf: async () => null,
@@ -331,6 +334,34 @@ describePg('cross-Gateway access invalidation', () => {
     expect(detail).not.toHaveBeenCalled()
     await expect(JSON.stringify(transcript, null, 2) + '\n')
       .toMatchFileSnapshot(join(import.meta.dirname, `snapshots/project-authority/signed-${policy}.expected.json`))
+  })
+
+  it('disconnects an open guest stream on the other Gateway when the first policy disables guest links', async () => {
+    const f = await fixture({ includePrincipal: true })
+    const first = f.gateways[0]!, second = f.gateways[1]!
+    const { rows } = await pool.query<{ runtime_id: RuntimeId }>(
+      'SELECT runtime_id FROM harness.instances WHERE organization_id=$1 AND project_id=$2',
+      [f.organizationId, f.projectId],
+    )
+    const shares = new PostgresSessionShareService(first.owner)
+    const created = await shares.createShare(f.alice, {
+      runtimeId: rows[0]!.runtime_id, runtimeKind: 'project', sessionId: randomUUID(), projectId: f.project.id,
+      audience: 'guest', mode: 'ro', ttlSeconds: 3600,
+    })
+    const guest = await shares.redeemGuest(created.token, { guestName: 'Reviewer' })
+    const cookie = SHARE_COOKIE + '=' + guest.cookieToken
+    const selector = '?dshShare=' + created.share.id
+    const watching = await f.socket(second, cookie, selector)
+    const member = await f.socket(second, f.bobCookie)
+    const closed = once(watching, 'close', { signal: AbortSignal.timeout(5_000) })
+    await shares.updatePolicy(f.alice.id, { allowGuestLinks: false })
+    await closed
+    const retry = await fetch(second.base + '/' + selector, { headers: { cookie } })
+    expect(retry.status).toBe(403)
+    await retry.arrayBuffer()
+    const pong = once(member, 'message', { signal: AbortSignal.timeout(5_000) })
+    member.send('still-authorized')
+    expect(String((await pong)[0])).toBe('still-authorized')
   })
 
   it('cancels another Gateway HTTP/WS traffic on committed membership removal, preserving other users', async () => {

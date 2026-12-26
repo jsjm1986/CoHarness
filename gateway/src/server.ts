@@ -3949,28 +3949,43 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       }
       const resolved = await selectedContext()
       const runtimeId = conversationRuntime(resolved.context)
-      if (req.method === 'GET') {
+      if (req.method === 'GET' || req.method === 'DELETE') {
         const sessionId = stringField(selection.get('sessionId'))
         if (sessionId === undefined || sessionId.length > 512) {
           send(res, 400, '{"error":"invalid-session-id"}', 'application/json')
           return
         }
+        let canCreate = true
         if (resolved.context.scope.kind === 'project') {
           if (deps.collaboration === undefined) {
             send(res, 503, '{"error":"collaboration-unavailable"}', 'application/json')
             return
           }
           const access = await deps.collaboration.access(user.id, runtimeId, sessionId, 'read')
+          canCreate = resolved.context.scope.steward !== true && access.canManage && access.rootSessionId === sessionId
           if (access.projectId !== resolved.context.scope.projectId) {
             send(res, 404, '{"error":"conversation-not-found"}', 'application/json')
             return
           }
         }
+        if (req.method === 'DELETE') {
+          const ids = await deps.sessionShares.revokeAllForSession(user, runtimeId, sessionId)
+          for (const shareId of ids) handlers.invalidateAccess?.({ shareId })
+          await audit.write({
+            userId: user.id,
+            action: 'session-share.revoked',
+            ip: clientIp(req),
+            detail: JSON.stringify({ runtimeId, sessionId, revokedCount: ids.length }),
+          })
+          send(res, 200, JSON.stringify({ revokedCount: ids.length }), 'application/json')
+          return
+        }
         const [policy, items] = await Promise.all([
           deps.sessionShares.getPolicy(),
           deps.sessionShares.listForSession(user, runtimeId, sessionId),
         ])
-        await sendCompressed(req, res, 200, JSON.stringify({ policy, items }), 'application/json')
+        canCreate = canCreate && policy.enabled && (resolved.context.scope.kind === 'project' || policy.allowPersonalShares)
+        await sendCompressed(req, res, 200, JSON.stringify({ policy, items, canCreate }), 'application/json')
         return
       }
       if (req.method === 'POST') {
@@ -4041,7 +4056,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         send(res, 201, JSON.stringify(created), 'application/json')
         return
       }
-      res.setHeader('allow', 'GET, POST')
+      res.setHeader('allow', 'GET, POST, DELETE')
       send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
       return
     }

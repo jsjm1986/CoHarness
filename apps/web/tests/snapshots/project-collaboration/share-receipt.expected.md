@@ -1,0 +1,6 @@
+- text: Share link created
+- button "Copy link":
+  - img
+  - text: Copy link
+- text: <share URL>
+- paragraph: The full share URL is shown only once. Copy it now before closing.

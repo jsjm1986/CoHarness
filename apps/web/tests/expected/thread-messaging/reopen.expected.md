@@ -1,0 +1,2 @@
+- text: Task from another chat Verify the deployment window
+- text: Message from another agent Approved for Friday

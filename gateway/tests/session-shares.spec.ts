@@ -299,6 +299,7 @@ describe('Gateway server and admin-api session sharing routes', () => {
   async function startFixture(options: {
     authenticatedShare?: AuthenticatedShareSession | null
     currentUser?: UserRow | null
+    personal?: boolean
     policy?: typeof DEFAULT_SESSION_SHARE_POLICY
   } = {}) {
     const cfg = testConfig('/tmp/dsh-share-test', { HGW_PUBLIC_ORIGINS: 'http://127.0.0.1' })
@@ -311,6 +312,7 @@ describe('Gateway server and admin-api session sharing routes', () => {
     const summarySessions: Record<string, SessionShareSummaryEntry> = {
       'sess-alpha': {
         count: 1,
+        canRevokeAll: true,
         mode: 'rw',
         soonestExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
         latestExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
@@ -341,6 +343,7 @@ describe('Gateway server and admin-api session sharing routes', () => {
       listActiveSessionSummary: vi.fn(async () => ({ policy, sessions: summarySessions })),
       listIncomingForUser: vi.fn(async () => [sampleShareView({ audience: 'user', targetUserId: namedRecipient.id })]),
       listForAdmin: vi.fn(async () => [sampleShareView()]),
+      revokeAllForSession: vi.fn(async () => [SHARE_ID, OTHER_SHARE_ID]),
       revokeShare: vi.fn(async (_actor, id, reason) => sampleShareView({
         id,
         active: false,
@@ -437,8 +440,10 @@ describe('Gateway server and admin-api session sharing routes', () => {
           resetScope: false,
           context: {
             user,
-            scope: { kind: 'project', projectId: 5, projectName: '支付重构', mode: 'rw', canManage: true },
-            runtime: { kind: 'project', id: 5, name: '支付重构', path: '/srv/projects/pay', runtimeId: RUNTIME_ID },
+            scope: options.personal ? { kind: 'personal' }
+              : { kind: 'project', projectId: 5, projectName: '支付重构', mode: 'rw', canManage: true },
+            runtime: options.personal ? { ...user, runtimeId: RUNTIME_ID }
+              : { kind: 'project', id: 5, name: '支付重构', path: '/srv/projects/pay', runtimeId: RUNTIME_ID },
             environment: { id: RUNTIME_ID, nodeId: NODE_ID, nodeName: 'mac-mini' },
           },
         })),
@@ -490,6 +495,22 @@ describe('Gateway server and admin-api session sharing routes', () => {
       close: () => new Promise<void>(resolve => { server.close(() => { resolve() }) }),
     }
   }
+
+  it.each([
+    { personal: true, sessionId: 'sess-alpha', allowed: false },
+    { personal: false, sessionId: 'sess-alpha', allowed: true },
+    { personal: false, sessionId: 'sub-child', allowed: false },
+  ])('reports creation permission for $sessionId with personal=$personal', async ({ personal, sessionId, allowed }) => {
+    const fx = await startFixture({ personal, policy: { ...DEFAULT_SESSION_SHARE_POLICY, allowPersonalShares: false } })
+    try {
+      const result = await fetch(fx.baseUrl + '/account/api/session-shares?sessionId=' + sessionId,
+        { headers: { cookie: 'hgw_session=user-tok' } })
+      expect(result.status).toBe(200)
+      expect(await result.json()).toMatchObject({ canCreate: allowed })
+    } finally {
+      await fx.close()
+    }
+  })
 
   it('handles /s/:token landing, guest redemption, /share/api/context, allowlisted proxy, and /share/api/leave', async () => {
     const fx = await startFixture()
@@ -642,6 +663,14 @@ describe('Gateway server and admin-api session sharing routes', () => {
       })
       expect(revoked.status).toBe(200)
       expect(fx.invalidations).toContainEqual({ shareId: SHARE_ID })
+
+      const bulk = await fetch(`${fx.baseUrl}/account/api/session-shares?sessionId=sess-alpha`, {
+        method: 'DELETE',
+        headers: { cookie: 'hgw_session=user-tok', origin: 'http://127.0.0.1' },
+      })
+      expect(bulk.status).toBe(200)
+      expect(await bulk.json()).toEqual({ revokedCount: 2 })
+      expect(fx.invalidations).toContainEqual({ shareId: OTHER_SHARE_ID })
 
       const forbiddenAdmin = await fetch(`${fx.baseUrl}/admin/api/session-shares`, {
         headers: { cookie: 'hgw_session=user-tok' },

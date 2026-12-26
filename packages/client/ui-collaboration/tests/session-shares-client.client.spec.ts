@@ -26,6 +26,7 @@ const summaryEntry: SessionShareSummaryEntry = {
   soonestExpiresAt: new Date(NOW + HOUR).toISOString(),
   latestExpiresAt: new Date(NOW + HOUR).toISOString(),
   hasGuest: true,
+  canRevokeAll: true,
   hasNamedUser: false,
 }
 
@@ -91,8 +92,9 @@ function fakeTransport(overrides: Partial<SessionSharesTransport> = {}): Session
     shareId: null,
     loadSummary: async () => ({ policy, sessions: { [SESSION_ID]: summaryEntry } }),
     loadIncoming: async () => [sampleShare()],
-    loadForSession: async () => ({ policy, items: [] }),
+    loadForSession: async () => ({ canCreate: true, policy, items: [] }),
     createShare: async () => ({ share: sampleShare(), token: 'dshs_tok', sharePath: '/s/dshs_tok' }),
+    revokeAll: async () => 1,
     revokeShare: async () => sampleShare({ active: false }),
     listUsers: async () => [],
     loadShareContext: async () => ({ status: 'active', context: shareContext }),
@@ -235,10 +237,10 @@ describe('browser share transport', () => {
   ])('rejects a grant with a malformed %s from every endpoint', async (field) => {
     const broken = corrupt(sampleShare(), field)
     const { transport } = scriptedTransport(() => Response.json({
-      policy, items: [broken, fullShare], share: broken, token: 'dshs_tok', sharePath: '/s/dshs_tok',
+      canCreate: true, policy, items: [broken, fullShare], share: broken, token: 'dshs_tok', sharePath: '/s/dshs_tok',
     }))
     expect(await transport.loadIncoming(signal)).toEqual([fullShare])
-    expect(await transport.loadForSession(SESSION_ID, signal)).toEqual({ policy, items: [fullShare] })
+    expect(await transport.loadForSession(SESSION_ID, signal)).toEqual({ canCreate: true, policy, items: [fullShare] })
     const invalid = { status: 502, code: 'invalid-response' }
     await expect(transport.createShare({ sessionId: SESSION_ID, audience: 'guest', mode: 'ro', ttlSeconds: 300 }))
       .rejects.toMatchObject(invalid)
@@ -246,7 +248,7 @@ describe('browser share transport', () => {
   })
 
   it('accepts a grant that omits every optional field', async () => {
-    const { sessionTitle: _title, lastAccessorLabel: _label, ...minimal } = sampleShare()
+    const { sessionTitle: _title, lastAccessorLabel: _label, canRevoke: _permission, ...minimal } = sampleShare()
     const { transport, sent } = scriptedTransport(() => Response.json({ items: [minimal] }))
     expect(await transport.loadIncoming(signal)).toEqual([minimal])
     expect(sent).toEqual([{ url: '/account/api/session-shares/incoming', init: { credentials: 'same-origin', signal } }])
@@ -526,7 +528,7 @@ describe('SessionSharesClient loading', () => {
     expect(client.getSnapshot().shareViewStatus).toBe('error')
     expect(await client.loadShareContext()).toEqual(shareContext)
     expect(await client.loadShareContext()).toBeUndefined()
-    expect(client.getSnapshot()).toMatchObject({ shareViewStatus: 'active', shareContext })
+    expect(client.getSnapshot()).toMatchObject({ shareViewStatus: 'error', shareContext })
   })
 })
 
@@ -577,7 +579,7 @@ describe('SessionSharesClient commands', () => {
   })
 
   it('passes the session key and signal through and lists recipients', async () => {
-    const loadForSession = vi.fn(async () => ({ policy, items: [sampleShare()] }))
+    const loadForSession = vi.fn(async () => ({ canCreate: true, policy, items: [sampleShare()] }))
     const users = [{ id: 9, username: 'peer', displayName: '外部成员' }]
     const client = createClient({ loadForSession, listUsers: async () => users })
     const qualified = clientSessionKey({ kind: 'personal', runtimeId: RUNTIME_ID }, SESSION_ID)
@@ -586,26 +588,20 @@ describe('SessionSharesClient commands', () => {
     expect(await client.listUsers()).toEqual(users)
   })
 
-  it('revokes only the active grants of a session and refreshes the summary', async () => {
-    const revokeShare = vi.fn(async () => sampleShare({ active: false }))
+  it('revokes the server snapshot and refreshes the summary', async () => {
+    const revokeAll = vi.fn(async () => 2)
     const loadSummary = vi.fn(async () => ({ policy, sessions: {} }))
-    const client = createClient({
-      loadForSession: async () => ({ policy, items: [sampleShare({ id: 'a' }), sampleShare({ id: 'b', active: false }), sampleShare({ id: 'c' })] }),
-      revokeShare,
-      loadSummary,
-    })
+    const client = createClient({ revokeAll, loadSummary })
     expect(await client.revokeAllForSession(SESSION_ID)).toBe(2)
-    expect(revokeShare.mock.calls).toEqual([['a'], ['c']])
+    expect(revokeAll).toHaveBeenCalledExactlyOnceWith(SESSION_ID)
     expect(loadSummary).toHaveBeenCalledOnce()
   })
 
-  it('reloads the counts when only some of the shares could be revoked', async () => {
+  it('reloads the counts after a failed bulk revocation', async () => {
     const failure = new SessionShareRequestError(403, 'forbidden')
-    const revokeShare = vi.fn(async (id: string) => { if (id === 'b') throw failure; return sampleShare({ id, active: false }) })
     const loadSummary = vi.fn(async () => null)
-    const client = createClient({ loadForSession: async () => ({ policy, items: [sampleShare({ id: 'a' }), sampleShare({ id: 'b' })] }), revokeShare, loadSummary })
+    const client = createClient({ revokeAll: async () => { throw failure }, loadSummary })
     await expect(client.revokeAllForSession(SESSION_ID)).rejects.toBe(failure)
-    expect(revokeShare.mock.calls).toEqual([['a'], ['b']])
     expect(loadSummary).toHaveBeenCalledOnce()
   })
 
@@ -616,4 +612,134 @@ describe('SessionSharesClient commands', () => {
     await expect(client.revokeShare(SHARE_ID)).rejects.toBe(failure)
     expect(loadSummary).not.toHaveBeenCalled()
   })
+})
+
+it('revokes 101 grants with one runtime-qualified request, independent of list pagination', async () => {
+  const { sent, transport } = scriptedTransport(() => Response.json({ revokedCount: 101 }))
+  const qualified = clientSessionKey({ kind: 'personal', runtimeId: RUNTIME_ID }, SESSION_ID)
+  expect(await transport.revokeAll(qualified)).toBe(101)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]?.init?.method).toBe('DELETE')
+  expect(sent[0]?.url).toContain(SESSION_ID)
+  expect(sent[0]?.url).toContain(RUNTIME_ID)
+})
+
+it.each([() => new Response(null, { status: 403 }), () => Response.json({ revokedCount: -1 })])(
+  'rejects failed or malformed bulk revocations', async (respond) => {
+    await expect(scriptedTransport(respond).transport.revokeAll(SESSION_ID)).rejects.toThrow()
+  },
+)
+
+it('revalidates the share after a transient 503', async () => {
+  let count = 0
+  const { transport } = scriptedTransport(
+    () => (++count === 2 ? new Response(null, { status: 503 }) : Response.json({ share: shareContext })),
+    SHARE_ID,
+  )
+  const client = createClient(transport)
+  await client.loadShareContext()
+  expect(client.getSnapshot().shareViewStatus).toBe('active')
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(client.getSnapshot().shareViewStatus).toBe('error')
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(count).toBe(3)
+  expect(client.getSnapshot().shareViewStatus).toBe('active')
+})
+
+it('expires during revalidation and ignores a late response even if it reports an active grant', async () => {
+  const recheck = deferred<{ status: 'active'; context: ExternalShareContext }>()
+  const loadShareContext = vi.fn()
+    .mockResolvedValueOnce({ status: 'active', context: { ...shareContext, expiresAt: new Date(NOW + 65_000).toISOString() } })
+    .mockReturnValue(recheck.promise)
+  const client = createClient({ shareId: SHARE_ID, loadShareContext })
+  await client.loadShareContext()
+  await vi.advanceTimersByTimeAsync(65_000)
+  recheck.resolve({ status: 'active', context: shareContext })
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(client.getSnapshot().shareViewStatus).toBe('expired')
+  expect(loadShareContext).toHaveBeenCalledTimes(2)
+})
+
+it('keeps external permissions separate from account changes and ignores superseded revalidation', async () => {
+  const prior = deferred<{ status: 'active'; context: ExternalShareContext }>()
+  const loadShareContext = vi.fn().mockReturnValueOnce(prior.promise).mockResolvedValue({ status: 'expired' })
+  const client = createClient({ shareId: SHARE_ID, loadShareContext })
+  const first = client.loadShareContext()
+  client.resetAccount(false)
+  await client.loadShareContext()
+  prior.resolve({ status: 'active', context: shareContext })
+  expect(await first).toBeUndefined()
+  expect(client.getSnapshot()).toMatchObject({ isShareView: true, shareViewStatus: 'expired' })
+})
+
+it('never revokes a guest cookie or redirects from a regular conversation', async () => {
+  const leaveShare = vi.fn(async () => {})
+  const redirectHome = vi.fn()
+  await createClient({ leaveShare, redirectHome }).leaveShare()
+  expect(leaveShare).not.toHaveBeenCalled()
+  expect(redirectHome).not.toHaveBeenCalled()
+})
+
+it('stops automatic and manual retries once the recipient leaves', async () => {
+  const loadShareContext = vi.fn().mockResolvedValue({ status: 'error' })
+  const leaveShare = vi.fn(async () => {})
+  const redirectHome = vi.fn()
+  const client = createClient({ shareId: SHARE_ID, loadShareContext, leaveShare, redirectHome })
+  await client.loadShareContext()
+  await Promise.all([client.leaveShare(), client.leaveShare()])
+  expect(leaveShare).toHaveBeenCalledOnce()
+  expect(redirectHome).toHaveBeenCalledOnce()
+  await client.loadShareContext()
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(loadShareContext).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a replacement summary in flight after a cancelled read finishes', async () => {
+  const stale = deferred<null>()
+  const latest = deferred<{ policy: typeof policy; sessions: Record<string, SessionShareSummaryEntry> }>()
+  const loadSummary = vi.fn().mockReturnValueOnce(stale.promise).mockReturnValueOnce(latest.promise)
+  const client = createClient({ loadSummary })
+  const first = client.loadSummary()
+  const second = client.loadSummary()
+  stale.resolve(null)
+  await first
+  client.refreshVisibleSummary()
+  expect(loadSummary).toHaveBeenCalledTimes(2)
+  latest.resolve({ policy, sessions: { [SESSION_ID]: summaryEntry } })
+  await second
+  expect(client.getSnapshot().summaryBySession[SESSION_ID]).toEqual(summaryEntry)
+})
+
+it('drops pending results and stops refreshing on account invalidation', async () => {
+  const stale = deferred<{ policy: typeof policy; sessions: Record<string, SessionShareSummaryEntry> }>()
+  const loadSummary = vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValue(null)
+  const client = createClient({ loadSummary })
+  const read = client.loadSummary()
+  client.refreshVisibleSummary()
+  client.resetAccount(false)
+  stale.resolve({ policy, sessions: { [SESSION_ID]: summaryEntry } })
+  await read
+  await vi.advanceTimersByTimeAsync(120_000)
+  client.refreshVisibleSummary()
+  expect(client.getSnapshot()).toMatchObject({ summaryBySession: {}, summaryLoaded: false })
+  expect(loadSummary).toHaveBeenCalledTimes(1)
+  client.resetAccount(true)
+  client.refreshVisibleSummary()
+  expect(loadSummary).toHaveBeenCalledTimes(2)
+})
+
+it('refreshes mixed grants on the first clock tick after the earliest expiry, between periodic reads', async () => {
+  const mixed = { ...summaryEntry, count: 2, soonestExpiresAt: new Date(NOW + 325_000).toISOString() }
+  const last = { ...summaryEntry, mode: 'ro' as const }
+  const loadSummary = vi.fn(async () => ({
+    policy, sessions: { [SESSION_ID]: Date.now() < NOW + 325_000 ? mixed : last },
+  }))
+  const client = createClient({ loadSummary })
+  await client.loadSummary()
+  await vi.advanceTimersByTimeAsync(300_000)
+  expect(activeShareSummaryFor(client.getSnapshot(), SESSION_ID)).toMatchObject({ count: 2, mode: 'rw' })
+  loadSummary.mockClear()
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(loadSummary).toHaveBeenCalledTimes(1)
+  expect(activeShareSummaryFor(client.getSnapshot(), SESSION_ID)).toMatchObject({ count: 1, mode: 'ro' })
 })

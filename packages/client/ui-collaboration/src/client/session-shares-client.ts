@@ -31,6 +31,7 @@ export interface SessionSharePolicy {
 
 /** Compact per-session share indicator record for sidebar rows and headers. */
 export interface SessionShareSummaryEntry {
+  readonly canRevokeAll: boolean
   readonly count: number
   readonly mode: SessionShareMode
   readonly soonestExpiresAt: string
@@ -68,6 +69,7 @@ export interface SessionShareView {
   readonly lastAccessedAt?: string
   readonly accessCount: number
   readonly lastAccessorLabel?: string
+  readonly canRevoke?: boolean
   readonly active: boolean
 }
 
@@ -138,6 +140,13 @@ export interface SessionSharesSnapshot {
   readonly now: number
 }
 
+/** Authorizations visible to this caller and the actions permitted in this session. */
+export interface SessionShareListing {
+  readonly policy: SessionSharePolicy
+  readonly items: SessionShareView[]
+  readonly canCreate: boolean
+}
+
 /** Transport seam backing {@link SessionSharesClient}. */
 export interface SessionSharesTransport {
   readonly shareId: string | null
@@ -148,8 +157,9 @@ export interface SessionSharesTransport {
   readonly loadForSession: (
     sessionId: string,
     signal: AbortSignal,
-  ) => Promise<{ policy: SessionSharePolicy; items: SessionShareView[] }>
+  ) => Promise<SessionShareListing>
   readonly createShare: (input: CreateSessionSharePayload) => Promise<SessionShareCreatedView>
+  readonly revokeAll: (sessionId: string) => Promise<number>
   readonly revokeShare: (shareId: string) => Promise<SessionShareView>
   readonly listUsers: () => Promise<readonly UserSummary[]>
   readonly loadShareContext: (
@@ -201,6 +211,7 @@ function parseSummaryEntry(value: unknown): SessionShareSummaryEntry | undefined
     || typeof obj.hasGuest !== 'boolean'
     || typeof obj.hasNamedUser !== 'boolean') return undefined
   return {
+    canRevokeAll: obj.canRevokeAll === true,
     count: obj.count,
     mode: obj.mode,
     soonestExpiresAt: obj.soonestExpiresAt,
@@ -258,6 +269,7 @@ function parseSessionShareView(value: unknown): SessionShareView | undefined {
     ...(typeof obj.lastAccessedAt === 'string' ? { lastAccessedAt: obj.lastAccessedAt } : {}),
     accessCount: obj.accessCount,
     ...(typeof obj.lastAccessorLabel === 'string' ? { lastAccessorLabel: obj.lastAccessorLabel } : {}),
+    ...(obj.canRevoke === true ? { canRevoke: true } : {}),
     active: obj.active,
   }
 }
@@ -473,7 +485,7 @@ export function createBrowserSessionSharesTransport(options: {
         const parsedItem = parseSessionShareView(raw)
         if (parsedItem !== undefined) items.push(parsedItem)
       }
-      return { policy, items }
+      return { policy, items, canCreate: body.canCreate === true }
     },
     async createShare(input) {
       const response = await runFetch(scopedPath('/account/api/session-shares', input.sessionId), {
@@ -493,6 +505,16 @@ export function createBrowserSessionSharesTransport(options: {
         token: body.token,
         sharePath: body.sharePath,
       }
+    },
+    async revokeAll(sessionId) {
+      const path = scopedPath(`/account/api/session-shares?sessionId=${encodeURIComponent(bareShareSessionId(sessionId))}`, sessionId)
+      const response = await runFetch(path, { method: 'DELETE', credentials: 'same-origin' })
+      if (!response.ok) throw await readJsonError(response)
+      const count = record(await response.json())?.revokedCount
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+        throw new SessionShareRequestError(502, 'invalid-response')
+      }
+      return count
     },
     async revokeShare(id) {
       const response = await runFetch(`/account/api/session-shares/${encodeURIComponent(id)}/revoke`, {
@@ -581,6 +603,9 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
   private shareContextAbort: AbortController | undefined
   private clockTimer: ReturnType<typeof setInterval> | undefined
   private revalidateTimer: ReturnType<typeof setInterval> | undefined
+  private lastSummaryRead: number | undefined
+  private accountAvailable = true
+  private leaving = false
   private nextToastId = 1
   private disposed = false
 
@@ -599,7 +624,8 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
     this.clockTimer = setInterval(() => { this.tickClock() }, transport.shareId !== null ? 5_000 : 30_000)
     if (transport.shareId !== null) {
       this.revalidateTimer = setInterval(() => {
-        if (!this.disposed && this.snapshot.shareViewStatus === 'active') {
+        if (!this.disposed && this.shareContextAbort === undefined
+          && (this.snapshot.shareViewStatus === 'active' || this.snapshot.shareViewStatus === 'error')) {
           void this.loadShareContext()
         }
       }, 60_000)
@@ -622,11 +648,18 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
     const now = Date.now()
     if (this.snapshot.isShareView && this.snapshot.shareContext !== undefined
       && Date.parse(this.snapshot.shareContext.expiresAt) <= now
-      && this.snapshot.shareViewStatus === 'active') {
+      && (this.snapshot.shareViewStatus === 'active' || this.snapshot.shareViewStatus === 'error')) {
+      this.shareContextAbort?.abort()
       this.emit({ ...this.snapshot, now, shareViewStatus: 'expired' })
       return
     }
-    const hasExpiringSummary = Object.values(this.snapshot.summaryBySession).some(entry => entry.count > 0)
+    const summaries = Object.values(this.snapshot.summaryBySession)
+    const hasExpiringSummary = summaries.some(entry => entry.count > 0)
+    if (this.lastSummaryRead !== undefined && this.summaryAbort === undefined
+      && (typeof document === 'undefined' || !document.hidden)
+      && (now - this.lastSummaryRead >= 60_000 || summaries.some(entry => Date.parse(entry.soonestExpiresAt) <= now))) {
+      void this.loadSummary()
+    }
     const hasIncoming = this.snapshot.incomingShares.length > 0
     if (this.snapshot.isShareView || hasExpiringSummary || hasIncoming) {
       this.emit({ ...this.snapshot, now })
@@ -637,12 +670,34 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
     return !this.disposed && !signal.aborted
   }
 
+  /**
+   * Discard permissions and results from the previous account or Runtime.
+   * @param verified - whether the next account is ready for authenticated requests.
+   */
+  resetAccount(verified: boolean): void {
+    if (this.disposed || this.snapshot.isShareView) return
+    this.accountAvailable = verified
+    this.lastSummaryRead = undefined
+    this.summaryAbort?.abort()
+    this.incomingAbort?.abort()
+    this.emit({
+      isShareView: false, shareViewStatus: 'idle', summaryLoaded: false, summaryBySession: {},
+      incomingShares: [], incomingLoaded: false, dialogTarget: null, toast: null, now: Date.now(),
+    })
+  }
+
+  /** Refresh on returning to a visible tab unless a summary request is still in flight. */
+  refreshVisibleSummary(): void {
+    if (this.accountAvailable && this.summaryAbort === undefined) void this.loadSummary()
+  }
+
   /** Load active share summaries for the current Runtime to power sidebar & header indicators. */
   async loadSummary(): Promise<void> {
-    if (this.disposed || this.snapshot.isShareView) return
+    if (this.disposed || !this.accountAvailable || this.snapshot.isShareView) return
     this.summaryAbort?.abort()
     const controller = new AbortController()
     this.summaryAbort = controller
+    this.lastSummaryRead = Date.now()
     try {
       const result = await this.transport.loadSummary(controller.signal)
       if (!this.isActive(controller.signal)) return
@@ -661,12 +716,14 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
       if (this.isActive(controller.signal)) {
         this.emit({ ...this.snapshot, summaryLoaded: true })
       }
+    } finally {
+      if (this.summaryAbort === controller) this.summaryAbort = undefined
     }
   }
 
   /** Load active sessions shared directly with the signed-in user. */
   async loadIncoming(): Promise<void> {
-    if (this.disposed || this.snapshot.isShareView) return
+    if (this.disposed || !this.accountAvailable || this.snapshot.isShareView) return
     this.incomingAbort?.abort()
     const controller = new AbortController()
     this.incomingAbort = controller
@@ -691,7 +748,7 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
    * @returns active share context, or undefined when expired, failed, or outside share mode.
    */
   async loadShareContext(): Promise<ExternalShareContext | undefined> {
-    if (this.disposed || !this.snapshot.isShareView) return undefined
+    if (this.disposed || this.leaving || !this.snapshot.isShareView || this.snapshot.shareViewStatus === 'expired') return undefined
     this.shareContextAbort?.abort()
     const controller = new AbortController()
     this.shareContextAbort = controller
@@ -718,15 +775,22 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
       if (this.isActive(controller.signal)) {
         this.emit({
           ...this.snapshot,
-          shareViewStatus: this.snapshot.shareContext === undefined ? 'error' : this.snapshot.shareViewStatus,
+          shareViewStatus: 'error',
         })
       }
       return undefined
+    } finally {
+      if (this.shareContextAbort === controller) this.shareContextAbort = undefined
     }
   }
 
   /** Leave the current external share view, revoking any guest cookie and returning to `/`. */
   async leaveShare(): Promise<void> {
+    if (this.leaving || !this.snapshot.isShareView || this.disposed) return
+    this.leaving = true
+    this.shareContextAbort?.abort()
+    clearInterval(this.revalidateTimer)
+    this.revalidateTimer = undefined
     await this.transport.leaveShare()
     this.transport.redirectHome()
   }
@@ -775,7 +839,7 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
   listForSession(
     sessionId: SessionId | string,
     signal: AbortSignal,
-  ): Promise<{ policy: SessionSharePolicy; items: SessionShareView[] }> {
+  ): Promise<SessionShareListing> {
     // The transport bares the wire id itself; the qualified key must survive
     // so it can scope the request to the Session's own Runtime.
     return this.transport.loadForSession(sessionId, signal)
@@ -809,16 +873,11 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
    * @returns count of revoked active share grants.
    */
   async revokeAllForSession(sessionId: SessionId | string): Promise<number> {
-    const controller = new AbortController()
-    const { items } = await this.transport.loadForSession(sessionId, controller.signal)
-    const activeItems = items.filter(item => item.active)
     try {
-      for (const item of activeItems) await this.transport.revokeShare(item.id)
+      return await this.transport.revokeAll(sessionId)
     } finally {
-      // A failed revocation leaves the earlier ones in effect, so the counts are reloaded either way.
       await this.loadSummary()
     }
-    return activeItems.length
   }
 
   /**

@@ -4,7 +4,7 @@ import { responsiveBrowser, responsiveBrowserName, responsiveMobileEmulation } f
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import type { Browser, BrowserContext, Page, Route } from 'playwright'
+import type { Browser, BrowserContext, Locator, Page, Route } from 'playwright'
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { SESSION_FORMAT_VERSION, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
@@ -289,10 +289,10 @@ async function openSeededSession(page: Page, scaffold: WebScaffold, runtimeId?: 
     await page.goto(destination.href, { waitUntil: 'load' })
   }
   await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-  const searchButton = page.getByRole('button', { name: 'Search sessions' })
+  const searchButton = page.getByRole('button', { name: /^(?:Search sessions|搜索会话)$/u })
   if (await searchButton.getAttribute('aria-expanded') !== 'true') await searchButton.click()
-  await page.getByRole('textbox', { name: /Search (?:sessions|computers, workspaces or conversations)…/u }).fill(SEEDED_PROMPT)
-  const results = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem')
+  await page.getByRole('textbox', { name: /(?:Search (?:sessions|computers, workspaces or conversations)|搜索(?:会话|电脑、工作区或对话))…/u }).fill(SEEDED_PROMPT)
+  const results = page.getByRole('tree', { name: /^(?:Search results|搜索结果)$/u }).getByRole('treeitem')
   await expect.poll(() => results.count(), { timeout: 60_000 }).toBe(1)
   await results.click()
   await page.getByText('DONE', { exact: true }).waitFor({ timeout: 15_000 })
@@ -360,6 +360,40 @@ function renderHeaderGeometry(metrics: {
     '| --- | --- | --- | --- | --- | --- | --- |',
     `| ${String(metrics.singleLine)} | ${String(metrics.titleBeforeSubagents)} | ${String(metrics.subagentsBeforeSharing)} | ${String(metrics.presetBeforeSharing)} | ${String(metrics.presetBeforeUtility)} | ${String(metrics.participantsMenuOnly)} | ${String(metrics.subagentsNoWrap)} |`,
   ].join('\n')
+}
+
+const shareSizes = [[1440, 900], [390, 844], [568, 320], [320, 568]] as const
+
+function activeShare() {
+  return {
+    id: NAV_RUNTIME_B, runtimeId: NAV_RUNTIME_PROJECT, runtimeKind: 'project', sessionId: SESSION_ID,
+    nodeId: navigationRuntime(NAV_RUNTIME_PROJECT).nodeId, nodeName: 'Payments', projectId: 9, projectName: 'Payments migration',
+    sharerUserId: 7, sharerUsername: 'lin', sharerDisplayName: 'Lin', audience: 'guest', mode: 'rw',
+    hasPasscode: false, tokenPrefix: 'dshs_LongS', label: 'LongLabel'.repeat(10), createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 85_000_000).toISOString(), accessCount: 0, active: true, canRevoke: true,
+  }
+}
+
+async function expectShareActionFits(button: Locator): Promise<void> {
+  const size = await button.evaluate((el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const box = el.getBoundingClientRect()
+    const label = range.getBoundingClientRect()
+    return {
+      label: el.textContent,
+      height: label.height,
+      lineHeight: Number.parseFloat(getComputedStyle(el).lineHeight),
+      overflow: Math.max(box.top - label.top, label.bottom - box.bottom, box.left - label.left, label.right - box.right),
+    }
+  })
+  expect(size.height, size.label ?? '').toBeLessThanOrEqual(size.lineHeight + 1)
+  expect(size.overflow, size.label ?? '').toBeLessThanOrEqual(1)
+}
+
+async function expectShareWidth(surface: Locator): Promise<void> {
+  expect(await surface.evaluate(el => [el, ...el.querySelectorAll('div')].filter(node =>
+    node.scrollWidth > node.clientWidth + 1).map(node => node.getAttribute('class')))).toEqual([])
 }
 
 describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', () => {
@@ -546,6 +580,128 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
       acknowledgeReloadConnectionLoss(tripwire, warnings)
     } finally {
       release()
+    }
+  })
+
+  it('keeps the share status visible without management actions for a collaborating writer', async () => {
+    page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 }, ...workflowTouchOptions })
+    page.setDefaultTimeout(10_000)
+    await mockGateway(page, 'rw')
+    const policy = {
+      enabled: true, allowGuestLinks: true, allowPersonalShares: true, allowRwShares: true, maxTtlSeconds: 86_400, defaultTtlSeconds: 3600,
+    }
+    const share = { ...activeShare(), canRevoke: false }
+    await page.route('**/account/api/session-shares**', route => route.fulfill({
+      json: { policy, canCreate: false, items: [share], sessions: { [SESSION_ID]: {
+        canRevokeAll: false, count: 1, mode: 'rw', soonestExpiresAt: share.expiresAt,
+        latestExpiresAt: share.expiresAt, hasGuest: true, hasNamedUser: false,
+      } } },
+    }))
+    await openSeededSession(page, scaffold)
+    const warning = page.locator('[data-dsh-sharer-warning]')
+    await warning.waitFor()
+    expect(await warning.getByRole('button').count()).toBe(0)
+    await page.locator('[data-dsh-external-share-trigger]').click()
+    const dialog = page.getByRole('dialog')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await dialog.getByText('你没有为此会话创建分享的权限').waitFor()
+    expect(await dialog.getByRole('button', { name: /生成协作分享|立即撤销/ }).count()).toBe(0)
+    await expectShareWidth(dialog)
+    await compareWorkflowGolden(join(SNAPSHOT_DIR, 'member-share-status.expected.md'),
+      await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd), MODE)
+  })
+
+  it.each([
+    ['zh-CN', '生成协作分享', '复制链接', '立即撤销'],
+    ['en-US', 'Create share link', 'Copy link', 'Revoke now'],
+  ] as const)('shows the complete one-time share link and keeps actions legible in %s', async (locale, submit, copy, revoke) => {
+    page = await browser.newPage({ locale, viewport: { width: 1440, height: 900 }, colorScheme: locale === 'zh-CN' ? 'dark' : 'light', ...workflowTouchOptions })
+    page.setDefaultTimeout(10_000)
+    await mockGateway(page, 'rw')
+    const policy = {
+      enabled: true, allowGuestLinks: true, allowPersonalShares: true, allowRwShares: true, maxTtlSeconds: 86_400, defaultTtlSeconds: 3600,
+    }
+    const token = 'dshs_' + 'LongShareLink'.repeat(6)
+    const sharePath = '/s/' + token
+    const share = activeShare()
+    await page.route('**/account/api/session-shares**', route => route.fulfill({
+      json: route.request().method() === 'POST' ? { share, token, sharePath } : { policy, canCreate: true, sessions: {}, items: [] },
+    }))
+    await page.route('**/account/api/users', route => route.fulfill({ json: [] }))
+    const copied: string[] = []
+    await page.exposeFunction('recordShareCopy', (value: string) => { copied.push(value) })
+    await openSeededSession(page, scaffold)
+    await page.evaluate(() => {
+      const { recordShareCopy } = window as typeof window & { recordShareCopy: (value: string) => Promise<void> }
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: recordShareCopy } })
+    })
+    await page.locator('[data-dsh-external-share-trigger]').click()
+    const dialog = page.getByRole('dialog')
+    if (locale === 'en-US') await page.setViewportSize({ width: 390, height: 844 })
+    await dialog.getByRole('button', { name: submit }).click()
+    const receipt = dialog.locator('[data-dsh-share-receipt]')
+    const copyButton = receipt.getByRole('button', { name: copy })
+    await copyButton.waitFor()
+    const fullUrl = new URL(sharePath, page.url()).href
+    const url = receipt.getByText(fullUrl, { exact: true })
+    expect(await copyButton.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      return el === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight
+    })).toBe(true)
+    if (locale === 'en-US') {
+      const snapshot = await captureStableAria(page, '[data-dsh-share-receipt]', scaffold.workspaceCwd)
+      await compareWorkflowGolden(join(SNAPSHOT_DIR, 'share-receipt.expected.md'), snapshot.replace(fullUrl, '<share URL>'), MODE)
+    }
+    const shots = process.env.DSH_FEATURE_LAYOUT_SCREENSHOTS
+    if (shots) await page.getByText(locale === 'zh-CN' ? '协作分享已创建' : 'Time-bounded share created', { exact: true }).waitFor({ state: 'hidden' })
+    for (const [width, height] of shareSizes) {
+      await page.setViewportSize({ width, height })
+      if (shots) await receipt.screenshot({ path: join(shots, `receipt-${locale}-${width}.png`) })
+      await expectShareActionFits(copyButton)
+      await expectShareActionFits(dialog.getByRole('button', { name: revoke }))
+      expect(await url.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+      await expectShareWidth(dialog)
+    }
+    await copyButton.click()
+    await expect.poll(() => copied).toEqual([fullUrl])
+  })
+
+  it('keeps long incoming session titles clear of the open action', async () => {
+    page = await newWorkflowPage(browser)
+    page.setDefaultTimeout(10_000)
+    await mockGateway(page, 'rw')
+    const sessionTitle = 'LongSessionTitle'.repeat(8)
+    const item = { ...activeShare(), audience: 'user', sessionTitle }
+    await page.route('**/account/api/session-shares/incoming', route => route.fulfill({ json: { items: [item] } }))
+    await openSeededSession(page, scaffold)
+    const scope = await openScopePage(page)
+    await scope.getByRole('tab', { name: 'Manage spaces' }).click()
+    await scope.getByRole('button', { name: /Shared with me/u }).click()
+    const dialog = page.getByRole('dialog', { name: 'Sessions shared with me' })
+    await dialog.getByText(sessionTitle).waitFor()
+    for (const [width, height] of shareSizes) {
+      await page.setViewportSize({ width, height })
+      await expectShareActionFits(dialog.getByRole('button', { name: 'Open session' }))
+      await expectShareWidth(dialog)
+    }
+  })
+
+  it.each(['zh-CN', 'en-US'])('keeps external share details and exit accessible in %s', async (locale) => {
+    page = await browser.newPage({ locale, viewport: { width: 1440, height: 900 }, ...workflowTouchOptions })
+    page.setDefaultTimeout(10_000)
+    await mockGateway(page, 'rw', { runtimeDirectory: true })
+    const share = { ...activeShare(), shareId: NAV_RUNTIME_B, actorDisplayName: 'Guest', sharerDisplayName: 'LongName'.repeat(8) }
+    await page.route('**/share/api/context**', route => route.fulfill({ json: { share } }))
+    await page.request.get(scaffold.authenticatedUrl, { maxRedirects: 0 })
+    await page.goto(`${scaffold.baseUrl}/?dshShare=${share.shareId}&dshRuntime=${share.runtimeId}`)
+    const bar = page.locator('[data-dsh-share-banner]')
+    await bar.waitFor()
+    for (const [width, height] of shareSizes) {
+      await page.setViewportSize({ width, height })
+      const shots = process.env.DSH_FEATURE_LAYOUT_SCREENSHOTS
+      if (shots) await bar.screenshot({ path: join(shots, `banner-${locale}-${width}.png`) })
+      await expectShareActionFits(bar.getByRole('button'))
+      await expectShareWidth(bar)
     }
   })
 
@@ -1054,7 +1210,7 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
 
   it('keeps its snapshot inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
-      'configuration-phone.expected.md', 'configuration.expected.md', 'header-geometry.expected.md', 'incoming-invitation.expected.md', 'invitations-phone.expected.md', 'invitations.expected.md', 'ownership-draft.expected.md', 'read-only.expected.md', 'scope-picker-mobile.expected.md', 'scope-picker.expected.md', 'sharing.expected.md', 'switching.expected.md',
+      'configuration-phone.expected.md', 'configuration.expected.md', 'header-geometry.expected.md', 'incoming-invitation.expected.md', 'invitations-phone.expected.md', 'invitations.expected.md', 'member-share-status.expected.md', 'ownership-draft.expected.md', 'read-only.expected.md', 'scope-picker-mobile.expected.md', 'scope-picker.expected.md', 'share-receipt.expected.md', 'sharing.expected.md', 'switching.expected.md',
     ])
     await assertFixtureInventory(PRIVATE_DRAFTS_DIR, ['private-drafts.expected.md', 'independent-rescue-entry.expected.md'])
   })

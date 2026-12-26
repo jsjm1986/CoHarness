@@ -189,6 +189,51 @@ it.skipIf(mode === 'record')('coordinates three exchanges after one user request
   expect(errors.pageErrors).toEqual([])
 })
 
+it.skipIf(mode === 'record')('keeps one durable reply when the sender closes the browser before delivery', async () => {
+  const request = 'Verify the deployment window'
+  const reply = 'Approved for Friday'
+  const { scaffold, ctx, source, destination, release } = await pair(file => ({
+    outgoing: [toolCall('handoff', 'chat:recipient', request), response('Sent for approval'), response('Scheduled for Friday')],
+    incoming: [toolCall('report', 'reply:', reply, file), toolCall('retry', 'reply:', reply), response('Reviewer notes stay here')],
+  }))
+  const settled: string[] = []
+  const accepted: string[] = []
+  ctx.on('session/event', (session, event) => {
+    if (session.id !== source && session.id !== destination) return
+    if (event.type === 'turn/end') settled.push(session.id)
+    if (event.type === 'tool/result' && !event.data.message.isError) accepted.push(event.data.message.toolCallId)
+  })
+  const original = await openSource(scaffold, source)
+  const prompt = 'Ask the build team to verify the deployment window.'
+  try {
+    await original.submit(prompt)
+    await expect.poll(() => settled).toEqual([source])
+    expect(accepted).toEqual(['handoff'])
+    await original.page.close()
+  } finally {
+    await writeFile(release, '')
+  }
+  await expect.poll(() => settled.toSorted(), { timeout: 12_000 }).toEqual([destination, source, source].sort())
+  expect(accepted).toEqual(['handoff', 'report', 'retry'])
+  const { page, choose, errors } = await openSource(scaffold, source)
+  await page.getByText('Scheduled for Friday', { exact: true }).last().waitFor()
+  const answer = page.locator('[data-thread-message="MESSAGE"]')
+  await expect.poll(() => answer.count()).toBe(1)
+  expect(await page.locator('[data-chat-flow]').first().innerText()).not.toContain('Reviewer notes')
+  const received = await answer.locator('..').ariaSnapshot()
+  await choose(destination)
+  const task = page.locator('[data-thread-message="NEW_TASK"]')
+  await expect.poll(() => task.count()).toBe(1)
+  await compareOrRefreshGolden(join(expected, 'reopen.expected.md'),
+    [await task.locator('..').ariaSnapshot(), received].join('\n'), mode)
+  for (const [id, message] of [[source, reply], [destination, request]] as const) {
+    const { events } = await ctx.sessionPersistence.load(id)
+    expect(events.filter(event => event.type === 'user/message'
+      && event.data.content.some(block => block.type === 'text' && block.text === message))).toHaveLength(1)
+  }
+  expect([...original.errors.pageErrors, ...errors.pageErrors]).toEqual([])
+})
+
 it.skipIf(mode === 'record')('finds a cold chat by session ID, steers its next step and queues a separate turn', async () => {
   const { scaffold, ctx, source, destination, release } = await pair(file => ({
     outgoing: [

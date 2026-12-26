@@ -15,7 +15,7 @@ DeepSeek Harness 公网化门户网关：PostgreSQL 支撑的登录/会话、用
 - 在共享主机上保留现有服务运行。启动和个人策略测试自行选择第一个 Runtime 端口。[接管检查](../.agents/notes/implemented/testing/2026-12-20-gateway-rehearsal-isolation.zh.md)验证调度恢复后的消息投递。
 - 将 `HGW_TEST_RESTIC` 指向 Restic 可执行文件即可启用[对端恢复演练](tests/peer-backup-postgres.spec.ts)。审批和历史记录检查单独运行。在 Windows 测试机上，只有获准创建临时 SYSTEM 任务后才能设置 `HGW_TEST_WINDOWS_SCHEDULED_TASKS=1`。[测试脚本](tests/fixtures/windows-agent-task-arguments.ps1)确认本次任务、进程和目录均已清理才报告成功。
 - 托管执行：在仓库根目录，将 `HGW_TEST_DATABASE_URL` 指向可丢弃的 PostgreSQL 数据库，再运行 `pnpm run test:gateway:execution`。它需要工作区和 Gateway 运行时依赖，先用普通 Node 检查编译产物的 Runtime 压力准入，再通过真实 Loader 和 HTTP 授权验证，无需模型 API Key；CI 在 Gateway 相关变更时于现有消费者任务中执行它。
-- Web 生命周期：工作区构建后，在本目录运行 `npm run test:built-web-assembly`，并用 `HGW_TEST_DATABASE_URL` 指向名称以 `_test`、`_accept` 或 `_acceptance` 结尾的可丢弃数据库。`npm run test:local-web-assembly` 选择源码启动器。两者通过登录、个人／共享范围选择、不改变执行活跃时间的带修订资源 GET/HEAD、手动停止拒绝、Gateway 崩溃恢复与正常关闭验证发布的 Web 配置，无需模型 API Key。CI 在消费者构建后运行编译产物场景。在仓库根运行 `HGW_TEST_PG_BINDIR=<PostgreSQL-bin> node gateway/tests/run-node-content-postgres.mjs --web-assembly` 会为编译场景持有一次性本地数据库集群；`--assets` 选择聚焦授权和实时撤权的数据库套件。
+- Web 生命周期：工作区构建后，在本目录运行 `npm run test:built-web-assembly`，并用 `HGW_TEST_DATABASE_URL` 指向名称以 `_test`、`_accept` 或 `_acceptance` 结尾的可丢弃数据库。`npm run test:local-web-assembly` 选择源码启动器。两者通过登录、个人／共享范围选择、不改变执行活跃时间的带修订资源 GET/HEAD、手动停止拒绝、Gateway 崩溃恢复与正常关闭验证发布的 Web 配置，无需模型 API Key。编译产物检查还会在隔离数据库中验证跨项目通讯，需要建库权限。CI 在消费者构建后运行该检查。在仓库根运行 `HGW_TEST_PG_BINDIR=<PostgreSQL-bin> node gateway/tests/run-node-content-postgres.mjs --web-assembly` 会为编译场景持有一次性本地数据库集群；`--assets` 选择聚焦授权和实时撤权的数据库套件。
 
 `npm run build` 会把 Gateway 源码图生成到 `lib/`，并将相对导入改写为 `.js`；生产 supervisor 必须在同一个 release 目录中执行 `node lib/index.js`。源码 `tsx` 入口只用于开发和测试。
 
@@ -192,6 +192,8 @@ Windows 上的维护回放给各自的临时目录设置 Gateway 的私有 ACL�
 
 `HGW_BROWSER_PROFILES` 默认为 `on`。设为 `off` 时，网关拒绝启动、维护和连接浏览器。每个身份的数据只存在所属节点。已授权成员可在同一根会话共同查看，其他会话按先后顺序等待。管理员强制释放、撤权或授权到期后，失去资格的窗口会断开。登录完成后点击“完成登录并释放”才会记录确认时间。
 
+管理后台在窄面板中按记录分组显示浏览器身份、授权、队列、审计和会话分享信息。各字段保留名称，管理和撤销按钮跟随对应记录。分配 Runtime 与保存节点配置时，较长的操作文字可以换行。
+
 将 `HGW_TEST_CHROME_PATH` 指向 Chrome，并用 `HGW_TEST_DATABASE_URL` 指定可丢弃的测试数据库。在 `gateway/` 中运行 `npx vitest run tests/browser-profiles-postgres.spec.ts`。测试使用本机回环页面验证管理员登录、项目成员协作和跨会话交接。桌面共享见[原生 Linux VNC 测试](deploy/browser-vnc/README.zh.md#native-linux-without-docker)。
 
 重置只清理网关托管的登录数据。宿主机目录可解绑，无法远程重置。需要限制网址或开发者工具的身份使用 `chromium_lite`。VNC 仅提供人工控制，要求独立的 Xvfb 桌面或 Docker 容器。机器级共享桌面无法隔离不同身份，因此不可用。
@@ -363,6 +365,8 @@ Gateway 子进程继承过滤后的宿主工具设置。调用方通过环境注
 配置 `HGW_DESKTOP_ID` 后，根据[窗口操作](../packages/experimental/cua-window/README.zh.md)将 `HGW_CUA_WINDOW` 设为含 `helperPath`、`helperSha256` 和 `applications` 的 JSON 对象。选用此提供方前需清除 MCP 驱动覆盖项。`preview` 默认为 false。单独开启后，已确认的操作者可请求当前应用选定窗口的单帧预览。清除该变量后，下次启动时恢复既有桌面提供方。
 
 ## 管理端与项目授权
+
+保存完整分享策略时需提交页面显示的更新时间，沿用默认策略时提交 null。旧表单会收到 HTTP 409。只改部分字段时，Gateway 在组织锁内合并变更。首次写入策略也会通知其他网关。批量撤销会核对操作开始时指定 Runtime 和会话的每条有效授权。只要有一条超出操作人权限，整批保留。选定这批授权后新建的分享单独生效。
 
 普通改密在 `/account/password` 验证当前密码，并沿用登录限制。存储要求的首次改密使用当前有效登录。成功后保留该登录、撤销其他会话，且仅清理匹配已替换的初始管理员密码的引导文件。[浏览器改密升级说明](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/browser-password-confirmation/guide.zh.md)
 
@@ -588,6 +592,8 @@ Android 使用已有令牌切换账号时，必须用 `previousRegistrationId` �
 ## 项目协作对话
 
 跨对话通信插件使用 `POST /internal/runtime/thread-messages`。浏览器通过签名身份读取和修改[账户权限](deploy/postgres/README.zh.md)。查找和投递需要智能体的 `scopeId`，来源根对话的执行作用域内必须只有一名已验证的执行者。两端都必须是本节点上可写且未关闭的根对话。每次更新只原子修改一项权限。关闭跨项目发送时，个人对话须在同一本地或 SSH 主机上，且同属唯一的工作区，或都未归入工作区且工作目录明确相同。个人目录按所有者和会话 ID 索引工作区归属。跨项目投递要求两端创建者相同。协作者必须位于同一项目中且双方均已开启协作。范围排除其他创建者的私有根对话和 Steward 空间。
+
+构建工作区后，将 `HGW_TEST_DATABASE_URL` 指向可丢弃的 PostgreSQL 测试库，运行 `npm run test:built-thread-web-assembly`。测试新建独立数据库，启动两个项目各自的托管 Runtime，通过两名成员的对话历史核对投递、回复、跨项目许可和权限变更。本地 HTTP 服务按脚本提供模型响应。每次交接前，测试向网关调度器提交正常负载样本，避免其他构建任务阻塞消息投递。
 
 查找时只读目录元数据，无需启动 Runtime。查询最多 1,024 个 UTF-16 代码单元，可匹配标题、会话 ID 或目标标识。每次查找从各目标 Runtime 读取一页有上限的目录数据，跨项目查找最多读取一页本机可用的 Runtime 分配记录。结果最多包含 50 个标题及对应的项目名称和目标标识。`truncated` 为真时可缩小查询范围。会话 ID 最多占 256 个 UTF-8 字节。Gateway 只启动选定目标，复核两端权限后，通过 `steer` 或 `queue` 受理去掉首尾空白后最多 8,000 个 UTF-16 代码单元的正文。每次 `delivery` 发起任务或回应上一步。回信交换收发双方，校验原执行人、回执、步骤和正文摘要。相同请求 ID（最多 128 个字符）复用持久化入队标识。成功响应只确认已受理，不返回对话记录。
 

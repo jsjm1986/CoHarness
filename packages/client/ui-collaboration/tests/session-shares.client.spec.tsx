@@ -75,13 +75,15 @@ describe('session-shares-client helpers and store', () => {
             soonestExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
             latestExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
             hasGuest: true,
+            canRevokeAll: true,
             hasNamedUser: false,
           },
         },
       })),
       loadIncoming: vi.fn(async () => [sampleShare({ audience: 'user', targetUserId: 9 })]),
-      loadForSession: vi.fn(async () => ({ policy, items: [sampleShare()] })),
+      loadForSession: vi.fn(async () => ({ canCreate: true, policy, items: [sampleShare()] })),
       createShare: vi.fn(async () => ({ share: sampleShare(), token: 'dshs_tok', sharePath: '/s/dshs_tok' })),
+      revokeAll: vi.fn(async () => 1),
       revokeShare: vi.fn(async () => sampleShare({ active: false })),
       listUsers: vi.fn(async () => [{ id: 9, username: 'peer', displayName: '外部成员' }]),
       loadShareContext: vi.fn<SessionSharesTransport['loadShareContext']>(async () => ({ status: 'expired' })),
@@ -171,7 +173,7 @@ describe('session-shares-client helpers and store', () => {
       seen.push(url)
       if (typeof init?.body === 'string') bodies.push(JSON.parse(init.body))
       if (url.includes('sessionId=')) {
-        return Response.json({ policy, items: [] })
+        return Response.json({ canCreate: true, policy, items: [] })
       }
       if (init?.method === 'POST') {
         return Response.json({ share: sampleShare(), token: 'dshs_token', sharePath: '/s/x' })
@@ -199,7 +201,7 @@ describe('session-shares-client helpers and store', () => {
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       seen.push(url)
-      return Response.json({ policy, items: [] })
+      return Response.json({ canCreate: true, policy, items: [] })
     })
     const transport = createBrowserSessionSharesTransport({ fetcher, shareId: null })
     await transport.loadForSession(SESSION_ID, new AbortController().signal)
@@ -284,7 +286,7 @@ describe('Header trigger, sharer dialog, warning dock, guest overlay, incoming d
   })
 
   it('creates a guest share link, displays the one-time receipt, and revokes active grants in SessionShareDialog', async () => {
-    const listForSession = vi.fn(async () => ({ policy, items: [sampleShare()] }))
+    const listForSession = vi.fn(async () => ({ canCreate: true, policy, items: [sampleShare()] }))
     const createShare = vi.fn(async () => ({
       share: sampleShare({ id: '44444444-4444-4444-8444-444444444444' }),
       token: 'dshs_created_token',
@@ -383,6 +385,7 @@ describe('Header trigger, sharer dialog, warning dock, guest overlay, incoming d
         useCollaboration={selector => selector(baseCollaboration)}
         useSessionShares={selector => selector(guestSnap)}
         openSharedSession={openSharedSession}
+        retryShare={vi.fn()}
         leaveShare={leaveShare}
         closeDialog={vi.fn()}
         listForSession={vi.fn()}

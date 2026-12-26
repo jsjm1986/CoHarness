@@ -19,7 +19,7 @@ import {
   formatLocalizedShareCountdown,
   type CreateSessionSharePayload,
   type SessionShareCreatedView,
-  type SessionSharePolicy,
+  type SessionShareListing,
   type SessionSharesSnapshot,
   type SessionShareView,
 } from './session-shares-client.ts'
@@ -67,8 +67,9 @@ export function SharerSessionWarningDock({
   const handleRevokeAll = async (): Promise<void> => {
     setRevoking(true)
     try {
-      await revokeAllForSession(sessionId)
-      showToast(t('share.toast.revoked'), 'success')
+      const revoked = await revokeAllForSession(sessionId)
+      if (revoked === 0) showToast(t('share.toast.noneActive'), 'error')
+      else showToast(t('share.toast.revokedCount', { count: revoked }), 'success')
     } catch {
       showToast(t('share.error.generic'), 'error')
     } finally {
@@ -88,7 +89,7 @@ export function SharerSessionWarningDock({
           })}
         </span>
       </span>
-      <span className={css.sharerActions}>
+      {summary.canRevokeAll && <span className={css.sharerActions}>
         <Button
           variant="ghost"
           size="sm"
@@ -106,7 +107,7 @@ export function SharerSessionWarningDock({
         >
           {revoking ? t('share.list.revoking') : t('share.dock.revokeNow')}
         </Button>
-      </span>
+      </span>}
     </div>
   )
 }
@@ -118,9 +119,10 @@ export interface SessionShareOverlayInjected {
     readonly sessionShares: HostObservable<SessionSharesSnapshot>
   }
   readonly openSharedSession: (sessionId: SessionId) => void
+  readonly retryShare: () => void
   readonly leaveShare: () => Promise<void>
   readonly closeDialog: () => void
-  readonly listForSession: (sessionId: SessionId, signal: AbortSignal) => Promise<{ policy: SessionSharePolicy; items: SessionShareView[] }>
+  readonly listForSession: (sessionId: SessionId, signal: AbortSignal) => Promise<SessionShareListing>
   readonly createShare: (input: CreateSessionSharePayload) => Promise<SessionShareCreatedView>
   readonly revokeShare: (shareId: string) => Promise<SessionShareView>
   readonly listUsers: () => Promise<readonly UserSummary[]>
@@ -143,7 +145,7 @@ export type SessionShareOverlayProps =
  * @returns mounted overlay elements.
  */
 export function SessionShareOverlay({
-  useCollaboration, useSessionShares, openSharedSession, leaveShare, closeDialog,
+  useCollaboration, useSessionShares, openSharedSession, retryShare, leaveShare, closeDialog,
   listForSession, createShare, revokeShare, listUsers, showToast, dismissToast, t,
 }: SessionShareOverlayProps) {
   const collaboration = useCollaboration(snapshot => snapshot)
@@ -243,17 +245,20 @@ export function SessionShareOverlay({
       {shares.isShareView && (shares.shareViewStatus === 'expired' || shares.shareViewStatus === 'error') && (
         <Modal
           open
-          title={t('share.external.expiredTitle')}
+          title={shares.shareViewStatus === 'error' ? t('share.external.unavailableTitle') : t('share.external.expiredTitle')}
           closeLabel={t('manager.close')}
           onClose={() => { void handleLeave() }}
           footer={(
-            <Button variant="primary" disabled={leaving} onClick={() => { void handleLeave() }}>
-              {t('share.external.returnHome')}
-            </Button>
+            <>
+              {shares.shareViewStatus === 'error' && <Button disabled={leaving} onClick={retryShare}>{t('manager.retry')}</Button>}
+              <Button variant="primary" disabled={leaving} onClick={() => { void handleLeave() }}>
+                {t('share.external.returnHome')}
+              </Button>
+            </>
           )}
         >
           <div className={css.expiredBody}>
-            <p>{t('share.external.expiredBody')}</p>
+            <p>{shares.shareViewStatus === 'error' ? t('share.external.unavailableBody') : t('share.external.expiredBody')}</p>
           </div>
         </Modal>
       )}

@@ -187,6 +187,8 @@ export class SessionManager {
   private readonly engagedSessions = new Set<SessionId>()
   /** Missing session ids observed on live frames that have already triggered one reconciling list pull. */
   private readonly reconciledMissingIds = new Set<SessionId>()
+  /** New identities received after the in-flight list request took its snapshot. */
+  private readonly pendingMissingIds = new Set<SessionId>()
   /** Retain local blank Sessions until their first visible message. Null retains a published, ungrouped draft. */
   private readonly draftWorkspaceIds = new Map<SessionId, WorkspaceId | null>()
   private summaries: ClientSessionSummary[] = []
@@ -945,6 +947,16 @@ export class SessionManager {
         this.listMutations = null
         this.listInflight = null
         this.notifier.markDirty()
+        if (this.listState === 'error') this.reconciledMissingIds.clear()
+        if (this.pendingMissingIds.size > 0) {
+          const pending = new Set(this.pendingMissingIds)
+          this.pendingMissingIds.clear()
+          for (const row of this.summaries) pending.delete(row.sessionId)
+          if (pending.size > 0 && !this.disconnected && !this.lifetime.signal.aborted) {
+            for (const id of pending) this.reconciledMissingIds.add(id)
+            void this.refreshList()
+          }
+        }
       }
     })()
     return this.listInflight
@@ -1134,6 +1146,10 @@ export class SessionManager {
   private reconcileMissingSummary(sessionId: SessionId): void {
     if (this.listPhase !== 'ready' || this.disconnected || this.addresses.has(sessionId)) return
     if (this.reconciledMissingIds.has(sessionId) || this.summaries.some(summary => summary.sessionId === sessionId)) return
+    if (this.listInflight !== null) {
+      this.pendingMissingIds.add(sessionId)
+      return
+    }
     this.reconciledMissingIds.add(sessionId)
     void this.refreshList()
   }
@@ -1398,6 +1414,7 @@ export class SessionManager {
     switch (frame.type) {
       case 'host/session-added': {
         this.reconciledMissingIds.delete(frame.sessionId)
+        this.pendingMissingIds.delete(frame.sessionId)
         this.mergeSummary({
           sessionId: frame.sessionId, updatedAt: Date.now(), running: false, blank: frame.blank,
           ...(frame.parentSessionId !== undefined ? { parentSessionId: frame.parentSessionId } : {}),
@@ -1421,6 +1438,7 @@ export class SessionManager {
       }
       case 'host/session-removed': {
         this.reconciledMissingIds.delete(frame.sessionId)
+        this.pendingMissingIds.delete(frame.sessionId)
         const summary = this.summaries.find(candidate => candidate.sessionId === frame.sessionId)
         const durableSubagent = summary?.origin === 'subagent' || this.addresses.has(frame.sessionId)
         this.recordMutation(durableSubagent
@@ -1512,6 +1530,7 @@ export class SessionManager {
     // waits for that promise before retrying the same session.
     this.disconnected = true
     this.reconciledMissingIds.clear()
+    this.pendingMissingIds.clear()
     this.resyncGeneration++
     this.resyncQueue = []
     this.cancelAllPrefetches()
