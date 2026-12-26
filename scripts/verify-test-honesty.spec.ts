@@ -39,6 +39,7 @@ function seed(root: string): void {
 describe('test honesty source rules', () => {
   it('selects suites and owner inputs with either path separator', () => {
     for (const path of [...families, 'tsconfig.host.json', 'apps/desktop-shell/tsconfig.tests.json',
+      'gateway/admin-ui/vite.config.ts', 'gateway/admin-ui/tests/view.test.tsx',
       'scripts/test-suite-inputs.ts', 'scripts/ts-project.ts', 'scripts/verify-test-honesty.ts', 'vitest.config.ts', 'vitest.snapshot.config.ts']) {
       expect(affectsTestHonesty(path), path).toBe(true)
       expect(affectsTestHonesty(path.replaceAll('/', '\\')), path).toBe(true)
@@ -157,6 +158,41 @@ describe('test honesty source rules', () => {
         'snapshots/acp/acp.snapshot.ts', 'snapshots/sdk/sdk.snapshot.ts',
         'snapshots/session/nested/probe.snapshot.ts', 'website/tests/view.spec.ts',
       ])
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }, 30_000)
+
+  it('requires compiler roots for Admin Vitest entries while imported example helpers only need skip checks', () => {
+    const root = mkdtempSync(join(tmpdir(), 'honesty-admin-'))
+    try {
+      execFileSync('git', ['init', '--quiet', root])
+      seed(root)
+      const admin = 'gateway/admin-ui/'
+      for (const name of ['tsconfig.json', 'tsconfig.http-tests.json']) {
+        write(root, admin + name, readFileSync(resolve(import.meta.dirname, '..', admin, name), 'utf8'))
+      }
+      const helper = 'packages/demo/leaf/examples/mod/tests/mod.test.ts'
+      write(root, helper, 'it.skip("imported", fn)')
+      write(root, admin + 'src/page.test.tsx', 'it("page", fn)')
+      write(root, admin + 'tests/DeploymentKeyErrors.spec.tsx', 'it("http", fn)')
+      write(root, admin + 'node_modules/dep/foreign.test.ts', 'it.skip("dependency", fn)')
+      write(root, admin + 'tests/dist/other.e2e.ts', 'it.skip("output", fn)')
+      write(root, admin + 'tests/lib/other.snapshot.ts', 'it.skip("output", fn)')
+      write(root, 'packages/demo/leaf/lib/output.spec.ts', 'it.skip("generated", fn)')
+      const missing = [
+        'tests/a.test.ts', 'tests/view.test.tsx', 'tests/b.test.mts', 'tests/c.test.cts',
+        'tests/d.spec.ts', 'tests/dist/e.test.ts', 'tests/lib/f.spec.tsx',
+      ]
+      for (const path of missing) write(root, admin + path, 'it("unowned", fn)')
+      // These directory names often appear in a developer's global Git excludes.
+      execFileSync('git', ['add', '--force', '--', admin + 'tests/lib', admin + 'tests/dist',
+        admin + 'node_modules', 'packages/demo/leaf/lib'], { cwd: root })
+      const { owners, issues } = inspectRepositoryTestHonesty(root)
+      expect(owners.get(admin + 'tsconfig.json')).toBe(1)
+      expect(owners.get(admin + 'tsconfig.http-tests.json')).toBe(1)
+      expect(issues.map(issue => [issue.path, issue.rule]).sort()).toEqual([
+        ...missing.map(path => [admin + path, 'test-owner']),
+        [helper, 'test-skip'],
+      ].sort())
     } finally { rmSync(root, { recursive: true, force: true }) }
   }, 30_000)
 

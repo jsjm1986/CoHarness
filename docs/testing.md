@@ -20,7 +20,7 @@ Committed Session JSONL uses canonical packed rows. Keyless snapshots discover f
 
 `run-gates` retains each child's last 64 KiB of stdout/stderr and counts omitted bytes. `DSH_GATE_VERBOSE=1` streams complete logs.
 
-The `verify-test-honesty` check resolves TypeScript project references and requires each spec, e2e, snapshot and replay corpus entry to belong to an owning project. Host owns recorded-session and website suites. Desktop tests use their own no-emit project. The check inspects skips in imported `.test.ts` helpers without treating them as standalone suites. Project membership alone cannot establish that the compiler or runner accepted a test.
+`verify-test-honesty` follows TypeScript project references to check ownership of spec, e2e, snapshot, replay corpus and Admin UI `.test` entries. Host owns recorded-session and website suites. Desktop uses a no-emit project. Imported example `.test.ts` helpers undergo skip checks without requiring standalone ownership. Ownership proves neither compilation nor execution.
 
 ## How specs execute
 

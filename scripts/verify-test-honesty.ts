@@ -5,7 +5,7 @@ import { matchesGlob, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import ts from 'typescript'
 import { projectConfigs } from './ts-project.ts'
-import { replaySuites, websiteSpecs } from './test-suite-inputs.ts'
+import { adminTestRoot, replaySuites, websiteSpecs } from './test-suite-inputs.ts'
 
 /** One source-owned verification defect. */
 export interface TestHonestyIssue {
@@ -61,8 +61,13 @@ const requiredSuites = {
 }
 type Family = keyof typeof requiredSuites | 'ordinary'
 
+function isAdminSuite(path: string): boolean {
+  return path.startsWith(adminTestRoot) && /\.(?:spec|test)\.[cm]?tsx?$/.test(path)
+}
+
 function familyOf(path: string): Family | undefined {
   if (path === replaySuites.corpus) return 'corpus'
+  if (isAdminSuite(path)) return 'ordinary'
   if (!/\.(?:spec|e2e|snapshot)\.[cm]?[jt]sx?$/.test(path)) return undefined
   if (/^(?:snapshots|website|apps\/desktop-shell)\//.test(path)) {
     for (const [family, pattern] of Object.entries(requiredSuites)) {
@@ -170,7 +175,7 @@ export function inspectTestHonesty(path: string, source: string): TestHonestyIss
 
 function candidateConfigs(path: string): string[] {
   if (path.startsWith('apps/desktop-shell/')) return ['apps/desktop-shell/tsconfig.tests.json']
-  if (path.startsWith('gateway/admin-ui/')) return ['gateway/admin-ui/tsconfig.json', 'gateway/admin-ui/tsconfig.http-tests.json']
+  if (path.startsWith(adminTestRoot)) return [adminTestRoot + 'tsconfig.json', adminTestRoot + 'tsconfig.http-tests.json']
   if (path.startsWith('gateway/')) return ['gateway/tsconfig.json']
   const plugin = /^plugins\/[^/]+\//.exec(path)
   if (plugin) return [plugin[0] + 'tsconfig.json']
@@ -218,7 +223,9 @@ export function inspectRepositoryTestHonesty(root: string) {
   const suites: string[] = []
   let inspected = 0
   for (const path of new Set(paths)) {
-    if (/(?:^|\/)(?:lib|dist|node_modules)\//.test(path) || path.endsWith('.d.ts')) continue
+    if (/(?:^|\/)node_modules\//.test(path) || path.endsWith('.d.ts')) continue
+    // Admin's runner also discovers suites in source directories named lib or dist.
+    if (/(?:^|\/)(?:lib|dist)\//.test(path) && !isAdminSuite(path)) continue
     const family = familyOf(path)
     if (!/^(?:packages|apps|examples|scripts|gateway|plugins)\//.test(path)
       && !(family && /^(?:snapshots|website)\//.test(path))) continue
