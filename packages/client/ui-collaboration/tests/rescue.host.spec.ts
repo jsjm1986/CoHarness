@@ -13,6 +13,37 @@ import { mountRescueAdmin } from '../src/rescue-admin.ts'
 import { mountRescueLogin } from '../src/rescue-login.ts'
 import { signInPage } from '../src/rescue-page.ts'
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...fs, lstat: vi.fn(fs.lstat) }
+})
+
+const ownerUid = 1001
+
+// Only the next metadata read sees POSIX permissions. Keep native paths, file contents and route handlers.
+async function withPosixFile(path: string, uid: number, mode: number, check: () => Promise<void>) {
+  const stat = await lstat(path)
+  stat.uid = uid
+  stat.mode = (stat.mode & ~0o777) | mode
+  const native = process
+  try {
+    vi.stubGlobal('process', new Proxy(native, {
+      get(target, key, receiver): unknown {
+        if (key === 'platform') return 'linux'
+        if (key === 'getuid') return () => ownerUid
+        return Reflect.get(target, key, receiver)
+      },
+    }))
+    vi.mocked(lstat).mockClear().mockResolvedValueOnce(stat)
+    await check()
+    expect(lstat).toHaveBeenCalledExactlyOnceWith(path)
+  } finally {
+    vi.mocked(lstat).mockReset()
+    vi.unstubAllGlobals()
+  }
+  expect(process).toBe(native)
+}
+
 const host = 'rescue.example.test:8443'
 const anyString: unknown = expect.any(String)
 const origin = 'https://' + host
@@ -145,6 +176,25 @@ describe('independent maintenance entry', () => {
     await expect(mountRescueLogin(ctx)).rejects.toThrow(message)
     expect(await readFile(keyFile, 'utf8')).toBe(content)
     expect(routes.size).toBe(0)
+  })
+
+  it.each([
+    ['another owner', ownerUid + 1, 0o600],
+    ['group read', ownerUid, 0o640],
+    ['other read', ownerUid, 0o604],
+  ] as const)('rejects a POSIX login key with %s before mounting any route', async (_reason, uid, mode) => {
+    const { ctx, keyFile, routes, guards } = await setup()
+    const content = 'x'.repeat(43)
+    await writeFile(keyFile, content, { mode: 0o600 })
+    await withPosixFile(keyFile, uid, mode, async () => {
+      await expect(mountRescueLogin(ctx)).rejects.toThrow('owner-private rescue.key')
+    })
+    expect(routes.size).toBe(0)
+    expect(guards.size).toBe(0)
+    expect(ctx.bail('connection/browser-cookie-scope')).toBeUndefined()
+    expect(await readFile(keyFile, 'utf8')).toBe(content)
+    await withPosixFile(keyFile, ownerUid, 0o600, () => mountRescueLogin(ctx))
+    expect(routes.has('/login')).toBe(true)
   })
 
   it('creates a private key, reuses it on reload and removes routes, guard and cookie scope on disposal', async () => {
@@ -340,6 +390,30 @@ describe('local approval of maintenance actions', () => {
       })
       expect(res.body).toBe('')
     }
+  })
+
+  it('withholds approval when a POSIX trust file becomes writable by the group or others', async () => {
+    const { ctx, home, trustFile, discover, submit } = await setup()
+    const access = vi.fn(async () => 'synthetic')
+    mountRescueAdmin(ctx, home, site, access)
+    const signer = await installApprover(trustFile)
+    const grant = signed(signer, JSON.stringify(claims(await discover(), 'view')))
+    for (const mode of [0o664, 0o646]) {
+      await withPosixFile(trustFile, ownerUid, mode, async () => {
+        const res = await discover()
+        expect(res.statusCode).toBe(200)
+        expect(JSON.parse(res.body)).toEqual({ configured: true })
+      })
+      await withPosixFile(trustFile, ownerUid, mode, async () => {
+        expect((await submit(grant)).statusCode).toBe(403)
+      })
+      expect(access).not.toHaveBeenCalled()
+    }
+    await withPosixFile(trustFile, ownerUid, 0o644, async () => {
+      expect((await submit(grant)).statusCode).toBe(200)
+    })
+    expect(access).toHaveBeenCalledExactlyOnceWith(false)
+    expect(JSON.parse((await discover()).body)).toEqual({ configured: true, challenge: anyString })
   })
 
   it('keeps local login available while an absent or unsuitable trust file disables approvals', async () => {
