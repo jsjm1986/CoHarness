@@ -1,9 +1,9 @@
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { BrowserLeaseId, BrowserProfileId } from '@deepseek-ai/dsh-browser-profile'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type MessageSourceMap } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { AgentToolRegistry, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { describe, expect, it, vi } from 'vitest'
@@ -53,16 +53,17 @@ describe('@deepseek-ai/dsh-tool-browser-profile', () => {
       const agent = { id: rootSessionId, session: { id: rootSessionId, header: {} }, steer, inbox } as unknown as Agent
       const events = agentEvents(ctx, agent)
       const signal = new AbortController().signal
-      const prompt = (text: string) => {
+      let seq = 0
+      const prompt = (text: string, source: MessageSourceMap['user' | 'fixture'] = { kind: 'user' }) => {
         ctx.emit('session/event', agent.session, {
-          type: 'user/message', seq: 1, time: 0,
-          data: createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }),
-        } as SessionEvent)
+          type: 'user/message', seq: SessionSeq(seq++), time: 0, surfaceOp: 'append',
+          data: createUserMessage({ source, content: [{ type: 'text', text }] }),
+        })
       }
       const end = () => {
         ctx.emit('session/event', agent.session, {
-          type: 'turn/end', seq: 2, time: 0, data: { turn: 1, reason: { kind: 'completed' } },
-        } as SessionEvent)
+          type: 'turn/end', seq: SessionSeq(seq++), time: 0, data: { turn: 1, reason: { kind: 'completed' } },
+        })
       }
       const stop = (current = signal) => events.serial('agent/turn-stopping', { turn: 1, signal: current })
       const click = () => ctx.tools.get('browser_action')!.execute({ action: 'click', ref: 'e7' }, { agent, signal } as ToolRunContext)
@@ -99,9 +100,7 @@ describe('@deepseek-ai/dsh-tool-browser-profile', () => {
       ctx.emit('session/event', agent.session, { type: 'tool/call' } as SessionEvent)
       await stop()
       ctx.emit('session/event', agent.session, { type: 'step/end' } as SessionEvent)
-      ctx.emit('session/event', agent.session, {
-        type: 'user/message', data: createUserMessage({ source: { kind: 'fixture' }, content: [{ type: 'text', text: 'Wrong profile' }] }),
-      } as SessionEvent)
+      prompt('Wrong profile', { kind: 'fixture' })
       expect(await click()).toHaveProperty('page', expect.stringContaining('Look again'))
       inbox.nextTurn.push('A newer task')
       await stop()
