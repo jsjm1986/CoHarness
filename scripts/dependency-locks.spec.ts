@@ -12,7 +12,7 @@ const manifests = [
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'lock-owners-'))
-  onTestFinished(() => rmSync(root, { force: true, recursive: true }))
+  onTestFinished(() => { rmSync(root, { force: true, recursive: true }) })
   function write(path: string, value: unknown) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     writeFileSync(join(root, path), JSON.stringify(value))

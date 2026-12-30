@@ -21,7 +21,7 @@ import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   fixtureUserPrompts, launchWebScaffold, seedSession, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { saveFailureShot } from './support.ts'
+import { openDefaultWorkbench, saveFailureShot } from './support.ts'
 import { auditWorkflowState, newWorkflowPage, workflowMatrixEnabled } from './workflow-responsive-state.ts'
 import { auditResponsiveControl } from './responsive-controls.ts'
 
@@ -1539,13 +1539,15 @@ describe('web: Cordis Workspace workbench', () => {
     await page.reload({ waitUntil: 'load' })
     await page.locator('[data-session-pane]').waitFor({ timeout: 30_000 })
     await expect.poll(() => page.locator('[data-session-pane] textarea').first().inputValue()).toBe('Delta draft survives pane changes')
+    const activePane = await panes.getAttribute('data-session-pane')
     await toolbar.getByRole('button', { name: 'Select workbench' }).click()
     await page.getByRole('menuitem', { name: 'Exit workbench', exact: true }).click()
     expect(await page.locator('[data-session-pane]').count()).toBe(0)
     expect(await page.locator('textarea').first().inputValue()).toBe('Delta draft survives pane changes')
-    await toolbar.getByRole('button', { name: 'Select workbench' }).click()
-    await page.getByRole('menuitem', { name: /My workbench/ }).click()
+    await openDefaultWorkbench(page)
     expect(await toolbar.getByRole('tab').count()).toBe(3)
+    expect(await panes.getAttribute('data-session-pane')).toBe(activePane)
+    await expect.poll(() => panes.locator('textarea').first().inputValue()).toBe('Delta draft survives pane changes')
     expect(tripwire.pageErrors).toEqual([])
   }, 240_000)
 })

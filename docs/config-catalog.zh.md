@@ -682,6 +682,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-client-ui-collaboration`
 
+- `inject`: `webServer` · `connection`
 - `source`: [`packages/client/ui-collaboration/src/index.ts:8`](../packages/client/ui-collaboration/src/index.ts)
 
 ```ts config-catalog
@@ -5142,7 +5143,7 @@ export type ShellDialect = 'bash' | 'pwsh'
 ## `@deepseek-ai/dsh-thread-messaging`
 
 - `inject`: `apiProxy` · `settings` · `workspaceRegistry` · `sessionProjections` · `sessionReferenceResolver`
-- `source`: [`packages/session/thread-messaging/src/index.ts:101`](../packages/session/thread-messaging/src/index.ts)
+- `source`: [`packages/session/thread-messaging/src/index.ts:106`](../packages/session/thread-messaging/src/index.ts)
 
 ```ts config-catalog
 /** Limits automatic exchanges between two root Agents for one task. */

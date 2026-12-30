@@ -88,6 +88,39 @@ export async function waitForOptionalSettled(page: Page): Promise<void> {
   await page.waitForFunction(() => 'dshOptionalSettled' in document.documentElement.dataset, undefined, { timeout: 20_000 })
 }
 
+/**
+ * Select the default workbench from a single conversation. Compact layouts
+ * retain an open workbench but only expose the selector inside it.
+ * @param page - Single conversation at the scenario's viewport size.
+ * @param labels - Localized selector and default workbench names.
+ * @returns The active workbench toolbar at the original viewport size.
+ */
+export async function openDefaultWorkbench(
+  page: Page, labels = { select: 'Select workbench', workbench: 'My workbench' },
+): Promise<Locator> {
+  const viewport = page.viewportSize()
+  if (viewport === null) throw new Error('Workbench selection requires an explicit viewport')
+  const compact = viewport.width < 768
+  const toolbar = page.locator('[data-workbench-toolbar]')
+  if (compact) {
+    await waitForOptionalSettled(page)
+    await page.locator('[data-viewport="compact"] [data-conversation-scroll]').waitFor()
+    expect(await toolbar.count()).toBe(0)
+    await page.setViewportSize({ width: 1024, height: viewport.height })
+  }
+  await toolbar.getByRole('button', { name: labels.select, exact: true }).click()
+  await page.getByRole('menuitem', { name: labels.workbench }).click()
+  const active = page.locator('[data-workbench] [data-workbench-toolbar]')
+  await active.waitFor()
+  if (compact) {
+    await page.setViewportSize(viewport)
+    await page.locator('[data-viewport="compact"] [data-workbench][data-tabbed]').waitFor()
+    expect(page.viewportSize()).toEqual(viewport)
+  }
+  await active.getByRole('button', { name: labels.select, exact: true }).filter({ hasText: labels.workbench }).waitFor()
+  return active
+}
+
 /** Fail loud on a stale checkout instead of testing yesterday's bundle. */
 export function requireDist(): void {
   if (!existsSync(DIST_INDEX)) {

@@ -58,7 +58,8 @@ it('rejects a self-consistent replacement at the occupied 171 and a shortened hi
   const short = readMigrationSources(root)
   short.delete(pg + last)
   replace(short, required, pg + last + '\n', '')
-  const rows: unknown[] = JSON.parse(short.get(history)!.toString())
+  const rows: unknown = JSON.parse(short.get(history)!.toString())
+  if (!Array.isArray(rows)) throw new TypeError('Expected migration history rows')
   short.set(history, Buffer.from(JSON.stringify(rows.slice(0, -1))))
   expect(() => verifyMigrationSources(short)).toThrow(/approved postgres/u)
 })
@@ -153,7 +154,7 @@ function initRepository(repo: string) {
 
 it('preserves the released final blank line in 175 while checking other whitespace and every byte', ({ onTestFinished }) => {
   const repo = mkdtempSync(join(tmpdir(), 'migration whitespace-'))
-  onTestFinished(() => rmSync(repo, { recursive: true, force: true }))
+  onTestFinished(() => { rmSync(repo, { recursive: true, force: true }) })
   const git = initRepository(repo)
   copyFileSync(join(root, '.gitattributes'), join(repo, '.gitattributes'))
   const path = pg + '175_download_controls.sql'
@@ -173,7 +174,7 @@ it('preserves the released final blank line in 175 while checking other whitespa
 
 it('inspects the selected Git objects even when a clean worktree hides omissions in an older tag', ({ onTestFinished }) => {
   const repo = mkdtempSync(join(tmpdir(), 'release objects-'))
-  onTestFinished(() => rmSync(repo, { recursive: true, force: true }))
+  onTestFinished(() => { rmSync(repo, { recursive: true, force: true }) })
   const git = initRepository(repo)
   const files = readMigrationSources(root)
   for (const [path, data] of files) {

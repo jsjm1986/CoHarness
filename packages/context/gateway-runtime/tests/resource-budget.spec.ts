@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { SharedResourceRequest } from '@deepseek-ai/dsh-resource-budget'
 import { setImmediate } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
-import { RESOURCE_BLOCKER_HEADER, RESOURCE_PRESSURE_HEADER, RESOURCE_UNRESERVED_HEADER } from '@deepseek-ai/dsh-resource-budget/wire'
+import { RESOURCE_BLOCKER_HEADER, RESOURCE_PRESSURE_HEADER, RESOURCE_UNRESERVED_HEADER, sharedReservationSchema } from '@deepseek-ai/dsh-resource-budget/wire'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { GatewayRuntimeRequestInit } from '../src/index.ts'
 import GatewayResourceBudget from '../src/resource-budget.ts'
@@ -13,7 +13,7 @@ const policy = { sampleMs: 2, staleMs: 1000, cpuTarget: 0.85, eventLoopTargetMs:
 const model = { kind: 'model', origin: 'infrastructure' } as const
 const busy = () => Response.json({ error: 'resource-db-timeout', message: 'private database name' }, { status: 503 })
 type Call = { action: string; sequence?: number; requestId?: string; outcome?: string }
-async function fixture(handle: (call: Call, init: GatewayRuntimeRequestInit) => Response | Promise<Response> | undefined,
+async function fixture(handle: (call: Call, body: string) => Response | Promise<Response> | undefined,
   options: { policy?: Partial<typeof policy>; modelTimings?: boolean } = {}) {
   const calls: Call[] = []
   const ctx = new Context()
@@ -28,7 +28,7 @@ async function fixture(handle: (call: Call, init: GatewayRuntimeRequestInit) => 
       const call: Call = { ...JSON.parse(init.body) as Omit<Call, 'action'>, action }
       calls.push(call)
       if (action === 'finish') nextSequence = call.sequence! + 1
-      const response = handle(call, init)
+      const response = handle(call, init.body)
       if (response !== undefined) return response
       switch (action) {
         case 'register': return Response.json({ nextSequence, policy: { ...policy, ...options.policy } })
@@ -230,13 +230,13 @@ function namedRequest(signal: AbortSignal, sshTarget?: number): SharedResourceRe
 it('keeps device names private, isolates SSH targets and retries observation and release without requeueing', async () => {
   const keys: string[] = []
   let observations = 0, releases = 0
-  const { provider } = await fixture(({ action }, init) => {
+  const { provider } = await fixture(({ action }, body) => {
     if (action === 'finish') return ++releases === 1 ? busy() : Response.json({ released: true })
     if (action !== 'shared-resources') return
-    const input = JSON.parse(String(init.body))
-    expect(String(init.body)).not.toContain('phone:usb')
+    const input = sharedReservationSchema.parse(JSON.parse(body))
+    expect(body).not.toContain('phone:usb')
     if (input.action === 'queue') {
-      keys.push(input.keys[0])
+      keys.push(input.keys[0]!)
       return Response.json({ id: randomUUID() })
     }
     if (++observations === 1) return busy()
@@ -250,28 +250,58 @@ it('keeps device names private, isolates SSH targets and retries observation and
     lease.release()
     lease.release()
   }
-  await vi.waitFor(() => expect(releases).toBe(4))
+  await vi.waitFor(() => { expect(releases).toBe(4) })
   expect(keys).toHaveLength(3)
   expect(keys[0]).toBe(keys[1])
   expect(keys[0]).not.toBe(keys[2])
 })
 
-it('withdraws an acknowledged waiter on cancellation and never retries a lost initial receipt', async () => {
-  const controller = new AbortController()
-  let queues = 0, releases = 0
-  const { provider } = await fixture(({ action }, init) => {
+it('discards a contention reply when the lease is released after reading its body', async () => {
+  let releases = 0
+  const { provider } = await fixture(({ action }, body) => {
     if (action === 'finish') {
       releases++
       return Response.json({ released: true })
     }
     if (action !== 'shared-resources') return
-    const input = JSON.parse(String(init.body))
+    const input = sharedReservationSchema.parse(JSON.parse(body))
+    if (input.action === 'queue') return Response.json({ id: randomUUID() })
+    const response = Response.json({ held: true, contended: input.phase === 'held' })
+    if (input.phase === 'held') {
+      const ok = response.ok
+      vi.spyOn(response, 'ok', 'get').mockImplementationOnce(() => {
+        lease.release()
+        return ok
+      })
+    }
+    return response
+  })
+  const lease = await provider.reserveShared!(namedRequest(new AbortController().signal))
+  const notify = vi.fn()
+  await lease.watch(notify)
+  expect(releases).toBe(1)
+  expect(notify).not.toHaveBeenCalled()
+})
+
+it('withdraws an acknowledged waiter on cancellation and never retries a lost initial receipt', async () => {
+  const controller = new AbortController()
+  let queues = 0, releases = 0
+  const { provider } = await fixture(({ action }, body) => {
+    if (action === 'finish') {
+      releases++
+      return Response.json({ released: true })
+    }
+    if (action !== 'shared-resources') return
+    const input = sharedReservationSchema.parse(JSON.parse(body))
     if (input.action === 'queue') return ++queues === 1 ? Response.json({ id: randomUUID() }) : busy()
     if (input.phase === 'waiting') controller.abort()
     return Response.json({ held: false, contended: false })
   })
-  await expect(provider.reserveShared!(namedRequest(controller.signal))).rejects.toThrow()
-  await expect(provider.reserveShared!(namedRequest(new AbortController().signal))).rejects.toThrow()
+  await expect(provider.reserveShared!(namedRequest(controller.signal))).rejects.toMatchObject({ reason: 'cancelled', retryable: false })
+  expect(controller.signal.aborted).toBe(true)
+  await expect(provider.reserveShared!(namedRequest(new AbortController().signal))).rejects.toMatchObject({
+    status: 503, code: 'resource-db-timeout', detailReason: 'database-busy',
+  })
   expect(queues).toBe(2)
   expect(releases).toBe(1)
 })

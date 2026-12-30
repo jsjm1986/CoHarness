@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { postgresTestDatabaseUrl } from '../postgres-test-database.mjs'
+import { normalPressureReporter } from './normal-pressure.mjs'
 const [mode, artifactRoot = '-'] = process.argv.slice(2)
 assert.ok(['src', 'lib'].includes(mode)); assert.ok(artifactRoot === '-' || mode === 'lib')
 const base = artifactRoot === '-' ? new URL(`../../${mode}/`, import.meta.url) : pathToFileURL(resolve(artifactRoot) + '/')
@@ -89,6 +90,7 @@ try {
   await pool.query('UPDATE harness.instances SET port=$3 WHERE organization_id=$1 AND runtime_id=$2', [organizationId, target.runtimeId, initial.server.address().port])
   budget = new NodeResourceBudget(pool, organizationId, context.nodeId, cfg.resourceBudget)
   let projectInternalId = (await pool.query('SELECT id FROM harness.projects WHERE organization_id=$1 AND public_id=$2', [organizationId, project.id])).rows[0].id
+  const observeNormalPressure = await normalPressureReporter(pool, organizationId, budget, 4)
   const register = generation => budget.register({ organizationId, target, generation, projectInternalId })
   await register(1)
   processOwner = await GatewayModelBudget.open(budget, join(root, 'gateway-owners'))
@@ -100,7 +102,7 @@ try {
   manager = new InstanceManager(repository, cfg, { instancesOutliveGateway: false,
     attach: runtime => { const state = carriers.get(runtime.generation); assert.ok(state); return handle(state) },
     start: async runtime => {
-      await budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 4 })
+      await observeNormalPressure()
       await runtime.beforeAllocation?.(); starts++
       const state = await openCarrier(runtime.generation, JSON.parse(runtime.gatewayCredential).token, runtime.port)
       await register(runtime.generation); return handle(state)
@@ -123,7 +125,7 @@ try {
   }
   const exact = action => `/admin/api/runtimes/${target.runtimeId}/${action}`
   const show = async (label, path, body, status) => {
-    if (/\/(?:start|restart)$/.test(path)) await budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 4 })
+    if (/\/(?:start|restart)$/.test(path)) await observeNormalPressure()
     const reply = await call(path, body); assert.equal(reply.status, status, label + ': ' + JSON.stringify(reply))
     const snapshot = await repository.snapshotOf(target)
     transcript.push({ label, status, state: snapshot.state, generation: snapshot.generation, stops, starts,

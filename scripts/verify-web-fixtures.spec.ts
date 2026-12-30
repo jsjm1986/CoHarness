@@ -8,6 +8,8 @@ import { loadWebRecordingPolicy } from './ci-pr-scope.ts'
 import { inspectWebFixtures } from './verify-web-fixtures.ts'
 import { loadWebTestPolicy } from './web-test-policy.ts'
 
+const containingString = (value: string): unknown => expect.stringContaining(value)
+
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
@@ -68,7 +70,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     expect(inspectWebFixtures(root, [scenario])).toEqual({ files: [input], problems: [] })
     writeFileSync(resolve(root, input), '{broken\n')
     expect(inspectWebFixtures(root, [scenario]).problems).toEqual([
-      { path: input, message: expect.stringContaining('invalid JSONL header') },
+      { path: input, message: containingString('invalid JSONL header') },
     ])
   })
 
@@ -136,13 +138,13 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     if (name === 'schedule-after') writeFileSync(resolve(dirname(fixturePath), 'session.v7.jsonl'), '{unused')
     expect(inspect().problems.map(problem => problem.path)).toEqual([path])
     writeFileSync(fixturePath, header)
-    expect(inspect().problems).toEqual([{ path, message: expect.stringContaining('filename declares Session format') }])
+    expect(inspect().problems).toEqual([{ path, message: containingString('filename declares Session format') }])
     copyFileSync(resolve(base, path), fixturePath)
     expect(inspect()).toEqual(selected)
     if (name === 'diff-context') {
       const override = 'apps/web/tests/fixtures/diff-context/replay.override.json'
       writeFileSync(resolve(root, override), '{"patches":[{"at":500,"entry":{"kind":"hang"}}]}')
-      expect(inspect().problems).toEqual([{ path: override, message: expect.stringContaining('out of range') }])
+      expect(inspect().problems).toEqual([{ path: override, message: containingString('out of range') }])
     }
   })
 
@@ -190,11 +192,11 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
       await launchWebScaffold(mode === 'record' ? {} : { replayFixture: file, replayOverride: script })
     `)
     const inspect = () => inspectWebFixtures(root, ['one.e2e.ts'])
-    expect(inspect().problems).toEqual([{ path, message: expect.stringContaining('override file not found') }])
+    expect(inspect().problems).toEqual([{ path, message: containingString('override file not found') }])
     writeFileSync(resolve(root, path), '[{"kind":"hang"}]')
     expect(inspect()).toEqual({ files: [], problems: [] })
     writeFileSync(resolve(root, path), '[{"kind":"unknown"}]')
-    expect(inspect().problems).toEqual([{ path, message: expect.stringContaining('unknown kind') }])
+    expect(inspect().problems).toEqual([{ path, message: containingString('unknown kind') }])
     writeFileSync(resolve(root, path), '{"patches":[]}')
     expect(inspect().problems[0]?.message).toContain('fixture not found')
     writeFileSync(resolve(root, path), '[{"kind":"hang"}]')
@@ -229,7 +231,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
       await selectedSessionFixture(fileURLToPath(new URL('./snapshots/one/session.jsonl', import.meta.url)))
     `)
     expect(inspectWebFixtures(root, ['one.e2e.ts']).problems).toEqual([
-      { path: file, message: expect.stringContaining('filename declares Session format v0') },
+      { path: file, message: containingString('filename declares Session format v0') },
     ])
   })
 
@@ -250,7 +252,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     const inspect = () => inspectWebFixtures(root, ['one.e2e.ts', 'two.e2e.ts'])
     writeFileSync(resolve(root, base), header)
     expect(inspect().problems).toEqual(['one', 'two'].map(name => ({
-      path: script(name), message: expect.stringContaining('out of range'),
+      path: script(name), message: containingString('out of range'),
     })))
     writeFileSync(resolve(root, base), '{broken')
     expect(inspect().problems.map(problem => problem.path)).toEqual([base])
@@ -313,9 +315,10 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     const inspect = () => inspectWebFixtures(root, ['one.e2e.ts'])
     writeFileSync(resolve(root, base), header)
     writeFileSync(resolve(root, script), '{"patches":[{"at":1,"entry":{"kind":"hang"}}]}')
-    expect(inspect().problems).toEqual([{ path: script, message: expect.stringContaining('out of range') }])
+    expect(inspect().problems).toEqual([{ path: script, message: containingString('out of range') }])
     rmSync(resolve(root, base))
-    expect(inspect().problems).toEqual([{ path: script, message: expect.any(String) }])
+    const message: unknown = expect.any(String)
+    expect(inspect().problems).toEqual([{ path: script, message }])
     writeFileSync(resolve(root, script), '[]')
     expect(inspect()).toEqual({ files: [], problems: [] })
   })
@@ -366,7 +369,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     `)
     writeFileSync(resolve(root, 'apps/web/tests/snapshots/one/session.jsonl'), header)
     expect(inspectWebFixtures(root, ['one.e2e.ts']).problems).toEqual([
-      { path, message: expect.stringContaining('replayProvidersOnly cannot combine') },
+      { path, message: containingString('replayProvidersOnly cannot combine') },
     ])
   })
 
@@ -392,7 +395,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     `)
     expect(inspect()).toEqual([])
     writeFileSync(entry, init + 'await launchWebScaffold({ replayProvidersOnly })')
-    expect(inspect()).toEqual([{ path, message: expect.stringContaining('requires replayFixture') }])
+    expect(inspect()).toEqual([{ path, message: containingString('requires replayFixture') }])
   })
 
   it('reports an incompatible provider log and an independent broken script on that log', () => {
@@ -445,7 +448,8 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     const file = 'apps/web/tests/snapshots/one/session.jsonl'
     const script = 'apps/web/tests/snapshots/two/replay.override.json'
     const path = 'apps/web/tests/one.e2e.ts'
-    const input = (test: string) => writeFileSync(resolve(root, path), `
+    const input = (test: string) => {
+      writeFileSync(resolve(root, path), `
       import { launchWebScaffold } from './scaffold.ts'
       const file = new URL('./snapshots/one/session.jsonl', import.meta.url)
       const script = new URL('./snapshots/two/replay.override.json', import.meta.url)
@@ -456,14 +460,15 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
         })
       }
     `)
+    }
     const inspect = () => inspectWebFixtures(root, ['one.e2e.ts']).problems
     input('p')
     writeFileSync(resolve(root, file), header)
-    expect(inspect()).toEqual([{ path: script, message: expect.stringContaining('override file not found') }])
+    expect(inspect()).toEqual([{ path: script, message: containingString('override file not found') }])
     writeFileSync(resolve(root, script), '[]')
     expect(inspect()).toEqual([])
     input('!p')
-    expect(inspect()).toEqual([{ path, message: expect.stringContaining('replayProvidersOnly cannot combine') }])
+    expect(inspect()).toEqual([{ path, message: containingString('replayProvidersOnly cannot combine') }])
   })
 
   it.each(['(true)', 'true as const', 'true satisfies boolean'])('reads the provider flag through %s', (flag) => {
@@ -591,7 +596,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     const inspect = () => inspectWebFixtures(root, ['one.e2e.ts'])
     expect(inspect()).toEqual({ files: [other], problems: [] })
     writeFileSync(resolve(root, script), '{"patches":[]}')
-    expect(inspect().problems).toEqual([{ path: script, message: expect.stringContaining('fixture not found') }])
+    expect(inspect().problems).toEqual([{ path: script, message: containingString('fixture not found') }])
     writeFileSync(resolve(root, base), header)
     expect(inspect()).toEqual({ files: [base, other], problems: [] })
     rmSync(resolve(root, other))
@@ -632,7 +637,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
       open(true)
     `)
     expect(inspectWebFixtures(root, ['one.e2e.ts']).problems).toEqual(conflict
-      ? [{ path, message: expect.stringContaining('replayProvidersOnly cannot combine') }] : [])
+      ? [{ path, message: containingString('replayProvidersOnly cannot combine') }] : [])
   })
 
   it.each([
@@ -665,7 +670,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
       })
     `)
     expect(inspectWebFixtures(root, ['one.e2e.ts']).problems).toEqual([
-      { path, message: expect.stringContaining('Web recording table rows must keep their original fixture and override') },
+      { path, message: containingString('Web recording table rows must keep their original fixture and override') },
     ])
   })
 
@@ -989,7 +994,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
       })
     `)
     expect(inspectWebFixtures(root, ['one.e2e.ts']).problems).toEqual([
-      { path, message: expect.stringContaining('Web recording table rows must keep their original fixture and override') },
+      { path, message: containingString('Web recording table rows must keep their original fixture and override') },
     ])
   })
 
@@ -1052,7 +1057,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
         })
       `)
       expect(inspectWebFixtures(root, ['one.e2e.ts']).problems).toEqual([
-        { path, message: expect.stringContaining('Web recording table rows must keep their original fixture and override') },
+        { path, message: containingString('Web recording table rows must keep their original fixture and override') },
       ])
     },
   )
@@ -1442,7 +1447,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     const readers = () => loadWebRecordingPolicy(root, [file]).sharedInputs[file]
     if (changed) {
       const problem = 'Web recording table rows must keep their original fixture and override'
-      expect.soft(inputs.problems).toEqual([{ path, message: expect.stringContaining(problem) }])
+      expect.soft(inputs.problems).toEqual([{ path, message: containingString(problem) }])
       expect(readers).toThrow(problem)
     } else {
       expect.soft(inputs).toEqual({ files: [file], problems: [] })
@@ -1472,7 +1477,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
       await Promise.all([open(true), open(false)])
     `)
     expect(inspectWebFixtures(root, ['one.e2e.ts']).problems).toEqual(condition === 'flag'
-      ? [{ path, message: expect.stringContaining('replayProvidersOnly cannot combine') }] : [])
+      ? [{ path, message: containingString('replayProvidersOnly cannot combine') }] : [])
   })
 
   it('reports a circular negation at its scenario', () => {
@@ -1484,7 +1489,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
       launchWebScaffold({ ...(a ? { replayProvidersOnly: true } : {}) })
     `)
     expect(inspectWebFixtures(root, ['one.e2e.ts']).problems).toEqual([
-      { path, message: expect.stringContaining('Circular Web recording condition') },
+      { path, message: containingString('Circular Web recording condition') },
     ])
   })
 
@@ -1506,7 +1511,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
       })
     `)
     expect(inspectWebFixtures(root, ['one.e2e.ts']).problems).toEqual([
-      { path: 'apps/web/tests/one.e2e.ts', message: expect.stringContaining('replayProvidersOnly cannot combine') },
+      { path: 'apps/web/tests/one.e2e.ts', message: containingString('replayProvidersOnly cannot combine') },
     ])
   })
 
@@ -1530,7 +1535,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     ]) {
       writeFileSync(entry, opts + `await launchWebScaffold({ ${spread} })`)
       expect(inspectWebFixtures(root, ['one.e2e.ts']).problems).toEqual([
-        { path: script, message: expect.stringContaining('override file not found') },
+        { path: script, message: containingString('override file not found') },
       ])
     }
   })
@@ -1751,7 +1756,7 @@ describe('browser fixture admission preflight', { timeout: 30_000 }, () => {
     const inspect = () => inspectWebFixtures(root, ['one.e2e.ts'])
     expect(inspect()).toEqual({ files: [acp + '/run/session.v5.jsonl'], problems: [] })
     writeFileSync(entry, source.replace('session.v4', 'session.1.v4'))
-    expect(inspect().problems).toEqual([{ path: acp + '/run/session.1.v4.jsonl', message: expect.stringContaining('invalid JSONL header') }])
+    expect(inspect().problems).toEqual([{ path: acp + '/run/session.1.v4.jsonl', message: containingString('invalid JSONL header') }])
     writeFileSync(entry, source.replace('session.v4', 'session.2.v4'))
     expect(inspect().problems[0]?.message).toContain('missing Session fixture role 2')
     writeFileSync(entry, source)

@@ -23,7 +23,7 @@ function fixture() {
 
 it('preserves both shipped tree digests and rejects a substituted file or a shortened list before building', ({ onTestFinished }) => {
   const dir = fixture()
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+  onTestFinished(() => { rmSync(dir, { recursive: true, force: true }) })
   const initial = productionMigrations(dir)
   expect(initial.migrations).toEqual({
     governance: { latest: 176, sha256: runtimeTreeDigest(join(dir, pg)) },
@@ -48,7 +48,7 @@ it('preserves both shipped tree digests and rejects a substituted file or a shor
 
 it('requires a clean, complete Git index for tagged inputs even if disk contents have been restored', ({ onTestFinished }) => {
   const dir = fixture()
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+  onTestFinished(() => { rmSync(dir, { recursive: true, force: true }) })
   const git = (...args: string[]) => execFileSync('git', args, {
     cwd: dir, stdio: 'pipe',
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' },

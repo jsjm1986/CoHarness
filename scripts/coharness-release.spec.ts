@@ -75,7 +75,7 @@ function fixture() {
 
 it('round-trips Unicode, compiled output and migration evidence without requiring Git after extraction', async ({ onTestFinished }) => {
   const { root, source, createPackage } = fixture()
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   const { path, pkg } = await createPackage('darwin-arm64')
   const installed = join(root, 'installed')
   mkdirSync(installed)
@@ -99,12 +99,12 @@ it('round-trips Unicode, compiled output and migration evidence without requirin
   const manifest = join(installed, 'apps/probe/package.json')
   const original = readFileSync(manifest)
   writeFileSync(manifest, '{"name":"@fixture/other"}')
-  expect(() => evidence.verifyInputs(installed, pkg.build)).toThrow(/configuration/u)
+  expect(() => { evidence.verifyInputs(installed, pkg.build) }).toThrow(/configuration/u)
   writeFileSync(manifest, original)
   evidence.verifyInputs(installed, pkg.build)
   const changed = 'gateway/deploy/postgres/migrations/175_download_controls.sql'
   writeFileSync(join(installed, changed), readFileSync(join(installed, changed)).subarray(0, -1))
-  expect(() => evidence.verifyInputs(installed, pkg.build)).toThrow(/175_download_controls|differ/u)
+  expect(() => { evidence.verifyInputs(installed, pkg.build) }).toThrow(/175_download_controls|differ/u)
   const repack = async (names: string[]) => {
     const file = join(root, 'altered.tar.gz')
     await create({ cwd: installed, file, gzip: true }, names)
@@ -120,7 +120,7 @@ it('round-trips Unicode, compiled output and migration evidence without requirin
 
 it('binds all three archives to approved history and rejects both fabricated and changed archives', async ({ onTestFinished }) => {
   const { root, createPackage } = fixture()
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   const first = await createPackage('darwin-arm64')
   const second = await createPackage('linux-x64')
   const third = await createPackage('win32-x64')
@@ -153,7 +153,7 @@ it('binds all three archives to approved history and rejects both fabricated and
 
 it('refuses an unapproved or ambiguous package before allocating an installation or invoking pnpm', async ({ onTestFinished }) => {
   const { root, createPackage } = fixture()
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   const { path, pkg } = await createPackage(`${process.platform}-${process.arch}`)
   const releases = join(root, 'releases')
   mkdirSync(releases)

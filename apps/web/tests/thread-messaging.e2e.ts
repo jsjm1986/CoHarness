@@ -671,7 +671,8 @@ it.skipIf(mode === 'record')('finds a cold chat by session ID and processes each
     }
   })
   const { submit } = await openSource(scaffold, source)
-  await submit('Ask recipient and Build verification to run the build.')
+  expect(ctx.sessions.get(destination)).toBeUndefined()
+  await submit('Ask recipient to run the build.')
   try {
     await expect.poll(() => sourceFinished).toBe(1)
     expect(tools).toEqual(['start', 'duplicate', expect.stringContaining('target prompt refused'), expect.stringContaining('target prompt refused')])
@@ -979,17 +980,23 @@ it.skipIf(mode === 'record')('delivers a direct file task once when a filename c
 
 it.skipIf(mode === 'record')('keeps the change refusal when the destination later matches the requested title', async () => {
   const message = 'Update the release notes.'
+  const deliveries: string[] = []
+  let recipientTurns = 0
+  onTestFinished(() => {
+    expect(deliveries).toEqual([])
+    expect(recipientTurns).toBe(0)
+  })
   const { scaffold, ctx, source, destination } = await pair(() => ({
     outgoing: [changeCall('ask', 'chat:recipient', message), changeCall('retry', 'queue:recipient', message), response('Stopped')],
-    incoming: [response('Unexpected delivery')],
+    incoming: null,
   }))
   const log = await ctx.sessionPersistence.load(destination)
   ctx.sessionProjectionCache.coldSnapshot(log.meta, log.inheritedEventCount, log.events)
   const { page, submit, errors } = await openSource(scaffold, source)
   const refusals: string[] = []
-  const deliveries: string[] = []
   ctx.on('session/event', (session, event) => {
     if (session.id === destination && event.type === 'user/message') deliveries.push(event.data.id)
+    if (session.id === destination && event.type === 'turn/start') recipientTurns++
     if (session.id !== source || event.type !== 'tool/result' || !event.data.message.isError) return
     const first = event.data.message.content[0]
     if (first?.type === 'text') refusals.push(first.text)

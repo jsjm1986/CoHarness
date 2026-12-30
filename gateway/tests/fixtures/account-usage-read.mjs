@@ -61,11 +61,12 @@ try {
       await governance.setQuota('user', String(actor.id), 2841, null)
       await governance.setQuota('project', String(project.id), 4173, null)
       const entered = Promise.withResolvers(), gate = Promise.withResolvers(), original = governance.summary.bind(governance)
-      let selected, held = false
+      let selected, held = false, summaryReads = 0
       release = () => gate.resolve(); restore = () => { governance.summary = original }
       governance.summary = async (...args) => {
+        summaryReads += 1
         const value = await original(...args); selected = args[0].kind
-        if (!held) { held = true; entered.resolve(); await gate.promise }
+        if (!steward && !held) { held = true; entered.resolve(); await gate.promise }
         return value
       }
       const auth = new PostgresAuthService(context, cfg), collaboration = new PostgresCollaborationService(context)
@@ -81,10 +82,20 @@ try {
         body: new URLSearchParams({ username: actor.username, password: 'synthetic-password' }) })
       await login.arrayBuffer(); assert.equal(login.status, 302)
       const cookie = login.headers.get('set-cookie')?.split(';')[0]; assert.ok(cookie)
-      pending = fetch(`${origin}/account/api/usage?month=2026-11&dshTarget=${scope === 'personal' ? 'personal' : `project:${project.id}`}`, {
+      const requestUsage = () => fetch(`${origin}/account/api/usage?month=2026-11&dshTarget=${scope === 'personal' ? 'personal' : `project:${project.id}`}`, {
         headers: { cookie }, signal: AbortSignal.timeout(15000),
       }).then(async response => ({ status: response.status, body: await response.json() }))
-      await Promise.race([entered.promise, pending.then(result => { throw new Error(`Usage returned before preparation: ${JSON.stringify(result)}`) })])
+      const hasStewardGrant = async () => (await collaboration.projectReadAuthorities(actor.id, project.id))
+        .some(row => row.kind === 'steward' && row.projectId === project.id && row.nodeId === context.nodeId && row.administrator)
+      if (steward) {
+        // Online administration is independent of the account Runtime selector.
+        assert.equal(await hasStewardGrant(), true)
+        assert.deepEqual(await requestUsage(), { status: 403, body: { error: 'not-member' } })
+        assert.equal(summaryReads, 0)
+      } else {
+        pending = requestUsage()
+        await Promise.race([entered.promise, pending.then(result => { throw new Error(`Usage returned before preparation: ${JSON.stringify(result)}`) })])
+      }
       assert.equal(pool.idleCount, 1)
       if (change === 'owner-transfer') await transfer()
       if (change === 'removed-member') await pool.query(`DELETE FROM harness.project_members WHERE organization_id=$1
@@ -112,17 +123,26 @@ try {
       if (change === 'steward-withdrawn') await pool.query('UPDATE harness.steward_access_policies SET enabled=false WHERE organization_id=$1 AND node_id=$2 AND user_id=$3', [organizationId, context.nodeId, internal])
       if (change === 'administrator-demoted' || change === 'steward-demoted') await users.setRole(actor.id, 'user', keeper.id)
       if (change === 'administrator-promoted') await users.setRole(actor.id, 'admin', keeper.id)
+      const stewardGrant = steward ? await hasStewardGrant() : undefined
+      if (steward) {
+        assert.equal(stewardGrant, change === 'steward-current')
+        pending = requestUsage()
+      }
       release(); const result = await pending; restore()
+      if (steward) {
+        assert.deepEqual(result, { status: 403, body: { error: 'not-member' } })
+        assert.equal(summaryReads, 0)
+      }
       const accountWithdrawn = ['disabled-account', 'deleted-account', 'disabled-membership', 'missing-membership', 'disabled-organization',
         'password-reset', 'password-required', 'missing-credential', 'logout', 'session-expired'].includes(change)
-      const projectWithdrawn = ['removed-member', 'computer-disabled', 'foreign-computer-only', 'project-archived', 'mount-disabled', 'steward-withdrawn', 'steward-demoted'].includes(change)
-      const readable = !accountWithdrawn && (scope === 'personal' || !projectWithdrawn)
+      const projectWithdrawn = ['removed-member', 'computer-disabled', 'foreign-computer-only', 'project-archived', 'mount-disabled'].includes(change)
+      const readable = !steward && !accountWithdrawn && (scope === 'personal' || !projectWithdrawn)
       const quotaRows = await pool.query('SELECT (SELECT count(*)::int FROM harness.user_quotas q JOIN harness.users u ON u.id=q.user_id WHERE u.organization_id=$1) users,(SELECT count(*)::int FROM harness.project_quotas q JOIN harness.projects p ON p.id=q.project_id WHERE p.organization_id=$1) projects', [organizationId])
       const preserved = quotaRows.rows[0].users === 1 && quotaRows.rows[0].projects === 1
-      const row = { scope, change, status: result.status, selectedBillingOwner: selected, publishedLimit: result.body.tokenLimit ?? null,
+      const row = { scope, change, status: result.status, selectedBillingOwner: selected ?? null, stewardGrant, publishedLimit: result.body.tokenLimit ?? null,
         quotaRowsPreserved: preserved, runtimeStarts }
       process.stdout.write(`${JSON.stringify(row)}\n`)
-      if (result.status !== (readable ? 200 : 403) || selected !== (scope === 'personal' ? 'user' : 'project')
+      if (result.status !== (readable ? 200 : 403) || selected !== (steward ? undefined : scope === 'personal' ? 'user' : 'project')
         || (result.body.tokenLimit ?? null) !== (readable ? scope === 'personal' ? 2841 : 4173 : null) || !preserved || runtimeStarts !== 0) failures.push(`${scope}:${change}`)
       if (change === 'current') for (const month of ['', '2026-00', '2026-13', 'November', '2026-1']) {
         const response = await fetch(`${origin}/account/api/usage?month=${encodeURIComponent(month)}&dshTarget=${scope === 'personal' ? 'personal' : `project:${project.id}`}`, { headers: { cookie } })

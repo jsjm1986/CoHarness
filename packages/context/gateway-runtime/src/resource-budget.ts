@@ -357,7 +357,8 @@ export class GatewayResourceBudget extends ResourceBudget {
           const state = await observe('held', watching)
           if (!state.held) throw new Error('Lost reservation')
           if (state.contended) {
-            if (!watching.aborted) notify()
+            watching.throwIfAborted()
+            notify()
             return
           }
         }

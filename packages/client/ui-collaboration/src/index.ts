@@ -18,12 +18,17 @@ export const Config: z<Config> = z.object({
   managementUrl: z.string(),
 })
 
+/** Web services whose availability determines when this entry can activate. */
+export const inject = ['webServer', 'connection']
+
 /**
  * Make the browser aware of the independent profile without contacting a Gateway.
  * @param ctx - Web profile context.
  * @param config - optional operator-supplied Gateway address.
+ * @returns Resolves immediately for ordinary Web or after the local sign-in routes are mounted.
+ * @throws If the management URL is invalid or local sign-in cannot be initialized.
  */
-export function apply(ctx: Context, config: Config = {}): void {
+export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   if (config.managementUrl !== undefined) {
     const url = new URL(config.managementUrl)
     if (!config.independentSteward || url.protocol !== 'https:' || url.href !== url.origin + '/') {
@@ -31,7 +36,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
   }
   if (!config.independentSteward) return
-  ctx.inject(['webServer', 'connection'], inner => mountRescueLogin(inner, config.managementUrl))
+  await mountRescueLogin(ctx, config.managementUrl)
   ctx.on('webserver/index-inject', (table) => {
     table.push({ kind: 'global', name: '__DSH_INDEPENDENT_STEWARD__', value: { managementUrl: config.managementUrl } })
   })

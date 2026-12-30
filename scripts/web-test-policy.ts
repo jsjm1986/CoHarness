@@ -334,7 +334,7 @@ function launchesPersonalComputers(file: string, text: string): boolean {
     const path = statement.moduleSpecifier.text
     const clause = statement.importClause
     if (!path.startsWith('.') || posix.join(posix.dirname(file), path) !== PERSONAL_FIXTURE
-      || clause?.isTypeOnly || !clause?.namedBindings) continue
+      || clause?.phaseModifier === ts.SyntaxKind.TypeKeyword || !clause?.namedBindings) continue
     const bindings = clause.namedBindings
     if (ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text)
     else for (const specifier of bindings.elements) {

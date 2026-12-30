@@ -1,5 +1,6 @@
 /** Plain Node acceptance for compiled Gateway admission and assignment initialization. */
 import { postgresTestDatabaseUrl } from '../postgres-test-database.mjs'
+import { normalPressureReporter } from './normal-pressure.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -43,17 +44,7 @@ try {
     linuxMemoryReserveRatio: 0.1, maxQueued: 16, maxQueuedPerUser: 8,
     maxQueuedPerProject: 8, maxQueuedBytes: 65_536, maxWaitMs: 60_000,
   })
-  await budget.configure()
-  const { rows: [serving] } = await pool.query(
-    "SELECT maintenance_epoch FROM harness.cluster_control WHERE organization_id=$1 AND mode='serving'",
-    [organizationId],
-  )
-  assert.ok(serving, 'the configured organization must be serving')
-  const maintenanceEpoch = BigInt(serving.maintenance_epoch)
-
-  function observeNormalPressure() {
-    return budget.observe({ capturedAt: performance.now(), maintenanceEpoch, cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
-  }
+  const observeNormalPressure = await normalPressureReporter(pool, organizationId, budget, 1)
 
   async function state(generation) {
     return (await pool.query('SELECT allocation_state FROM harness.instances WHERE organization_id=$1 AND user_id=$2 AND generation=$3',

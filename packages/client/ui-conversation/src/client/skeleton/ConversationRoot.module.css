@@ -1190,7 +1190,13 @@
   display: contents;
 }
 
-/* Measure the inline tools while the desktop menu is closed. */
+/* The closed desktop menu hides metadata and measures tools for the inline row.
+   Keep the same query container in both positions so folding cannot shrink a
+   tool's label and immediately make it appear to fit again. */
+.titleCluster:has(> .titleMeta[data-tools]:not([data-expanded])) {
+  container-type: normal;
+}
+
 .titleMeta[data-tools]:not([data-expanded]) .statusPanel {
   display: block;
   position: absolute;

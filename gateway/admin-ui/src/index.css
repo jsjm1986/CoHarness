@@ -4770,6 +4770,13 @@ summary {
   cursor: pointer;
 }
 
+@media (pointer: coarse) {
+  .spaceControls label {
+    min-width: var(--dsw-touch-target);
+    min-height: var(--dsw-touch-target);
+  }
+}
+
 .spaceDiagnosis {
   display: grid;
   gap: 6px;

@@ -4,6 +4,8 @@
     - group "Document computer":
       - img
       - text: Windows computer
+    - button "Manage shared links":
+      - img
     - button "Upload information":
       - img
     - button "Close":

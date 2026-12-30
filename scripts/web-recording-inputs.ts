@@ -404,7 +404,7 @@ function rowOrigins(checker: ts.TypeChecker, initializer: ConstantInitializer) {
         }
       })
     } else if (ts.isArrayLiteralExpression(name)) {
-      name.elements.forEach((target, i) => bind(target, value, i))
+      name.elements.forEach((target, i) => { bind(target, value, i) })
     } else if (ts.isObjectLiteralExpression(name)) {
       for (const prop of name.properties) {
         if (ts.isPropertyAssignment(prop)) bind(prop.initializer, value, key(prop.name))
@@ -768,7 +768,7 @@ export function webRecordingInputs(scenario: string, text: string): WebRecording
     if (!spec || !ts.isImportSpecifier(spec) || spec.isTypeOnly || (spec.propertyName ?? spec.name).text !== name) return false
     const clause = spec.parent.parent
     const owner = clause.parent
-    return !clause.isTypeOnly && ts.isImportDeclaration(owner)
+    return clause.phaseModifier !== ts.SyntaxKind.TypeKeyword && ts.isImportDeclaration(owner)
       && ts.isStringLiteral(owner.moduleSpecifier) && owner.moduleSpecifier.text === module
   }
 
@@ -859,8 +859,7 @@ export function webRecordingInputs(scenario: string, text: string): WebRecording
     if (scripted === undefined) return entries
     return entries.filter((row) => {
       if (field(row, 'replayOverride')) return scripted
-      return !scripted || row.properties.some(prop => ts.isSpreadAssignment(prop)
-        || prop.name && ts.isComputedPropertyName(prop.name))
+      return !scripted || row.properties.some(prop => ts.isSpreadAssignment(prop) || ts.isComputedPropertyName(prop.name))
     })
   }
 

@@ -82,12 +82,17 @@ describe('web e2e: Session-owned Browser', () => {
       await page.route('**/account/api/browser-profiles**', async (route) => {
         const path = new URL(route.request().url()).pathname
         if (path.endsWith('/lease/acquire')) {
+          const reconnect = () => {
+            const body: unknown = route.request().postDataJSON()
+            if (typeof body !== 'object' || body === null) throw new Error('Expected a browser lease request')
+            return 'leaseId' in body && Boolean(body.leaseId)
+          }
           if (fullLease) {
-            if (route.request().postDataJSON().leaseId) viewer.reconnect = route
+            if (reconnect()) viewer.reconnect = route
             else viewer.opening = route
             return
           }
-          if (promoteOnline && route.request().postDataJSON().leaseId) {
+          if (promoteOnline && reconnect()) {
             claim.route = route
             return
           }

@@ -48,7 +48,7 @@ function downloadLabels(rows: Element[]): string[] {
   return rows.map((row) => {
     const file = row.querySelector('td[data-label="文件"]')!
     const label = Array.from(file.childNodes).filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join('')
-    return label + ' / ' + row.querySelector('td[data-label="结果"]')!.textContent!.trim()
+    return label + ' / ' + row.querySelector('td[data-label="结果"]')!.textContent.trim()
   })
 }
 

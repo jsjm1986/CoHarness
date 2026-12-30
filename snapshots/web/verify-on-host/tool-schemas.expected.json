@@ -522,13 +522,28 @@
     },
     {
       "name": "send_thread_message",
-      "description": "Contact a user-visible conversation or reply to a signed chat request. Only use this tool for chats, including across projects. Never use for subagents or Agent Team members.",
+      "description": "Find and contact a user-visible chat, even across spaces or projects, or answer a signed chat request. To find a chat by topic or purpose, provide only the message. This tool returns authorized chat titles to rank before the user chooses. Do not use session_search to find a recipient. Never use for subagents or Agent Team members.",
       "parameters": {
         "type": "object",
         "properties": {
           "threadId": {
             "type": "string",
-            "description": "Exact chat title named by the user, chat:<ID> for a specific chat, or the reply address from the current header."
+            "description": "Omit for a description, one quoted chat, or a single incoming task. Otherwise use a title keyword, an exact title, chat:<ID>, or the current reply address."
+          },
+          "recommendations": {
+            "type": "array",
+            "description": "Only after receiving numbered candidates, recommend up to five by meaning for the user to choose. Use [] if none fit.",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "intent": {
+            "type": "string",
+            "description": "Default consult for facts, status, advice or how to make a change. Use change only to ask the other chat to do work that changes state. Omit for replies.",
+            "enum": [
+              "consult",
+              "change"
+            ]
           },
           "message": {
             "type": "string",
@@ -536,7 +551,6 @@
           }
         },
         "required": [
-          "threadId",
           "message"
         ]
       }
@@ -1097,7 +1111,7 @@
     },
     {
       "name": "wait_threads",
-      "description": "Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Reuse the original title or address even after a rename. Returns status only. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.",
+      "description": "Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Omit targets for the single chat contacted by this request. Otherwise reuse receipt addresses even after a rename. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1125,10 +1139,7 @@
             "type": "integer",
             "description": "0 for a snapshot, otherwise up to 120000 ms. Defaults to 120000."
           }
-        },
-        "required": [
-          "targets"
-        ]
+        }
       }
     },
     {

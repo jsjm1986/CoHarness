@@ -85,7 +85,7 @@ export async function readVerifiedTar(archive: string, sha256: string, parser: P
   const unzip = createGunzip()
   let inflated = 0
   input.on('data', (data) => { hash.update(data) })
-  unzip.on('data', (data) => {
+  unzip.on('data', (data: Buffer) => {
     inflated += data.length
     if (inflated > 4 * 1024 ** 3) unzip.destroy(new Error('CoHarness archive exceeds the expanded size limit'))
   })
@@ -138,9 +138,8 @@ export async function archiveCompilerEvidence(archive: string, sha256: string, b
   const links = new Map<string, string>()
   const reserved = [COHARNESS_BUILD_FILE, COMPILER_EVIDENCE_FILE, COHARNESS_INSTALLATION_FILE]
   let problem: string | undefined
-  let size = 1024
+  const framing = { bytes: 1024, eof: false }
   let captured = 0
-  let eof = false
   const parser = list({
     strict: true,
     onReadEntry(entry) {
@@ -149,7 +148,7 @@ export async function archiveCompilerEvidence(archive: string, sha256: string, b
       const name = directory ? entry.path.replace(/\/$/u, '') : entry.path
       const id = key(name)
       const canonical = [...directories, ...declarations, ...reserved].find(value => id === key(value) || id.startsWith(key(value) + '/'))
-      size += 512 + Math.ceil(entry.size / 512) * 512
+      framing.bytes += 512 + Math.ceil(entry.size / 512) * 512
       if (paths.size >= 250_000 || entry.size > 1024 ** 3 || ((entry.mode ?? 0) & 0o7000) !== 0
         || (canonical && name !== canonical && !name.startsWith(canonical + '/'))
         || reserved.some(item => id.startsWith(key(item) + '/')) || name === COHARNESS_INSTALLATION_FILE
@@ -194,12 +193,12 @@ export async function archiveCompilerEvidence(archive: string, sha256: string, b
       })
     },
   })
-  parser.on('meta', (text: string) => { size += 512 + Math.ceil(Buffer.byteLength(text) / 512) * 512 })
+  parser.on('meta', (text: string) => { framing.bytes += 512 + Math.ceil(Buffer.byteLength(text) / 512) * 512 })
   parser.on('ignoredEntry', () => { problem = 'Unsupported CoHarness archive member' })
-  parser.on('eof', () => { eof = true })
+  parser.on('eof', () => { framing.eof = true })
   const inflated = await readVerifiedTar(archive, sha256, parser)
   if (problem) throw new Error(problem)
-  if (!eof || inflated !== size) throw new Error('Truncated or trailing CoHarness archive data')
+  if (!framing.eof || inflated !== framing.bytes) throw new Error('Truncated or trailing CoHarness archive data')
   function metadata(name: string): unknown {
     const file = protectedBytes.get(name)
     if (!file) throw new Error(`Missing archive evidence ${name}`)

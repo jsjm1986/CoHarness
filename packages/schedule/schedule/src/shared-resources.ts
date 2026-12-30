@@ -197,7 +197,7 @@ export function sharedResources(changed: () => void): ResourceCoordinator {
         }
         waited = request.lease.waited
         admit(request)
-        if (!request.lease.contended) void request.lease.watch(() => notify(request))
+        if (!request.lease.contended) void request.lease.watch(() => { notify(request) })
         changed()
       } else {
         for (const target of request.targets) target.queue.add(request)

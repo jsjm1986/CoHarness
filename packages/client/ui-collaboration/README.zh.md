@@ -13,7 +13,7 @@ Web 客户端的 Gateway 协作 UI。一个插件通过已有 Client slot 与会
 
 获授权的管理员通过已配置的 `rescueUrl` 在新标签页打开[独立维护服务](../../../docs/user/guide/steward-rescue.zh.md)。缺少映射时隐藏入口。运维人员在该电脑上独立登录。`independentSteward` 标识本机运维对话。配置可选的 `managementUrl` 后，用户可以在单独登录的 Gateway 窗口中请求在线诊断。只有来源和窗口都匹配的报告可追加到发起请求的对话草稿，由用户决定何时发送。
 
-只有 `independentSteward` 会在 `/` 挂载双语登录页，并为公开的 `GET /rescue/status` 返回固定内容。同源 HTTPS 表单将本机 `DSH_HOME/rescue.key` 对应的密钥提交到 `POST /login`。Connection 负责浏览器准入和 Cookie，整个登录过程不依赖主 Gateway。请限制主目录的访问权限，每台电脑使用独立密钥。
+只有 `independentSteward` 会在 `/` 挂载双语登录页，并为公开的 `GET /rescue/status` 返回固定内容。插件在读取本机密钥并注册路由后才完成激活。密钥无效时，插件激活失败。同源 HTTPS 表单将本机 `DSH_HOME/rescue.key` 对应的密钥提交到 `POST /login`。Connection 负责浏览器准入和 Cookie，整个登录过程不依赖主 Gateway。请限制主目录的访问权限，每台电脑使用独立密钥。
 
 配置 `managementUrl` 后，`/rescue/credentials` 只接受该管理端来源和可信 Host。独立服务通过本机安装的 `DSH_HOME/rescue-admin.pub` 验证一次性签名审批。重新生成成功时，服务原子替换仅所有者可读写的密钥，并更新全部入口的 Connection Cookie 作用域。独立登录和对话访问不依赖在线审批。
 

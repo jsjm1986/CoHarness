@@ -1327,6 +1327,7 @@ it.each([
   }
   const daemon = vi.mockObject(ManagedBrowserDaemon.prototype)
   daemon.ownsLease.mockReturnValue(true)
+  daemon.viewerControl.mockReturnValue({ controlOwner: 'human', handoffReason: null })
   daemon.listTabs.mockReturnValue([])
   vi.mocked(daemon.attachInteractiveViewer, { partial: true }).mockResolvedValue({ detach: vi.fn(), replayFrame: vi.fn() })
   if (stream === 'vnc') {
@@ -1359,8 +1360,10 @@ it.each([
     ws.once('message', data => { resolve(data.toString()) })
     ws.once('error', reject)
   })
-  if (stream === 'ws') expect(JSON.parse(received)).toMatchObject({ type: 'state', leaseId: 'lease', holderKind })
-  else expect(received).toBe('RFB 003.008\n')
+  if (stream === 'ws') {
+    expect(daemon.viewerControl).toHaveBeenCalledWith(expect.objectContaining({ ticket, leaseId: 'lease', fencing: 1 }))
+    expect(JSON.parse(received)).toMatchObject({ type: 'state', leaseId: 'lease', holderKind, controlOwner: 'human' })
+  } else expect(received).toBe('RFB 003.008\n')
   expect(service.authorizeViewer).toHaveBeenCalledWith(expect.objectContaining({ ticket }), f.admin.id)
   expect(local).not.toHaveBeenCalled()
 })

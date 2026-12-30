@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-28-independent-steward.md
 document:
-  en: 49d60a439e793a5f2c4056eefedbb157f9bab1e9
-  zh: 58204b11678300f1cb0f3a836d024db390d3a1d5
+  en: 15289c3b5f14059b33645155f5d17cdaeac07528
+  zh: 4121e4980d556d99a1d9eabf54f8c1333dba2f27
 /agent-note-a-single-independent-maintenance-runtime-per-computer:
   en: 3697e2e631de4867
   zh: 739a6651cad81063
@@ -12,8 +12,8 @@ document:
   en: 5ef5a73e56cde2af
   zh: b20f4a188ff51093
 /agent-note-a-single-independent-maintenance-runtime-per-computer/decision:
-  en: 4acb9a76fdf19efd
-  zh: 3e781a46ebf27659
+  en: 84d4ee4aec727f49
+  zh: 9ee1a2c129c1f976
 /agent-note-a-single-independent-maintenance-runtime-per-computer/alternatives-considered:
   en: 015382223ff3b096
   zh: e22f18c09c743531

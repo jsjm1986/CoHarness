@@ -31,6 +31,8 @@ window.__ModuleLoader__.load({
               font-size: 0.75rem;
               line-height: 1rem;
             }
+            /* Keep the second status at the same fold point across system fonts. */
+            [data-header-check="preview"] { min-inline-size: 12rem; }
             button[data-header-check] {
               height: 28px;
               padding-inline: var(--dsw-space-2);
@@ -60,7 +62,7 @@ window.__ModuleLoader__.load({
           return enabled ? value : undefined
         }
         for (const [order, label] of [[3, 'preview'], [1, 'build'], [2, null], [4, 'checks']]) {
-          register('check-' + order, order, ({ t }) => label && React.createElement('span', { 'data-header-check': '' }, t(label)))
+          register('check-' + order, order, ({ t }) => label && React.createElement('span', { 'data-header-check': label }, t(label)))
         }
         register('legacy-label', 10, function LegacyText({ t }) {
           const [active] = useTestEvent('fixture-legacy', false)

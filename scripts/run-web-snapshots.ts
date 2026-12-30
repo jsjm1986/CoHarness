@@ -29,7 +29,7 @@ async function main(): Promise<void> {
     let status: number
     if (file === handoffFile) {
       const cancellation = new AbortController()
-      const cancel = () => cancellation.abort()
+      const cancel = () => { cancellation.abort() }
       if (process.env.CI || process.env.GITHUB_ACTIONS) {
         process.on('SIGINT', cancel)
         process.on('SIGTERM', cancel)

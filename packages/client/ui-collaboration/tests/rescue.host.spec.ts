@@ -4,10 +4,11 @@ import { IncomingMessage, ServerResponse, type IncomingHttpHeaders } from 'node:
 import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, FiberState } from '@deepseek-ai/cordis'
 import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
 import type { WebRequestGuard, WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as collaboration from '../src/index.ts'
 import { mountRescueAdmin } from '../src/rescue-admin.ts'
 import { mountRescueLogin } from '../src/rescue-login.ts'
 import { signInPage } from '../src/rescue-page.ts'
@@ -41,7 +42,7 @@ function exchange(url: string | undefined, method: string, headers: IncomingHttp
   return { req, res }
 }
 
-async function setup() {
+async function setup({ deferConnection = false } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'rescue-'))
   onTestFinished(() => rm(home, { recursive: true, force: true, maxRetries: 3 }))
   vi.stubEnv('DSH_HOME', home)
@@ -63,12 +64,13 @@ async function setup() {
   } satisfies Pick<WebServer, 'register' | 'registerRequestGuard'>)
   const requestRejection = vi.fn<HostConnectionHandle['requestRejection']>(() => 401)
   const authorizeIndex = vi.fn<HostConnectionHandle['authorizeIndex']>(() => true)
-  ctx.provide('connection', {
+  const provideConnection = () => ctx.provide('connection', {
     requestRejection,
     authorizeIndex,
     isTrustedRequest: ({ headers }) => (headers instanceof Headers ? headers.get('host') : headers.host) === host,
     authenticatedUrl: base => base + '/?token=synthetic',
   } satisfies Pick<HostConnectionHandle, 'requestRejection' | 'authorizeIndex' | 'isTrustedRequest' | 'authenticatedUrl'>)
+  if (!deferConnection) provideConnection()
 
   function navigate(url: string, headers: IncomingHttpHeaders = {}, method = 'GET') {
     const { req, res } = exchange(url, method, { ...html, ...headers })
@@ -93,7 +95,7 @@ async function setup() {
   }
 
   return {
-    ctx, home, routes, guards, navigate, send, requestRejection, authorizeIndex,
+    ctx, home, routes, guards, navigate, send, requestRejection, authorizeIndex, provideConnection,
     keyFile: join(home, 'rescue.key'), trustFile: join(home, 'rescue-admin.pub'),
     login: (key: string) => send('/login', 'POST', form, 'key=' + key),
     discover: () => send(credentials, 'GET', { origin: site }),
@@ -102,6 +104,27 @@ async function setup() {
 }
 
 describe('independent maintenance entry', () => {
+  it('keeps ordinary Web free of rescue credentials and routes', async () => {
+    const { ctx, keyFile, routes, guards } = await setup()
+    const entry = await ctx.plugin(collaboration)
+    expect(entry.state).toBe(FiberState.ACTIVE)
+    expect(routes.size).toBe(0)
+    expect(guards.size).toBe(0)
+    expect(ctx.bail('connection/browser-cookie-scope')).toBeUndefined()
+    await expect(lstat(keyFile)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('fails the independent entry when its local key cannot be loaded', async () => {
+    const { ctx, keyFile, routes, guards } = await setup()
+    await writeFile(keyFile, 'invalid', { mode: 0o600 })
+    const entry = ctx.plugin(collaboration, { independentSteward: true })
+    await expect(entry.await()).rejects.toThrow('Invalid rescue.key')
+    expect(entry.state).toBe(FiberState.FAILED)
+    expect(routes.size).toBe(0)
+    expect(guards.size).toBe(0)
+    expect(ctx.bail('connection/browser-cookie-scope')).toBeUndefined()
+  })
+
   it('requires an absolute existing home before registering any route', async () => {
     const { ctx, home, routes } = await setup()
     for (const value of [undefined, 'relative']) {
@@ -125,21 +148,28 @@ describe('independent maintenance entry', () => {
   })
 
   it('creates a private key, reuses it on reload and removes routes, guard and cookie scope on disposal', async () => {
-    const { ctx, keyFile, routes, guards } = await setup()
-    const mount = () => ctx.plugin({ inject: ['webServer', 'connection'], apply: (inner: Context) => mountRescueLogin(inner) }).await()
+    const { ctx, keyFile, routes, guards, provideConnection } = await setup({ deferConnection: true })
+    const mount = () => ctx.plugin(collaboration, { independentSteward: true }).await()
     const first = await mount()
+    expect(first.state).toBe(FiberState.PENDING)
+    expect(routes.size).toBe(0)
+    provideConnection()
+    await first.await()
+    expect(first.state).toBe(FiberState.ACTIVE)
+    expect([...routes.keys()].sort()).toEqual(['/login', '/rescue/status'])
+    expect(guards.size).toBe(1)
     const key = await readFile(keyFile, 'utf8')
     expect(key).toMatch(/^[\w-]{43}\n$/u)
     if (process.platform !== 'win32') expect((await lstat(keyFile)).mode & 0o777).toBe(0o600)
     const before = ctx.bail('connection/browser-cookie-scope')
     expect(before).toMatch(/^[a-f0-9]{64}$/u)
-    expect([...routes.keys()].sort()).toEqual(['/login', '/rescue/status'])
-    expect(guards.size).toBe(1)
     await first.dispose()
     expect(routes.size).toBe(0)
     expect(guards.size).toBe(0)
     expect(ctx.bail('connection/browser-cookie-scope')).toBeUndefined()
     await mount()
+    expect([...routes.keys()].sort()).toEqual(['/login', '/rescue/status'])
+    expect(guards.size).toBe(1)
     expect(await readFile(keyFile, 'utf8')).toBe(key)
     expect(ctx.bail('connection/browser-cookie-scope')).toBe(before)
   })

@@ -26,19 +26,23 @@ const listen = server => new Promise((done, fail) => { server.once('error', fail
 const closeServer = server => new Promise((done, fail) => { server.closeAllConnections(); server.close(error => error ? fail(error) : done()) })
 const operations = ['model', 'user-access', 'role-quota', 'user-quota', ...(backend === 'postgres'
   ? ['provider', 'settings', 'credential-set', 'credential-unset', 'project-access', 'project-access-all', 'project-quota', 'discovery', 'explicit-discovery'] : [])]
-const scenarios = [
-  ...operations.flatMap(operation => ['role', 'current'].map(change => ({ operation, change }))),
+const authority = operations.flatMap(operation => ['role', 'current'].map(change => ({ operation, change })))
+const changes = [
   ...operations.map(operation => ({ operation, change: 'password-reset' })),
   ...operations.filter(operation => operation.endsWith('-access') || operation === 'project-access-all')
     .map(operation => ({ operation, change: 'projection-pending' })),
   ...['user-access', 'user-quota'].map(operation => ({ operation, change: 'deleted-target' })),
   { operation: 'user-quota', change: 'numeric-alias' },
   ...(backend === 'postgres' ? ['project-access', 'project-access-all', 'project-quota'].map(operation => ({ operation, change: 'archived-target' })) : []),
-  ...(backend === 'postgres' ? ['discovery', 'explicit-discovery'].flatMap(operation => [
-    'late-role', 'late-disabled-account', 'late-deleted-account', 'late-disabled-membership',
-    'late-missing-membership', 'late-disabled-organization', 'late-password-reset',
-  ].map(change => ({ operation, change }))) : []),
 ]
+const lateDiscovery = backend === 'postgres' ? ['discovery', 'explicit-discovery'].flatMap(operation => [
+  'late-role', 'late-disabled-account', 'late-deleted-account', 'late-disabled-membership',
+  'late-missing-membership', 'late-disabled-organization', 'late-password-reset',
+].map(change => ({ operation, change }))) : []
+const groups = { authority, changes, 'late-discovery': lateDiscovery }
+const group = process.env.DSH_MODEL_ADMIN_GROUP
+if (group !== undefined) assert.ok(backend === 'postgres' && Object.hasOwn(groups, group))
+const scenarios = group === undefined ? Object.values(groups).flat() : groups[group]
 const selected = process.env.DSH_MODEL_ADMIN_SCENARIO
 if (selected !== undefined) assert.ok(scenarios.some(row => `${row.operation}-${row.change}` === selected))
 let pool

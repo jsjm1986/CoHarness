@@ -229,7 +229,12 @@ describe('web e2e: queue row actions', () => {
     const reason = 'Gateway execution authority was revoked or could not be verified. Remaining queued input is kept. Send a new message to continue.'
     agents[0]!.cancel({ kind: 'hook', reason }, { keepInbox: true })
     await stopped
-    const notice = page.getByRole('status').filter({ hasText: reason })
+    expect(events.flatMap(event => event.type === 'turn/end' ? [event.data.reason] : []))
+      .toEqual([{ kind: 'aborted', reason: { kind: 'hook', reason } }])
+    const notice = page.getByRole('status').filter({
+      hasText: 'Access was revoked or could not be verified. Queued messages were kept. '
+        + 'Check your permissions and task progress, then send a new message to continue.',
+    })
     await notice.waitFor({ state: 'visible' })
     expect(await page.getByText(TAIL, { exact: true }).count()).toBeGreaterThan(0)
     expect(agents[0]!.inbox.nextTurn).toHaveLength(1)
