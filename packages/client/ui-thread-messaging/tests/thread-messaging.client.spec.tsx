@@ -35,7 +35,7 @@ function isMessagingSettings(value: object | undefined): value is MessagingSetti
   return !!value && 'read' in value && typeof value.read === 'function' && 'save' in value && typeof value.save === 'function'
 }
 
-async function boot() {
+async function boot(withActivity = false) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await ctx.plugin(SlotRegistry).await()
@@ -48,7 +48,12 @@ async function boot() {
   ctx.provide('remote.threadMessages', remote.threadMessages as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  slots.register({ name: 'root', children: { [pageSlot]: { kind: 'list', scope: 'root' } } } as never, () => null)
+  const list = { kind: 'list', scope: 'root' } as const
+  slots.register({ name: 'root', children: { [pageSlot]: list, ...(withActivity && {
+    'sidebar.session.row.trailing': list, 'sidebar.session.row.hover': list,
+    'conversation.session.header.titleMeta': { kind: 'list', scope: 'session' },
+    'conversation.input.dock': { kind: 'list', scope: 'session' },
+  }) } } as never, () => null)
   await vi.waitFor(() => { expect(slots.entries(pageSlot)).toHaveLength(1) })
   const t = locale.bind('threadMessaging')
   function page() {
@@ -104,6 +109,80 @@ describe('live chat badges', () => {
     expect(lookup(rows, b.id)).toEqual([{ title: a.title, step: 6, limit: 3, pending: 'question' }])
     expect(lookup(directory(b, unrelated), b.id)?.[0]?.title).toBeUndefined()
     expect(lookup(directory(a, row(b.id, '已完成', { projectionValues })), a.id)).toBeUndefined()
+    expect(lookup(directory(row(b.id, '空', { running: true, projectionValues: { threadActivity: [] } })), b.id)).toBeUndefined()
+    expect(lookup(directory(row(b.id, '无记录', { running: true })), b.id)).toBeUndefined()
+  })
+
+  it('shares only pending title reads across the mounted activity surfaces', async () => {
+    const { slots, base } = await boot(true)
+    const pending = Promise.withResolvers<Result>()
+    base.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(failure).mockResolvedValueOnce(ok({ peerTitle: 'New' }))
+    const trailing = slots.entries('sidebar.session.row.trailing')[0]!
+    expect(trailing.component).toBe(ThreadRow)
+    const rowFace = trailing.inject?.()
+    if (!rowFace || !('lookup' in rowFace)) throw new Error('Missing activity selector')
+    type Face = Pick<ComponentProps<typeof ThreadDetail>, 'lookup' | 'resolveTitle' | 'placement'>
+    const faces = (['sidebar.session.row.hover', 'conversation.session.header.titleMeta', 'conversation.input.dock'] as const)
+      .map((name) => {
+        const detail = slots.entries(name)[0]!
+        expect(detail.component).toBe(ThreadDetail)
+        const face = detail.inject?.() as Partial<Face> | undefined
+        if (!face?.resolveTitle) throw new Error('Missing title resolver')
+        expect(face.lookup).toBe(rowFace.lookup)
+        return { placement: face.placement, resolve: face.resolveTitle }
+      })
+    expect(faces.map(face => face.placement)).toEqual(['hover', 'header', 'compact'])
+    const sessionId = 'original' as SessionId
+    const id = clientSessionKey({ kind: 'project', projectId: 7, runtimeId: personal.runtimeId }, sessionId)
+    const reads = faces.map(face => face.resolve(id, 'peer'))
+    expect(base).toHaveBeenCalledExactlyOnceWith({ action: 'peerTitle', sessionId, peer: 'peer' })
+    await expect(faces[0]!.resolve(sessionId, 'peer')).resolves.toBeUndefined()
+    pending.resolve(ok({ peerTitle: 'First' }))
+    await expect(Promise.all(reads)).resolves.toEqual(['First', 'First', 'First'])
+    await expect(faces[1]!.resolve(id, 'peer')).resolves.toBe('New')
+    expect(base).toHaveBeenCalledTimes(3)
+  })
+
+  it('attributes read-only consultation to its parent without exposing the branch to the sender', async () => {
+    const { t } = await boot()
+    const sender = row('sender', '发起方')
+    const parent = row('parent', '接收方')
+    const branch = 'consult-' + 'a'.repeat(64)
+    const activity = { ...link(sender.id, 3), readOnly: true as const }
+    const child = row(branch, '临时咨询', { running: true, parentId: parent.id,
+      projectionValues: { threadActivity: [activity, { ...activity, step: 1 }] } })
+    const lookup = createActivityLookup()
+    const props = activityProps(t, lookup, parent, sender, child)
+    const view = render(<ThreadRow {...props} />)
+    expect(screen.getByText(zh.consulting)).toBeTruthy()
+    view.rerender(<ThreadDetail {...props} resolveTitle={noTitle} placement="header" />)
+    expect(screen.getByRole('button', { name: /与「发起方」只读咨询/ }).textContent).toBe(zh.consulting)
+    view.rerender(<ThreadDetail {...props} resolveTitle={noTitle} placement="header" compact />)
+    expect(screen.queryByRole('button')).toBeNull()
+    const qualified = { ...child, id: clientSessionKey({ kind: 'personal', runtimeId: personal.runtimeId }, child.id) }
+    expect(lookup(directory(parent, sender, qualified), sender.id)).toMatchObject([{ title: parent.title, readOnly: true, step: 3 }])
+    view.rerender(<ThreadRow {...activityProps(t, lookup, parent)} />)
+    expect(screen.queryByText(zh.consulting)).toBeNull()
+  })
+
+  it('does not guess between duplicate legacy addresses and separates pending and compact labels', async () => {
+    const { t } = await boot()
+    const first = row(clientSessionKey({ kind: 'project', projectId: 1 }, 'peer' as SessionId), 'Private A')
+    const second = row(clientSessionKey({ kind: 'project', projectId: 2 }, 'peer' as SessionId), 'Private B')
+    const receiver = row('receiver', 'Consult', { pendingInteraction: 'plan-review', projectionValues: {
+      threadActivity: [{ ...link('peer'), readOnly: true }, link('another')],
+    } })
+    const other = row('another', 'Other')
+    const lookup = createActivityLookup()
+    const props = activityProps(t, lookup, receiver, first, second, other)
+    const resolveTitle = vi.fn(noTitle)
+    const view = render(<ThreadDetail {...props} resolveTitle={resolveTitle} placement="hover" />)
+    expect(screen.getByText(zh.consultOther)).toBeTruthy()
+    expect(screen.getAllByText(zh.approval)).toHaveLength(2)
+    expect(screen.queryByText(/Private/)).toBeNull()
+    expect(resolveTitle).not.toHaveBeenCalled()
+    view.rerender(<ThreadDetail {...props} resolveTitle={resolveTitle} placement="compact" />)
+    expect(screen.getByText('正在与 2 个对话协作')).toBeTruthy()
   })
 
   it('reports the active chat, approval and question separately to the header and withdraws on completion', async () => {
@@ -226,6 +305,7 @@ describe('cross-chat messaging', () => {
     b.base.mockResolvedValueOnce(ok({ settings: { ...settings, ...runtime }, layers: { ...personal, runtime } }))
     render(b.page())
     expect(await screen.findByText(zh.collaborators)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: zh.reset + ' ' + zh.crossWorkspace })).toBeNull()
     expect(screen.getByText('当前空间 · 开 · 使用个人设置')).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: zh.runtime }))
     expect(screen.getByText(zh.runtimeHint)).toBeTruthy()
@@ -264,6 +344,31 @@ describe('cross-chat messaging', () => {
     fireEvent.click(screen.getByRole('tab', { name: zh.project }))
     expect(screen.getByText(zh.projectHint + ' ' + zh.readOnly)).toBeTruthy()
     expect(screen.getByRole<HTMLInputElement>('spinbutton').disabled).toBe(true)
+  })
+
+  it('discards an invalid round draft, submits a valid project limit and clears only that override', async () => {
+    const b = await boot()
+    const layers = { ...personal, canManage: true, project: {} }
+    b.base.mockResolvedValueOnce(ok({ layers }))
+      .mockResolvedValueOnce(ok({ layers: { ...layers, project: { maxRounds: 4 } } }))
+      .mockResolvedValueOnce(ok({ layers }))
+    render(b.page())
+    fireEvent.click(await screen.findByRole('tab', { name: zh.project }))
+    const input = screen.getByRole('spinbutton')
+    fireEvent.change(input, { target: { value: '0' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(b.base).toHaveBeenCalledOnce()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(input).toHaveProperty('value', '')
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.change(input, { target: { value: '4' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    const clear = await screen.findByRole('button', { name: zh.clear + ' ' + zh.maxRounds })
+    const edit = { action: 'configure', scope: 'project', runtimeId: personal.runtimeId, field: 'maxRounds' }
+    expect(b.base).toHaveBeenLastCalledWith({ ...edit, value: 4 })
+    fireEvent.click(clear)
+    await waitFor(() => { expect(input).toHaveProperty('value', '') })
+    expect(b.base).toHaveBeenLastCalledWith({ ...edit, value: null })
   })
 
   it('removes a project block without turning on personal permission', async () => {

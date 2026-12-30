@@ -1,6 +1,7 @@
 /** The external MCP process is replaced by barriers to pin disposal ordering. */
 import { randomUUID } from 'node:crypto'
-import { chmod, lstat, rmdir } from 'node:fs/promises'
+import { chmod, lstat, mkdir, rmdir } from 'node:fs/promises'
+import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -18,6 +19,11 @@ const fake = vi.hoisted(() => ({
   closeResult: vi.fn<() => McpCloseResult | undefined>(),
   configurations: [] as StdioConfig[],
 }))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, mkdir: vi.fn(actual.mkdir), lstat: vi.fn(actual.lstat) }
+})
 
 vi.mock('@deepseek-ai/dsh-mcp-client', async (importOriginal) => {
   const original = await importOriginal<typeof import('@deepseek-ai/dsh-mcp-client')>()
@@ -63,6 +69,40 @@ async function context(): Promise<Context> {
 }
 
 describe('installed Cua Driver ownership', () => {
+  it('uses the managed HOME as the Darwin socket namespace without DSH_HOME and refuses a foreign directory', async () => {
+    const home = '/Users/' + '工作区'.repeat(12)
+    const launch = async (directory: string, runtime?: string) => {
+      const ctx = await context()
+      ctx.provide('launchEnvironment', createLaunchEnvironmentSnapshot([{ source: 'process', values: {
+        HOME: directory, ...(runtime && { DSH_HOME: runtime }), DSH_GATEWAY_CREDENTIAL_FD: '3',
+      } }]))
+      await ctx.plugin(Provider, { desktopMode: 'enabled' })
+      return fake.configurations.at(-1)!.env.HOME
+    }
+    const stat = await lstat(import.meta.dirname)
+    stat.mode = (stat.mode & ~0o777) | 0o700
+    stat.uid = userInfo().uid
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+      expect(await launch('/Users/short')).toBeUndefined()
+      vi.mocked(mkdir).mockResolvedValue(undefined)
+      vi.mocked(lstat).mockResolvedValue(stat)
+      const directory = await launch(home)
+      expect(directory).toMatch(/^\/tmp\/dsh-cua-mcp-[-0-9]+-[a-f0-9]{24}$/u)
+      expect(mkdir).toHaveBeenCalledWith(directory, { recursive: true, mode: 0o700 })
+      expect(lstat).toHaveBeenCalledWith(directory)
+      expect(await launch(home, home)).toBe(directory)
+      stat.uid += 1
+      await expect(launch(home)).rejects.toThrow('private directory')
+      expect(fake.start).toHaveBeenCalledTimes(3)
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+      vi.mocked(mkdir).mockReset()
+      vi.mocked(lstat).mockReset()
+    }
+  })
+
   it.runIf(process.platform === 'darwin')('shortens only an oversized managed default socket and reuses a private home per Runtime', async ({ onTestFinished }) => {
     const socket = 'Library/Caches/cua-driver/cua-driver.sock'
     const prefix = '/tmp/工作区'

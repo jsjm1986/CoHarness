@@ -124,6 +124,25 @@ describe('GatewayBrowserProfiles', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it('offers listed profiles only during the project turn that requested the catalog', async () => {
+    const ctx = new Context()
+    try {
+      ctx.provide('gatewayRuntime', { interactive: () => undefined, request: async () => jsonResponse({ items: [east, west] }) })
+      ctx.provide('projectQuestionsGateway', {})
+      await ctx.plugin(GatewayBrowserProfiles)
+      await expect(instruct(ctx, 'List browsers')).rejects.toThrow('Project questions require the user question service')
+      ctx.provide('userQuestions', { projectWork: () => new Map() })
+      const offered = { ...question, options: options.slice(0, 2) }
+      const catalog = () => ctx.bail(agentCarrier(agent), 'project-questions/choices', { agent, questions: [offered] })
+      await instruct(ctx, 'List browsers')
+      expect(catalog()).toBeUndefined()
+      await ctx.browserProfiles.list(sessionId)
+      expect(catalog()?.options.map(item => item.id)).toEqual([profileId, other])
+      await instruct(ctx, 'Open the dashboard')
+      expect(catalog()).toBeUndefined()
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('rechecks the ID from the linked project answer and blocks a substituted or temporary profile', async () => {
     const ctx = new Context()
     try {
@@ -146,10 +165,18 @@ describe('GatewayBrowserProfiles', () => {
         { id: other, name: west.displayName, label: proposed.options[1]?.label, description: { en: 'Available' } },
       ])
       ctx.emit('session/event', agent.session, { type: 'turn/end' } as SessionEvent)
+      work.set('old', { continuedTurn: 0, choices })
       work.set('project', { continuedTurn: 1, choices: { ...choices, options: choices?.options.slice(0, 1) } })
       await instruct(ctx, '', 'project-question-notice')
       await expect(ctx.browserProfiles.acquire(BrowserProfileId('temporary'), sessionId)).rejects.toThrow('Profile unavailable')
       expect(request).toHaveBeenCalledTimes(2)
+      work.set('project', { continuedTurn: 1, choices: {
+        ...choices, options: [{ ...choices?.options[0], scope: 'temporary' }],
+      } })
+      request.mockResolvedValueOnce(jsonResponse({ items: current }))
+      await instruct(ctx, '', 'project-question-notice')
+      await expect(ctx.browserProfiles.acquire(auto, sessionId)).rejects.toThrow('Ambiguous profile')
+      expect(request).toHaveBeenCalledTimes(3)
     } finally { await ctx.fiber.dispose() }
   })
 
@@ -169,6 +196,7 @@ describe('GatewayBrowserProfiles', () => {
       await check(question, { ...picked, selected: ['Dispatch'] })
       await check(question, { ...picked, id: 'other' })
       await check(question, { ...picked, custom: 'use this instead' })
+      await check(question, { ...picked, selected: Array<string>(1) })
       await check(question, { ...picked, selected: [east.displayName, west.displayName] })
       await check({ ...question, multiSelect: true })
       await check({ ...question, options: options.slice(0, 1) })
@@ -176,6 +204,10 @@ describe('GatewayBrowserProfiles', () => {
       await check({ ...question, options: [...options, { label: 'Dispatch Unknown' }] })
       await check({ ...question, intent: { kind: 'approval', approve: east.displayName, reject: west.displayName } })
       expect(request).toHaveBeenCalledTimes(1)
+      await instruct(ctx, 'Use browser profile "Dispatch QA East —"')
+      await ctx.browserProfiles.list(sessionId)
+      await check({ ...question, options: [{ label: 'Dispatch QA East — available' }, ...options] })
+      expect(request).toHaveBeenCalledTimes(2)
     } finally { await ctx.fiber.dispose() }
   })
 
@@ -251,8 +283,9 @@ describe('GatewayBrowserProfiles', () => {
       await instruct(ctx, '用浏览器身份「发货联调 R26」打开订单')
       const opening = ctx.browserProfiles.act(auto, sessionId, { action: 'open', url: 'https://example.org/' })
       await vi.waitFor(() => { expect(request).toHaveBeenCalledTimes(2) })
+      const message: unknown = expect.stringContaining('pending')
       await expect(ctx.browserProfiles.acquire(profileId, sessionId))
-        .rejects.toMatchObject({ code: 'BROWSER_PROFILE_CONFLICT', message: expect.stringContaining('pending') })
+        .rejects.toMatchObject({ code: 'BROWSER_PROFILE_CONFLICT', message })
       ctx.emit('session/event', agent.session, { type: 'turn/end' } as SessionEvent)
       first.resolve(jsonResponse({
         status: 'acquired', reused: true, agentMode: 'cdp', lease: { id: 'existing', fencing: 1, controlOwner: 'agent' },
@@ -275,7 +308,7 @@ describe('GatewayBrowserProfiles', () => {
         .mockResolvedValueOnce(jsonResponse({ ...ticket, reused: false }))
         .mockResolvedValueOnce(jsonResponse({ ...ticket, position: 1, aheadCount: 0, reused: true }))
         .mockResolvedValueOnce(jsonResponse({
-          status: 'acquired', agentMode: 'cdp', lease: { id: view.leaseId, fencing: 2, controlOwner: 'agent' },
+          status: 'acquired', agentMode: 'cdp', engineKind: 'chromium_lite', lease: { id: view.leaseId, fencing: 2, controlOwner: 'agent' },
         }))
         .mockResolvedValueOnce(jsonResponse({ page: 'Ready', view }))
       ctx.provide('gatewayRuntime', { interactive: () => undefined, request } as never)
@@ -285,7 +318,8 @@ describe('GatewayBrowserProfiles', () => {
       expect(request.mock.calls.slice(1).map(([path]) => path)).toEqual(
         ['lease/acquire', 'lease/acquire', 'lease/acquire', 'action'].map(op => '/internal/runtime/browser-profiles/' + profileId + '/' + op),
       )
-      expect(request.mock.calls.slice(1, 4).map(([, init]) => JSON.parse(init.body).queueId)).toEqual([undefined, ticketId, ticketId])
+      const tickets = request.mock.calls.slice(1, 4).map(([, init]) => (JSON.parse(init.body) as { queueId?: string }).queueId)
+      expect(tickets).toEqual([undefined, ticketId, ticketId])
     } finally { await ctx.fiber.dispose() }
   })
 
@@ -368,9 +402,9 @@ describe('GatewayBrowserProfiles', () => {
       ctx.provide('gatewayRuntime', { interactive: () => undefined, request } as never)
       await ctx.plugin(GatewayBrowserProfiles, testConfig)
       await expect(ctx.browserProfiles.acquire(profileId, sessionId, undefined, stop.signal)).rejects.toMatchObject({ name: 'AbortError' })
-      expect(request.mock.calls.slice(1).map(([path, init]) => [path.split('/').at(-1), JSON.parse(init.body).queueId])).toEqual(
-        reused ? [['acquire', 'ticket']] : [['acquire', 'ticket'], ['cancel', 'ticket']],
-      )
+      const steps = request.mock.calls.slice(1).map(([path, init]) =>
+        [path.split('/').at(-1), (JSON.parse(init.body) as { queueId?: string }).queueId])
+      expect(steps).toEqual(reused ? [['acquire', 'ticket']] : [['acquire', 'ticket'], ['cancel', 'ticket']])
     } finally { await ctx.fiber.dispose() }
   })
 
@@ -749,6 +783,9 @@ describe('GatewayBrowserProfiles', () => {
     mode = 'queued-no-holder'
     const q2 = await ctx.browserProfiles.acquire(profileId, sessionId)
     expect(q2).toEqual({ status: 'queued', profileId, queueId: 'q2', position: 1, aheadCount: 0, holderUsername: null })
+    await expect(ctx.browserProfiles.acquire(auto, sessionId)).resolves.toMatchObject({
+      status: 'queued', profileId: BrowserProfileId('temporary'), queueId: 'q2',
+    })
 
     const handed = await ctx.browserProfiles.handoff(profileId, sessionId, '2FA required', ac.signal)
     expect(handed.controlOwner).toBe('agent')

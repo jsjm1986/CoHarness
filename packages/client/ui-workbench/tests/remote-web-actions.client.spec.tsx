@@ -29,6 +29,7 @@ describe('WorkspacePreviewActions remote download & Save to My Documents', () =>
     requestFailedRetained: 'Retained failure',
     download: 'Download',
     downloading: 'Downloading…',
+    share: 'Share',
     downloadFailed: 'Download failed',
     saveToDocuments: 'Save to My Documents',
   }
@@ -39,6 +40,7 @@ describe('WorkspacePreviewActions remote download & Save to My Documents', () =>
       .mockResolvedValueOnce(false)
       .mockRejectedValueOnce(new Error('offline'))
     const onSaveToDocuments = vi.fn()
+    const onShare = vi.fn()
 
     render(
       <WorkspacePreviewActions
@@ -46,6 +48,7 @@ describe('WorkspacePreviewActions remote download & Save to My Documents', () =>
         reload={vi.fn(async () => {})}
         onDownload={onDownload}
         onSaveToDocuments={onSaveToDocuments}
+        onShare={onShare}
         disabled={false}
         denied={false}
         hasContent={true}
@@ -68,6 +71,8 @@ describe('WorkspacePreviewActions remote download & Save to My Documents', () =>
 
     fireEvent.click(screen.getByRole('button', { name: 'Save to My Documents' }))
     expect(onSaveToDocuments).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    expect(onShare).toHaveBeenCalledOnce()
   })
 
   it('falls back to the download label when no downloading label is supplied', async () => {
@@ -99,6 +104,7 @@ describe('WorkspaceFileBrowser remote download, save, and upload', () => {
       truncated: false,
     }))
     const download = vi.fn(async () => {})
+    const share = vi.fn()
     const saveToDocuments = vi.fn()
     const upload = vi.fn(async () => {})
     const labels = {
@@ -115,6 +121,7 @@ describe('WorkspaceFileBrowser remote download, save, and upload', () => {
       download: 'Download',
       downloadFailed: 'Download failed',
       saveToDocuments: 'Save to Docs',
+      share: 'Share',
       upload: 'Upload file',
       uploading: 'Uploading…',
       uploadFailed: 'Upload failed',
@@ -127,6 +134,7 @@ describe('WorkspaceFileBrowser remote download, save, and upload', () => {
         list={list}
         open={vi.fn()}
         download={download}
+        share={share}
         saveToDocuments={saveToDocuments}
         upload={upload}
         close={vi.fn()}
@@ -135,6 +143,9 @@ describe('WorkspaceFileBrowser remote download, save, and upload', () => {
     )
 
     expect(await screen.findByText('report.md')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Share report.md' }))
+    expect(share).toHaveBeenCalledExactlyOnceWith({ sessionId: 's1', runtimeTarget: { kind: 'base' } },
+      { name: 'report.md', path: 'report.md', type: 'file', version: 'v1', bytes: 12 })
     fireEvent.click(screen.getByRole('button', { name: 'Download report.md' }))
     await waitFor(() => { expect(download).toHaveBeenCalledTimes(1) })
 
@@ -173,18 +184,24 @@ describe('WorkspaceFileBrowser remote download, save, and upload', () => {
     expect(await screen.findByText('Upload failed')).toBeTruthy()
 
     // Rerender without uploadFailed / uploading / reload to exercise fallback branches
-    const { reload: _reload, uploading: _uploading, uploadFailed: _uploadFailed, ...minimalLabels } = labels
+    const {
+      reload: _reload, uploading: _uploading, uploadFailed: _uploadFailed, downloadFailed: _downloadFailed, ...minimalLabels
+    } = labels
     view.rerender(
       <WorkspaceFileBrowser
         sessionId={'s1' as SessionId}
         runtimeTarget={{ kind: 'base' }}
         list={list}
         open={vi.fn()}
+        download={download}
         upload={upload}
         close={vi.fn()}
         labels={minimalLabels}
       />,
     )
+    download.mockRejectedValueOnce(new Error('denied'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Download report.md' }))
+    expect(await screen.findByText('Error')).toBeTruthy()
     upload.mockRejectedValueOnce('plain-fallback')
     fireEvent.change(input, { target: { files: [file] } })
     expect(await screen.findByText('Error')).toBeTruthy()

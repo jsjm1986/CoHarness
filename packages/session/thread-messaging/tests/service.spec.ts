@@ -3,9 +3,10 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { GatewayRuntimeRequestInit } from '@deepseek-ai/dsh-gateway-runtime'
 import type { SessionSummary } from '@deepseek-ai/dsh-host-apiproxy/api'
-import { SessionId } from '@deepseek-ai/dsh-session/types'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import { SettingsProvider } from '@deepseek-ai/dsh-settings'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { readDelivery } from '../src/activity.ts'
 import ThreadMessaging from '../src/index.ts'
 import { COLLABORATION_PREFIX, type AgentRequest, type AgentResult, type ThreadMessageRequest } from '../src/protocol.ts'
 import { chatRoute } from '../src/tool.ts'
@@ -33,7 +34,7 @@ async function setup(mode: 'managed' | 'local' | 'unavailable' = 'local') {
   const archived: string[] = []
   const workspaces: Array<{ id: string; title: string; sessionIds: string[] }> = []
   const list = vi.fn(async () => ({ result: { ok: true, value: { items: rows } } }))
-  type Prompt = { payload: { requestId: string; content: { text: string }[] } }
+  type Prompt = { payload: { requestId: string; content: { type: 'text'; text: string }[] } }
   const prompt = vi.fn(async (_input: Prompt) => ({ result: { ok: true, value: { accepted: true } } }))
   const principal = { signal: new AbortController().signal }
   const gateway = vi.fn(async (_path: string, _options: GatewayRuntimeRequestInit) => Response.json({ settings: defaults }))
@@ -73,11 +74,13 @@ async function setup(mode: 'managed' | 'local' | 'unavailable' = 'local') {
 
 describe('local thread delivery', () => {
   it('refuses browser discovery and sender impersonation', async () => {
-    const { ctx, list } = await setup()
+    const { ctx, list, listCandidates, request } = await setup()
     ctx.bail('subagent/chat-route')
     const wire = ctx.threadMessages.request.bind(ctx.threadMessages) as (request: unknown) => Promise<unknown>
-    await expect(wire(discover)).rejects.toThrow('refused')
-    await expect(wire(queued)).rejects.toThrow('refused')
+    await expect(wire(discover)).rejects.toThrow('refused (calling agent mismatch)')
+    await expect(wire(queued)).rejects.toThrow('refused (calling agent mismatch)')
+    await expect(request({ ...discover, source: destination })).rejects.toThrow('refused (calling agent mismatch)')
+    expect(listCandidates).not.toHaveBeenCalled()
     expect(list).not.toHaveBeenCalled()
   })
 
@@ -198,6 +201,54 @@ describe('local thread delivery', () => {
     expect(sent[1]).toEqual(sent[2])
     expect(sent[1]!.requestId).toMatch(/^thread-message-MESSAGE-/u)
     expect(sent[1]).toMatchObject({ durable: true })
+  })
+
+  it('routes a consultation and its wait to the private branch and accepts only its bound reply before promotion', async () => {
+    const { ctx, execute, agent, prompt, request } = await setup()
+    await ctx.plugin(SessionStore)
+    const signal = new AbortController().signal
+    const task = { ...queued, target: destination }
+    const sent = await execute(task, agent, signal, { kind: 'task', limit: 5, consult: true })
+    const first = prompt.mock.calls[0]![0].payload
+    const consult = first.requestId.slice(-64)
+    const branchId = SessionId('consult-' + consult)
+    expect(sent.round).toEqual({ step: 1, limit: 3, consult })
+    expect(first).toMatchObject({ sessionId: branchId, consultFrom: destination, mode: 'queue', durable: true })
+    expect(first.content[0]?.text).toContain('只读咨询。仅根据分支中的已有信息回答')
+    const promptStatus = vi.fn(async () => ({ result: { ok: true, value: {} } }))
+    Object.assign(ctx.apiProxy.sessions, { promptStatus })
+    await request({ action: 'wait', source, target: destination, requestId: task.requestId, timeoutMs: 0, consult })
+    expect(promptStatus).toHaveBeenCalledWith(expect.objectContaining({
+      payload: { sessionId: branchId, requestId: first.requestId, watch: { timeoutMs: 0 } },
+    }), expect.any(AbortSignal))
+
+    const branch = { ...agent, id: branchId, session: ctx.sessions.create(branchId, { meta: { parentSession: destination } }) }
+    const peer = { ...agent, id: destination, session: ctx.sessions.create(destination) }
+    const replyTo = (actor: Agent) => {
+      const { payload } = prompt.mock.lastCall![0]
+      const delivery = readDelivery(payload.requestId, payload.content)
+      if (typeof delivery === 'string') throw new Error(delivery)
+      const { step, limit, signature, body, source: target } = delivery
+      return {
+        input: { ...queued, source: actor.session.id, target, requestId: payload.requestId.slice(-64) },
+        route: { kind: 'reply' as const, step, limit, signature, bodyHash: createHash('sha256').update(body).digest('hex'), consult },
+      }
+    }
+    const { input, route } = replyTo(branch)
+    await expect(execute({ ...discover, source: branchId }, branch, signal)).rejects.toThrow('invalid consultation reply')
+    await expect(execute(input, branch, signal, { ...route, consult: 'f'.repeat(64) })).rejects.toThrow('invalid consultation reply')
+    await expect(execute(replyTo(peer).input, peer, signal, route)).rejects.toThrow('consultation branch required')
+    expect(prompt).toHaveBeenCalledOnce()
+    expect((await execute(input, branch, signal, route)).round).toEqual({ step: 2, limit: 3, consult })
+    const report = prompt.mock.lastCall![0].payload
+    expect(report).toMatchObject({ sessionId: source, mode: 'queue' })
+    expect(readDelivery(report.requestId, report.content)).toMatchObject({ source: destination, type: 'MESSAGE', consult })
+    const followup = replyTo(agent)
+    expect((await execute(followup.input, agent, signal, { ...followup.route, promote: true })).round).toEqual({ step: 3, limit: 3 })
+    const main = prompt.mock.lastCall![0].payload
+    expect(main).toMatchObject({ sessionId: destination })
+    expect(main).not.toHaveProperty('consultFrom')
+    expect(main.content[0]?.text).not.toContain('只读咨询')
   })
 
   it('rechecks the active limits on signed requests, replies and approved follow-ups', async () => {

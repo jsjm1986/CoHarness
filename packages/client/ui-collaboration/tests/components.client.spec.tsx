@@ -888,6 +888,24 @@ describe('StewardChip', () => {
     expect(read).toHaveBeenCalledExactlyOnceWith('ops')
   })
 
+  it('dismisses the maintenance menu on Escape and opens administration without reading diagnostics', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    onTestFinished(() => { open.mockRestore() })
+    const read = vi.fn()
+    render(<StewardChip {...chipProps(snapshot())} maintenance={{ read, managementUrl: 'https://gateway.example.test/' }} />)
+    const chip = screen.getByRole('button', { name: '独立运维' })
+    fireEvent.click(chip)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(chip.getAttribute('aria-expanded')).toBe('false')
+    expect(open).not.toHaveBeenCalled()
+
+    fireEvent.click(chip)
+    fireEvent.click(screen.getByText('打开主站管理'))
+    expect(open).toHaveBeenCalledExactlyOnceWith(new URL('https://gateway.example.test/admin/'), '_blank', 'noopener,noreferrer')
+    expect(chip.getAttribute('aria-expanded')).toBe('false')
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('marks the audited maintenance channel inside steward scope', () => {
     render(<StewardChip {...chipProps(snapshot({ context: stewardContext }))} />)
     const chip = screen.getByRole('button', { name: '维护通道' })

@@ -46,14 +46,15 @@ export function BrowserInstruction({ t, chat, editor, identity, busy, send, prev
   const [{ text: draft, scope }, setDraft] = useState<BrowserInstructionDraft>(() =>
     editor?.read(key) ?? { text: '', scope: 'browser' })
   const [opened, setOpened] = useState<string | undefined>(() => draft ? key : undefined)
+  const draftKey = opened ?? key
   const update = (text: string, mode = scope) => {
     const value = { text, scope: mode }
     setDraft(value)
-    editor?.write(opened ?? key, text ? value : undefined)
+    editor?.write(draftKey, text ? value : undefined)
   }
   const close = () => {
     if (pending) return
-    editor?.write(opened ?? key, undefined)
+    editor?.write(draftKey, undefined)
     setOpened(undefined)
   }
   const changed = opened !== key

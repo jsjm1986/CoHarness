@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useSyncExternalStore } from 'react'
-import { clientSessionKey, type ClientRuntimeTarget, type ConversationSnapshot, type UseConversationSession } from '@deepseek-ai/dsh-client-runtime/client'
+import { clientSessionKey, type ClientRuntimeTarget, type ConversationSnapshot, type SessionListState, type UseConversationSession } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { createBrowserControllers } from '../src/client/browser/BrowserController.ts'
@@ -52,7 +52,7 @@ const absentFrame = {
   getSnapshot: (): BrowserFrameState | undefined => undefined,
 }
 
-function mountBody() {
+function mountBody(sendBrowserTask?: BrowserBodyProps['sendBrowserTask']) {
   const store = createBrowserStore().create(`managed-browser-test-${String(++seq)}`)
   const lifetime = new AbortController()
   const injected = createBrowserControllers(store.actions, () => true)
@@ -73,7 +73,12 @@ function mountBody() {
     useProjection: vi.fn(),
     useInput: vi.fn(),
     inputActions: {} as BrowserBodyProps['inputActions'],
-    useSessions: vi.fn(),
+    useSessions: <T,>(select: (state: SessionListState) => T) => select({
+      byId: { [SESSION]: { id: SESSION, displayTitle: '当前核验', running, blank: false, updatedAt: 1 } },
+      ids: [SESSION], current: SESSION, currentAddress: undefined, state: 'idle', phase: 'ready',
+      error: null, archivedById: {}, subagentsByParent: {}, jobsBySession: {}, observedJobs: {},
+    }),
+    ...(sendBrowserTask && { sendBrowserTask }),
     useResource: vi.fn(),
     useRemoteAccess: vi.fn(),
     useWorkspaces: vi.fn(),
@@ -111,6 +116,11 @@ function mountBody() {
       view.rerender(<BrowserBody {...props} />)
     },
   }
+}
+
+function requestPayload(body: RequestInit['body']): Record<string, unknown> {
+  if (typeof body !== 'string') throw new Error('Expected a JSON request body')
+  return JSON.parse(body) as Record<string, unknown>
 }
 
 function urlOf(input: RequestInfo | URL): string {
@@ -235,6 +245,16 @@ describe('Managed browser profiles client & sidebar UI', () => {
       if (typeof init?.body === 'string') expect(JSON.parse(init.body)).toMatchObject({ sessionId: 'session-a' })
       else expect(params.get('sessionId')).toBe('session-a')
     }
+  })
+
+  it('keeps the selected computer for a personal pane without an explicit Runtime allocation', async () => {
+    window.history.replaceState({}, '', '/?dshTarget=project:7&dshNode=node-1')
+    const key = clientSessionKey({ kind: 'personal' }, SESSION)
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ items: [] }))
+    await listManagedBrowserProfiles(key)
+    expect(fetch).toHaveBeenCalledOnce()
+    const params = new URL(urlOf(fetch.mock.calls[0]![0]), window.location.origin).searchParams
+    expect(Object.fromEntries(params)).toEqual({ dshTarget: 'personal', dshNode: 'node-1', sessionId: SESSION })
   })
 
   it('exercises managed-profiles-client query forwarding, error mapping, and fallback branches', async () => {
@@ -483,7 +503,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     })
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       if (urlOf(input).includes('browser-profiles?')) return changed ? delayed.promise : list(acquired.lease.id)
-      attempts.push(JSON.parse(String(init?.body)))
+      attempts.push(requestPayload(init?.body))
       if (attempts.length === 2) {
         changed = true
         return Response.json({ message: 'Lease changed' }, { status: 409 })
@@ -521,7 +541,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     view.rerender(restoring(true))
     await act(async () => { await vi.advanceTimersByTimeAsync(delay) })
     expect(request).toHaveBeenCalledTimes(2)
-    expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toMatchObject({ queueId: queueReceipt.queueId })
+    expect(requestPayload(request.mock.calls[1]?.[1]?.body)).toMatchObject({ queueId: queueReceipt.queueId })
     await act(async () => { promotion.resolve(Response.json(acquired)) })
     expect(screen.getByTestId('managed-browser-stage')).toBeTruthy()
     expect(screen.queryByText(en['managed.engineMissing'])).toBeNull()
@@ -543,7 +563,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Release' })) })
     expect(request).toHaveBeenCalledTimes(3)
     expect(urlOf(request.mock.calls[2]?.[0] ?? '')).toContain('/lease/release')
-    expect(JSON.parse(String(request.mock.calls[2]?.[1]?.body))).toEqual({ sessionId: 'shared', leaseId: acquired.lease.id })
+    expect(requestPayload(request.mock.calls[2]?.[1]?.body)).toEqual({ sessionId: 'shared', leaseId: acquired.lease.id })
   })
 
   it('allows explicit departure from a known agent ticket before the engine comes online', async () => {
@@ -554,7 +574,9 @@ describe('Managed browser profiles client & sidebar UI', () => {
     view.unmount()
     expect(request).toHaveBeenCalledOnce()
     expect(urlOf(request.mock.calls[0]?.[0] ?? '')).toContain('/queue/cancel')
-    expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ sessionId: 'shared', queueId: '33333333-3333-4333-8333-333333333333' })
+    expect(requestPayload(request.mock.calls[0]?.[1]?.body)).toEqual({
+      sessionId: 'shared', queueId: '33333333-3333-4333-8333-333333333333',
+    })
   })
 
   it.each([false, true])('keeps ownership of an initial wait through interrupted discovery with recovery %s', async (recover) => {
@@ -570,11 +592,51 @@ describe('Managed browser profiles client & sidebar UI', () => {
     view.unmount()
     expect(request).toHaveBeenCalledTimes(2)
     expect(urlOf(request.mock.calls[1]?.[0] ?? '')).toContain('/queue/cancel')
-    expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({ sessionId: 'shared', queueId: queueReceipt.queueId })
+    expect(requestPayload(request.mock.calls[1]?.[1]?.body)).toEqual({ sessionId: 'shared', queueId: queueReceipt.queueId })
   })
 
   const catalogTicket = '33333333-3333-4333-8333-333333333333'
   const inLine = { ...orgProfile, callerAgentQueueId: catalogTicket, callerQueuePosition: 2 }
+
+  it('ignores reconnect during cancellation and keeps a promoted lease claim pending across a late queue response', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    const first = Promise.withResolvers<Response>()
+    const cancel = Promise.withResolvers<Response>()
+    const promoted = Promise.withResolvers<Response>()
+    const request = vi.fn<typeof fetch>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(cancel.promise)
+      .mockReturnValueOnce(promoted.promise)
+    vi.stubGlobal('fetch', request)
+    const refresh = vi.fn()
+    const viewer = (available: boolean) => <ManagedBrowserSurface profile={inLine} sessionId="shared"
+      engineAvailable={available} onReleased={vi.fn()} onRefreshProfiles={refresh} t={translateEn} />
+    const view = render(viewer(true))
+    view.rerender(viewer(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Leave queue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+    expect(refresh).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(urlOf(request.mock.calls[1]![0])).toContain('/queue/cancel')
+    await act(async () => {
+      cancel.resolve(Response.json({ cancelled: false, promoted: true, promotedLeaseId: acquired.lease.id }))
+    })
+    view.rerender(viewer(true))
+    expect(requestPayload(request.mock.calls[2]![1]?.body)).toEqual({
+      sessionId: 'shared', controlOwner: 'human', leaseId: acquired.lease.id,
+    })
+    await act(async () => {
+      first.resolve(Response.json({ ...queueReceipt, queueId: catalogTicket, requestedControl: 'agent', reused: true }))
+    })
+    view.rerender(viewer(false))
+    view.rerender(viewer(true))
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('button', { name: 'Leave queue' })).toBeNull()
+    expect(FakeWebSocket.instances).toHaveLength(0)
+    await act(async () => { promoted.resolve(Response.json(acquired)) })
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Release' })).toBeTruthy()
+  })
 
   it.each(['release', 'cancel'])('does not open a newer catalog entry after an outdated %s receipt', async (action) => {
     vi.stubGlobal('WebSocket', FakeWebSocket)
@@ -591,7 +653,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
       const url = urlOf(input)
       if (url.includes('browser-profiles?')) return retired ? delayed.promise : list(false)
       if (url.endsWith('/lease/acquire')) {
-        attempts.push(JSON.parse(String(init?.body)))
+        attempts.push(requestPayload(init?.body))
         return Response.json(acquired)
       }
       retired = true
@@ -617,7 +679,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
       const url = urlOf(input)
       if (url.includes('browser-profiles?')) return Response.json({ items: [next ? inLine : orgProfile], engineAvailable: true })
       if (url.endsWith('/lease/release')) return release.promise
-      attempts.push(JSON.parse(String(init?.body)))
+      attempts.push(requestPayload(init?.body))
       return Response.json(next ? { ...queueReceipt, queueId: catalogTicket, requestedControl: 'agent', reused: true } : acquired)
     })
     const body = mountBody()
@@ -651,7 +713,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     })
     const cancellations = request.mock.calls.filter(([url]) => urlOf(url).includes('/queue/cancel'))
     expect(cancellations).toHaveLength(1)
-    expect(JSON.parse(String(cancellations[0]?.[1]?.body))).toEqual({ sessionId: 'shared', queueId: catalogTicket })
+    expect(requestPayload(cancellations[0]?.[1]?.body)).toEqual({ sessionId: 'shared', queueId: catalogTicket })
     expect(FakeWebSocket.instances).toHaveLength(0)
     view.unmount()
   })
@@ -680,7 +742,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     expect(screen.queryByRole('button', { name: 'Leave queue' })).toBeNull()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Release' })) })
     expect(urlOf(request.mock.calls.at(-1)![0])).toContain('/lease/release')
-    expect(JSON.parse(String(request.mock.calls.at(-1)![1]?.body))).toEqual({ sessionId: 'shared', leaseId: acquired.lease.id })
+    expect(requestPayload(request.mock.calls.at(-1)![1]?.body)).toEqual({ sessionId: 'shared', leaseId: acquired.lease.id })
     view.unmount()
   })
 
@@ -699,7 +761,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Leave queue' })) })
     if (flow !== 'online') await act(async () => { view.rerender(restoring(true)) })
     expect(request).toHaveBeenCalledTimes(3)
-    expect(JSON.parse(String(request.mock.calls[2]![1]?.body))).toEqual({
+    expect(requestPayload(request.mock.calls[2]![1]?.body)).toEqual({
       sessionId: 'shared', controlOwner: 'human', leaseId: acquired.lease.id,
     })
     expect(screen.queryByText('Human in control')).toBeNull()
@@ -708,7 +770,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     const release = async () => {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Release' })) })
       expect(urlOf(request.mock.calls.at(-1)![0])).toContain('/lease/release')
-      expect(JSON.parse(String(request.mock.calls.at(-1)![1]?.body))).toEqual({ sessionId: 'shared', leaseId: acquired.lease.id })
+      expect(requestPayload(request.mock.calls.at(-1)![1]?.body)).toEqual({ sessionId: 'shared', leaseId: acquired.lease.id })
     }
     await release()
     if (flow === 'retry') {
@@ -736,7 +798,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     expect(FakeWebSocket.instances).toHaveLength(0)
     await act(async () => { view.rerender(restoring(true, inLine)) })
     expect(request).toHaveBeenCalledTimes(3)
-    expect(JSON.parse(String(request.mock.calls[2]![1]?.body))).toEqual({
+    expect(requestPayload(request.mock.calls[2]![1]?.body)).toEqual({
       sessionId: 'shared', controlOwner: 'human', leaseId: acquired.lease.id,
     })
     expect(FakeWebSocket.instances).toHaveLength(1)
@@ -747,7 +809,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     const first = Promise.withResolvers<Response>()
     const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       if (urlOf(input).endsWith('/queue/cancel')) return Response.json({ cancelled: true, promoted: false })
-      if (JSON.parse(String(init?.body)).queueId === catalogTicket) {
+      if (requestPayload(init?.body).queueId === catalogTicket) {
         return Response.json({ ...queueReceipt, queueId: catalogTicket, reused: true, requestedControl: 'agent' })
       }
       return first.promise
@@ -764,7 +826,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
       else view.rerender(restoring(true, inLine))
     })
     expect(request).toHaveBeenCalledTimes(action === 'together' ? 1 : 2)
-    expect(JSON.parse(String(request.mock.calls.at(-1)![1]?.body))).toMatchObject({ queueId: catalogTicket })
+    expect(requestPayload(request.mock.calls.at(-1)![1]?.body)).toMatchObject({ queueId: catalogTicket })
     view.unmount()
   })
 
@@ -792,7 +854,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     expect(FakeWebSocket.instances).toHaveLength(0)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Release' })) })
     expect(request).toHaveBeenCalledTimes(2)
-    expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({ sessionId: 'shared', leaseId: acquired.lease.id })
+    expect(requestPayload(request.mock.calls[1]?.[1]?.body)).toEqual({ sessionId: 'shared', leaseId: acquired.lease.id })
   })
 
   it('keeps cancellation and polling on the same ticket while the engine recovers', async () => {
@@ -821,7 +883,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Leave queue' })) })
     expect(released).toHaveBeenCalledOnce()
-    expect(fetch.mock.calls.slice(1).map(([url, init]) => [urlOf(url).split('/').at(-1), JSON.parse(String(init?.body)).queueId]))
+    expect(fetch.mock.calls.slice(1).map(([url, init]) => [urlOf(url).split('/').at(-1), requestPayload(init?.body).queueId]))
       .toEqual([['acquire', 'wait-2'], ['acquire', 'wait-2'], ['cancel', 'wait-2']])
   })
 
@@ -855,6 +917,65 @@ describe('Managed browser profiles client & sidebar UI', () => {
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeTruthy()
     expect(request).toHaveBeenCalledTimes(4)
     expect(FakeWebSocket.instances).toHaveLength(1)
+  })
+
+  it('keeps a second handoff exclusive when the disconnected stream returns a late failure', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const first = Promise.withResolvers<Response>()
+    const second = Promise.withResolvers<Response>()
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(acquired))
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(Response.json({ ...acquired, wsPath: '/reconnected' }))
+      .mockReturnValueOnce(second.promise)
+    vi.stubGlobal('fetch', request)
+    render(restoring(true))
+    await waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(1) })
+    const handBack = () => fireEvent.click(screen.getByRole('button', { name: 'Hand back control' }))
+    const original = FakeWebSocket.instances[0]!
+    act(() => { original.emitMessage(handshake) })
+    handBack()
+    act(() => { original.emitClose() })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reconnect' })) })
+    await waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(2) })
+    act(() => { FakeWebSocket.instances[1]!.emitMessage(handshake) })
+    handBack()
+    await act(async () => { first.resolve(Response.json({ message: 'Old handoff refused' }, { status: 409 })) })
+    expect(screen.queryByText('Old handoff refused')).toBeNull()
+    handBack()
+    expect(request.mock.calls.map(([url]) => urlOf(url).split('/').at(-1))).toEqual(['acquire', 'handoff', 'acquire', 'handoff'])
+    await act(async () => { second.resolve(Response.json({ lease: { ...acquired.lease, controlOwner: 'agent' } })) })
+    expect(screen.getByRole('button', { name: 'Take over' })).toBeTruthy()
+  })
+
+  it('labels tabs across windows and withholds agent actions for a manual browser', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(acquired)))
+    const instruction = { chat: 'Room', busy: false, send: vi.fn(async () => true) }
+    render(<ManagedBrowserSurface profile={personalProfile} sessionId="shared" engineAvailable
+      instruction={instruction} onReleased={vi.fn()} onRefreshProfiles={vi.fn()} t={translateEn} />)
+    await waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(1) })
+    const ws = FakeWebSocket.instances[0]!
+    const tabs = [
+      { window: 1, targetId: 'a', title: 'Order', url: 'https://example.test/a', active: true },
+      { window: 2, targetId: 'b', title: 'Order', url: 'https://example.test/b', active: false },
+    ]
+    act(() => {
+      ws.emitMessage(handshake)
+      ws.emitMessage({ type: 'tabs', tabs })
+    })
+    expect(screen.getByText('This browser is for manual use only')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Ask agent' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Hand back control' })).toBeNull()
+    expect(screen.getByRole('tab', { selected: true }).textContent).toContain('Window 1')
+    const other = screen.getByRole('tab', { selected: false })
+    expect(other.textContent).toContain('Window 2')
+    fireEvent.click(other)
+    expect(JSON.parse(ws.sent[0]!)).toEqual({ type: 'tab.select', targetId: 'b' })
+    act(() => { ws.emitMessage({ type: 'tabs', tabs: tabs.slice(0, 1) }) })
+    expect(screen.getByRole('tab').textContent).toBe('Order')
+    expect(instruction.send).not.toHaveBeenCalled()
   })
 
   it('announces connection once before the first lease and once while waiting for the stream', async () => {
@@ -913,7 +1034,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     const next = owner === 'human' ? 'agent' : 'human'
     fireEvent.click(screen.getByRole('button', { name: owner === 'human' ? 'Hand back control' : 'Take over' }))
     expect(urlOf(request.mock.calls[1]![0])).toContain('/lease/handoff')
-    expect(JSON.parse(String(request.mock.calls[1]![1]?.body))).toMatchObject({ controlOwner: next, leaseId: acquired.lease.id })
+    expect(requestPayload(request.mock.calls[1]![1]?.body)).toMatchObject({ controlOwner: next, leaseId: acquired.lease.id })
     await act(async () => { control.resolve(Response.json({ lease: { ...acquired.lease, controlOwner: next } })) })
     expect(screen.getByRole('button', { name: owner === 'human' ? 'Take over' : 'Hand back control' })).toBeTruthy()
     expect(request).toHaveBeenCalledTimes(2)
@@ -963,9 +1084,9 @@ describe('Managed browser profiles client & sidebar UI', () => {
     const ws = FakeWebSocket.instances[0]!
     act(() => { ws.emitMessage(handshake) })
     await screen.findByRole('button', { name: 'Hand back control' })
-    const show = (url: string) => ws.emitMessage({
-      type: 'tabs', tabs: [{ targetId: 'target1', title: 'East', url, active: true }],
-    })
+    const show = (url: string) => {
+      ws.emitMessage({ type: 'tabs', tabs: [{ targetId: 'target1', title: 'East', url, active: true }] })
+    }
     act(() => { show('https://example.org/east') })
     fireEvent.click(screen.getByText('Ask agent'))
     fireEvent.change(screen.getByLabelText('Browser instructions'), { target: { value: 'Compare' } })
@@ -1051,7 +1172,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toContain('Release delayed')
     await act(async () => { reconnect() })
-    expect(request.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    expect(request.mock.calls.slice(1).map(([, init]) => requestPayload(init?.body))).toEqual([
       { sessionId: 'shared', controlOwner: 'human', leaseId: acquired.lease.id },
       { sessionId: 'shared', leaseId: acquired.lease.id },
       { sessionId: 'shared', controlOwner: 'human', leaseId: acquired.lease.id },
@@ -1082,7 +1203,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新连接' })) })
     expect(fetch).toHaveBeenCalledTimes(3)
-    expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toEqual({ sessionId: 'shared', controlOwner: 'human', leaseId: held.lease.id })
+    expect(requestPayload(fetch.mock.calls[2]?.[1]?.body)).toEqual({ sessionId: 'shared', controlOwner: 'human', leaseId: held.lease.id })
     expect(released).toHaveBeenCalledTimes(status === 409 ? 1 : 0)
     expect(FakeWebSocket.instances).toHaveLength(status === 409 ? 1 : 2)
     if (status === 200) expect(FakeWebSocket.instances[1]?.url).toMatch(/\/new$/u)
@@ -1106,7 +1227,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
         }
         return Response.json({ ...queueReceipt, queueId: first ? 'first' : 'next' })
       }
-      const body = JSON.parse(String(init?.body)) as { queueId?: string; leaseId?: string }
+      const body = requestPayload(init?.body) as { queueId?: string; leaseId?: string }
       departures.push(body.queueId ?? body.leaseId ?? 'unknown')
       return finish.promise
     })
@@ -1200,6 +1321,130 @@ describe('Managed browser profiles client & sidebar UI', () => {
     await screen.findByText('Example launch failure')
     expect(urlOf(fetch.mock.calls[1]![0])).toContain('/temporary/lease/acquire')
     expect(screen.queryByText('明文指纹')).toBeNull()
+  })
+
+  it('follows a temporary lease only after accepting the instruction in the owning chat', async () => {
+    const send = vi.fn<NonNullable<BrowserBodyProps['sendBrowserTask']>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ items: [], temporaryAvailable: true, engineAvailable: true }))
+      .mockResolvedValueOnce(Response.json({ items: [orgProfile,
+        { ...orgProfile, id: 'temporary', scope: 'temporary', callerHoldsLease: true }],
+      temporaryAvailable: true, engineAvailable: true }))
+      .mockResolvedValueOnce(Response.json({ message: 'Temporary unavailable' }, { status: 503 }))
+    mountBody(send)
+    fireEvent.click(await screen.findByText(zh['task.ask']))
+    expect(screen.getByText('当前核验')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(zh['task.instruction']), { target: { value: 'Compare' } })
+    fireEvent.click(screen.getByText(zh['task.send']))
+    expect(await screen.findByText(zh['task.failed'])).toBeTruthy()
+    expect(fetch).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByText(zh['task.send']))
+    await screen.findByText('Temporary unavailable')
+    expect(send.mock.calls).toEqual(Array(2).fill([zh['task.blankPrompt'] + ' ' + zh['task.browserPrompt'] + '\nCompare',
+      'browser.temporary.new.new']))
+    expect(urlOf(fetch.mock.calls[2]![0])).toContain('/temporary/lease/acquire')
+    expect(screen.getByLabelText<HTMLSelectElement>('浏览身份').value).toBe('temporary')
+  })
+
+  it('leaves a live local preview in place while the conversation starts a browser call', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ items: [], temporaryAvailable: true, engineAvailable: true }))
+    const body = mountBody()
+    await screen.findByLabelText('浏览身份')
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'example.org/local' } })
+    fireEvent.submit(input.closest('form')!)
+    await waitFor(() => { expect(body.container.querySelector('iframe')).toBeTruthy() })
+    await act(async () => { body.startBrowserCall() })
+    expect(body.container.querySelector('iframe')?.getAttribute('src')).toBe('https://example.org/local')
+    expect(fetch.mock.calls.every(([url]) => urlOf(url).includes('browser-profiles?'))).toBe(true)
+  })
+
+  it('polls once per interval, never overlaps reads and preserves a human-controlled profile over a new wait', async () => {
+    const next = Promise.withResolvers<Response>()
+    const held = { ...orgProfile, callerHoldsLease: true }
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ items: [held], engineAvailable: false }))
+      .mockReturnValueOnce(next.promise)
+      .mockResolvedValueOnce(Response.json({ items: [held, { ...personalProfile, callerQueuePosition: 2,
+        callerAgentQueueId: queueReceipt.queueId }], engineAvailable: false }))
+    const body = mountBody()
+    const select = await screen.findByLabelText<HTMLSelectElement>('浏览身份')
+    expect(select.value).toBe(orgProfile.id)
+    vi.useFakeTimers()
+    body.startBrowserCall()
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000) })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await act(async () => { next.resolve(Response.json({ items: [held], engineAvailable: false })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000) })
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(select.value).toBe(orgProfile.id)
+    body.unmount()
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([true, false])('keeps an unconfirmed draft after a rejected send or a negative receipt (returned=%s)', async (human) => {
+    const giveControl = vi.fn(async () => true)
+    const view = { profile: orgProfile.id, lease: orgProfile.activeLease!, giveControl, isCurrent: () => true,
+      tab: { title: 'East', url: 'https://example.org/east', targetId: 'target1' } }
+    const completion = Promise.withResolvers<boolean>()
+    const send = vi.fn<() => Promise<boolean>>().mockReturnValueOnce(completion.promise).mockRejectedValueOnce(new Error('offline'))
+    render(<BrowserInstruction t={translateEn} chat={undefined} busy={false} send={send}
+      {...(human ? { view } : { unknown: true })} />)
+    fireEvent.click(screen.getByText(en['task.ask']))
+    expect(screen.getByText(en['task.current'])).toBeTruthy()
+    if (!human) expect(screen.getByText(en['task.unknown'])).toBeTruthy()
+    const field = screen.getByLabelText(en['task.instruction'])
+    fireEvent.change(field, { target: { value: 'Inspect' } })
+    if (human) {
+      fireEvent.click(screen.getByText(en['task.check']))
+      expect(field).toHaveProperty('value', 'Inspect\n' + en['task.checkText'])
+    }
+    fireEvent.keyDown(field, { key: 'Enter' })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true, metaKey: true })
+    expect(send).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.keyDown(field, { key: 'Enter', metaKey: true }) })
+    expect(send).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: en['task.close'] }))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    await act(async () => { completion.resolve(false) })
+    const failure = en[human ? 'task.returnedUnsent' : 'task.failed']
+    expect(screen.getByRole('alert').textContent).toBe(failure)
+    await act(async () => { fireEvent.click(screen.getByText(en[human ? 'task.returnSend' : 'task.send'])) })
+    expect(screen.getByRole('alert').textContent).toBe(failure)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(giveControl).toHaveBeenCalledTimes(human ? 2 : 0)
+  })
+
+  it('keeps the next wait when the previous stream closes during the same catalog update', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const prior = { ...orgProfile, callerHoldsLease: true }
+    const wait = { ...personalProfile, callerAgentQueueId: queueReceipt.queueId, callerQueuePosition: 2 }
+    const update = Promise.withResolvers<Response>()
+    let switching = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = urlOf(input)
+      if (url.includes('browser-profiles?')) {
+        return switching ? update.promise : Response.json({ items: [prior], engineAvailable: true })
+      }
+      if (url.includes(personalProfile.id)) return Response.json({ ...queueReceipt, requestedControl: 'agent' })
+      return Response.json(acquired)
+    })
+    const body = mountBody()
+    await screen.findByRole('button', { name: '释放占用' })
+    const previous = FakeWebSocket.instances[0]!
+    switching = true
+    body.startBrowserCall()
+    await act(async () => {
+      update.resolve(Response.json({ items: [orgProfile, wait], engineAvailable: true }))
+      // Flush the catalog read while React is still batching the two selection changes.
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+      previous.onclose!(new CloseEvent('close', { reason: 'lease-changed' }))
+    })
+    await screen.findByTestId('managed-browser-queue')
+    expect(screen.getByLabelText<HTMLSelectElement>('浏览身份').value).toBe(personalProfile.id)
   })
 
   it('keeps the draft when the live page already changed before submission', async () => {

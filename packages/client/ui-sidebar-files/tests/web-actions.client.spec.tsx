@@ -19,6 +19,24 @@ afterEach(() => {
 })
 
 describe('FilesBody remote Web row actions and upload', () => {
+  it('shares the selected file and ignores a late download failure after its tab closes', async () => {
+    const pending = Promise.withResolvers<undefined>()
+    const downloadFile = vi.fn(() => pending.promise)
+    const shareFile = vi.fn()
+    const { view, script, controller } = mountBody(ROOT, undefined, { downloadFile, shareFile, canShare: () => true })
+    await act(() => script.watches.ready(ROOT))
+    await act(() => script.settle({ ok: true, value: ROOT_LEVEL }))
+    const more = view.container.querySelector('[data-files-row-more]')!
+    fireEvent.click(more)
+    fireEvent.click(screen.getByText(zh['action.share']))
+    expect(shareFile).toHaveBeenCalledExactlyOnceWith(expect.any(String), ROOT + '/README.md')
+    fireEvent.click(more)
+    fireEvent.click(screen.getByText(zh['action.download']))
+    expect(downloadFile).toHaveBeenCalledOnce()
+    await act(async () => { controller.abort(); pending.reject(new Error('offline')) })
+    expect(screen.queryByText(zh['download.failed'])).toBeNull()
+  })
+
   it('exposes per-file Download, Save to My Documents, and Copy relative path in the More menu', async () => {
     const downloadFile = vi.fn(async () => {})
     const saveFileToDocuments = vi.fn()

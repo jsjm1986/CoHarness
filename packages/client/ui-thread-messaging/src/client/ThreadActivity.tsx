@@ -42,7 +42,10 @@ export function createActivityLookup(): Lookup {
     index = new Map()
     cache.set(rows, index)
     const visible = Object.values(rows)
-    const active = visible.filter(row => (row.running || row.pendingInteraction) && row.projectionValues?.threadActivity?.length)
+    const active = visible.flatMap((receiver) => {
+      const links = receiver.projectionValues?.threadActivity
+      return (receiver.running || receiver.pendingInteraction) && links?.length ? [{ receiver, links }] : []
+    })
     if (!active.length) return undefined
     const peers = new Map<string, SessionSummary | undefined>()
     for (const row of visible) {
@@ -52,8 +55,8 @@ export function createActivityLookup(): Lookup {
       peers.set(key, peers.has(key) ? undefined : row)
     }
     const pairs = new Map<SessionId, Map<string, Exchange>>()
-    for (const receiver of active) {
-      for (const { peer, step, limit, readOnly } of receiver.projectionValues?.threadActivity ?? []) {
+    for (const { receiver, links: activity } of active) {
+      for (const { peer, step, limit, readOnly } of activity) {
         const owner = readOnly && receiver.parentId && isConsultation(parseClientSessionKey(receiver.id)?.sessionId ?? receiver.id)
           ? rows[receiver.parentId] : undefined
         const destination = owner ?? receiver

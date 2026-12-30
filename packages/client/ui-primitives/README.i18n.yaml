@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-primitives/README.md
 document:
-  en: 7e314ec55a87444bce9628970025cd95d7e90827
-  zh: 532f944016d29a017e24d072dce38e1fa243b549
+  en: 5cba9783fe31f019f64920a50d0f767a0bce7dd0
+  zh: b9deda0f4e0d6f7d92af7f2a88f6ca900b5b1818
 /:
   en: a11297238044f97c
   zh: 0a51af1cad6486b4
@@ -27,8 +27,8 @@ document:
   en: 425031f2a2e17eda
   zh: a0015510d629e376
 /deepseek-ai-dsh-client-ui-primitives/markdown-rendering:
-  en: 4f95fbd637241833
-  zh: 287bdd60c3ca9178
+  en: 3406c6ae61eeac8d
+  zh: b8fb7e36cd16660d
 /deepseek-ai-dsh-client-ui-primitives/terminal-output:
   en: 8762dca45b0a339b
   zh: 8793b6817bc78976

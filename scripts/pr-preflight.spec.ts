@@ -86,7 +86,8 @@ function fixture(): { root: string; base: string } {
 }
 
 function invoke(root: string, args: string[]) {
-  return spawnSync(process.execPath, [tsx, cli, ...args], { cwd: root, encoding: 'utf8', timeout: 30_000,
+  // The fixture owns the Git state. The CLI imports workspace sources even before a Host build.
+  return spawnSync(process.execPath, [tsx, '--tsconfig', join(repository, 'tsconfig.json'), cli, ...args], { cwd: root, encoding: 'utf8', timeout: 30_000,
     env: { ...process.env }, maxBuffer: 8 * 1024 * 1024 })
 }
 function plan(base: string, root: string): PrPreflightReport {

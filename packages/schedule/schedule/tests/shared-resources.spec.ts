@@ -4,6 +4,7 @@ import { agentEvents, type Agent, type PreStepDecision } from '@deepseek-ai/dsh-
 import type { ExecutionAuthority, ExecutionInheritance, ExecutionInputId, ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority'
 import { JobId, type JobEventListener, type JobView } from '@deepseek-ai/dsh-jobs'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
+import type { SharedResourceLease, SharedResourceRequest } from '@deepseek-ai/dsh-resource-budget'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { agentFor, harness } from './harness.ts'
 import { decodeScheduleRecord, ScheduleLogError } from '../src/domain.ts'
@@ -91,6 +92,55 @@ it('refuses missing, foreign and legacy managed references without borrowing a l
   caller = execution(agent.id, 2)
   await expect(service.update({ sessionId: agent.id, id: task.id, expected: task, prompt: 'edited' }))
     .resolves.toMatchObject({ updated: true })
+})
+
+it('abandons creation when a replacement provider takes over during the Session lookup', async () => {
+  const { ctx, service, readHeader } = await setup()
+  const sessionId = SessionId('replaced')
+  const current = () => execution(sessionId, 1)
+  ctx.provide('executionAuthority', { current })
+  readHeader.mockImplementationOnce(async () => {
+    ctx.set('executionAuthority', { current })
+    return undefined
+  })
+  await expect(service.create(sessionId, { title: 'read', prompt: 'read', after_seconds: 300 }))
+    .rejects.toThrow('Reminder execution provider changed')
+  expect(await service.list({ sessionId })).toEqual([])
+})
+
+it('attests the Web edit on its original Agent and delivers under the new editor only after a stable authorization', async () => {
+  const { ctx, service, resolve } = await setup()
+  const agent = agentFor(ctx, 'editor')
+  let caller: ExecutionInheritance | undefined = execution(agent.id, 1)
+  const editor = execution(agent.id, 2)
+  const attest = vi.fn()
+  const authority = {
+    current: () => caller,
+    async runRequest<T>(target: Agent, request: unknown, work: () => T): Promise<Awaited<T>> {
+      attest(target, request)
+      caller = editor
+      try { return await work() } finally { caller = undefined }
+    },
+  } satisfies Pick<ExecutionAuthority, 'current' | 'runRequest'>
+  ctx.provide('executionAuthority', authority)
+  const original = await service.create(agent.id, { title: 'read', prompt: 'read', after_seconds: 300 })
+  const edit = { id: original.id, sessionId: agent.id, expected: original, prompt: 'read again' }
+  caller = undefined
+  resolve.mockResolvedValueOnce({ error: { code: 'internal', message: 'Session offline', details: {} } })
+    .mockImplementationOnce(async () => {
+      ctx.set('executionAuthority', { ...authority })
+      return { agent }
+    })
+    .mockResolvedValue({ agent })
+  await expect(service.update(edit)).rejects.toThrow('Session offline')
+  expect(attest).not.toHaveBeenCalled()
+  await expect(service.update(edit)).rejects.toThrow('Reminder execution provider changed')
+  expect(await service.list({ sessionId: agent.id })).toEqual([original])
+  const updated = await service.update(edit)
+  expect(updated).toMatchObject({ updated: true, record: { prompt: edit.prompt } })
+  expect(attest).toHaveBeenLastCalledWith(agent, { action: 'schedule.update', record: { ...original, prompt: edit.prompt } })
+  await vi.advanceTimersByTimeAsync(300_000)
+  expect(agent.followup.mock.calls[0]?.[0].source).toMatchObject({ kind: 'schedule', gatewayExecutionScope: editor })
 })
 
 it('normalizes names before storage, preserves them across rule changes and refuses malformed replacements', async () => {
@@ -266,6 +316,58 @@ it('never falls back to a private queue if the managed node provider is absent',
   const pending = claim(ctx, agentFor(ctx, 'missing'), input('phone'))
   await expect(pending.decision).rejects.toThrow(/resource admission provider/)
   expect(pending.next).not.toHaveBeenCalled()
+})
+
+it('rejects managed requests when the budget provider lacks shared reservations', async () => {
+  const { ctx } = await setup()
+  ctx.provide('resourceBudgetRequired', true)
+  ctx.provide('resourceBudget', { acquire: vi.fn() })
+  const attempt = claim(ctx, agentFor(ctx), input('phone'))
+  await expect(attempt.decision).rejects.toThrow('Shared resources require the managed Gateway')
+  expect(attempt.next).not.toHaveBeenCalled()
+  expect(ctx.bail('runtime/idle-release-check')).toBeUndefined()
+})
+
+it.each([true, false])('binds a managed lease to its SSH target and reports contention once (initially contended %s)', async (contended) => {
+  const { ctx } = await setup()
+  const agent = agentFor(ctx, 'managed', { sshTarget: 1 })
+  const inject = vi.spyOn(agent, 'inject')
+  const release = vi.fn()
+  const watch = vi.fn<SharedResourceLease['watch']>().mockResolvedValue(undefined)
+  const reserveShared = vi.fn<(request: SharedResourceRequest) => Promise<SharedResourceLease>>()
+    .mockResolvedValue({ release, watch, waited: true, contended })
+  ctx.provide('resourceBudget', { reserveShared })
+  const invalid = claim(ctx, agent, input('phone'))
+  await expect(invalid.decision).rejects.toThrow('Missing scheduled resource authority')
+  expect(invalid.next).not.toHaveBeenCalled()
+  expect(reserveShared).not.toHaveBeenCalled()
+  expect(ctx.bail('runtime/idle-release-check')).toBeUndefined()
+  const scope = execution(agent.id, 1)
+  const message = createUserMessage({
+    source: { kind: 'schedule', sharedResources: ['phone'], gatewayExecutionScope: scope },
+    content: [{ type: 'text', text: 'Task' }],
+  })
+  const decision = await claim(ctx, agent, message).decision
+  const signal: unknown = expect.any(AbortSignal)
+  expect(reserveShared).toHaveBeenCalledExactlyOnceWith({
+    sessionId: agent.id, scopeId: scope.scopeId, resources: ['phone'], signal, sshTarget: 1,
+  })
+  const notice = { source: { summary: 'Shared resource requested' } }
+  expect(decision).toMatchObject({ messages: [
+    message, { source: { summary: 'Shared resources acquired after waiting' } }, ...contended ? [notice] : [],
+  ] })
+  if (contended) {
+    expect(watch).not.toHaveBeenCalled()
+  } else {
+    const notify = watch.mock.calls[0]![0]
+    notify()
+    notify()
+    expect(inject).toHaveBeenCalledOnce()
+    expect(inject.mock.calls[0]?.[0]).toMatchObject(notice)
+  }
+  finish(agent)
+  expect(release).toHaveBeenCalledOnce()
+  expect(ctx.bail('runtime/idle-release-check')).toBeUndefined()
 })
 
 it('retains the node lease through schedule plugin disposal and outstanding job settlement', async () => {

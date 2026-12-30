@@ -97,6 +97,11 @@ function refusal(reason: string): never {
   throw new Error(`Thread messaging is unavailable or access was refused (${reason}).` + action)
 }
 
+function requireCallingAgent(agent: Agent | undefined): Agent {
+  if (!agent) refusal('calling agent mismatch')
+  return agent
+}
+
 /** Limits automatic exchanges between two root Agents for one task. */
 export interface Config {
   /** Maximum automatic request and response pairs before an explicit human decision is needed. */
@@ -151,7 +156,7 @@ export default class ThreadMessaging extends TypertRemoteService {
   ): Promise<AgentResult> {
     const { ctx } = this
     const request = requestSchema.parse(input)
-    if ('source' in request && (!agent || request.source !== agent.session.id)) refusal('calling agent mismatch')
+    if ('source' in request && request.source !== requireCallingAgent(agent).session.id) refusal('calling agent mismatch')
     // The branch proves its own execution scope. Only its signed reply uses the parent's public address.
     if ('source' in request && agent && isConsultation(agent.session.id)) {
       const parent = agent.session.header.parentSession
@@ -205,12 +210,12 @@ export default class ThreadMessaging extends TypertRemoteService {
     }
     const current = localSettings()
     if (request.action === 'settings' || request.action === 'configure' || request.action === 'peerTitle') return { settings: current }
-    if (!agent) refusal('calling agent mismatch')
+    const localAgent = requireCallingAgent(agent)
     if (!current.enabled && request.action === 'list') return { settings: current, items: [] }
     if (!current.enabled) refusal('thread messaging disabled')
     if (request.action === 'wait' && !request.consult && !ctx.get('sessions')?.get(SessionId(request.target))) return { settings: current }
     const directory = request.action === 'list'
-      ? await ctx.sessionReferenceResolver.listCandidates(agent, request.query, 51, signal) : []
+      ? await ctx.sessionReferenceResolver.listCandidates(localAgent, request.query, 51, signal) : []
     signal.throwIfAborted()
     const targets = request.action !== 'list'
       ? new Map([[SessionId(request.target), request.target]])

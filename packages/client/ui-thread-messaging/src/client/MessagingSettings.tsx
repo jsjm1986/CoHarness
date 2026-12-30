@@ -77,9 +77,9 @@ export function MessagingSettings({ read, save, t }: SettingsProps) {
     ).finally(() => { setBusy(false) })
   }
   const override = layers && active !== 'account' ? { scope: active, runtimeId: layers.runtimeId } as const : undefined
-  const reset = (field: Field) => {
-    if (override) commit({ action: 'configure', ...override, field, value: null })
-  }
+  const reset = override && ((field: Field) => {
+    commit({ action: 'configure', ...override, field, value: null })
+  })
   return (
     <div className={css.settings} role="group" aria-label={t('nav')} aria-busy={busy}>
       {layers && <SegmentedControl id={id} label={t('scope')} value={active} disabled={busy}
@@ -130,10 +130,10 @@ export function MessagingSettings({ read, save, t }: SettingsProps) {
                   </> : <Switch id={control} label={t(key)} checked={choices[key] ?? (project || account[key])}
                     disabled={busy || locked || draft !== undefined}
                     onChange={(enabled) => {
-                      if (project && enabled) reset(key)
+                      if (reset && project && enabled) reset(key)
                       else commit({ action: 'configure', ...override, field: key, value: enabled })
                     }} />}
-                  {override && !locked && saved !== undefined && (!project || key === 'maxRounds') && draft === undefined &&
+                  {reset && !locked && saved !== undefined && (!project || key === 'maxRounds') && draft === undefined &&
                     <Button size="sm" variant="ghost" disabled={busy} aria-label={t(project ? 'clear' : 'reset') + ' ' + t(key)}
                       onClick={() => { reset(key) }}>{t(project ? 'clear' : 'reset')}</Button>}
                 </div>

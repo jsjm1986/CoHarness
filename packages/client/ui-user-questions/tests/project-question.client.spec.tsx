@@ -47,6 +47,12 @@ it('locates a recorded project question before its tool result is available', ()
   expect(projectQuestionDefinition.match(unrelated)).toBeNull()
   const data = projectQuestionDefinition.start({} as never, match, {} as never)
   expect(data).toEqual({ decisionId: 'release', callId: 'ask', questions: [{ id: 'window', question: 'Which window?' }] })
+  const choices: NonNullable<Opening['data']['choices']> = {
+    kind: 'preset', questionId: 'window', options: [{ label: 'A', name: 'Morning', scope: 'project',
+      id: 'morning' as NonNullable<Opening['data']['choices']>['options'][number]['id'], description: { en: 'Morning', zh: '上午' } }],
+  }
+  const event: Opening = { ...opening, data: { ...opening.data, choices } }
+  expect(projectQuestionDefinition.start({} as never, { ...match, event }, {} as never)).toEqual({ ...data, choices })
   expect(() => projectQuestionDefinition.start({} as never, { ...match, event: unrelated }, {} as never)).toThrow('opening event')
   expect(projectQuestionDefinition.update({ state: data } as never, match)).toBe(data)
   expect(projectQuestionDefinition.buildViewNode!({ state: undefined, start: match } as never)).toBeNull()
@@ -268,7 +274,7 @@ it.each([{ ...open, version: 3 }, latestAnswer])('confirms the original answer s
   }
   expect(posts).toEqual([posts[0], posts[0]])
   expect(screen.queryByText('Withdraw answer')).toBeNull()
-  expect(screen.getByText('Your answer was received at version 2. Current version ' + decision.version + '.')).toBeTruthy()
+  expect(screen.getByText('Your answer was received at version 2. Current version ' + String(decision.version) + '.')).toBeTruthy()
   act(() => { policy.setVerifiedAccountId(8) })
   expect(screen.queryByText(/Your answer was received/)).toBeNull()
   await screen.findByRole('radio', { name: 'Tuesday' })
@@ -384,7 +390,8 @@ it.each(['open', 'received', 'old answer'])('accepts a same-version withdrawal o
     expect(screen.queryByRole('radio')).toBeNull()
   }
   expect(posts).toHaveLength(1)
-  expect(JSON.parse(posts[0] ?? '')).toEqual({ sessionId: original, expectedVersion: 2, operationId: expect.any(String) })
+  const operationId: unknown = expect.any(String)
+  expect(JSON.parse(posts[0] ?? '')).toEqual({ sessionId: original, expectedVersion: 2, operationId })
 })
 
 it.each([

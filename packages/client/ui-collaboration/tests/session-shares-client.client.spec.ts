@@ -330,6 +330,26 @@ describe('browser share transport', () => {
     expect(await transport.loadShareContext(signal)).toEqual({ status: expected })
   })
 
+  it.each(['revoked', 'viewer-disabled', 'expired'])('preserves the %s reason when ending a verified share visit', async (reason) => {
+    let active = true
+    const { transport } = scriptedTransport(() => active
+      ? Response.json({ share: shareContext })
+      : Response.json({ error: 'share-unavailable', reason }, { status: 403 }), SHARE_ID)
+    const client = createClient(transport)
+    await expect(client.loadShareContext()).resolves.toEqual(shareContext)
+    active = false
+    await expect(client.loadShareContext()).resolves.toBeUndefined()
+    expect(client.getSnapshot()).toMatchObject({ shareViewStatus: 'expired', denial: reason })
+  })
+
+  it('keeps the generic denial when the Gateway cannot identify the share', async () => {
+    const { transport } = scriptedTransport(() => Response.json({ error: 'share-unavailable', reason: 'not-found' }, { status: 403 }), SHARE_ID)
+    const client = createClient(transport)
+    await client.loadShareContext()
+    expect(client.getSnapshot().shareViewStatus).toBe('expired')
+    expect(client.getSnapshot()).not.toHaveProperty('denial')
+  })
+
   it('parses the share context with and without its optional fields', async () => {
     const full = {
       ...shareContext, mode: 'rw', audience: 'user', runtimeKind: 'project', sessionTitle: '线上故障排查', label: '联调',

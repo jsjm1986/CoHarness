@@ -487,6 +487,12 @@ describe('math among other Markdown', () => {
     expect(children.at(-1)).toMatchObject({ type: 'paragraph', children: [{ value: 'after' }] })
   })
 
+  it('keeps GFM escapes and positions when neither backslash delimiter can close', () => {
+    const source = '\uFEFF- a\r\n\\[\nx\n\\[\n\n> \\(x\n\n[link](a) and \\[b]\n\n~~~math\nx\n~~~\n\n![img](./a b.png)'
+    expect(parseGfmWithMath(source)).toEqual(parseGfm(source))
+    expect(formulas(source + '\n\n\\(y\\)')).toEqual([['inlineMath', 'y']])
+  })
+
   const unclosedOpenerTestBudgetMs = Math.max(30_000, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? 0) || 0)
 
   it('bounds parsing work for repeated unclosed openers', () => {

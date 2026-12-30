@@ -178,6 +178,29 @@ describe('SaveToDocumentsStore', () => {
     },
   )
 
+  it('keeps the destination and retries a failed URL read without uploading the error body', async () => {
+    const fetcher = vi.fn<NonNullable<SaveToDocumentsDeps['fetcher']>>()
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
+      .mockResolvedValueOnce(new Response('report'))
+    const { store, client, onSaved } = makeStore({ fetcher })
+    store.open({ kind: 'url', fileName: 'report.txt', url: 'api/file?id=report' })
+    await waitFor(() => { expect(store.state.getSnapshot().loadingFolders).toBe(false) })
+    store.selectFolder('reports' as UserDocDirectoryIdType)
+    await store.submit()
+    expect(store.state.getSnapshot()).toMatchObject({
+      open: true, saving: false, error: 'HTTP 503', progress: null, selectedDirectoryId: 'reports',
+    })
+    expect(client.upload).not.toHaveBeenCalled()
+    expect(store.toast.getSnapshot()).toBeNull()
+    expect(onSaved).not.toHaveBeenCalled()
+
+    await store.submit()
+    expect(client.upload).toHaveBeenCalledExactlyOnceWith(expect.any(File), 'reports', expect.any(AbortSignal), expect.any(Function))
+    expect(store.toast.getSnapshot()).toMatchObject({ fileName: 'report.txt', destinationLabel: 'reports' })
+    expect(onSaved).toHaveBeenCalledOnce()
+    store.dispose()
+  })
+
   it('keeps the save dialog open when a workspace read fails or returns inline content', async () => {
     const fetcher = vi.fn<NonNullable<SaveToDocumentsDeps['fetcher']>>()
       .mockRejectedValueOnce(new TypeError('fetch failed'))
