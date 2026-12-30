@@ -1,8 +1,8 @@
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { BrowserLeaseId, BrowserProfileId } from '@deepseek-ai/dsh-browser-profile'
-import { createUserMessage, type MessageSourceMap } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { createUserMessage, ToolCallId, type MessageSourceMap, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { AgentToolRegistry, type ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -48,9 +48,13 @@ describe('@deepseek-ai/dsh-tool-browser-profile', () => {
       const act = vi.fn<Context['browserProfiles']['act']>().mockResolvedValue({ kind: 'returned' })
       ctx.provide('browserProfiles', { act } as never)
       await ctx.plugin(toolPlugin)
-      const steer = vi.fn()
-      const inbox = { nextStep: [] as unknown[], nextTurn: [] as unknown[] }
-      const agent = { id: rootSessionId, session: { id: rootSessionId, header: {} }, steer, inbox } as unknown as Agent
+      const steer = vi.fn<Agent['steer']>()
+      const nextTurn: UserMessage[] = []
+      const inbox: Pick<Agent['inbox'], 'nextStep' | 'nextTurn'> = { nextStep: [], nextTurn }
+      const fixture: Pick<Agent, 'id' | 'session' | 'steer'> & { inbox: typeof inbox } = {
+        id: rootSessionId, session: Session.create(rootSessionId), steer, inbox,
+      }
+      const agent = fixture as Agent
       const events = agentEvents(ctx, agent)
       const signal = new AbortController().signal
       let seq = 0
@@ -66,10 +70,17 @@ describe('@deepseek-ai/dsh-tool-browser-profile', () => {
         })
       }
       const stop = (current = signal) => events.serial('agent/turn-stopping', { turn: 1, signal: current })
-      const click = () => ctx.tools.get('browser_action')!.execute({ action: 'click', ref: 'e7' }, { agent, signal } as ToolRunContext)
-      const concludeTurn = vi.fn()
+      const concludeTurn = vi.fn<ToolRunContext['concludeTurn']>()
+      const click = () => {
+        const callId = ToolCallId('click')
+        const args = { action: 'click', ref: 'e7' }
+        return ctx.tools.get('browser_action')!.execute(args, {
+          agent, signal, callId, rootCallId: callId, name: 'browser_action', arguments: args,
+          token: Symbol() as ToolRunContext['token'], deferContext: vi.fn(), concludeTurn,
+        })
+      }
       act.mockResolvedValueOnce({ kind: 'stopped' })
-      await ctx.tools.get('browser_action')!.execute({ action: 'click', ref: 'e7' }, { agent, signal, concludeTurn } as unknown as ToolRunContext)
+      await click()
       expect(concludeTurn).toHaveBeenCalledOnce()
       prompt('核对结果')
       act.mockResolvedValueOnce('Browser control is back with you.')
@@ -102,7 +113,7 @@ describe('@deepseek-ai/dsh-tool-browser-profile', () => {
       ctx.emit('session/event', agent.session, { type: 'step/end' } as SessionEvent)
       prompt('Wrong profile', { kind: 'fixture' })
       expect(await click()).toHaveProperty('page', expect.stringContaining('Look again'))
-      inbox.nextTurn.push('A newer task')
+      nextTurn.push(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'A newer task' }] }))
       await stop()
       expect(steer).toHaveBeenCalledTimes(1)
     } finally { await ctx.fiber.dispose() }

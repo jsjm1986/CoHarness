@@ -8,6 +8,7 @@ import { ToolCallId, createToolResultMessage, createUserMessage, type FileBlock 
 import SessionStore, { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import { COLLABORATION_PREFIX, RESULT_PREFIX, instruction, nextRound, replyAddress, roundStatus, type AgentResult } from '../src/protocol.ts'
 import { threadActivity } from '../src/activity.ts'
 import { chatRoute } from '../src/tool.ts'
@@ -48,11 +49,19 @@ async function setup(meta: { origin?: 'subagent'; delegationDepth?: number } = {
 
 const allow = { id: 'continue-collaboration', selected: ['允许本次协作不限轮次'] }
 
+async function provideQuestions(ctx: Context) {
+  const ask = vi.fn<Context['userQuestions']['ask']>()
+  class Questions extends UserQuestionService {
+    override ask = ask
+  }
+  await ctx.plugin(Questions)
+  return ask
+}
+
 async function exhausted() {
   const state = await setup()
   const { ctx, execute, prompt } = state
-  const ask = vi.fn<Context['userQuestions']['ask']>()
-  ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+  const ask = await provideQuestions(ctx)
   execute.mockImplementation(async (request, _agent, _signal, route) => {
     if (request.action !== 'send' || route?.kind !== 'reply') throw new Error('Expected a reply')
     if (route.review) return { settings: threeRounds, review: true }
@@ -314,8 +323,7 @@ describe('send_thread_message addresses', () => {
 
   it.each([false, true])('requires selection for a partial title or duplicate exact titles (duplicates=%s)', async (duplicates) => {
     const { ctx, execute, prompt, send } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     const chosen = { ...target, outside: 'space' as const, title: duplicates ? 'Build' : 'Build review' }
     const other = { ...chosen, id: 'other', project: 'Release' }
     prompt('Ask “Build” for help')
@@ -340,8 +348,7 @@ describe('send_thread_message addresses', () => {
     ['Ask the chat about shuttles', 'Airport shuttles', 'shuttles', 'Morning shuttles'],
   ])('prefers a user keyword over the previous title in %s and still requires selection', async (text, old, word, title) => {
     const { ctx, execute, prompt, send } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     execute.mockResolvedValueOnce({ settings, items: [{ ...target, title }] }).mockResolvedValueOnce(consultation)
     prompt(text)
     ask.mockResolvedValueOnce({ answers: [{ id: 'choose-chat', selected: ['Library · “' + title + '”'] }] })
@@ -353,8 +360,7 @@ describe('send_thread_message addresses', () => {
 
   it('ranks authorized names by number, rechecks identities across reordering and waits for a human choice', async () => {
     const { ctx, execute, agent, signal, prompt, route } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     const ride = { ...target, title: 'Commute Desk', outside: 'space' as const }
     const finance = { ...target, id: 'foreign', title: 'Expense reports' }
     const exec = { agent, signal, callId: ToolCallId('find') } as ToolRunContext
@@ -381,8 +387,7 @@ describe('send_thread_message addresses', () => {
 
   it('skips an invented keyword and offers the closest matches in model order without preselecting one', async () => {
     const { ctx, execute, agent, signal, prompt, route } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     const items = ['Shuttle planning', 'Expenses', 'Commute Desk'].map((title, i) => ({ ...target, title, id: 'peer-' + String(i) }))
     execute.mockResolvedValue({ settings, items })
     const exec = { agent, signal, callId: ToolCallId('discover') } as ToolRunContext
@@ -399,8 +404,7 @@ describe('send_thread_message addresses', () => {
 
   it('asks for one clue without rescanning the directory when no recommendation fits', async () => {
     const { ctx, execute, agent, signal, prompt, route } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     const exec = { agent, signal, callId: ToolCallId('discover') } as ToolRunContext
     prompt('Find the chat that handles shuttles')
     execute.mockResolvedValueOnce(page).mockResolvedValueOnce({ settings, items: [] })
@@ -416,8 +420,7 @@ describe('send_thread_message addresses', () => {
 
   it('does not offer substitutes or wait for a human for an unavailable explicit destination', async () => {
     const { ctx, execute, prompt, send } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     prompt('Contact session-old')
     execute.mockResolvedValueOnce({ settings, items: [] }).mockResolvedValueOnce(page)
     await expect(send('chat:session-old')).rejects.toThrow('exact destination')
@@ -428,8 +431,7 @@ describe('send_thread_message addresses', () => {
 
   it('never sends to a replacement chat or displays a withdrawn suggestion', async () => {
     const { ctx, execute, agent, signal, prompt, route } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     const exec = { agent, signal, callId: ToolCallId('find') } as ToolRunContext
     prompt('Find the chat that handles releases')
     execute.mockResolvedValueOnce(page).mockResolvedValueOnce({ settings, items: [{ ...target, id: 'replacement' }] })
@@ -442,8 +444,7 @@ describe('send_thread_message addresses', () => {
 
   it('asks for one clue when there is no match and never takes text as authorization', async () => {
     const { ctx, execute, prompt, send } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     prompt('Ask “Checks” about the release')
     execute.mockResolvedValueOnce({ settings, items: [] }).mockResolvedValueOnce({ settings, items: [] }).mockResolvedValueOnce(page)
     ask.mockResolvedValueOnce({ answers: [{ id: 'chat-clue', selected: [], custom: 'Build' }] })
@@ -460,8 +461,7 @@ describe('send_thread_message addresses', () => {
 
   it('discards a choice after another request takes over, including a forged option', async () => {
     const { ctx, execute, prompt, send } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     execute.mockResolvedValue(page)
     prompt('Ask “Bui”')
     ask.mockResolvedValueOnce({ answers: [{ id: 'choose-chat', selected: ['other'] }] })
@@ -486,8 +486,7 @@ describe('send_thread_message addresses', () => {
 
   it.each(['workspace', 'space'] as const)('asks once before contacting a discovered chat in another %s', async (outside) => {
     const { ctx, execute, prompt, send } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     const peer = { settings, items: [{ ...target, outside }] }
     execute.mockImplementation(async request => request.action === 'list' ? peer : consultation)
     prompt('Investigate the failing checks')
@@ -862,8 +861,7 @@ it.each([true, false])('limits both conversation tools to roots and waits on adm
   expect(ctx.sessionProjections.stateOf(agent.session, 'threadActivity')?.active).toEqual([delivery])
   expect(await tool.execute({ timeoutMs: 0 }, exec)).toEqual(snapshot)
   expect(execute.mock.lastCall![0]).toEqual({ ...wait, requestId: sent.messageId, consult: 'd'.repeat(64), timeoutMs: 0 })
-  const ask = vi.fn<Context['userQuestions']['ask']>()
-  ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+  const ask = await provideQuestions(ctx)
   prompt('Ask “Bui” about tests')
   ask.mockResolvedValueOnce({ answers: [{ id: 'choose-chat', selected: ['Library · “Build”'] }] })
   execute.mockResolvedValueOnce(page).mockResolvedValueOnce(admitted({ step: 1, limit: 2, consult: 'e'.repeat(64) }))
@@ -1067,8 +1065,7 @@ describe('consultation and task consent', () => {
     '请联系「Build」，让 Release 发布版本。',
   ])('previews a proposed change without a direct assignment in %s', async (text) => {
     const { ctx, execute, prompt, route, agent, signal } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     prompt(text)
     execute.mockImplementation(async request => request.action === 'list' ? page : admitted({ step: 1, limit: 2 }))
     ask.mockResolvedValueOnce({ answers: [] })
@@ -1089,8 +1086,8 @@ describe('consultation and task consent', () => {
     ['更新', 'chat:opaque', '请让「更新」更新了什么'],
   ] as const)('keeps the task text intact for %s via %s in %s', async (title, address, text) => {
     const { ctx, execute, prompt, route, agent, signal } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>().mockResolvedValueOnce({ answers: [] })
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
+    ask.mockResolvedValueOnce({ answers: [] })
     prompt(text)
     execute.mockImplementation(async request => request.action === 'list'
       ? { settings, items: [{ ...target, title }] } : admitted({ step: 1, limit: 2 }))
@@ -1138,8 +1135,7 @@ describe('consultation and task consent', () => {
 
   it.each(['change', 'consult'] as const)('keeps the original %s decision when the directory changes', async (intent) => {
     const { ctx, execute, route, agent, signal, prompt } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     let destination = intent === 'change' ? { ...target, title: 'Other' } : { ...target, outside: 'workspace' as const }
     const policy = { ...settings, crossWorkspace: true }
     execute.mockImplementation(async request => request.action === 'list' ? { settings: policy, items: [destination] }
@@ -1173,8 +1169,7 @@ describe('consultation and task consent', () => {
 
   it('reuses an approved message only for its exact text after a rename', async () => {
     const { ctx, execute, route, agent, signal, prompt } = await setup()
-    const ask = vi.fn<Context['userQuestions']['ask']>()
-    ctx.provide('userQuestions', { ask } as unknown as Context['userQuestions'])
+    const ask = await provideQuestions(ctx)
     let title = 'Other'
     execute.mockImplementation(async req => req.action === 'list'
       ? { settings, items: [{ ...target, title }] } : admitted({ step: 1, limit: 2 }))

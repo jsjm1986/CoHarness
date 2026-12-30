@@ -6,7 +6,9 @@ import { mountRescueLogin } from './rescue-login.ts'
 
 /** Browser entry and optional online administration origin for a node-owned Host. */
 export interface Config {
+  /** Enable the local rescue sign-in on an independent maintenance Host. */
   independentSteward?: boolean
+  /** Optional credential-free HTTPS origin for online administration in the independent profile. */
   managementUrl?: string
 }
 

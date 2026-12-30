@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/config-catalog.md
 document:
-  en: 8a7196f3212433797ab1b8a70caafc21a6e64b78
-  zh: 3542ac860ea8aa36b0b6e65311526475fcbb3b4e
+  en: c13da19dab8c9741d6088be1313df67e718410ae
+  zh: 4aa99a93ecfeab1309b7cca3734d0914840b6e16
 /:
   en: 0977df2d5eaa10e9
   zh: de18ef966e262873

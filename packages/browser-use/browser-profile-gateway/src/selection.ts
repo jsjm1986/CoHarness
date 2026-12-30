@@ -104,7 +104,11 @@ const statusSuffix = new RegExp(
  */
 export function profilePicker(
   missing: ProfileName | undefined, profiles: readonly AuthorizedBrowserProfile[], questions: readonly AskUserQuestionItem[],
-) {
+): {
+  question: AskUserQuestionItem & { options: NonNullable<AskUserQuestionItem['options']> }
+  catalog: ProjectQuestionChoices
+  confirm(answer: AskUserQuestionAnswer): ProfileName | undefined
+} | undefined {
   const [question] = questions
   if (questions.length !== 1 || !question?.options || question.intent || question.multiSelect || missing?.requestedName === '') return
   const choices = new Map<string, ProfileName>()

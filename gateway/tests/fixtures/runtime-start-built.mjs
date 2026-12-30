@@ -44,6 +44,16 @@ try {
     maxQueuedPerProject: 8, maxQueuedBytes: 65_536, maxWaitMs: 60_000,
   })
   await budget.configure()
+  const { rows: [serving] } = await pool.query(
+    "SELECT maintenance_epoch FROM harness.cluster_control WHERE organization_id=$1 AND mode='serving'",
+    [organizationId],
+  )
+  assert.ok(serving, 'the configured organization must be serving')
+  const maintenanceEpoch = BigInt(serving.maintenance_epoch)
+
+  function observeNormalPressure() {
+    return budget.observe({ capturedAt: performance.now(), maintenanceEpoch, cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+  }
 
   async function state(generation) {
     return (await pool.query('SELECT allocation_state FROM harness.instances WHERE organization_id=$1 AND user_id=$2 AND generation=$3',
@@ -84,7 +94,7 @@ try {
     [organizationId, context.nodeId])
   const first = start(firstGeneration)
   await waitForPressure(firstGeneration, first)
-  await budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+  await observeNormalPressure()
   assert.deepEqual(await first, { admitted: true })
   assert.equal(await state(firstGeneration), 'possible')
   await repository.markReady(target, firstGeneration)
@@ -105,7 +115,7 @@ try {
 
   await repository.markStopped(target, secondGeneration)
   const thirdGeneration = await repository.beginStart(target, Date.now(), Buffer.alloc(32, 3), 'explicit')
-  await budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+  await observeNormalPressure()
   const statements = []
   const observedPool = new Proxy(pool, { get(actualPool, key) {
     if (key === 'connect') return async () => {

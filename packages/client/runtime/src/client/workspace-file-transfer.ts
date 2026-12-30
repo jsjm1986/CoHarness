@@ -232,7 +232,9 @@ export function isAttachmentResponse(response: Response): boolean {
  * @param outcome - result of attempting to start the download.
  * @returns the notice key for the requesting surface.
  */
-export function browserDownloadNotice(outcome: WorkspaceFileDownloadOutcome) {
+export function browserDownloadNotice(
+  outcome: WorkspaceFileDownloadOutcome,
+): 'download.started' | 'download.denied' | 'download.missing' | 'download.failed' {
   if (outcome.ok) return 'download.started'
   if (outcome.status === 401 || outcome.status === 403) return 'download.denied'
   if (outcome.status === 404) return 'download.missing'

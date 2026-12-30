@@ -29,7 +29,7 @@ interface ParsedArgs {
 }
 
 /** One validated slice (`index`/`total`, 1-based) of the full web snapshot inventory. */
-export interface WebSnapshotShard {
+interface WebSnapshotShard {
   readonly index: number
   readonly total: number
 }

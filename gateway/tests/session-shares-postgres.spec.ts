@@ -457,8 +457,9 @@ describePg('PostgreSQL session shares', () => {
     const first = await sync(full,['HEAD','GET'])
     expect(first).toMatchObject({ revision:1,size:16,sync_issue:'retry' })
     expect(await sync(full,['HEAD'])).toEqual(first)
-    for (const metadata of [{}, { 'content-length':'4e1' }, { ...full,'content-encoding':'gzip' },
-      { ...full,'content-range':'bytes 0-47/64' }, { 'content-length':'1' }]) {
+    const unreliableHeaders: Record<string, string>[] = [{}, { 'content-length':'4e1' }, { ...full,'content-encoding':'gzip' },
+      { ...full,'content-range':'bytes 0-47/64' }, { 'content-length':'1' }]
+    for (const metadata of unreliableHeaders) {
       expect(await sync(metadata,['HEAD','GET'])).toEqual(first)
     }
     // A concurrent observer can clear the retry while the transfer is in progress.

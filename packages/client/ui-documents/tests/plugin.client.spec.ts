@@ -5,8 +5,7 @@ import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { UserDocRef } from '@deepseek-ai/dsh-userdoc'
 import { ArtifactShareOverlay } from '../src/client/ArtifactShareDialog.tsx'
-import { DocumentsButton } from '../src/client/DocumentsButton.tsx'
-import type { DocumentsButtonInjected } from '../src/client/DocumentsButton.tsx'
+import { DocumentsButton, type DocumentsButtonInjected } from '../src/client/DocumentsButton.tsx'
 import { DocumentsOverlay } from '../src/client/DocumentsOverlay.tsx'
 import { apply, inject } from '../src/client/index.ts'
 
@@ -58,7 +57,7 @@ describe('ui-documents apply', () => {
       docId: 'folder/report.pdf', path: '/documents/folder/report.pdf', name: 'report.pdf',
       bytes: 10, mediaType: 'application/pdf', modifiedAt: 1,
     } as UserDocRef
-    const injected = picker!.inject!() as unknown as DocumentsButtonInjected
+    const injected: Pick<DocumentsButtonInjected, 'attachDocument'> = picker!.inject!()
     expect(injected.attachDocument?.(ref)).toBe(true)
     expect(attachDocument).toHaveBeenCalledWith('session-1', ref)
     expect(injected.attachDocument?.(ref, 'session-2' as SessionId)).toBe(true)

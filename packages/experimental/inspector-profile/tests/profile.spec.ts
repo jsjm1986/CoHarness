@@ -17,12 +17,13 @@ describe('Inspector profile bundle', () => {
       '@deepseek-ai/dsh-experimental-inspector': 'workspace:*',
       '@deepseek-ai/dsh-experimental-session-inspector': 'workspace:*',
     })
+    const disabledExpression: unknown = expect.any(String)
     expect(parseEntryYaml(readFileSync(new URL(`../${manifest.dsh.bundle.patch}`, import.meta.url), 'utf8'))).toEqual([{ id: 'modules', config: { applicationBatchGroups: [[
       '@deepseek-ai/dsh-experimental-inspector', '@deepseek-ai/dsh-experimental-session-inspector',
     ]] } }, { insert: [
       {
         id: 'experimental-inspector', name: '@deepseek-ai/dsh-experimental-inspector',
-        disabled: { __jsExpr: expect.any(String) as unknown }, config: { captureFetch: true },
+        disabled: { __jsExpr: disabledExpression }, config: { captureFetch: true },
       },
       { id: 'session-inspector', name: '@deepseek-ai/dsh-experimental-session-inspector' },
     ] }])

@@ -15,6 +15,7 @@ interface Decision {
   answer?: QuestionAnswer & { version: number; actorDisplayName?: string; actorUserId: number }
 }
 
+/** A submission or withdrawal identified by its request ID and the decision version it targets. */
 export interface DecisionOperation {
   id: string
   version: number

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-08-10-vendor-package-rescope.md
 document:
-  en: 3ad442a681229b7b9df8feb1c487a925b6123f23
-  zh: 276c94ac9e7d755c02e325f4a4657e21a8bd6ab9
+  en: ac45715418773e6d0d7b8f665e357e7231d0b6ff
+  zh: ad0a563a8c87e11ba0b065574585d9970fc880ac
 /agent-note-rescope-vendored-cordis-into-deepseek-ai:
   en: 3e75d288ea778725
   zh: 9b2366f7d3d628d9
@@ -12,8 +12,8 @@ document:
   en: 3f83ef28bc30e6e8
   zh: d29e1e021d714d76
 /agent-note-rescope-vendored-cordis-into-deepseek-ai/decision:
-  en: 048d6a1cacb260a6
-  zh: eb880a55437cecb7
+  en: be1bb6f31f55dc63
+  zh: 02842a564ef0ddf3
 /agent-note-rescope-vendored-cordis-into-deepseek-ai/consequences:
   en: 07ce3d3049f09b60
   zh: 57871265b877ece2
