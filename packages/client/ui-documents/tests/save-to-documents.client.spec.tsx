@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DeploymentContextSnapshot, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { UserDocLocationPage } from '@deepseek-ai/dsh-userdoc'
-import type { UserDocDirectoryIdType, UserDocDirectoryRef, UserDocScope } from '../src/client/documents-client.ts'
+import { UserDocHttpError, type UserDocDirectoryIdType, type UserDocDirectoryRef, type UserDocScope } from '../src/client/documents-client.ts'
 import { en } from '../src/client/locales.ts'
 import { SaveToDocumentsDialog } from '../src/client/SaveToDocumentsDialog.tsx'
 import { isValidDocumentEntryName, SaveToDocumentsStore, type SaveToDocumentsDeps } from '../src/client/save-store.ts'
@@ -92,6 +92,7 @@ function makeStore(overrides: Partial<SaveToDocumentsDeps> = {}) {
       personalScope: () => translate('save.scope.personal'),
       projectPending: id => translate('scope.projectPending', { id: String(id) }),
       rootFolder: () => translate('breadcrumb.root'),
+      sourceUnavailable: () => translate('save.sourceUnavailable'),
     },
     ...overrides,
   })
@@ -153,7 +154,7 @@ describe('SaveToDocumentsStore', () => {
     await store.submit()
     expect(fetcher).toHaveBeenCalledWith(
       'api/workspaceFiles.download?sessionId=s1&path=docs%2Fnotes.md&dshPrincipal=1',
-      expect.objectContaining({ method: 'GET', credentials: 'same-origin' }),
+      expect.objectContaining({ method: 'GET', credentials: 'same-origin', mode: 'same-origin', redirect: 'error' }),
     )
     expect(client.upload).toHaveBeenCalledWith(expect.any(File), 'archive', expect.any(AbortSignal), expect.any(Function))
     expect(store.state.getSnapshot().open).toBe(false)
@@ -162,6 +163,34 @@ describe('SaveToDocumentsStore', () => {
 
     store.dismissToast()
     expect(store.toast.getSnapshot()).toBeNull()
+    store.dispose()
+  })
+
+  it.each([[507, 'modal.upload.error.storage'], [403, 'modal.upload.error.denied']] as const)(
+    'uses the shared localized upload message for a rejected save (%i)', async (status, key) => {
+      const { store, client } = makeStore()
+      client.upload.mockRejectedValueOnce(new UserDocHttpError(status, 'Server diagnostic'))
+      store.open({ kind: 'text', fileName: 'report.txt', mediaType: 'text/plain', text: 'result' })
+      await waitFor(() => { expect(store.state.getSnapshot().loadingFolders).toBe(false) })
+      await store.submit()
+      expect(store.state.getSnapshot()).toMatchObject({ open: true, saving: false, error: { key } })
+      expect(client.upload).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('keeps the save dialog open when a workspace read fails or returns inline content', async () => {
+    const fetcher = vi.fn<NonNullable<SaveToDocumentsDeps['fetcher']>>()
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(new Response('preview', { headers: { 'content-disposition': 'inline; filename="attachment.txt"' } }))
+    const { store, client } = makeStore({ fetcher })
+    store.open({ kind: 'workspace-file', sessionId: 's1' as SessionId, path: 'report.txt' })
+    await waitFor(() => { expect(store.state.getSnapshot().loadingFolders).toBe(false) })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await store.submit()
+      expect(store.state.getSnapshot()).toMatchObject({ open: true, error: translate('save.sourceUnavailable') })
+    }
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(client.upload).not.toHaveBeenCalled()
     store.dispose()
   })
 
@@ -331,9 +360,9 @@ describe('SaveToDocumentsStore', () => {
 
     // Workspace download HTTP 503 and non-attachment HTML error
     await local.submit()
-    expect(local.state.getSnapshot().error).toBe('HTTP 503')
+    expect(local.state.getSnapshot().error).toBe(translate('save.sourceUnavailable'))
     await local.submit()
-    expect(local.state.getSnapshot().error).toContain('unavailable')
+    expect(local.state.getSnapshot().error).toBe(translate('save.sourceUnavailable'))
 
     // External https URL with explicit mediaType & relative URL without privateResourceUrl & empty blob type
     local.open({ kind: 'url', fileName: 'ext.png', url: 'https://cdn.example/ext.png', mediaType: 'image/png' })
@@ -510,7 +539,7 @@ describe('SaveToDocumentsStore', () => {
     const bare = new SaveToDocumentsStore({
       connection: {},
       getDeployment: () => ({ phase: 'ready', showComputer: false, aggregateComputers: true }),
-      labels: { personalScope: () => 'P', projectPending: id => `#${String(id)}`, rootFolder: () => 'R' },
+      labels: { personalScope: () => 'P', projectPending: id => `#${String(id)}`, rootFolder: () => 'R', sourceUnavailable: () => 'Unavailable' },
     })
     bare.open({ kind: 'text', fileName: 'b.txt', mediaType: 'text/plain', text: 'x' })
     await waitFor(() => { expect(bare.state.getSnapshot().loadingFolders).toBe(false) })
@@ -652,6 +681,7 @@ describe('SaveToDocumentsDialog', () => {
 
     // Loading folders, folder error + retry, reading-source, verifying, uploading progress
     for (const [extraState, expectedText] of [
+      [{ error: { key: 'modal.upload.error.storage' } }, translate('save.failed', { message: translate('modal.upload.error.storage') })],
       [{ loadingFolders: true, selectedScopeKey: null }, 'Loading folders…'],
       [{ foldersError: true }, 'Could not load destination folders. Try again.'],
       [{ noWritableScope: true }, 'No writable document space is available.'],

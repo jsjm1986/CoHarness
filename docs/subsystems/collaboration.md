@@ -598,6 +598,15 @@ interactive(): GatewayRequestPrincipal | undefined
 requireCurrent(): GatewayRequestPrincipal
 
 /**
+ * Check the Gateway's permission for one forwarded change. Directory grants still apply.
+ * @param sessionId - Chat executing the tool.
+ * @param requestId - Inbox receipt from the current user message.
+ * @param content - Original blocks from that message.
+ * @returns Whether this exact delivery may request a workspace file change.
+ */
+verifyWorkspaceWrite(sessionId: SessionId, requestId: string, content: UserMessage['content']): boolean
+
+/**
  * Publish one pending lazy-creation capability for other Gateway Consumers.
  * @param sessionId - project root whose first append will materialize it.
  * @param authorization - in-flight or resolved capability, or a provider-owned acquisition function.
@@ -630,7 +639,7 @@ async adoptResourceRegistration(registration: PreloadedResourceRegistration, sig
 request(path: string, options: GatewayRuntimeRequestInit = {}): Promise<Response>
 ```
 
-Types: [SessionId](core.md)
+Types: [SessionId](core.md) · [UserMessage](session.md)
 
 Source: [`packages/context/gateway-runtime/src/index.ts`](../../packages/context/gateway-runtime/src/index.ts)
 
@@ -704,6 +713,23 @@ Authenticate one index, `/api`, or upgrade request through a deployment provider
  * @returns the provider's admission decision, or undefined to defer.
  */
 'connection/authenticate'( request: ConnectionAuthenticationRequest, ): 'allow' | 'deny' | undefined
+```
+
+Source: [`packages/client/connection/src/index.ts`](../../packages/client/connection/src/index.ts)
+
+<a id="connectionbrowser-cookie-scope--bail"></a>
+
+#### `connection/browser-cookie-scope` — bail
+
+Bind browser cookies to a local deployment's current credential generation.
+
+```ts cordis-catalog
+/**
+ * Bind browser cookies to a local deployment's current credential generation.
+ * @mode bail
+ * @returns a stable generation identifier or undefined for normal cookie lifetime.
+ */
+'connection/browser-cookie-scope'(): string | undefined
 ```
 
 Source: [`packages/client/connection/src/index.ts`](../../packages/client/connection/src/index.ts)

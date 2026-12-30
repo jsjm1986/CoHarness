@@ -3,13 +3,16 @@
  * cordis service. Non-session capabilities (Schedule, …) resolve a Session
  * identity to its live Agent through it — resuming a cold identity when the
  * composition allows — instead of duplicating the resolver's live/ownership/
- * admission rules. The file carries only the contract so consumers that do
- * not mount the rest of this package can reference it without a project
- * cycle: `agent-lookup.ts` owns the implementation.
+ * admission rules. The controller and branch reset are available without
+ * mounting the other remotes. `agent-lookup.ts` owns the resolver.
  *
  * @module @deepseek-ai/dsh-api-remotes/session-controller
  */
 
+import type {} from '@deepseek-ai/dsh-goal'
+import type {} from '@deepseek-ai/dsh-plan-mode'
+import type {} from '@deepseek-ai/dsh-tool-todo'
+import type {} from '@deepseek-ai/dsh-session-projection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
@@ -59,5 +62,33 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Host Session resolution shared with non-session capabilities. */
     sessionController: ApiSessionController
+  }
+}
+
+/**
+ * Clear the new branch's inbox and any inherited work. A reminder can survive
+ * the turn boundary that resets the visible checklist.
+ * @param agent - The unpublished branch, after its preset is installed.
+ * @param hasUnfinishedTodo - Whether the seed left any reminder active.
+ */
+export function resetSideBranch(agent: Agent, hasUnfinishedTodo: boolean): void {
+  const ctx = agent.ctx
+  agent.inbox.clear()
+  const { session } = agent
+  const { todos, plan, goal } = ctx.sessionProjections.getProjections(session, ['todos', 'plan', 'goal']).values
+  if ((todos?.length ?? 0) > 0 || hasUnfinishedTodo) {
+    session.append('todo/write', { todos: [] })
+  }
+  if (plan?.active === true || plan?.pending === true) {
+    session.append('plan/mode', { active: false })
+  }
+  if (goal != null) {
+    session.append('goal/change', {
+      kind: 'goal/change',
+      version: 1,
+      operation: 'clear',
+      cleared: { id: goal.goal.id, revision: goal.goal.revision + 1 },
+      clearedAt: Math.max(Date.now(), goal.updatedAt),
+    })
   }
 }

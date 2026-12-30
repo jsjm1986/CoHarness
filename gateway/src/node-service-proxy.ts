@@ -14,6 +14,7 @@ import type { RuntimeCatalogEntry, RuntimeId, RuntimeNodeId } from './runtime-ca
 import type { RuntimePlacement, RuntimeSelection } from './runtime-router.ts'
 import { parseCookies, SCOPE_COOKIE, SESSION_COOKIE } from './server.ts'
 import { RuntimeCatalogError } from './runtime-catalog.ts'
+import { permissionLane } from './resource-access.ts'
 import { nodeUuidSchema } from './node-access.ts'
 import { NODE_SERVICE_ASSET_GENERATION_HEADER, NODE_SERVICE_TARGET_HEADER, NodeServiceError, RELEASE_COMBO_DIGEST_HEADER } from './node-service-stream.ts'
 import { FORWARDED_PRINCIPAL_HEADER, type PersonalReadAdmission } from './forwarded-principal.ts'
@@ -46,7 +47,7 @@ export interface NodeServiceProxyDirectory {
 interface Target { nodeId: RuntimeNodeId; runtimeId?: RuntimeId; projectId?: number; shareId?: string; resetCookie?: string;
   /** Authorized environment and verified scope target, when resolution already ran. */
   environment?: RuntimeCatalogEntry; resolvedTarget?: 'personal' | `project:${number}` }
-interface Active extends Target { userId: number; documentContent?: boolean; abort(): void }
+interface Active extends Target { userId: number; documentContent?: boolean; permissionWrite?: boolean; abort(): void }
 
 /** Identify forwarded document byte-transfer paths cancelled on catalog state or ownership changes. */
 function isForwardedDocumentContentPath(pathname: string): boolean {
@@ -221,7 +222,8 @@ export class GatewayNodeServiceProxy {
   }
 
   /**
-   * Immediately abort matching forwarded HTTP/WebSocket operations and drain idle transports on node/global invalidation.
+   * Abort matching forwarded operations and drain idle transports on node/global invalidation.
+   * A node qualification change leaves the audited Admin policy write eligible to return its result.
    * @param subject - revoked user, project, node, or organization scope (such as explicit logout or permission revocation).
    */
   invalidate(subject: AccessInvalidationSubject): void {
@@ -244,6 +246,9 @@ export class GatewayNodeServiceProxy {
       if (subject.nodeId !== undefined && subject.nodeId !== operation.nodeId) continue
       if (subject.userId !== undefined && subject.userId !== operation.userId) continue
       if (subject.projectId !== undefined && subject.projectId !== operation.projectId) continue
+      // Committing a qualification invalidates the operator's own node access before the audit and reply.
+      // Only the administrator-checked decision can finish. Account and node revocations still cancel it.
+      if (operation.permissionWrite && subject.userId !== undefined && subject.nodeId !== undefined && !subject.restartRuntime) continue
       operation.abort()
     }
   }
@@ -492,6 +497,7 @@ export class GatewayNodeServiceProxy {
       ...target,
       userId: typeof actor === 'number' ? actor : actor.id,
       documentContent: isForwardedDocumentContentPath(pathname),
+      permissionWrite: req.method === 'POST' && permissionLane(pathname) !== undefined,
       abort: () => { owner.abort() },
     }
     this.active.add(active)

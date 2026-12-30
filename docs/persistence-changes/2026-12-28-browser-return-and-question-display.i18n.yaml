@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for 2026-12-28-browser-return-and-question-display.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-28-browser-return-and-question-display.md
+document:
+  en: f4ab866a176d88eb47b64a215dcc8049a2d9fa6e
+  zh: 47d2b403f0a8ec363771dcd86b223c8086a6622a
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-28-browser-return-and-question-display:
+  en: d84df003b386a042
+  zh: 70aeee9e077c46a6
+/2026-12-28-browser-return-and-question-display/summary:
+  en: 6fe42056b296461d
+  zh: 465fa3768fcfcc67
+/2026-12-28-browser-return-and-question-display/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-28-browser-return-and-question-display/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-28-browser-return-and-question-display/compatibility:
+  en: 700b6b4345a0aa4d
+  zh: 5b717fcfdf425b07
+/2026-12-28-browser-return-and-question-display/verification:
+  en: b3a7473c79ab0519
+  zh: 94e880a417b5480e
+/2026-12-28-browser-return-and-question-display/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

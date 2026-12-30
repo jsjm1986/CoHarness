@@ -1,13 +1,14 @@
 /** Runtime-owned permits retained through execution cancellation and confirmed cleanup. @module */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Service, Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import ResourceBudget, { ResourceAdmissionError, type ResourceLease, type ResourceOperationId, type ResourceRequest } from '@deepseek-ai/dsh-resource-budget'
+import ResourceBudget, { ResourceAdmissionError, type ResourceLease, type ResourceOperationId, type ResourceRequest, type SharedResourceRequest, type SharedResourceLease } from '@deepseek-ai/dsh-resource-budget'
 import {
   RESOURCE_ACTIVE_MODEL_CHECK_HEADER, RESOURCE_CHANGE_CURSOR_HEADER, RESOURCE_CHANGE_WAIT_TIMING_HEADER, RESOURCE_GRANT_AGE_HEADER,
   RESOURCE_INGRESS_TIMING_HEADER, RESOURCE_MESSAGE_MAX_BYTES, RESOURCE_PHASE_TIMING_HEADER,
   RESOURCE_POLL_MAX_OPERATIONS, RESOURCE_QUALIFIED_GRANT_HEADER,
+  sharedReceiptSchema, sharedFinishAckSchema, sharedObservationSchema,
   resourceErrorSchema, resourceFinishAckSchema, resourceRegistrationSchema,
   resourceStatusSchema, type ResourceOrigin, type ResourcePolicy, type ResourceStatus, type ResourceWireRequest,
 } from '@deepseek-ai/dsh-resource-budget/wire'
@@ -315,6 +316,65 @@ export class GatewayResourceBudget extends ResourceBudget {
   acquire(request: ResourceRequest): Promise<ResourceLease> {
     // Keep the caller for authority reads. Rescheduled polling belongs to the provider and must not retain nested caller shadows.
     return this.owner.acquire(this.ctx, request)
+  }
+
+  override async reserveShared(request: SharedResourceRequest): Promise<SharedResourceLease> {
+    const policy = this.policy
+    if (!policy || !this.available()) throw new ResourceAdmissionError('unavailable', 'Resource admission is unavailable.')
+    const { sessionId, scopeId } = request
+    const keys = request.resources.map(name => createHash('sha256').update(JSON.stringify([request.sshTarget, name])).digest('hex'))
+    const path = 'shared-resources'
+    const active = AbortSignal.any([request.signal, this.lifetime.signal])
+    active.throwIfAborted()
+    // Never replay an unacknowledged queue insertion. The server expires its temporary ticket.
+    const { id } = sharedReceiptSchema.parse(await this.post(path, { action: 'queue', sessionId, scopeId, keys }, undefined, active))
+    const monitor = new AbortController()
+    const watching = AbortSignal.any([monitor.signal, this.lifetime.signal])
+    const exchange = async (action: string, value: object, signal?: AbortSignal): Promise<unknown> => {
+      for (;;) {
+        signal?.throwIfAborted()
+        try {
+          return await this.post(action, value, this.shutdownDeadline, signal)
+        } catch (error) {
+          if (this.closed
+            || !(error instanceof ResourceTransportError || (error instanceof ResourceHttpError && error.status >= 500))) throw error
+          await delay(policy.sampleMs, undefined, { signal, ref: false })
+        }
+      }
+    }
+    const release = () => {
+      if (monitor.signal.aborted) return
+      monitor.abort()
+      this.track(exchange(path + '/finish', { id }).then((result) => { sharedFinishAckSchema.parse(result) })
+        .catch(() => { this.ctx.logger.warn('Gateway could not confirm shared resource release') }))
+    }
+    const waitMs = Math.floor(this.owner.config.requestTimeoutMs / 2)
+    const observe = async (phase: 'confirm' | 'waiting' | 'held', signal: AbortSignal) =>
+      sharedObservationSchema.parse(await exchange(path, { action: 'observe', id, sessionId, scopeId, phase, waitMs }, signal))
+    const watch = async (notify: () => void) => {
+      try {
+        while (!watching.aborted) {
+          const state = await observe('held', watching)
+          if (!state.held) throw new Error('Lost reservation')
+          if (state.contended) {
+            if (!watching.aborted) notify()
+            return
+          }
+        }
+      } catch {
+        if (!watching.aborted) this.ctx.logger.warn('Gateway shared resource notifications unavailable')
+      }
+    }
+    try {
+      let state = await observe('confirm', active)
+      const waited = !state.held
+      while (!state.held) state = await observe('waiting', active)
+      active.throwIfAborted()
+      return { waited, contended: state.contended, watch, release }
+    } catch (error) {
+      release()
+      throw error
+    }
   }
 
   private async acquireForCaller(caller: Context, request: ResourceRequest): Promise<ResourceLease> {
@@ -852,7 +912,8 @@ export class GatewayResourceBudget extends ResourceBudget {
     let acknowledged = false
     let failure: ResourceAdmissionError | undefined
     try {
-      response = await this.owner.runtime.request(`/internal/runtime/resources/${route}`, {
+      const path = route.startsWith('shared-resources') ? `/internal/runtime/${route}` : `/internal/runtime/resources/${route}`
+      response = await this.owner.runtime.request(path, {
         method: 'POST', headers: { 'content-type': 'application/json',
           ...(observation === undefined ? {} : { 'x-dsh-operation-id': observation.operationId }),
           ...(confirmingModel ? { [RESOURCE_ACTIVE_MODEL_CHECK_HEADER]: '1' } : {}),

@@ -113,6 +113,7 @@ describe('WorkspaceFileBrowser remote download, save, and upload', () => {
       error: 'Error',
       reload: 'Reload',
       download: 'Download',
+      downloadFailed: 'Download failed',
       saveToDocuments: 'Save to Docs',
       upload: 'Upload file',
       uploading: 'Uploading…',
@@ -137,13 +138,13 @@ describe('WorkspaceFileBrowser remote download, save, and upload', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download report.md' }))
     await waitFor(() => { expect(download).toHaveBeenCalledTimes(1) })
 
-    // Download failures surface Error and fallback message
+    // Transfer failures use the localized operation label.
     download.mockRejectedValueOnce(new Error('Denied'))
     fireEvent.click(screen.getByRole('button', { name: 'Download report.md' }))
-    expect(await screen.findByText('Denied')).toBeTruthy()
+    expect(await screen.findByText('Download failed')).toBeTruthy()
     download.mockRejectedValueOnce('plain-download-err')
     fireEvent.click(screen.getByRole('button', { name: 'Download report.md' }))
-    expect(await screen.findByText('Error')).toBeTruthy()
+    expect(await screen.findByText('Download failed')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Save to Docs report.md' }))
     expect(saveToDocuments).toHaveBeenCalledTimes(1)
@@ -162,10 +163,10 @@ describe('WorkspaceFileBrowser remote download, save, and upload', () => {
     await waitFor(() => { expect(upload).toHaveBeenCalledTimes(1) })
     await waitFor(() => { expect(list).toHaveBeenCalledTimes(2) })
 
-    // Upload failure surfaces Error, uploadFailed, and error fallback
+    // An upload error leaves the file list usable.
     upload.mockRejectedValueOnce(new Error('Too big'))
     fireEvent.change(input, { target: { files: [file] } })
-    expect(await screen.findByText('Too big')).toBeTruthy()
+    expect(await screen.findByText('Upload failed')).toBeTruthy()
 
     upload.mockRejectedValueOnce('non-error-upload')
     fireEvent.change(input, { target: { files: [file] } })

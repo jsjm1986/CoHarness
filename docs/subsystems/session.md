@@ -1237,7 +1237,7 @@ One host-wide registration. No session subscription, timer or directory read run
 
 ```ts cordis-catalog
 /**
- * Manage the caller's chat collaboration switches.
+ * Manage the caller's collaboration switches or read one authorized partner title.
  * @param request - a browser operation scoped to the current authenticated transport.
  * @returns effective account settings.
  */

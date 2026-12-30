@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
+import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { PreparedSessionApi } from '../src/client/prepare-runtime.ts'
 import { PromptRecovery, promptInputProof } from '../src/client/prompt-recovery.ts'
 import { Session } from '../src/client/sessions/session.ts'
@@ -87,6 +88,54 @@ function submit(session: Session, text: string) {
   const echo = session.beginSubmission({ mode: 'queue', text, images: [] })
   return session.prompt([{ type: 'text', text }], 'queue', undefined, echo.requestId)
 }
+
+const preview = RpcId(`browser-use.temporary.new.new.${'a'.repeat(32)}`)
+const selected = RpcId(`browser-use.${target.runtimeId}.${target.nodeId}.${'B'.repeat(32)}.${'c'.repeat(32)}`)
+
+it('confirms successive sidebar commands and a normal message in the same tab', async () => {
+  const f = fixture(), session = f.open()
+  f.mode('ready')
+  try {
+    for (const id of [preview, selected, RpcId('x'.repeat(256))]) {
+      expect((await session.prompt([{ type: 'text', text: 'Read this page' }], 'queue', undefined, id)).ok).toBe(true)
+      expect(f.store.data.size).toBe(0)
+    }
+    expect((await submit(session, '继续')).ok).toBe(true)
+    expect(f.calls.map(call => call.path)).toEqual(['prompt', 'prompt', 'prompt', 'prompt'])
+    expect(f.committed.size).toBe(4)
+  } finally { session.dispose() }
+})
+
+it('checks the original sidebar receipt after a lost response without submitting the action twice', async () => {
+  const f = fixture(), session = f.open()
+  const send = () => session.prompt([{ type: 'text', text: '核对一次' }], 'queue', undefined, selected)
+  try {
+    expect((await send()).ok).toBe(false)
+    f.mode('ready')
+    expect((await send()).ok).toBe(true)
+    expect(f.calls.map(call => [call.path, call.id])).toEqual([['prompt', selected], ['status', selected], ['status', selected]])
+    expect(f.store.data.size).toBe(0)
+  } finally { session.dispose() }
+})
+
+it('refuses empty or oversized stored request IDs before contacting the Runtime', async () => {
+  const f = fixture(), session = f.open()
+  try {
+    for (const id of ['', 'x'.repeat(257)]) {
+      expect((await session.prompt([{ type: 'text', text: 'keep this draft' }], 'queue', undefined, RpcId(id))).ok).toBe(false)
+    }
+    expect(f.calls).toEqual([])
+    expect(f.store.data.size).toBe(0)
+    expect((await submit(session, 'keep this draft')).ok).toBe(false)
+    const [key, raw] = [...f.store.data][0]!
+    const sent = f.calls.length
+    for (const id of ['', 'x'.repeat(257), 123]) {
+      f.store.setItem(key, JSON.stringify({ ...JSON.parse(raw), id }))
+      expect((await submit(session, 'keep this draft')).ok).toBe(false)
+      expect(f.calls).toHaveLength(sent)
+    }
+  } finally { session.dispose() }
+})
 
 it('claims an empty receipt lock for the visible authenticated Session before send and releases an unused claim on leaving', async () => {
   const f = fixture()

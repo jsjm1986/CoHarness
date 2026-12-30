@@ -16,6 +16,7 @@ assert.ok(root)
 const directoryCase = process.env.LOCAL_WEB_DIRECTORY_CASE
 const documentCase = process.env.LOCAL_WEB_DOCUMENT_CASE
 const threads = process.env.LOCAL_WEB_THREADS === '1'
+const browserCase = process.env.LOCAL_WEB_BROWSER_PROFILES === '1'
 assert.ok(documentCase === undefined || documentCase === 'normal')
 assert.ok(directoryCase === undefined || directoryCase === 'readonly' || directoryCase === 'empty' || directoryCase === 'replacement')
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
@@ -86,7 +87,8 @@ if (liveThreads) {
   await configureLiveModel(governance, repo, selectedProject.id)
 }
 const threadModel = threads && !liveThreads
-  ? await (await import('./project-thread-messages.mjs')).startThreadModel(governance, selectedProject.id) : undefined
+  ? await (await import('./project-thread-messages.mjs')).startThreadModel(governance, selectedProject.id,
+    browserCase ? (await import('./managed-browser-profiles.mjs')).browserCompletion : undefined) : undefined
 const resources = new NodeResourceBudget(pool, context.organizationId, context.nodeId, { ...cfg.resourceBudget, sampleMs: 20, staleMs: 300000 })
 await resources.configure()
 // Each observation admits a finite amount of work. Keep the fixture node independent of sibling CI jobs.
@@ -124,6 +126,10 @@ if (threads) {
   await pool.query('UPDATE harness.instances SET port=$1 WHERE organization_id=$2 AND runtime_id=$3',
     [Number(process.env.LOCAL_WEB_OTHER_PORT), context.organizationId, storage.runtimeId])
   other = { projectId: otherProject.id, runtimeId: storage.runtimeId, dshHome: storage.dshHome }
+  if (!liveThreads) {
+    await mkdir(storage.dshHome, { recursive: true })
+    await writeFile(join(storage.dshHome, 'settings.yaml'), 'runtime-execution:\n  mode: on-demand\n', { flag: 'wx', mode: 0o600 })
+  }
 }
 manager.beforeStart = async runtime => {
   if (runtime.kind === 'user') await writeModelGovernanceFile(cfg, governance, user)
@@ -182,8 +188,39 @@ await tunnelAccess.view()
 const runtimeCatalog = new PostgresRuntimeCatalog(context, cfg.runtimeCatalog, context.nodeId)
 const deps = { cfg, users, auth, projects, audit, instances: manager, governance, accessMonitor: monitor,
   collaboration: new PostgresCollaborationService(context), tunnelAccess, runtimeCatalog }
+if (documentCase !== undefined) {
+  const { ExternalUsers } = await load('external-users')
+  const { PostgresSessionShareService } = await load('session-shares')
+  deps.externalUsers = new ExternalUsers(context, cfg)
+  deps.sessionShares = new PostgresSessionShareService(context)
+}
 deps.runtimeRouter = new GatewayRuntimeRouter(new LocalRuntimeAdapter(deps), { catalog: runtimeCatalog, localNodeId: context.nodeId })
 const messaging = {}
+if (browserCase) {
+  const [{ createBrowserProfileController }, { BrowserProfileService }, { ManagedBrowserDaemon }, { GatewayBrowserStreamBroker }] =
+    await Promise.all(['browser-profile-api', 'browser-profiles', 'browser-profile-daemon', 'browser-profile-broker'].map(load))
+  const service = new BrowserProfileService(context, { hostMountAllowedRoots: [], hostMountForbiddenRoots: [root] })
+  deps.browserProfileContext = context
+  messaging.browserProfiles = deps.browserProfiles = createBrowserProfileController({
+    nodeId: context.nodeId, service, enabled: true, hostMountAllowedRoots: [],
+    createDaemon: callbacks => new ManagedBrowserDaemon({
+      profilesRoot: join(root, 'test-profiles'), chromeExecutablePath: process.env.HGW_TEST_CHROME_PATH,
+    }, callbacks),
+    createBroker: (daemon, change) => new GatewayBrowserStreamBroker(service, daemon, change),
+  })
+  const createdByUserId = (await pool.query('SELECT id FROM harness.users WHERE organization_id=$1 AND public_id=$2',
+    [context.organizationId, user.id])).rows[0].id
+  const profile = await service.createProfile({
+    nodeId: context.nodeId, scope: 'system', ownerUserId: null, createdByUserId, sourceKind: 'managed',
+    displayName: '联调浏览器', allowedDomains: ['127.0.0.1'], urlPolicyMode: 'allowlist', deniedUrlPatterns: [],
+  })
+  for (const project of [selectedProject, otherProject]) {
+    const targetProjectId = (await pool.query('SELECT id FROM harness.projects WHERE organization_id=$1 AND public_id=$2',
+      [context.organizationId, project.id])).rows[0].id
+    await service.createGrant({ profileId: profile.id, targetKind: 'project_runtime', targetProjectId,
+      grantedByUserId: createdByUserId, allowAgentUse: true })
+  }
+}
 if (threads) {
   const [{ PostgresWorkspaceCatalog }, { workbenchRows }, { PostgresAccountPreferencesService }] = await Promise.all([
     load('workspace-catalog'), load('workbench-rows'), load('postgres/account-preferences-service'),
@@ -246,6 +283,7 @@ let stopping
 async function stop() {
   return stopping ??= (async () => {
     await tunnelAccess.shutdown(); await runtimeAssets.close(); await manager.stopAll(); await documentBroker?.dispose(); await proxies.close()
+    await deps.browserProfiles?.dispose()
     for (const listener of [server, intake, cloudflare, threadModel].filter(Boolean)) {
       listener.closeAllConnections(); await new Promise(resolve => listener.close(resolve))
     }
@@ -259,6 +297,16 @@ process.on('message', input => {
     if (input.kind === 'status') {
       reply({ kind: 'status', state: await manager.stateOf(target), generation: await manager.generationOf(target),
         resident: manager.capacitySnapshot().resident, admittedStarts: (await resources.snapshot()).outcomes.runtime_starts_admitted })
+    } else if (threads && !liveThreads && ['idle-peer', 'stop-peer', 'peer-state'].includes(input.kind)) {
+      const peer = { kind: 'project', id: other.projectId, runtimeId: other.runtimeId }
+      if (input.kind === 'idle-peer') {
+        // Flush deferred touches before aging only the selected test assignment.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          await pool.query("UPDATE harness.instances SET last_activity_at=now()-interval '2 hours' WHERE runtime_id=$1", [other.runtimeId])
+          if (await manager.reapIdle()) break
+        }
+      } else if (input.kind === 'stop-peer') await manager.stop(peer)
+      reply({ kind: input.kind, state: await manager.stateOf(peer), generation: await manager.generationOf(peer) })
     } else if (threads && input.kind === 'observe-capacity') {
       await observeCapacity()
       reply({ kind: input.kind })

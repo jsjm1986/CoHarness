@@ -26,7 +26,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
     const catalog = await collectToolCatalog()
     const names = catalog.flatMap(entry => entry.schemas.map(s => s.name)).sort()
     expect(names).toEqual([
-      'ask_user_question', 'bash', 'bash', 'browser_profile_handoff', 'browser_profile_list', 'browser_profile_use',
+      'ask_user_question', 'bash', 'bash', 'browser_action', 'browser_profile_handoff', 'browser_profile_list', 'browser_profile_use',
       'cordis_inspect', 'cordis_inspect_self',
       'create_goal', 'document_convert', 'document_recalculate', 'document_render', 'edit', 'enter_worktree',
       'exit_plan_mode', 'exit_worktree', 'generate_image', 'get_goal', 'glob', 'grep',
@@ -36,7 +36,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
       'memory_save', 'memory_search', 'office_convert', 'office_recalculate', 'office_render',
       'plugin_manager', 'plugin_market', 'present', 'pwsh', 'pwsh', 'ralph',
       'read', 'read_image', 'read_mcp_resource', 'run_code', 'schedule_create', 'schedule_delete',
-      'schedule_list', 'schedule_update', 'send_message', 'session_event_read', 'session_event_search',
+      'schedule_list', 'schedule_update', 'send_message', 'send_thread_message', 'session_event_read', 'session_event_search',
       'session_event_trace', 'session_handoff', 'session_search', 'session_trace', 'skill',
       'stagehand_act', 'stagehand_extract', 'stagehand_navigate', 'stagehand_observe', 'stagehand_screenshot', 'stagehand_tabs',
       'str_replace_editor', 'subagent', 'subagent_oar', 'team_task_create',

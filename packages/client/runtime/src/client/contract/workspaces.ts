@@ -7,6 +7,7 @@
  * widening what features may do to the workspaces domain.
  */
 import type { DirectoryListing, SessionDraftId, SessionId, WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-remotes/client'
+import type { SessionCreateOptions } from './session-create.ts'
 import type { SessionRuntimeTarget } from './sessions.ts'
 import type { WorkspaceListState } from '../workspaces/service.ts'
 import type { ObservableSnapshot } from './store.ts'
@@ -48,10 +49,12 @@ export interface IWorkspaces {
    * @param workspaceId - selected projected Workspace; omission registers the target Host's default directory.
    * @param signal - cancellation prevents a late navigation after preparation or creation.
    * @param intent - stable identities of a single user action, including its explicit retry.
+   * @param options - preset and visibility for this fresh conversation only.
    * @returns the runtime-qualified Session identity, attached to a real Workspace.
    */
   createRuntimeSession?: (target: SessionRuntimeTarget, workspaceId?: WorkspaceId, signal?: AbortSignal,
-    intent?: { sessionId: SessionId; draftId: SessionDraftId }) => Promise<SessionId>
+    intent?: { sessionId: SessionId; draftId: SessionDraftId },
+    options?: Pick<SessionCreateOptions, 'agentPreset' | 'visibility'>) => Promise<SessionId>
   /**
    * Refresh this space's Workspace baseline, sharing an in-flight pull.
    * Failures remain in list state/error; cancellation retains the received rows.

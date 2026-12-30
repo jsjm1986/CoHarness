@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/browser-use/browser-profile/README.md
 document:
-  en: 059659e1e185d7424b0afa892b20e16e5d91192e
-  zh: 6e88c0da3cc3c3cb671cffb0621b3a30ba7f8004
+  en: ecadbe752e7a8734df6ea35e27ded4dc5ce05610
+  zh: 3add33ef8602997ff9295ca6b21d61ca0e33b100
 /:
   en: d74efcd4407ef608
   zh: 945a6b2d0db27eef
@@ -21,11 +21,11 @@ document:
   en: 0d5f5854a76f2d50
   zh: f5ba7f8b130d79bb
 /deepseek-ai-dsh-browser-profile/understand-the-implementation:
-  en: e570e3a1a848886b
-  zh: acc0cafb4f77f84f
+  en: 2d06387b031bd821
+  zh: b193364d4f77556f
 /deepseek-ai-dsh-browser-profile/further-exploration:
-  en: fc5cbd805576df0d
-  zh: 44319013b5081755
+  en: ebe95f361e419c08
+  zh: 69f469a2189d3bf7
 /deepseek-ai-dsh-browser-profile/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -33,8 +33,8 @@ document:
   en: 9214da78408115ed
   zh: 6e5fc8f6192a174a
 /deepseek-ai-dsh-browser-profile/model-experience/root-session-leases/what-the-model-sees:
-  en: ac8e3a47aa3d5d46
-  zh: 845c56d2b3c4dc91
+  en: 407d1633e860febe
+  zh: 39ba98342c4f2bc6
 /deepseek-ai-dsh-browser-profile/model-experience/root-session-leases/token-effect:
   en: 1b49ba6fcfcef538
   zh: 9abd182b50f9cc6b

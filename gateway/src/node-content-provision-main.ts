@@ -7,7 +7,9 @@ import { createPostgresPool, databaseUrlFromFile } from './postgres/database.ts'
 import { resolvePostgresRuntimeContext } from './postgres/runtime-context.ts'
 import { migrateNodeContent } from './node-content-migrations.ts'
 import { NodeContentStore } from './node-content-store.ts'
+import { requireMigrationWorkspace } from './release-admission.ts'
 
+requireMigrationWorkspace(resolve(import.meta.dirname, '../..'))
 async function main(): Promise<void> {
   const env=await loadManagedNodeEnvironment(process.env),cfg=loadConfig(env)
   if (!cfg.nodeContent) throw new Error('The node content volume is not configured.')

@@ -672,15 +672,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'abstract acquire( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileAcquireResult>',
-        description: 'Acquire or reuse the exclusive lease for one profile and obtain its lease-gated Filtered CDP endpoint. When another session holds the profile, enqueues the caller strictly without exposing the holder\'s screen.',
+        description: 'Acquire or reuse the exclusive lease for one profile. Agent tickets wait for FIFO promotion without exposing the holder\'s screen. A manual wait retains its place. Interrupting a call can withdraw only a ticket that the Gateway reports as new to that call.',
         parameters: [{ name: 'profileId', description: 'target managed browser profile identifier.' }, { name: 'sessionId', description: 'root conversation session identifier.' }, { name: 'reason', description: 'optional human-readable purpose for audit attribution.' }, { name: 'signal', description: 'optional cancellation signal.' }],
-        returns: 'either the acquired lease with Filtered CDP endpoints or the FIFO queue position.',
+        returns: 'the acquired lease or the selected identity and its FIFO queue position.',
       },
       {
-        signature: 'abstract handoff( profileId: BrowserProfileId, sessionId: SessionId, controlOwner: BrowserControlOwner, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileLease>',
-        description: 'Transition active control between `\'human\'` and `\'agent\'` on an already-held lease.',
-        parameters: [{ name: 'profileId', description: 'target managed browser profile identifier.' }, { name: 'sessionId', description: 'root conversation session identifier.' }, { name: 'controlOwner', description: 'next active controller (`\'human\'` or `\'agent\'`).' }, { name: 'reason', description: 'optional handoff explanation (e.g. login/2FA/CAPTCHA needed).' }, { name: 'signal', description: 'optional cancellation signal.' }],
-        returns: 'updated lease state.',
+        signature: 'abstract act(profileId: BrowserProfileId, sessionId: SessionId, operation: BrowserOperation, signal?: AbortSignal, readerId?: SessionId): Promise<string | { readonly kind: \'returned\' | \'stopped\' }>',
+        description: 'Operate an authorized browser. A human takeover pauses the call until explicit return. A lost lease fails the call.',
+        parameters: [{ name: 'profileId', description: 'authorized browser identity.' }, { name: 'sessionId', description: 'root conversation holding the lease.' }, { name: 'operation', description: 'single navigation, observation or interaction.' }, { name: 'signal', description: 'optional cancellation signal.' }, { name: 'readerId', description: 'session receiving the page when an agent shares its parent’s lease. Defaults to the lease holder.' }],
+        returns: 'untrusted page text, or a skipped action after takeover (returned control or missing approval).',
+      },
+      {
+        signature: 'abstract handoff( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileLease>',
+        description: 'Hand control to a human. Only the authenticated sidebar can return it.',
+        parameters: [{ name: 'profileId', description: 'target managed browser profile identifier.' }, { name: 'sessionId', description: 'root conversation session identifier.' }, { name: 'reason', description: 'optional handoff explanation (e.g. login/2FA/CAPTCHA needed).' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'the original lease after explicit return. Cancellation leaves the human in control.',
       },
       {
         signature: 'abstract release( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileReleaseResult>',
@@ -2266,6 +2272,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the verified principal bound to the current operation.',
       },
       {
+        signature: 'verifyWorkspaceWrite(sessionId: SessionId, requestId: string, content: UserMessage[\'content\']): boolean',
+        description: 'Check the Gateway\'s permission for one forwarded change. Directory grants still apply.',
+        parameters: [{ name: 'sessionId', description: 'Chat executing the tool.' }, { name: 'requestId', description: 'Inbox receipt from the current user message.' }, { name: 'content', description: 'Original blocks from that message.' }],
+        returns: 'Whether this exact delivery may request a workspace file change.',
+      },
+      {
         signature: 'registerSessionCreation( sessionId: SessionId, authorization: Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>), ): () => void',
         description: 'Publish one pending lazy-creation capability for other Gateway Consumers.',
         parameters: [{ name: 'sessionId', description: 'project root whose first append will materialize it.' }, { name: 'authorization', description: 'in-flight or resolved capability, or a provider-owned acquisition function.' }],
@@ -3644,6 +3656,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a permit retained until the caller proves execution quiescence.',
         throws: ['when admission is refused, canceled, expired or unavailable.'],
       },
+      {
+        signature: 'reserveShared?(request: SharedResourceRequest): Promise<SharedResourceLease>',
+        description: 'Reserve named resources on the managed computer without spending model or process credits.',
+        parameters: [{ name: 'request', description: 'originating Session, scope, execution target and complete set of names.' }],
+        returns: 'a grant held through turn and job settlement. Providers without this capability omit it.',
+      },
     ],
   },
   {
@@ -3703,8 +3721,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'schedule',
-    summary: 'Shared management service; reads, deletion, and timing edits never activate a Session.',
-    description: 'Shared management service; reads, deletion, and timing edits never activate a Session.\n\n`sessionPersistence` is a load-order requirement rather than a directly called service: a delivery commits only when `ctx.sessions.flush()` reports that a `session/flush` listener participated, and the persistence backend providing this service is the plugin that registers that listener.',
+    summary: 'Reads and deletion never activate a Session.',
+    description: 'Reads and deletion never activate a Session. Managed Web edits may resume it to attest the editor.\n\n`sessionPersistence` is a load-order requirement rather than a directly called service: a delivery commits only when `ctx.sessions.flush()` reports that a `session/flush` listener participated, and the persistence backend providing this service is the plugin that registers that listener.',
     methods: [
       {
         signature: 'async submit(id: ScheduleIdType, candidate: AutomationCandidate): Promise<void>',
@@ -3716,8 +3734,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'async create(sessionId: SessionId, request: ScheduleCreateRequest, signal?: AbortSignal): Promise<ScheduleRecord>',
         description: 'Create a reminder bound to the caller-selected Session without activating it.\n\nThe request must supply a title; a missing, blank-after-trim, or over-long title rejects with `invalid_prompt` instead of deriving one from the prompt. A Session a delegated child owns rejects with `subagent_session`, because delivery can never reach it: the Session records delegated origin or positive depth. The record is built from the clock reading taken before the request joins the serialized queue, so a create that waits behind a longer operation keeps its request-time anchor and may already be due when the queue reaches it.',
-        parameters: [{ name: 'sessionId', description: 'Original Session receiving the reminder.' }, { name: 'request', description: 'Validated tool selector, required title, and reminder content.' }, { name: 'signal', description: 'Optional cancellation checked before persistence begins, including after FIFO waits.' }],
+        parameters: [{ name: 'sessionId', description: 'Original Session receiving the reminder.' }, { name: 'request', description: 'Validated tool selector, required title, reminder content, and optional resource names.' }, { name: 'signal', description: 'Optional cancellation checked before persistence begins, including after FIFO waits.' }],
         returns: 'The durably stored schedule. Cancellation does not roll back an in-flight write.',
+        throws: ['ScheduleInputError when a managed caller lacks a verified scope for the original Session.'],
       },
       {
         signature: '@Remote(\'list\') async list(request: ScheduleListRequest): Promise<ScheduleRecord[]>',
@@ -3746,8 +3765,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'update\') async update(request: ScheduleUpdateRequest, signal?: AbortSignal): Promise<ScheduleUpdateResult>',
-        description: 'Update the name, instruction, and timing of an active task within the original Session binding without activating the Session or changing saved deliveries.\n\nEach supplied field replaces its stored value; an omitted field keeps it. A name or instruction change alone does not reset the committed target. A Session a delegated child owns returns the non-mutating `subagent_session` result, so an edit cannot re-arm a task bound to a Session delivery can never reach, and the Web editor can explain the refusal through the ordinary result it already renders.',
-        parameters: [{ name: 'request', description: 'Task binding, complete observed record, and any combination of timing, name, and instruction.' }, { name: 'signal', description: 'Cancellation checked after domain readiness and FIFO waits, before persistence begins.' }],
+        description: 'Update the name, instruction, resources and timing of an active task within the original Session binding without changing saved deliveries. Managed Web edits resume the Session if needed to attest the editor. An unbound legacy task must be recreated.\n\nEach supplied field replaces its stored value; an omitted field keeps it. A name or instruction change alone does not reset the committed target. A Session a delegated child owns returns the non-mutating `subagent_session` result, so an edit cannot re-arm a task bound to a Session delivery can never reach, and the Web editor can explain the refusal through the ordinary result it already renders.',
+        parameters: [{ name: 'request', description: 'Task binding, complete observed record, and any combination of timing, resources, name and instruction.' }, { name: 'signal', description: 'Cancellation checked after domain readiness and FIFO waits, before persistence begins.' }],
         returns: 'The committed record, unchanged record for a no-op, or a non-mutating input/lookup/conflict/refusal result. Storage and lifecycle failures reject; cancellation after a write starts does not roll it back.',
       },
     ],
@@ -5367,7 +5386,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: '@Remote(\'request\') async request(request: ThreadMessageRequest): Promise<ThreadMessageResult>',
-        description: 'Manage the caller\'s chat collaboration switches.',
+        description: 'Manage the caller\'s collaboration switches or read one authorized partner title.',
         parameters: [{ name: 'request', description: 'a browser operation scoped to the current authenticated transport.' }],
         returns: 'effective account settings.',
       },
@@ -6609,6 +6628,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'request', description: 'request headers, method, URL, and arrival carrier.' }],
   },
   {
+    name: 'connection/browser-cookie-scope',
+    mode: 'bail',
+    signature: '\'connection/browser-cookie-scope\'(): string | undefined',
+    summary: 'Bind browser cookies to a local deployment\'s current credential generation.',
+    description: 'Bind browser cookies to a local deployment\'s current credential generation.',
+    parameters: [],
+  },
+  {
     name: 'connection/request',
     mode: 'waterfall',
     signature: '\'connection/request\'(request: ConnectionRequestBoundary, next: () => Promise<void>): Promise<void>',
@@ -6937,6 +6964,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'project-questions/choices',
+    mode: 'bail',
+    signature: '\'project-questions/choices\'( this: Scoped<Agent>, request: { agent: Agent; questions: readonly AskUserQuestionItem[] }, ): ProjectQuestionChoices | undefined',
+    summary: 'Bind displayed choices to a catalog already authorized for this instruction.',
+    description: 'Bind displayed choices to a catalog already authorized for this instruction.',
+    parameters: [{ name: 'request', description: 'owning Agent and original logged questions, which remain unchanged.' }],
+  },
+  {
     name: 'ptc-runtime/state-lost',
     mode: 'emit',
     signature: '\'ptc-runtime/state-lost\'(loss: { runtime: PtcRuntime; owner: object }): void',
@@ -6972,8 +7007,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'schedule/changed',
     mode: 'emit',
     signature: '\'schedule/changed\'(): void',
-    summary: 'Durable task set changed; clients refetch global task and Session-active catalogs.',
-    description: 'Durable task set changed; clients refetch global task and Session-active catalogs.',
+    summary: 'Tasks or live resource reservations changed; clients refetch global task and Session-active catalogs.',
+    description: 'Tasks or live resource reservations changed; clients refetch global task and Session-active catalogs.',
     parameters: [],
   },
   {
@@ -7052,8 +7087,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'subagent/chat-route',
     mode: 'bail',
     signature: '\'subagent/chat-route\'(): ChatRoute | undefined',
-    summary: 'Resolve the optional chat transport used by the standard send_message tool.',
-    description: 'Resolve the optional chat transport used by the standard send_message tool.',
+    summary: 'Resolve the optional Web chat tools for the current agent preset.',
+    description: 'Resolve the optional Web chat tools for the current agent preset.',
     parameters: [],
   },
   {
@@ -7506,11 +7541,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AskUserQuestionItem',
-    declaration: 'export interface AskUserQuestionItem {\n    id: string;\n    question: string;\n    detail?: string;\n    header?: string;\n    options?: AskUserQuestionOption[];\n    multiSelect?: boolean;\n    intent?: AskUserQuestionIntent;\n}',
+    declaration: 'export interface AskUserQuestionItem {\n    id: string;\n    question: string;\n    displayQuestion?: {\n        en: string;\n        [locale: string]: string;\n    };\n    detail?: string;\n    header?: string;\n    options?: AskUserQuestionOption[];\n    multiSelect?: boolean;\n    intent?: AskUserQuestionIntent;\n}',
   },
   {
     name: 'AskUserQuestionOption',
-    declaration: 'export interface AskUserQuestionOption {\n    label: string;\n    description?: string;\n}',
+    declaration: 'export interface AskUserQuestionOption {\n    label: string;\n    description?: string;\n    displayDescription?: {\n        en: string;\n        [locale: string]: string;\n    };\n}',
   },
   {
     name: 'AskUserQuestionRequest',
@@ -7701,8 +7736,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type BrowserLeaseId = Branded<\'BrowserLeaseId\'>;',
   },
   {
+    name: 'BrowserOperation',
+    declaration: 'export interface BrowserOperation {\n    readonly action: \'open\' | \'snapshot\' | \'click\' | \'fill\' | \'press\' | \'select\' | \'tabs\' | \'new_tab\' | \'new_window\' | \'switch_tab\' | \'close_tab\';\n    readonly tabId?: string;\n    readonly url?: string;\n    readonly ref?: string;\n    readonly text?: string;\n}',
+  },
+  {
     name: 'BrowserProfileAcquireResult',
-    declaration: 'export type BrowserProfileAcquireResult = {\n    readonly status: \'acquired\';\n    readonly lease: BrowserProfileLease;\n    readonly reused: boolean;\n    readonly engineKind?: BrowserEngineKind;\n    readonly agentMode?: \'cdp\' | \'vnc_headed\';\n    readonly vncBackend?: string;\n    readonly cdpHttpEndpoint: string | null;\n    readonly cdpWsEndpoint: string | null;\n} | {\n    readonly status: \'queued\';\n    readonly queueId: string;\n    readonly position: number;\n    readonly aheadCount: number;\n    readonly holderUsername: string | null;\n};',
+    declaration: 'export type BrowserProfileAcquireResult = {\n    readonly status: \'acquired\';\n    readonly profileId?: BrowserProfileId;\n    readonly lease: BrowserProfileLease;\n    readonly reused: boolean;\n    readonly engineKind?: BrowserEngineKind;\n    readonly agentMode?: \'cdp\' | \'vnc_headed\';\n    readonly vncBackend?: string;\n} | {\n    readonly status: \'queued\';\n    readonly profileId: BrowserProfileId;\n    readonly requestedControl?: BrowserControlOwner;\n    readonly reused?: boolean;\n    readonly queueId: string;\n    readonly position: number;\n    readonly aheadCount: number;\n    readonly holderUsername: string | null;\n};',
   },
   {
     name: 'BrowserProfileId',
@@ -7718,7 +7757,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'BrowserProfileScope',
-    declaration: 'export type BrowserProfileScope = \'system\' | \'user\';',
+    declaration: 'export type BrowserProfileScope = \'system\' | \'user\' | \'temporary\';',
   },
   {
     name: 'BrowserUseProviderName',
@@ -7834,7 +7873,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ChatRoute',
-    declaration: 'export interface ChatRoute {\n    readonly guidance: string;\n    install(scope: Context): void;\n    send(address: string, message: string, exec: ToolRunContext): Promise<string>;\n}',
+    declaration: 'export interface ChatRoute {\n    readonly guidance: string;\n    install(scope: Context): void;\n}',
   },
   {
     name: 'ChecksRollup',
@@ -7895,6 +7934,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CollaborationShareGrant',
     declaration: 'export interface CollaborationShareGrant {\n    readonly shareId: string;\n    readonly sessionId: SessionId;\n    readonly mode: \'ro\' | \'rw\';\n    readonly expiresAt: number;\n    readonly audience: \'guest\' | \'user\';\n    readonly actorDisplayName: string;\n    readonly actorUserId?: number;\n}',
+  },
+  {
+    name: 'CollaborationVisibility',
+    declaration: 'export type CollaborationVisibility = \'project\' | \'private\';',
   },
   {
     name: 'CollectedOutput',
@@ -10178,7 +10221,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PluginInventoryReport',
-    declaration: 'export interface PluginInventoryReport {\n    bundles: BundleInfo[];\n    plugins: PluginInfo[];\n}',
+    declaration: 'export interface PluginInventoryReport {\n    bundles: BundleInfo[];\n    plugins: PluginInfo[];\n    restartNotice?: {\n        target: string;\n        reason?: RestartReason;\n    };\n}',
   },
   {
     name: 'PluginLocalizedMeta',
@@ -10327,6 +10370,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectionSnapshot',
     declaration: 'export interface ProjectionSnapshot {\n    asOfSeq: SessionSeqCursor;\n    values: Partial<SessionProjectionMap>;\n    meta: Record<string, SessionStateMeta>;\n    error?: unknown;\n}',
+  },
+  {
+    name: 'ProjectQuestionChoices',
+    declaration: 'export interface ProjectQuestionChoices {\n    kind: string;\n    questionId: string;\n    options: readonly {\n        label: string;\n        name: string;\n        id: Branded<string>;\n        scope: string;\n        description: {\n            en: string;\n            zh: string;\n        };\n    }[];\n}',
   },
   {
     name: 'ProjectQuestionWork',
@@ -10870,11 +10917,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleCatalogEntry',
-    declaration: 'export type ScheduleCatalogEntry = ScheduleRecord & {\n    readonly sessionId: SessionId;\n    readonly status: \'active\' | \'inactive\';\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n};',
+    declaration: 'export type ScheduleCatalogEntry = ScheduleRecord & {\n    readonly sessionId: SessionId;\n    readonly status: \'active\' | \'inactive\';\n    readonly resourceActivity?: {\n        readonly state: \'waiting\' | \'held\';\n        readonly resources: readonly string[];\n    };\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n};',
   },
   {
     name: 'ScheduleCreateRequest',
-    declaration: 'export interface ScheduleCreateRequest {\n    prompt: string;\n    title: string;\n    after_seconds?: number;\n    at?: AtInput;\n    every_seconds?: number;\n    daily?: DailyInput;\n    weekly?: WeeklyInput;\n    cron?: CronInput;\n}',
+    declaration: 'export interface ScheduleCreateRequest {\n    resources?: readonly string[];\n    prompt: string;\n    title: string;\n    after_seconds?: number;\n    at?: AtInput;\n    every_seconds?: number;\n    daily?: DailyInput;\n    weekly?: WeeklyInput;\n    cron?: CronInput;\n}',
   },
   {
     name: 'ScheduleDeleteRequest',
@@ -10910,7 +10957,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleRecord',
-    declaration: 'export type ScheduleRecord = OneShotScheduleRecord | RecurringScheduleRecord;',
+    declaration: 'export type ScheduleRecord = (OneShotScheduleRecord | RecurringScheduleRecord) & {\n    readonly resources?: string[];\n};',
   },
   {
     name: 'ScheduleTimingChange',
@@ -10922,7 +10969,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleUpdateContent',
-    declaration: 'export interface ScheduleUpdateContent {\n    readonly title?: string;\n    readonly prompt?: string;\n}',
+    declaration: 'export interface ScheduleUpdateContent {\n    readonly resources?: readonly string[];\n    readonly title?: string;\n    readonly prompt?: string;\n}',
   },
   {
     name: 'ScheduleUpdateMiss',
@@ -11503,6 +11550,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SettingsUpdateSource',
     declaration: 'export type SettingsUpdateSource = \'update\' | \'provider\';',
+  },
+  {
+    name: 'SharedResourceLease',
+    declaration: 'export interface SharedResourceLease {\n    readonly waited: boolean;\n    readonly contended: boolean;\n    watch(notify: () => void): Promise<void>;\n    release(): void;\n}',
+  },
+  {
+    name: 'SharedResourceRequest',
+    declaration: 'export interface SharedResourceRequest {\n    readonly sessionId: Branded<\'SessionId\'>;\n    readonly scopeId: Branded<\'ExecutionScopeId\'>;\n    readonly sshTarget?: number;\n    readonly resources: readonly string[];\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'ShellExecRequest',
@@ -12138,15 +12193,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ThreadMessageRequest',
-    declaration: 'export type ThreadMessageRequest = {\n    action: \'settings\';\n} | {\n    action: \'configure\';\n    field: \'enabled\' | \'crossProject\' | \'collaborators\';\n    value: boolean;\n};',
+    declaration: 'export type ThreadMessageRequest = {\n    action: \'settings\';\n} | {\n    action: \'peerTitle\';\n    sessionId: SessionId;\n    peer: string;\n} | (Override & {\n    action: \'configure\';\n    field: Flag;\n    value: boolean | null;\n}) | (Override & {\n    action: \'configure\';\n    field: \'maxRounds\';\n    value: number | null;\n}) | {\n    action: \'configure\';\n    field: Flag;\n    value: boolean;\n} | {\n    action: \'configure\';\n    field: \'maxRounds\';\n    value: number;\n};',
   },
   {
     name: 'ThreadMessageResult',
-    declaration: 'export interface ThreadMessageResult {\n    settings: ThreadMessageSettings;\n}',
+    declaration: 'export interface ThreadMessageResult {\n    settings: ThreadMessageSettings;\n    peerTitle?: string | undefined;\n    layers?: {\n        runtimeId: RuntimeId;\n        account: ThreadMessageSettings;\n        runtime: Choices;\n        project?: Choices | undefined;\n        canManage: boolean;\n    } | undefined;\n}',
   },
   {
     name: 'ThreadMessageSettings',
-    declaration: 'export interface ThreadMessageSettings {\n    enabled: boolean;\n    crossProject: boolean;\n    collaborators: boolean;\n}',
+    declaration: 'export interface ThreadMessageSettings {\n    enabled: boolean;\n    crossWorkspace: boolean;\n    crossProject: boolean;\n    collaborators: boolean;\n    maxRounds: number;\n    allowExtension: boolean;\n}',
   },
   {
     name: 'TimedUserQuestionResult',

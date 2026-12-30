@@ -304,6 +304,162 @@ describe('DocumentsModal', () => {
     expect(client.browseScope).toHaveBeenCalledTimes(3)
   })
 
+  it('updates both project labels and write actions on focus without losing readable files or other locations', async () => {
+    const nodeId = '10000000-0000-4000-8000-000000000001'
+    const project = { kind: 'project', projectId: 41, nodeId }
+    const client = makeClient()
+    let mode: 'rw' | 'ro' | 'missing' | 'offline' = 'rw'
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (!url.startsWith('/account/api/document-locations')) return Response.json({
+        user: { id: 7 }, scope: { kind: 'personal' }, environment: { nodeId },
+        projects: [{ projectId: 41, name: 'Compiler', mode: 'rw' }],
+      })
+      if (mode === 'offline') throw new Error('Offline')
+      return Response.json({ items: [
+        { scope: { kind: 'personal', nodeId }, name: 'Personal', nodeName: 'Local', mode: 'rw' },
+        ...(mode === 'missing' ? [] : [{ scope: project, name: 'Compiler', nodeName: 'Local', mode }]),
+      ], nextCursor: null })
+    }))
+    createUserDocClient.mockReturnValue(client)
+    renderModal(true)
+    fireEvent.click(await screen.findByRole('button', { name: /Compiler.*Local/ }))
+    await screen.findByText('report.pdf')
+    const create = (): HTMLElement => screen.getByRole('button', { name: t('folder.create') })
+    expect(create()).toHaveProperty('disabled', false)
+    mode = 'ro'
+    fireEvent.focus(window)
+    await waitFor(() => { expect(create()).toHaveProperty('disabled', true) })
+    expect(screen.getByText('report.pdf')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Compiler.*只读/ })).toBeTruthy()
+    expect(screen.queryByText(t('scope.manage.editable'))).toBeNull()
+    mode = 'offline'
+    fireEvent.focus(window)
+    await screen.findByText(t('computer.locationsFailed'))
+    expect(screen.getByText('report.pdf')).toBeTruthy()
+    mode = 'missing'
+    fireEvent.focus(window)
+    await screen.findByText(t('scope.permissionPending'))
+    expect(screen.queryByText('report.pdf')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Compiler.*Local/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /个人.*Local/ })).toBeTruthy()
+    mode = 'rw'
+    fireEvent.focus(window)
+    await waitFor(() => { expect(create()).toHaveProperty('disabled', false) })
+    expect(screen.getByRole('button', { name: /Compiler.*可编辑/ })).toBeTruthy()
+    await screen.findByText('report.pdf')
+    expect(screen.queryByText(t('scope.permissionPending'))).toBeNull()
+    expect(client.browseScope).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['completed', 'pending'] as const)('rechecks a rejected upload once after a %s location read', async (state) => {
+    const nodeId = '10000000-0000-4000-8000-000000000001'
+    const project = { kind: 'project', projectId: 41, projectName: 'Compiler', mode: 'rw' }
+    const previous = Promise.withResolvers<undefined>()
+    let reads = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (!url.startsWith('/account/api/document-locations')) {
+        return Response.json({ user: { id: 7 }, environment: { nodeId }, scope: project })
+      }
+      const read = ++reads
+      if (read === 2 && state === 'pending') await previous.promise
+      const row = read === 2 && state === 'completed'
+        ? { scope: { kind: 'personal', nodeId }, name: 'Personal', mode: 'rw' }
+        : { scope: { ...project, nodeId }, name: 'Compiler', mode: read < 3 ? 'rw' : 'ro' }
+      return Response.json({ items: [{ ...row, nodeName: 'Local' }], nextCursor: 'another-page' })
+    }))
+    const client = makeClient()
+    client.upload.mockRejectedValue(new UserDocHttpError(403, 'Forbidden'))
+    createUserDocClient.mockReturnValue(client)
+    renderModal(true)
+    await screen.findByRole('button', { name: /Compiler.*可编辑/ })
+    fireEvent.focus(window)
+    await waitFor(() => { expect(reads).toBe(2) })
+    expect(screen.getByText('report.pdf')).toBeTruthy()
+    fireEvent.change(document.querySelector('input[type=file]') as HTMLInputElement,
+      { target: { files: [new File(['test'], 'new.txt')] } })
+    await screen.findByText(t('modal.upload.error.denied'))
+    await act(async () => { previous.resolve(undefined); await previous.promise })
+    expect(reads).toBe(3)
+    await screen.findByRole('button', { name: /Compiler.*只读/ })
+    expect(screen.queryByText(t('modal.upload.published', { published: '0', total: '1' }))).toBeNull()
+    expect(screen.getByRole('button', { name: t('folder.create') })).toHaveProperty('disabled', true)
+    expect(screen.getByText('report.pdf')).toBeTruthy()
+    expect(client.upload).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['revoked', 'readonly'] as const)('handles a delayed download check when the project becomes %s', async (change) => {
+    const nodeId = '10000000-0000-4000-8000-000000000001'
+    const project = { kind: 'project', projectId: 41, projectName: 'Compiler', mode: 'rw' }
+    const pending = Promise.withResolvers<Response>()
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    let updated = false
+    let checks = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        checks++
+        return pending.promise
+      }
+      if (!url.startsWith('/account/api/document-locations')) {
+        return Response.json({ user: { id: 7 }, environment: { nodeId }, scope: project })
+      }
+      const row = { scope: { ...project, nodeId }, nodeName: 'Local', name: 'Compiler', mode: updated ? 'ro' : 'rw' }
+      return Response.json({ items: updated && change === 'revoked' ? [] : [row], nextCursor: null })
+    }))
+    createUserDocClient.mockReturnValue(makeClient())
+    renderModal(true)
+    await screen.findByRole('button', { name: /Compiler.*可编辑/ })
+    fireEvent.click(screen.getByRole('button', { name: t('action.moreNamed', { name: doc().name }) }))
+    fireEvent.click(screen.getByRole('menuitem', { name: t('action.download') }))
+    expect(checks).toBe(1)
+    updated = true
+    fireEvent.focus(window)
+    if (change === 'revoked') await screen.findByText(t('scope.permissionPending'))
+    else await screen.findByRole('button', { name: /Compiler.*只读/ })
+    await act(async () => {
+      pending.resolve(new Response(null, { headers: { 'content-disposition': 'attachment' } }))
+      await pending.promise
+    })
+    expect(click).toHaveBeenCalledTimes(change === 'revoked' ? 0 : 1)
+    expect(screen.queryByText(t('download.failed'))).toBeNull()
+    for (const name of [t('trash.button'), t('history.button')]) {
+      expect(screen.getByRole('button', { name })).toHaveProperty('disabled', change === 'revoked')
+    }
+    if (change === 'revoked') {
+      expect(screen.queryByText(t('download.started'))).toBeNull()
+      expect(screen.queryByText(t('scope.rail.title'))).toBeNull()
+      expect(screen.getByRole('dialog', { name: t('modal.title') })).toBeTruthy()
+    }
+  })
+
+  it('isolates a denied download from a missing file and keeps stale account defaults out of the rail', async () => {
+    const nodeId = '10000000-0000-4000-8000-000000000001'
+    const project = { kind: 'project', projectId: 41, projectName: 'Compiler', mode: 'rw' }
+    let status = 404
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'HEAD') return new Response(null, { status })
+      return Response.json(url.startsWith('/account/api/document-locations')
+        ? { items: [{ scope: { ...project, nodeId }, nodeName: 'Local', name: 'Compiler', mode: 'rw' }], nextCursor: null }
+        : { user: { id: 7 }, environment: { nodeId }, scope: project, projects: [{ ...project, name: 'Compiler' }] })
+    }))
+    createUserDocClient.mockReturnValue(makeClient())
+    renderModal(true)
+    await screen.findByRole('button', { name: /Compiler.*Local/ })
+    const download = (): void => {
+      fireEvent.click(screen.getByRole('button', { name: t('action.moreNamed', { name: doc().name }) }))
+      fireEvent.click(screen.getByRole('menuitem', { name: t('action.download') }))
+    }
+    download()
+    await screen.findByText(t('download.missing'))
+    expect(screen.getByText(doc().name)).toBeTruthy()
+    expect(screen.getByRole('button', { name: t('folder.create') })).toHaveProperty('disabled', false)
+    status = 403
+    download()
+    await screen.findByText(t('download.denied'))
+    expect(screen.queryByText(doc().name)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Compiler.*可编辑/ })).toBeNull()
+    expect(screen.getByRole('button', { name: t('folder.create') })).toHaveProperty('disabled', true)
+  })
+
   it('does not restore writes from a location read started before denial, but accepts a new authorized read', async () => {
     const local = '10000000-0000-4000-8000-000000000001'
     const remote = '10000000-0000-4000-8000-000000000002'
@@ -861,7 +1017,7 @@ describe('DocumentsModal', () => {
     await screen.findByText('payments.txt')
   })
 
-  it('reuses the fresh current-scope listing when the manager is reopened', async () => {
+  it('reuses a fresh listing until another surface saves a document', async () => {
     const client = makeClient()
     client.browse.mockImplementationOnce(async () => ({
       directoryId: '' as UserDocDirectoryIdType,
@@ -885,6 +1041,17 @@ describe('DocumentsModal', () => {
     expect(client.browse).toHaveBeenCalledOnce()
     expect(screen.getByText('cached.txt')).toBeTruthy()
     expect(document.querySelector(`.${modalCss.loadingState}`)).toBeNull()
+
+    view.rerender(<DocumentsModal open={false} onClose={() => {}} t={t} />)
+    client.browse.mockImplementationOnce(async () => ({
+      directoryId: '' as UserDocDirectoryIdType, directories: [],
+      documents: [doc({ docId: 'saved.txt', name: 'saved.txt', mediaType: 'text/plain' })], limits,
+    }))
+    act(() => { window.dispatchEvent(new CustomEvent('dsh-documents-changed')) })
+    expect(client.browse).toHaveBeenCalledOnce()
+    view.rerender(<DocumentsModal open onClose={() => {}} t={t} />)
+    expect(await screen.findByText('saved.txt')).toBeTruthy()
+    expect(client.browse).toHaveBeenCalledTimes(2)
   })
 
   it('loads the new runtime when account context changes across manager opens', async () => {
@@ -1540,6 +1707,7 @@ describe('DocumentsModal', () => {
 
   it.each([
     ['failure', new Error('up'), 'modal.upload.error'],
+    ['permission denial', new UserDocHttpError(403, 'Forbidden'), 'modal.upload.error.denied'],
     ['unconfirmed result', Object.assign(new Error(), { code: 'DOCUMENT_UPLOAD_VERIFY_TIMEOUT' }), 'modal.upload.error.unconfirmed'],
   ] as const)('reports an upload %s', async (_name, error, key) => {
     const client = makeClient()
@@ -3293,14 +3461,28 @@ describe('DocumentsModal', () => {
     render(<DocumentsModal open onClose={() => {}} t={t} privateResourceUrl={pin} />)
     await screen.findByText(name)
     fireEvent.click(screen.getByRole('button', { name: t('action.moreNamed', { name }) }))
-    const download = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const popup = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const fetcher = vi.fn<typeof fetch>(async () => new Response(null, { headers: { 'content-disposition': 'attachment' } }))
+    vi.stubGlobal('fetch', fetcher)
     fireEvent.click(screen.getByRole('menuitem', { name: t('action.download') }))
-    expect(download).toHaveBeenCalledWith(expect.stringContaining('dshPrincipal=7'), '_blank', 'noopener,noreferrer')
+    expect(await screen.findByText(t('download.started'))).toBeTruthy()
+    expect(fetcher).toHaveBeenCalledWith(expect.stringContaining('dshPrincipal=7'), expect.objectContaining({ method: 'HEAD' }))
+    const link = download.mock.contexts[0]
+    if (!(link instanceof HTMLAnchorElement)) throw new Error('Expected the browser download link')
+    expect(link.getAttribute('href')).toBe(fetcher.mock.calls[0]?.[0])
+    expect(link.download).toBe(name)
+    expect(popup).not.toHaveBeenCalled()
     fireEvent.keyDown(document, { key: 'Escape' })
     fireEvent.click(namedButton('preview', name))
     const preview = await screen.findByRole('complementary', { name: t('preview.title', { name }) })
     const content = mediaType === 'application/pdf' ? within(preview).getByTitle(name) : within(preview).getByRole('img', { name })
     expect(content.getAttribute('src')).toContain('dshPrincipal=7')
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 403 }))
+    fireEvent.click(within(preview).getByRole('link', { name: t('action.download') }))
+    expect(await screen.findByText(t('download.denied'))).toBeTruthy()
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(popup).not.toHaveBeenCalled()
   })
 
   it.each([[true, true], [true, false], [false, false]])('uses the bounded PDF reader when installed (reader: %s, browser: %s)', async (available, native) => {

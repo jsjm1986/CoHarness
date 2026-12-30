@@ -1,0 +1,53 @@
+- region "No matching chat found. What word do you remember from its title?":
+  - button "Collapse the question card" [expanded]:
+    - img
+  - button "Dismiss all questions":
+    - img
+  - heading "No matching chat found. What word do you remember from its title?" [level=2]
+  - text: Please verify build 17 and report any failed checks.
+  - radiogroup:
+    - textbox "Type your answer"
+  - button "Previous question" [disabled]:
+    - img
+  - text: 1 / 1
+  - button "Next question" [disabled]:
+    - img
+  - status
+  - button "Skip"
+  - button "Submit" [disabled]
+- region "Which chat should receive this message?":
+  - button "Collapse the question card" [expanded]:
+    - img
+  - button "Dismiss all questions":
+    - img
+  - heading "Which chat should receive this message?" [level=2]
+  - text: Please verify build 17 and report any failed checks.
+  - radiogroup:
+    - radio "Delivery · “Build verification”"
+    - textbox "Type your answer"
+  - button "Previous question" [disabled]:
+    - img
+  - text: 1 / 1
+  - button "Next question" [disabled]:
+    - img
+  - status
+  - button "Skip"
+  - button "Submit" [disabled]
+- region "将这条消息发给哪个对话？":
+  - button "收起问题卡片" [expanded]:
+    - img
+  - button "放弃整组问题":
+    - img
+  - heading "将这条消息发给哪个对话？" [level=2]
+  - text: Please verify build 17 and report any failed checks.
+  - radiogroup:
+    - radio "Delivery · “Build verification”"
+    - textbox "输入你的答案"
+  - button "上一题" [disabled]:
+    - img
+  - text: 1 / 1
+  - button "下一题" [disabled]:
+    - img
+  - status
+  - button "跳过"
+  - button "提交" [disabled]

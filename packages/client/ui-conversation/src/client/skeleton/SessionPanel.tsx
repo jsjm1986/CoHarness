@@ -7,7 +7,7 @@ import type { SessionPanelActivityItem as Item } from '../panel/activities.ts'
 import css from './SessionPanel.module.css'
 
 type Props = Pick<ConversationSessionHeaderSlotProps, 'sessionId' | 'useSessions' | 't' | 'compact' | 'open'>
-  & { panel: NonNullable<ConversationSessionHeaderSlotProps['panel']> }
+  & { panel: NonNullable<ConversationSessionHeaderSlotProps['panel']>; inMenu?: boolean }
 interface Preference { pinned: boolean; order: string[]; folded: string[] }
 interface Section { id: string; title: string; items: readonly Item[]; count?: boolean }
 const ongoing = ({ status }: Item) => status === 'running' || status === 'attention' || status === 'waiting'
@@ -71,7 +71,7 @@ function Activity({ item, t, dismiss }: { item: Item; t: Props['t']; dismiss: ()
  * @param props - session catalog, account preferences, contribution hub and locale.
  * @returns header toggle and the panel for this Session occurrence.
  */
-export function SessionPanel({ panel, sessionId, useSessions, compact, t, open }: Props) {
+export function SessionPanel({ panel, sessionId, useSessions, compact, inMenu, t, open }: Props) {
   const { hub, preferenceKey } = panel
   const toggle = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLElement>(null)
@@ -123,6 +123,10 @@ export function SessionPanel({ panel, sessionId, useSessions, compact, t, open }
     region.dataset.sessionPanelDocked = ''
     return () => { delete region.dataset.sessionPanelDocked }
   }, [wide, visible, region])
+  const closeOverlay = useCallback(() => {
+    setOverlay(false)
+    toggle.current?.focus({ preventScroll: true })
+  }, [])
   useEffect(() => {
     if (!overlay) return
     const outside = (event: PointerEvent) => {
@@ -130,7 +134,9 @@ export function SessionPanel({ panel, sessionId, useSessions, compact, t, open }
         && !panelRef.current?.contains(event.target)) setOverlay(false)
     }
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setOverlay(false); toggle.current?.focus() }
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return
+      event.preventDefault()
+      closeOverlay()
     }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
@@ -138,7 +144,7 @@ export function SessionPanel({ panel, sessionId, useSessions, compact, t, open }
       document.removeEventListener('pointerdown', outside)
       document.removeEventListener('keydown', escape)
     }
-  }, [overlay])
+  }, [overlay, closeOverlay])
   const save = (next: Preference) => {
     setPreference(next)
     if (preferenceKey !== undefined) {
@@ -186,10 +192,12 @@ export function SessionPanel({ panel, sessionId, useSessions, compact, t, open }
       <IconChecklistOutline14 />{count > 0 && <span>{count}</span>}
     </button>
     {visible && region && createPortal(<aside className={css.panel} ref={panelRef}
+      data-from-menu={inMenu || undefined}
+      onPointerDown={inMenu ? (event) => { event.stopPropagation() } : undefined}
       aria-label={t('panel.title')} data-session-panel={wide ? 'docked' : 'overlay'}>
       <div className={css.row}>
         <strong>{t('panel.environment')}</strong>
-        <button type="button" onClick={change} aria-label={t('close')}><IconCloseOutline16 /></button>
+        <button type="button" onClick={wide ? change : closeOverlay} aria-label={t('close')}><IconCloseOutline16 /></button>
       </div>
       <div className={css.detail}>{source?.workspaceName ?? source?.cwd ?? source?.displayTitle}</div>
       <button className={css.info} type="button" aria-label={copied ? t('copied') : t('panel.copy')}

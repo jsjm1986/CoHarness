@@ -38,14 +38,16 @@
     "test:built-systemd-control": "npm run build && node tests/run-built-systemd-control.mjs",
     "test:linux-project-supervision": "node tests/run-linux-project-supervision.mjs",
     "test:local-web-assembly": "tsx --tsconfig tsconfig.run.json tests/run-local-web-assembly.mjs src",
-    "test:built-web-assembly": "npm run test:built-thread-web-assembly && node tests/run-local-web-assembly.mjs lib",
+    "test:built-web-assembly": "npm run test:built-thread-web-assembly && npm run test:built-browser-web-assembly && node tests/run-local-web-assembly.mjs lib",
     "test:local-document-web-assembly": "tsx --tsconfig tsconfig.run.json tests/run-local-web-assembly.mjs src documents",
     "test:live-thread-web-assembly": "npm run build && node tests/run-local-web-assembly.mjs lib live-threads",
+    "test:built-browser-web-assembly": "node tests/run-local-web-assembly.mjs lib browser-profiles",
     "test:built-thread-web-assembly": "npm run build && node tests/run-local-web-assembly.mjs lib threads",
     "test:built-document-web-assembly": "npm run build && node tests/run-local-web-assembly.mjs lib documents",
     "test:built-archive-ui": "node tests/run-built-archive-ui.mjs"
   },
   "dependencies": {
+    "agent-browser": "0.45.1",
     "argon2": "^0.44.0",
     "better-sqlite3": "^12.4.1",
     "google-auth-library": "10.7.0",

@@ -1,0 +1,3 @@
+- alert: No Chrome / Chromium binary is available on this node
+- button "Leave queue"
+- button "Reconnect"

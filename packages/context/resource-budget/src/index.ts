@@ -1,7 +1,7 @@
 /** Node-wide permits held through execution quiescence. @module @deepseek-ai/dsh-resource-budget */
 import { Service, type Context } from '@deepseek-ai/cordis'
-import type { ResourceRequest, ResourceLease, ResourceOperationId } from './types.ts'
-export type { ResourceKind, ResourceOperationId, ResourceOriginIntent, ResourceRequest, ResourceLease } from './types.ts'
+import type { ResourceRequest, ResourceLease, ResourceOperationId, SharedResourceRequest, SharedResourceLease } from './types.ts'
+export type { ResourceKind, ResourceOperationId, ResourceOriginIntent, ResourceRequest, ResourceLease, SharedResourceRequest, SharedResourceLease } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -62,6 +62,12 @@ export abstract class ResourceBudget extends Service {
    * @throws when admission is refused, canceled, expired or unavailable.
    */
   abstract acquire(request: ResourceRequest): Promise<ResourceLease>
+  /**
+   * Reserve named resources on the managed computer without spending model or process credits.
+   * @param request - originating Session, scope, execution target and complete set of names.
+   * @returns a grant held through turn and job settlement. Providers without this capability omit it.
+   */
+  reserveShared?(request: SharedResourceRequest): Promise<SharedResourceLease>
 }
 
 /**

@@ -1645,6 +1645,20 @@ describe('ChatView', () => {
     ])
   })
 
+  it('localizes Gateway permission stops without losing the queued input notice or rewriting other failures', () => {
+    const stop = 'Gateway execution authority was revoked or could not be verified.'
+    const h = makeHarness({ nodes: [
+      turnError(2, undefined, stop),
+      turnError(3, undefined, stop + ' Remaining queued input is kept. Send a new message to continue.'),
+      turnError(4, 'OTHER', stop),
+    ] })
+    const view = render(<h.ChatView {...h.props} />)
+    const statuses = view.getAllByRole('status')
+    expect(statuses[0]?.textContent).toContain('操作权限已撤销或暂时无法核实，请先检查权限和任务进度')
+    expect(statuses[1]?.textContent).toContain('排队中的消息已保留')
+    expect(statuses[2]?.textContent).toContain(stop)
+  })
+
   it('replaces persistence internals with retry guidance and hides UNKNOWN', () => {
     const h = makeHarness({ nodes: [turnError(
       2,

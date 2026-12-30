@@ -9,6 +9,8 @@ kind: "package-library"
 
 纯 React 原子组件（零 cordis）：StateDot、DisclosureRow、ic_ds_* 图标、Button/Pill/Menu/Modal/Input/Switch、`ConnectionIndicator` 连接恢复控件、手机 Sheet 的 `MobileSheetBackdrop` 关闭遮罩、Toast 短时横幅、OnboardingSurface 首次使用接管层（portal 到 body 的遮罩加不透明展示层，在且仅在自身生命周期内保持 `#root` 为 `inert`）、markdown 家族（MarkdownText/JsonBlock）、共享的 `ImageLightbox` 图片模态、单行文件路径 `PathLabel`（目录弱化色、文件名主色、悬停显示完整路径；放得下时靠左对齐，溢出时在左边缘裁剪渐隐以保留文件名尾缀，路径或尺寸变化时重新测量）、自动聚焦的多行行内编辑器 `InlineEditor`（随文本与宽度增高，最多六行后滚动；Enter 保存，Shift+Enter 换行，输入法组合中的 Enter 不生效，Escape 取消）、只读 JsonTree 检查器、用于 portal presenter 的 `useMediaQuery` 视口钩子、`useAnchoredMaxHeight` 钩子（把底部锚定的浮层高度收敛到锚点上方的视口空间，并在 resize、scroll 与调用方提供的依赖变化时重新测量）、`useAnchoredPosition` 钩子（让固定定位的浮动面板跟住锚点：测量、偏移、按视口边距钳制，并在捕获阶段滚动、窗口缩放与面板自身尺寸变化时重新定位），以及支持可选 portal 面板 ref 的 `useDismissOnOutsidePointer`。代码块与 Read 块都会在进入视口前延迟语法高亮；首次进入后在本次挂载中保持语法启用。流式代码块只标记新完成的行，并保留有界的 React 行分组；未改变的围栏在定稿时复用流式树。可选择中的单行命令或参数文本 `CommandText` 保持该行逐字呈现并横向滚动，仅在溢出时携带本地化 `label` 以具名 group 进入 Tab 顺序。TerminalBlock、DiffBlock、ReadBlock、SearchBlock，以及 WebBlock 补齐原语集合。`rankByName` 是 `/` 菜单命令源与 skill 源共享的候选排序器：查询必须是名字的不区分大小写的有序子序列；前缀命中排最前，其次按对齐分数，再按来源顺序（[排名决策](../../../.agents/notes/implemented/feature/2026-08-04-web-slash-command-fuzzy-discovery.zh.md)）。`projectUserText` 将已发送的用户文本投影为内联纯文本片段与引用 chip，供消息气泡与命令输入回显使用：`@` token 按会话标签、文件或目录形状装饰，`/name` token 仅在调用方提供该步骤实际解析出的名字时才装饰，slash chip 以代码字体呈现并沿用使用方的字号，以及 `SecretText` 凭据脱敏行内节点：`projectUserText` 对识别到的密钥、令牌与带密码地址输出它，提供逐值揭示开关且脱敏不改动日志原文。`formatCompactTokens` 在窄区域中使用 K、M 后缀或调用方提供的本地化单位显示 token 数量。 远程 Markdown 图片在缩略图和原图视图中均省略页面来源。KaTeX 将用户指定的公式尺寸限制为 20 em。
 
+工作区对话行和对话标题栏共用 `useTitleMarquee` 实现悬停滚动。向它传入单行文本元素的 ref，将返回的 `enter` 和 `leave` 绑定到接收指针事件的外层元素。文本元素本身需要裁剪溢出内容。
+
 `Button` 将强调程度与尺寸分开。`soft` 变体为日常工具栏入口提供中性浅底和主文字色，并提供随主题变化的悬停和按下填充。`size="toolbar"` 统一使用 32px 高度、13/20 字体、6px 图标间距、12px 水平内边距和 8px 控件圆角；粗指针与紧凑布局保留 44px 点击区域和 14/22 字体。`primary` 继续用于更强的确认或提交操作。既有 `md` 和 `sm` 尺寸保持原有几何规格。
 
 `Menu` 主列表在桌面使用锚点位置；可选的 `header` 固定在可滚动条目视口上方，可选的 `footer` 固定在下方；`listClassName` 允许消费方设置产品自己的列表几何约束，例如高度上限。768px 以下会使用 `--dsw-mobile-sheet-*` 变为遵守安全区的手机 Sheet，并统一提供遮罩和拖拽提示；可滚动菜单会把 header 和 footer 留在条目滚动区外，条目仍是可选择的 menu item，并保留相同的外部按下关闭和 Escape 行为。`Modal` 使用相同的 Sheet 呈现，并在打开期间把键盘焦点保持在对话框内。portal presenter 如果信息层级需要手机专属分支，应使用 `useMediaQuery('(max-width: 767px)')`；外壳内部组件继续使用 `data-viewport` 标记。共享弹窗焦点循环包含内嵌菜单内容，仅向通过 portal 挂载在弹窗之外的菜单让出遍历控制。 菜单和触发器拥有的弹层会在所属区域隐藏时关闭，包括通过键盘切换面板；关闭时保留新目标的焦点。前景弹窗取得焦点时，已打开的菜单会关闭，不会将焦点移回弹窗后方。 通过 DOM 元素定位的浮层菜单会跟随滚动、大小与位置变化。锚点被部分裁切或仅提供虚拟矩形时，会在菜单打开期间持续取样。
@@ -66,7 +68,7 @@ kind: "package-library"
 <a id="hover-cards"></a>
 ## 悬浮卡片
 
-当锚点持有键盘焦点，或指针位于锚点或气泡上时，`Tooltip` 保持可读；指针离开宽限期允许跨过锚点间隙。Escape 会关闭普通和信息提示而不移动焦点，组合输入按键仍由输入法处理。没有悬停能力的触摸输入不会打开操作提示，信息提示则可通过 `openOnClick` 允许点击固定显示。重新定位时测量锚点的当前位置，并重新尝试首选方向。
+当锚点持有键盘焦点，或指针位于锚点或气泡上时，`Tooltip` 保持可读。指针离开锚点后，提示会短暂停留，方便移入气泡。在锚点和气泡之外按下鼠标或触屏时，提示立即消失，让新控件接收 Esc。Escape 会关闭普通和信息提示而不移动焦点，组合输入按键仍由输入法处理。没有悬停能力的触摸输入不会打开操作提示，信息提示则可通过 `openOnClick` 允许点击固定显示。重新定位时测量锚点的当前位置，并重新尝试首选方向。
 
 `HoverCard` 通过指针离开宽限期，使采用 portal 渲染的预览在跨过与锚点之间的间隙时仍可触及。消费方还可传入 `copyText`：此时卡片为指针与键盘激活提供按钮语义，其无障碍名称会在 `copyLabel` 前缀后包含该值，通过包内剪贴板辅助函数原样写入该值，并且只有宿主接受写入后，才会临时将内容替换为 `copiedLabel`。与卡片相交的非折叠文本选区会阻止指针点击激活；成功反馈保持卡片原有高度，并随卡片关闭或在一秒后清除。Escape 会关闭打开的卡片。启用 `keyboardAnchor` 后，可聚焦的锚点获得键盘焦点时打开复制卡片，Tab 先进入卡片再继续在页面中移动，卡片获得焦点时按 Escape 会将焦点还给锚点。`copyLabel` 和 `copiedLabel` 采用 label prop，是因为这个 zero-cordis 原子组件无法读取应用 locale；省略 `copyText` 时，卡片维持只读且可选择文本的行为。历史依据见[已归档的悬浮卡片复制 Agent Note](../../../.agents/notes/archived/feature/2026-07-31-hover-card-click-copy.md)。
 

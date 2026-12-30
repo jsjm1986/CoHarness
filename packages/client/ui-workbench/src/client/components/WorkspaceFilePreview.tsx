@@ -1,6 +1,6 @@
 /** Bounded read-only Workspace text preview, retaining content only in its view. */
 import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Button, IconBrowseOutline16, IconDownloadOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceFileTextPage } from '@deepseek-ai/dsh-api-remotes/client'
 import { isWorkspaceAccessFailure, supportsDesktopDocument } from '@deepseek-ai/dsh-client-runtime/client'
 import type { WorkspaceResourceOpenRequest } from '@deepseek-ai/dsh-client-runtime/client'
@@ -45,7 +45,7 @@ const SourcePage = lazy(async () => {
  * @returns a read-only region with an inset text scrollport inside its resource tab.
  */
 export function WorkspaceFilePreview({
-  request, read, readBytes, resource, close, onDownload, onSaveToDocuments,
+  request, read, readBytes, resource, close, onDownload, onShare, onSaveToDocuments,
   labels, zoomLabels, view, initialLine, nativeOpen,
 }: {
   request: WorkspaceResourceOpenRequest
@@ -55,6 +55,7 @@ export function WorkspaceFilePreview({
   resource: WorkspacePreviewResource
   close: () => void
   onDownload?: (() => Promise<boolean>) | undefined
+  onShare?: (() => void) | undefined
   onSaveToDocuments?: (() => void) | undefined
   /**
    * Local desktop fallback for binary files and oversized previews. The Host
@@ -192,7 +193,7 @@ export function WorkspaceFilePreview({
   const zoomSection = image ? ` ${css.filePreviewZoom ?? ''}` : ''
   return (
     <section aria-label={request.path} className={previewClass + zoomSection}>
-      <WorkspacePreviewActions close={close} reload={reload} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments}
+      <WorkspacePreviewActions close={close} reload={reload} onDownload={onDownload} onShare={onShare} onSaveToDocuments={onSaveToDocuments}
         disabled={pending || metadata.status === 'loading' || denied || reloading} denied={denied}
         hasContent={page !== undefined || rawBytes !== undefined} failure={failure} message={failure?.message} labels={labels}>
         {page !== undefined && (
@@ -216,21 +217,9 @@ export function WorkspaceFilePreview({
           status={labels.loading} failure={labels.imageFailed} alt={labels.imageAlt}
           signal={lifetime.signal} />
       )}
-      {!denied && metadata.status === 'live' && (binary || tooLarge) && (nativeOpen !== undefined || onDownload !== undefined || onSaveToDocuments !== undefined) && (
+      {!denied && metadata.status === 'live' && (binary || tooLarge) && nativeOpen !== undefined && (
         <div className={css.filePreviewActions}>
-          {onDownload !== undefined && labels.download !== undefined && (
-            <Button size="sm" onClick={() => { void onDownload() }}>
-              <IconDownloadOutline16 size={14} />
-              {labels.download}
-            </Button>
-          )}
-          {onSaveToDocuments !== undefined && labels.saveToDocuments !== undefined && (
-            <Button size="sm" onClick={onSaveToDocuments}>
-              <IconBrowseOutline16 size={14} />
-              {labels.saveToDocuments}
-            </Button>
-          )}
-          {nativeOpen !== undefined && nativeActions.map(action => <Button key={action} size="sm" onClick={() => {
+          {nativeActions.map(action => <Button key={action} size="sm" onClick={() => {
             setNativeError(undefined)
             void nativeOpen(action).catch((cause: unknown) => {
               setNativeError(cause instanceof Error ? cause : new Error(String(cause)))

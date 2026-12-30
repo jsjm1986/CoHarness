@@ -1,10 +1,14 @@
 /** The external MCP process is replaced by barriers to pin disposal ordering. */
+import { randomUUID } from 'node:crypto'
+import { chmod, lstat, rmdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import ComputerUse from '@deepseek-ai/dsh-computer-use'
 import { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/brand'
-import type { McpCloseResult, McpConnectionStatusHandle } from '@deepseek-ai/dsh-mcp-client'
+import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
+import type { McpCloseResult, McpConnectionStatusHandle, StdioConfig } from '@deepseek-ai/dsh-mcp-client'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 
@@ -12,14 +16,14 @@ const fake = vi.hoisted(() => ({
   start: vi.fn<() => Promise<void>>(),
   close: vi.fn<() => Promise<void>>(),
   closeResult: vi.fn<() => McpCloseResult | undefined>(),
-  configurations: [] as unknown[],
+  configurations: [] as StdioConfig[],
 }))
 
 vi.mock('@deepseek-ai/dsh-mcp-client', async (importOriginal) => {
   const original = await importOriginal<typeof import('@deepseek-ai/dsh-mcp-client')>()
   return {
     ...original,
-    async apply(ctx: Context, config: unknown) {
+    async apply(ctx: Context, config: StdioConfig) {
       fake.configurations.push(config)
       ctx.effect(() => () => fake.close())
       await fake.start()
@@ -59,6 +63,36 @@ async function context(): Promise<Context> {
 }
 
 describe('installed Cua Driver ownership', () => {
+  it.runIf(process.platform === 'darwin')('shortens only an oversized managed default socket and reuses a private home per Runtime', async ({ onTestFinished }) => {
+    const socket = 'Library/Caches/cua-driver/cua-driver.sock'
+    const prefix = '/tmp/工作区'
+    const fits = prefix + 'x'.repeat(103 - Buffer.byteLength(join(prefix, socket)))
+    const launch = async (home: string, runtime: string, args = ['mcp'], marker = '3') => {
+      const ctx = await context()
+      ctx.provide('launchEnvironment', createLaunchEnvironmentSnapshot([{ source: 'process', values: {
+        HOME: home, DSH_HOME: runtime, DSH_GATEWAY_CREDENTIAL_FD: marker,
+      } }]))
+      await ctx.plugin(Provider, { desktopMode: 'enabled', args })
+      return fake.configurations.at(-1)!.env.HOME
+    }
+    const runtime = join('/tmp', randomUUID())
+    const long = fits + 'x'
+    expect(await launch(fits, runtime)).toBeUndefined()
+    expect(await launch(long, runtime, ['mcp'], '')).toBeUndefined()
+    expect(await launch(long, runtime, ['mcp', '--direct'])).toBeUndefined()
+    expect(await launch(long, runtime, ['mcp', '--socket', '/tmp/explicit'])).toBeUndefined()
+    const first = await launch(long, runtime)
+    onTestFinished(() => rmdir(first))
+    expect(Buffer.byteLength(join(first, socket))).toBeLessThan(104)
+    expect((await lstat(first)).mode & 0o777).toBe(0o700)
+    expect(await launch(long, runtime)).toBe(first)
+    const second = await launch(long, runtime + '-other')
+    onTestFinished(() => rmdir(second))
+    expect(second).not.toBe(first)
+    await chmod(first, 0o755)
+    await expect(launch(long, runtime)).rejects.toThrow('private directory')
+  })
+
   it('reserves before initial discovery and rejects a second provider before it starts', async () => {
     const ctx = await context()
     const ready: PromiseWithResolvers<undefined> = Promise.withResolvers()

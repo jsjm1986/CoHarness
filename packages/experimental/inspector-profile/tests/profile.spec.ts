@@ -1,4 +1,4 @@
-/** The optional Developer Tools bundle enables both inspectors, including fetch capture. */
+/** The optional Developer Tools bundle gates debugging separately from session inspection. */
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
@@ -22,7 +22,7 @@ describe('Inspector profile bundle', () => {
     ]] } }, { insert: [
       {
         id: 'experimental-inspector', name: '@deepseek-ai/dsh-experimental-inspector',
-        disabled: false, config: { captureFetch: true },
+        disabled: { __jsExpr: expect.any(String) as unknown }, config: { captureFetch: true },
       },
       { id: 'session-inspector', name: '@deepseek-ai/dsh-experimental-session-inspector' },
     ] }])

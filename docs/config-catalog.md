@@ -3963,7 +3963,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionController` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:78`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:79`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -5125,7 +5125,7 @@ export type ShellDialect = 'bash' | 'pwsh'
 ```ts config-catalog
 /** Limits automatic exchanges between two root Agents for one task. */
 export interface Config {
-  /** Maximum task and response pairs before a fresh user instruction is needed. */
+  /** Maximum automatic request and response pairs before an explicit human decision is needed. */
   maxRounds: number
   /** Maximum interval between authority checks while the model is actively waiting. */
   waitCheckMs: number

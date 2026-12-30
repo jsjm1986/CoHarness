@@ -10,12 +10,16 @@ import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { verifyExecutionAttribution, type ExecutionIdentityState } from '../src/execution-identity.ts'
 import type { GatewayAccessMonitor } from '../src/access-invalidation.ts'
 import { barrier } from './barrier.ts'
-import { createExecutionFixture, type Receipt } from './execution-fixture.ts'
+import { createExecutionFixture, createExecutionRows, type Receipt } from './execution-fixture.ts'
 import { PRINCIPAL_HEADER } from '../src/principal.ts'
 import { PostgresWebhookDeliveryService, type WebhookEndpointId } from '../src/postgres/webhook-delivery-service.ts'
 import { PostgresWebhookEndpointService, WebhookSecretCipher } from '../src/postgres/webhook-endpoint-service.ts'
 import { PostgresCollaborationService } from '../src/postgres/collaboration-service.ts'
 import { hashPassword } from '../src/password.ts'
+import { DesktopCoordinator, DEFAULT_DESKTOP_COORDINATOR_CONFIG, type DesktopIdentity } from '../src/desktop-coordinator.ts'
+import { PostgresDesktopCoordinatorRepository } from '../src/postgres/desktop-coordinator-repository.ts'
+import { PostgresInstanceRepository } from '../src/postgres/instance-repository.ts'
+import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 
 const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
@@ -380,6 +384,73 @@ describePg('Gateway execution identities', () => {
     expect((await f.call('terminal-check', { sessionId: id, grantId: replacement.body.grantId })).status).toBe(200)
     await pool.query("UPDATE harness.users SET status='disabled' WHERE id=$1", [f.admin.uuid])
     expect((await f.call('terminal-check', { sessionId: id, grantId: replacement.body.grantId })).status).toBe(403)
+  })
+
+  it.each(['active', 'deleted', 'stopped', 'stopping', 'legacy', 'same UUID', 'foreign', 'mismatch'])('clears a remote desktop using its own Runtime catalog, %s', async state => {
+    const f = await createExecutionRows(pool, undefined, state === 'same UUID' ? 'organization' : 'distinct')
+    const name = randomUUID()
+    await pool.query('INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,$2)', [f.organizationId, name])
+    const remote = await resolvePostgresRuntimeContext(pool, f.slug, name)
+    const resource = { node: f.context.nodeId, desktop: 'seat' }
+    let now = 1_000_000
+    const clock = () => now
+    const local = new DesktopCoordinator(new PostgresDesktopCoordinatorRepository(f.context), f.instances,
+      DEFAULT_DESKTOP_COORDINATOR_CONFIG, undefined, clock)
+    const clearing = new DesktopCoordinator(new PostgresDesktopCoordinatorRepository(remote),
+      new PostgresInstanceRepository(remote, 48_000), DEFAULT_DESKTOP_COORDINATOR_CONFIG, undefined, clock)
+    function identity(runtime: typeof f.personal): DesktopIdentity {
+      const { kind, id, generation, runtimeId } = runtime
+      return {
+        organization: f.slug, user: { id: f.admin.id, username: f.admin.username },
+        runtime: { kind, id, generation, runtimeId },
+        scope: kind === 'user' ? { kind: 'personal' } : { kind: 'project', projectId: id, projectName: 'first', mode: 'rw' },
+      }
+    }
+    const head = identity(f.project)
+    const next = identity(f.personal)
+    const first = { ...resource, requestId: 'first' }
+    const second = { ...resource, requestId: 'second' }
+    expect(await local.acquire(identity(f.other), { ...resource, requestId: 'held' })).toMatchObject({ status: 'granted' })
+    expect(await local.acquire(head, first)).toMatchObject({ status: 'queued', position: 1 })
+    expect(await local.acquire(next, second)).toMatchObject({ status: 'queued', position: 2 })
+    now += DEFAULT_DESKTOP_COORDINATOR_CONFIG.grantTtlMs + 1
+    await local.sweep()
+    now += DEFAULT_DESKTOP_COORDINATOR_CONFIG.stoppingTtlMs + 1
+    await local.sweep()
+    const revoked = state === 'stopped' || state === 'deleted' || state === 'stopping'
+    if (state === 'legacy' || state === 'foreign' || state === 'mismatch') {
+      const org = state === 'legacy' ? f.organizationId : randomUUID()
+      const key = `${f.organizationId}/${resource.node}/${resource.desktop}`
+      const changed = await pool.query('UPDATE harness.desktop_resources SET node=$1 WHERE resource_key=$2',
+        [state === 'mismatch' ? remote.nodeId : `${org}/${resource.node}`, key])
+      expect(changed.rowCount).toBe(1)
+      if (state !== 'legacy') {
+        const before = await local.snapshot(resource)
+        await expect(clearing.clearUnavailable(resource, { userId: f.admin.id })).rejects.toThrow()
+        expect(await local.snapshot(resource)).toEqual(before)
+        return
+      }
+    }
+    if (state === 'stopping') {
+      expect(await f.instances.markStopping(f.project, f.project.generation)).toBe(true)
+      expect(await f.instances.stateOf(f.project)).toBe('stopping')
+    } else if (revoked) {
+      expect(await f.instances.markStopped(f.project, f.project.generation)).toBe(true)
+      expect(await f.instances.generationOf(f.project)).toBe(f.project.generation)
+    }
+    if (state === 'deleted') {
+      const removed = await pool.query(`DELETE FROM harness.instances
+        WHERE organization_id=$1 AND assigned_node_id=$2 AND runtime_id=$3`,
+      [f.organizationId, resource.node, f.project.runtimeId])
+      expect(removed.rowCount).toBe(1)
+    }
+    const [listed] = await clearing.listResources()
+    expect(listed).toMatchObject(resource)
+    const detail = await clearing.snapshot(listed!)
+    expect(detail.resource).toMatchObject(resource)
+    await clearing.clearUnavailable(detail.resource!, { userId: f.admin.id })
+    expect(await local.status(head, first)).toMatchObject({ status: revoked ? 'expired' : 'granted' })
+    expect(await local.status(next, second)).toMatchObject({ status: revoked ? 'granted' : 'queued' })
   })
 
   it('requires current user and project desktop grants without an administrator or read-only bypass', async () => {

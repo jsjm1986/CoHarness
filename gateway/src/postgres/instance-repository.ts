@@ -9,7 +9,8 @@ import type { PersonalRuntimeStorageLayout } from '../runtime-layout.ts'
 import type { GatewayResourceOwner } from '../node-resource-budget.ts'
 import type { PoolClient } from 'pg'
 import { createHash } from 'node:crypto'
-import { isDatabaseContentionError, transaction } from './database.ts'
+import { errorCodeForDiagnostics, isDatabaseContentionError, transaction } from './database.ts'
+import { lockGatewayWriteEpoch } from './maintenance-service.ts'
 import { allocateInstancePorts } from './port-allocation.ts'
 import { publicNumber, type PostgresRuntimeContext } from './runtime-context.ts'
 import { localProjectDisplays,type NodeProjectMetadata,type ProjectContentRef } from '../node-content-projects.ts'
@@ -60,6 +61,32 @@ const expiredReadyBinding = `i.observed_state='ready' AND i.desired_state='runni
           AND (agent.connection_id,agent.connection_epoch) IS DISTINCT FROM (i.node_connection_id,i.node_connection_epoch))`
 
 const RUNTIME_TOKEN_CACHE_CAPACITY = 256
+
+/**
+ * Resolve the same owner and exact assignment for local reads and cross-node desktop handoff.
+ * @param client - Pool for a read or the caller's resource transaction for a held generation.
+ * @param organizationId - Tenant owning the resource.
+ * @param nodeId - Compute node hosting the assignment.
+ * @param target - Public owner and optional exact Runtime.
+ * @param mode - Hold the matched instance row through the resource transaction or just read it.
+ * @returns The generation and whether shutdown has begun on that node. Missing exact assignments reject with RuntimeAssignmentMissingError.
+ */
+export async function readInstanceGeneration(
+  client: Queryable, organizationId: string, nodeId: string, target: RuntimeTarget, mode: 'read' | 'hold',
+): Promise<{ generation: number; stoppingOrStopped: boolean }> {
+  const owner = ownerJoin(target)
+  const result = await client.query<{ generation: string; stopping_or_stopped: boolean }>(`
+    SELECT i.generation::text, i.observed_state IN ('stopping','stopped') AS stopping_or_stopped
+    FROM harness.instances i ${owner.join}
+    WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND ${owner.predicate}${mode === 'hold' ? ' FOR SHARE OF i' : ''}`,
+  [organizationId, nodeId, target.id, target.runtimeId ?? null])
+  const row = result.rows[0]
+  if (row === undefined) {
+    if (target.runtimeId !== undefined) throw new RuntimeAssignmentMissingError(target)
+    throw new Error(`no instance row for ${owner.noun} ${String(target.id)}`)
+  }
+  return { generation: Number(row.generation), stoppingOrStopped: row.stopping_or_stopped }
+}
 
 /** PostgreSQL instance rows scoped to one organization and compute node. */
 export class PostgresInstanceRepository implements InstanceRepository {
@@ -117,8 +144,9 @@ export class PostgresInstanceRepository implements InstanceRepository {
 
   async snapshotOf(target: RuntimeTarget): Promise<RuntimeInstanceSnapshot> {
     const owner = target.kind === 'user' ? 'users' : 'projects', column = target.kind === 'user' ? 'user_id' : 'project_id'
-    const result = await this.context.pool.query<{ runtime_id: RuntimeId; observed_state: string; port: number; generation: string; launch_stamp: string | null; started_at: number }>(
+    const result = await this.context.pool.query<{ runtime_id: RuntimeId; steward: boolean; observed_state: string; port: number; generation: string; launch_stamp: string | null; started_at: number }>(
       `SELECT i.runtime_id,i.observed_state,i.port,i.generation::text,i.launch_stamp,
+        ${target.kind === 'project' ? "owner.kind='steward'" : 'false'} steward,
         COALESCE(EXTRACT(EPOCH FROM i.started_at)::float8*1000,0) started_at FROM harness.instances i
       JOIN harness.${owner} owner ON owner.organization_id=i.organization_id AND owner.id=i.${column}
       WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND owner.public_id=$3
@@ -129,6 +157,7 @@ export class PostgresInstanceRepository implements InstanceRepository {
     const row = result.rows[0]
     if (row === undefined) throw new RuntimeStartBlockedError('unavailable', 'Runtime assignment is missing.')
     return { target: { ...target, runtimeId: row.runtime_id }, state: row.observed_state, port: row.port,
+      ...row.steward && { steward: true },
       generation: Number(row.generation), launchStamp: row.launch_stamp, startedAt: row.started_at }
   }
 
@@ -141,10 +170,23 @@ export class PostgresInstanceRepository implements InstanceRepository {
     return result.rows.map(row => ({ kind: target.kind, id: target.id, runtimeId: row.runtime_id }))
   }
 
-  async initialize(): Promise<void> {
+  /**
+   * Allocate missing local assignments. Recheck the Gateway's startup window after both advisory locks, before scanning accounts.
+   * @param admission - Startup write epoch and maintenance epoch of the successful open heartbeat.
+   * @returns Completion after eligible user and project assignments commit together.
+   * @throws The current maintenance or restore refusal if advisory lock acquisition timed out in a closed window.
+   */
+  async initialize(admission?: { writeEpoch: bigint; maintenanceEpoch: bigint }): Promise<void> {
+    const checkWindow = admission && ((client: PoolClient) =>
+      lockGatewayWriteEpoch(client, this.context.organizationId, admission.writeEpoch, 'admit', admission.maintenanceEpoch))
+    let awaitingLocks = false
     await transaction(this.context.pool, async (client) => {
+      // Maintenance can hold the actor rows needed by an administrator waiting to finish a profile change.
+      awaitingLocks = true
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`gateway-port:${this.context.nodeId}`])
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`gateway-admin:${this.context.organizationId}`])
+      awaitingLocks = false
+      if (checkWindow) await checkWindow(client)
       // Account share locks survive port allocation and serialize with deletion.
       const missingUsers = await client.query<{ user_id: string }>(`SELECT u.id user_id
         FROM harness.users u
@@ -197,6 +239,12 @@ export class PostgresInstanceRepository implements InstanceRepository {
           ports.slice(missingUsers.rows.length),
         ])
       }
+    }).catch(async (error: unknown) => {
+      // The failed transaction has released both advisory locks. Check the window without replaying allocation.
+      if (checkWindow && awaitingLocks && errorCodeForDiagnostics(error) === '55P03') {
+        await transaction(this.context.pool, checkWindow)
+      }
+      throw error
     })
   }
 
@@ -251,17 +299,8 @@ export class PostgresInstanceRepository implements InstanceRepository {
   }
 
   async generationOf(target: RuntimeTarget): Promise<number> {
-    const owner = ownerJoin(target)
-    const result = await this.context.pool.query<{ generation: string }>(`SELECT i.generation::text
-      FROM harness.instances i ${owner.join}
-      WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND ${owner.predicate}`,
-    [this.context.organizationId, this.context.nodeId, target.id, target.runtimeId ?? null])
-    const generation = result.rows[0]?.generation
-    if (generation === undefined) {
-      if (target.runtimeId !== undefined) throw new RuntimeAssignmentMissingError(target)
-      throw new Error(`no instance row for ${owner.noun} ${String(target.id)}`)
-    }
-    return Number(generation)
+    const row = await readInstanceGeneration(this.context.pool, this.context.organizationId, this.context.nodeId, target, 'read')
+    return row.generation
   }
 
   async credentialHashOf(target: RuntimeTarget, generation: number): Promise<string | null> {
@@ -344,7 +383,10 @@ export class PostgresInstanceRepository implements InstanceRepository {
           AND NOT harness.runtime_node_execution_allowed(i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch)
           AND NOT EXISTS(SELECT 1 FROM harness.node_resource_requests request
             WHERE request.organization_id=i.organization_id AND request.node_id=i.assigned_node_id
-              AND request.runtime_kind=$6 AND request.runtime_public_id=owner.public_id AND request.generation=i.generation)`,
+              AND request.runtime_kind=$6 AND request.runtime_public_id=owner.public_id AND request.generation=i.generation)
+      AND NOT EXISTS (SELECT 1 FROM harness.shared_resource_queue q WHERE q.organization_id=i.organization_id
+        AND q.node_id=i.assigned_node_id AND q.runtime_kind='${target.kind}' AND q.runtime_public_id=$3
+        AND q.generation=i.generation AND (q.confirm_by IS NULL OR q.confirm_by>statement_timestamp()))`,
       [this.context.organizationId, this.context.nodeId, target.id, generation, target.runtimeId ?? null, target.kind, retainRunning])
       return result.rowCount === 1
     }
@@ -402,12 +444,14 @@ export class PostgresInstanceRepository implements InstanceRepository {
   async startEligibility(target: RuntimeTarget): Promise<RuntimeStartEligibility | null> {
     const owner = ownerJoin(target)
     const result = await this.context.pool.query<{
+      steward: boolean
       stop_reason: RuntimeStopReason | null
       port: number
       observed_state: string
       generation: string
       launch_stamp: string | null
-    }>(`SELECT i.stop_reason,i.port,i.observed_state,i.generation::text,i.launch_stamp
+    }>(`SELECT i.stop_reason,i.port,i.observed_state,i.generation::text,i.launch_stamp,
+        ${target.kind === 'project' ? "owner.kind='steward'" : 'false'} steward
       FROM harness.instances i ${owner.join}
       WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND ${owner.predicate} AND ${activeOwnerPredicate(target)}
         AND i.provisioning_state='ready'
@@ -417,6 +461,7 @@ export class PostgresInstanceRepository implements InstanceRepository {
     [this.context.organizationId, this.context.nodeId, target.id, target.runtimeId ?? null])
     const row = result.rows[0]
     return row === undefined ? null : {
+      ...row.steward && { steward: true },
       stopReason: row.stop_reason,
       port: row.port,
       state: row.observed_state,
@@ -491,7 +536,10 @@ export class PostgresInstanceRepository implements InstanceRepository {
         AND runtime.generation=i.generation AND runtime.runtime_id=i.runtime_id)
       AND NOT EXISTS (SELECT 1 FROM harness.node_resource_requests request WHERE request.organization_id=i.organization_id
         AND request.node_id=i.assigned_node_id AND request.runtime_kind='${target.kind}' AND request.runtime_public_id=$3
-        AND request.generation=i.generation)`
+        AND request.generation=i.generation)
+      AND NOT EXISTS (SELECT 1 FROM harness.shared_resource_queue q WHERE q.organization_id=i.organization_id
+        AND q.node_id=i.assigned_node_id AND q.runtime_kind='${target.kind}' AND q.runtime_public_id=$3
+        AND q.generation=i.generation AND (q.confirm_by IS NULL OR q.confirm_by>statement_timestamp()))`
     const result = await database.query(`UPDATE harness.instances i SET observed_state='stopping',
       desired_state=CASE WHEN $5 IN ('shutdown','failed') AND COALESCE(i.stop_reason,'') NOT IN ('manual','idle','access-change') THEN i.desired_state ELSE 'stopped' END,
       stop_reason=CASE WHEN i.stop_reason='manual' OR ($5 IN ('shutdown','failed') AND i.stop_reason IN ('idle','access-change')) THEN i.stop_reason ELSE $5 END,

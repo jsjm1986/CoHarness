@@ -260,6 +260,8 @@ describe('ui-collaboration apply', () => {
       expect(share.hooks.collaboration).toBe(b.scope.hooks.collaboration)
       expect(b.policy.getSnapshot()).toMatchObject({ scope: 'project', projectId: 9, projectName: '支付重构' })
 
+      const independent: SessionCreateOptions = { agentPreset: 'cordis', visibility: 'private' }
+      expect(await b.ctx.waterfall('sessions/prepare-create', independent, () => Promise.resolve(independent))).toEqual(independent)
       b.scope.stageVisibility('private')
       const prepared = await b.ctx.waterfall(
         'sessions/prepare-create',
@@ -323,6 +325,9 @@ describe('ui-collaboration apply', () => {
         {} as SessionCreateOptions,
         () => Promise.resolve({} as SessionCreateOptions),
       )).rejects.toThrow('read-only project members cannot create sessions')
+      const independent: SessionCreateOptions = { agentPreset: 'cordis', visibility: 'private' }
+      await expect(b.ctx.waterfall('sessions/prepare-create', independent, () => Promise.resolve(independent)))
+        .rejects.toThrow('read-only project members cannot create sessions')
       b.fetcher.mockResolvedValueOnce(Response.json({ ...baseContext, scope: { kind: 'personal' } }))
       b.ctx.emit('connection/reset')
       await vi.waitFor(() => {

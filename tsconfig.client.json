@@ -88,7 +88,7 @@
     { "path": "./packages/client/ui-sidebar" },
     { "path": "./packages/client/ui-brand-official" },
     { "path": "./packages/client/ui-conversation" },
-    { "path": "./packages/client/ui-collaboration" },
+    { "path": "./packages/client/ui-collaboration/tsconfig.client.json" },
     { "path": "./packages/client/ui-documents" },
     { "path": "./packages/client/ui-tool" },
     { "path": "./packages/client/ui-deliverables" },

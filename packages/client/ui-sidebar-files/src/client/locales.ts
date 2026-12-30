@@ -37,12 +37,14 @@ export const zh = {
   'error.notDirectory': '这不是一个目录。',
   'error.unavailable': '读取失败：{message}',
   'action.download': '下载',
+  'action.share': '分享成果',
   'action.saveToDocuments': '保存到我的文档',
   'action.copyPath': '复制相对路径',
   'action.more': '{name} 的更多操作',
   'upload.label': '上传文件到工作区',
   'upload.uploading': '正在上传…',
-  'upload.failed': '上传失败：{message}',
+  'upload.failed': '上传失败，请检查写入权限和文件大小后重试',
+  'download.failed': '下载失败，请确认文件仍存在且你有访问权限',
 } satisfies Record<string, string>
 
 /** Files dictionary key union. */
@@ -67,10 +69,12 @@ export const en = {
   'error.notDirectory': 'That is not a directory.',
   'error.unavailable': 'Read failed: {message}',
   'action.download': 'Download',
+  'action.share': 'Share file',
   'action.saveToDocuments': 'Save to My Documents',
   'action.copyPath': 'Copy relative path',
   'action.more': 'More actions for {name}',
   'upload.label': 'Upload file to workspace',
   'upload.uploading': 'Uploading…',
-  'upload.failed': 'Upload failed: {message}',
+  'upload.failed': 'Upload failed. Check write access and file size, then try again.',
+  'download.failed': 'Download failed. Check that the file exists and you have access.',
 } satisfies Record<SidebarFilesKey, string>

@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-collaboration/README.md
 document:
-  en: fe6ffb2c2588d132b5b1687bbe88b182a0e37f9a
-  zh: c18090a2e5f6a94cac62e0f81c3accfac734c9a7
+  en: e3b44653582a863196ee55d863468c0d633b4a70
+  zh: eadc9e0de7d3a8ec41a8bf27df546dba566814d6
 /:
   en: 559f91ef9aa54024
   zh: 61495d48365178df
 /deepseek-ai-dsh-client-ui-collaboration:
-  en: b3d68b0696cdb0e5
-  zh: 5df8f117026309bc
+  en: adfbc17316341b7a
+  zh: 3c82036210acfe0f
 /deepseek-ai-dsh-client-ui-collaboration/summary:
   en: 3dd942140d37f68c
   zh: ad8dfeef06c46918
@@ -18,8 +18,8 @@ document:
   en: 1b6f6aeae6e9088e
   zh: 28f2bc5049e10b31
 /deepseek-ai-dsh-client-ui-collaboration/user-interface-contract:
-  en: 099c8d5a33e3833b
-  zh: dedaeb6bd63655f8
+  en: e625f5280ed12526
+  zh: db21ebef45a9fc55
 /deepseek-ai-dsh-client-ui-collaboration/model-experience:
   en: 48e765a1bfca16ed
   zh: 3ccd706d7cde0ea7

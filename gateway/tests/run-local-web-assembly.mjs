@@ -21,7 +21,8 @@ assert.ok(directoryCase === undefined || directoryCase === 'readonly' || directo
 const baseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 assert.ok(baseUrl)
 const liveThreads = process.argv[3] === 'live-threads'
-const threads = liveThreads || process.argv[3] === 'threads'
+const browserCase = process.argv[3] === 'browser-profiles'
+const threads = browserCase || liveThreads || process.argv[3] === 'threads'
 const moduleUrl = name => plane === 'lib' && process.env.LOCAL_WEB_GATEWAY_ARTIFACT !== undefined
   ? pathToFileURL(join(process.env.LOCAL_WEB_GATEWAY_ARTIFACT, `${name}.js`))
   : new URL(`../${plane}/${name}.${plane === 'src' ? 'ts' : 'js'}`, import.meta.url)
@@ -119,7 +120,7 @@ try {
           fileURLToPath(new URL('./fixtures/local-runtime-web-gateway.mjs', import.meta.url))], {
           stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env: {
             ...process.env, HGW_TEST_DATABASE_URL: databaseUrl, LOCAL_WEB_THREADS: threads ? '1' : undefined,
-            LOCAL_WEB_LIVE_THREADS: liveThreads ? '1' : undefined,
+            LOCAL_WEB_LIVE_THREADS: liveThreads ? '1' : undefined, LOCAL_WEB_BROWSER_PROFILES: browserCase ? '1' : undefined,
             LOCAL_WEB_OTHER_PORT: otherRelay && String(otherRelay.port),
             LOCAL_WEB_PLANE: plane, LOCAL_WEB_ROOT: root, LOCAL_WEB_ORGANIZATION: slug, LOCAL_WEB_SCOPE: scope, LOCAL_WEB_DOCUMENT_CASE: documentCase,
             DATABASE_URL: 'synthetic-database', CLOUD_CREDENTIALS: 'synthetic-cloud',
@@ -268,6 +269,14 @@ try {
       assert.equal(page.status, 200); assert.match(html, /<!doctype html>/iu)
       const before = await active.command('status'); assert.equal(before.state, 'ready'); assert.equal(before.resident, 1)
       transcript.push(`${scope}: signed-in Gateway serves the real Web profile after registered readiness.`)
+      if (browserCase) {
+        const { verifyBrowserProfiles } = await import('./fixtures/managed-browser-profiles.mjs')
+        const other = active.ready.other
+        assert.notEqual(other.runtimeId, active.ready.runtimeId)
+        await verifyBrowserProfiles({ owner: cookie, other, otherOwner: await select(await login('fixture'), other),
+          runtimeUrl, transcript, observeCapacity: () => active.command('observe-capacity') })
+        continue
+      }
       if (threads) {
         const { verifyProjectThreads } = liveThreads ? await import('./fixtures/live-project-thread-messages.mjs')
           : await import('./fixtures/project-thread-messages.mjs')
@@ -277,7 +286,7 @@ try {
           other, otherOwner: await select(await login('fixture'), other), otherPeer: await select(await login('peer'), other),
           ...liveThreads ? { reviewer: await select(await login('reviewer')), members: active.ready.members } : {},
           runtimeUrl, transcript, makeReadOnly: () => active.command('read-only'),
-          observeCapacity: () => active.command('observe-capacity') })
+          peerRuntime: action => active.command(action), observeCapacity: () => active.command('observe-capacity') })
         continue
       }
       let asset
@@ -324,6 +333,28 @@ try {
         const after = await active.command('status')
         assert.equal(after.generation, before.generation); assert.equal(after.admittedStarts, before.admittedStarts)
         transcript.push(`${scope}: signed document listing and bytes use the Gateway broker; anonymous access is refused.`)
+
+        const chat = await directoryRpc('session.create', { visibility: 'private' })
+        assert.equal(chat.ok, true, JSON.stringify(chat.error))
+        const published = await fetch(runtimeUrl('/account/api/session-shares'), {
+          method: 'POST', headers: { origin: base, cookie, 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId: chat.value.sessionId, audience: 'guest', mode: 'ro', ttlSeconds: 300 }),
+        })
+        assert.equal(published.status, 201)
+        const { share, sharePath } = await published.json()
+        const entered = await fetch(base + sharePath + '/redeem', {
+          method: 'POST', redirect: 'manual', headers: { origin: base, cookie },
+        })
+        assert.equal(entered.status, 302)
+        await entered.arrayBuffer()
+        const destination = new URL(entered.headers.get('location'), base)
+        assert.equal(destination.searchParams.get('dshShare'), share.id)
+        await pool.query('UPDATE harness.session_shares SET expires_at=now() WHERE organization_id=$1 AND id=$2', [organization, share.id])
+        // A browser retains its account login but drops the entry cookie at the link deadline.
+        const expired = await fetch(destination, { headers: { cookie, accept: 'text/html', 'accept-language': scope === 'personal' ? 'zh' : 'en' } })
+        assert.equal(expired.status, 410)
+        const heading = (await expired.text()).match(/<h1>([^<]+)<\/h1>/u)?.[1]
+        transcript.push(`${scope}: HTTP ${expired.status} · ${heading}`)
         continue
       }
       const listing = await directoryRpc('host.listDirectory', {})
@@ -499,7 +530,7 @@ try {
     }
   }
   const actual = transcript.join('\n') + '\n'
-  const expected = liveThreads ? 'live-project-thread-messages' : threads ? 'project-thread-messages' : documentCase === undefined
+  const expected = browserCase ? 'managed-browser-profiles' : liveThreads ? 'live-project-thread-messages' : threads ? 'project-thread-messages' : documentCase === undefined
     ? directoryCase === undefined ? 'local-runtime-web-assembly' : `directory-${directoryCase}-web-assembly`
     : 'managed-document-web-assembly'
   assert.equal(actual, await readFile(new URL(`./expected/${expected}.expected.md`, import.meta.url), 'utf8'))

@@ -244,6 +244,7 @@ export class BrowserAuth {
   private constructor(
     private readonly launch: BrowserLaunchAuthority,
     private readonly secret: Buffer,
+    private readonly scope: () => string | undefined,
     maxAgeDays: number,
   ) {
     this.maxAgeMilliseconds = maxAgeDays * DAY_MILLISECONDS
@@ -259,14 +260,21 @@ export class BrowserAuth {
    * @param launch - in-memory launch authority owned by the Host application root.
    * @param credentials - persistent credential provider for the Web profile.
    * @param maxAgeDays - positive absolute browser-cookie lifetime in days.
+   * @param scope - current deployment-specific browser session generation.
    * @returns initialized authentication owner with the process owner's launch token.
    */
   static async create(
     launch: BrowserLaunchAuthority,
     credentials: CredentialProvider,
     maxAgeDays: number,
+    scope: () => string | undefined = () => undefined,
   ): Promise<BrowserAuth> {
-    return new BrowserAuth(launch, await initializeSecret(credentials), maxAgeDays)
+    return new BrowserAuth(launch, await initializeSecret(credentials), scope, maxAgeDays)
+  }
+
+  private cookieSecret(): Buffer {
+    const generation = this.scope()
+    return generation === undefined ? this.secret : signature(this.secret, 'cookie-scope:' + generation)
   }
 
   /**
@@ -314,7 +322,7 @@ export class BrowserAuth {
           authority,
           issuedAt,
           expiresAt,
-        }, this.secret)
+        }, this.cookieSecret())
         res.writeHead(303, {
           'cache-control': 'no-store',
           'location': './',
@@ -399,7 +407,7 @@ export class BrowserAuth {
     if (authority === undefined || rawCookie === undefined) return false
     const value = cookieValue(rawCookie, cookieName(authority))
     if (value === undefined) return false
-    const payload = decodeCookie(value, this.secret)
+    const payload = decodeCookie(value, this.cookieSecret())
     if (payload === undefined || payload.authority !== authority) return false
     const now = Date.now()
     return payload.issuedAt <= now

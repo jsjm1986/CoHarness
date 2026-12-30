@@ -31,6 +31,32 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 # The template manages literal task leaves in Task Scheduler's root folder.
+function Assert-RegisteredRelease([string]$Gateway, [string]$Node) {
+  $root = Split-Path -Parent (Resolve-Path -LiteralPath $Gateway).Path
+  $managed = (Split-Path -Leaf $root) -like 'coharness-v*' -or (Test-Path Env:HGW_RELEASE_AUTHORITY)
+  foreach ($file in @('coharness-release.json', 'coharness-compiler.json', 'coharness-installation.json')) {
+    if (Test-Path -LiteralPath (Join-Path $root $file)) { $managed = $true }
+  }
+  if (-not $managed) { return }
+  if (-not $env:HGW_RELEASE_TOOLS -or -not $env:HGW_RELEASE_AUTHORITY) { throw 'managed node requires trusted release tools and host approval' }
+  $tools = (Resolve-Path -LiteralPath $env:HGW_RELEASE_TOOLS).Path
+  $parent = (Split-Path -Parent $root).TrimEnd('\') + '\'
+  if (($tools.TrimEnd('\') + '\').StartsWith($parent, [StringComparison]::OrdinalIgnoreCase)) { throw 'release tools cannot reside under releases' }
+  $priorOptions = $env:NODE_OPTIONS
+  $priorPath = $env:NODE_PATH
+  Push-Location -LiteralPath $tools
+  try {
+    $env:NODE_OPTIONS = $null
+    $env:NODE_PATH = $null
+    & $Node --import tsx/esm scripts/coharness-release.ts guard $root
+    if ($LASTEXITCODE -ne 0) { throw 'unverified node installation' }
+  } finally {
+    $env:NODE_OPTIONS = $priorOptions
+    $env:NODE_PATH = $priorPath
+    Pop-Location
+  }
+}
+
 function Assert-TaskLeaf([string]$Name) {
   if ([string]::IsNullOrWhiteSpace($Name) -or $Name -ne $Name.Trim() -or $Name.EndsWith('.') -or $Name -match '[\x00-\x1f<>:"/\\|?*%,;]') {
     throw 'TaskName and AlsoWatch entries must be literal task names in the root folder'
@@ -284,6 +310,7 @@ if ($Run) {
   }
   $env:HGW_STATE_ROOT = $StateRoot
   if ($ConnectionFile) { $env:HGW_NODE_CONNECTION_FILE = $ConnectionFile }
+  Assert-RegisteredRelease $GatewayDir $NodeExe
   $entry = Join-Path $GatewayDir 'lib\node-agent-main.js'
   # Unbounded append grows for the lifetime of a SYSTEM task; roll at 10MB on
   # each launch so restarts keep a bounded pair (systemd has journald limits).

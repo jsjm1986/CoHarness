@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { postgresTestDatabaseUrl } from '../postgres-test-database.mjs'
+import { removeFixtureOrganization } from './postgres-fixture-cleanup.mjs'
 
 const [mode, artifactRoot] = process.argv.slice(2)
 assert.ok(mode === 'src' || mode === 'lib'); assert.ok(artifactRoot === undefined || mode === 'lib')
@@ -18,18 +19,6 @@ const [{ createPostgresPool, runMigrations }, { resolvePostgresRuntimeContext },
 ].map(name => import(new URL(`${name}.${mode === 'src' ? 'ts' : 'js'}`, base))))
 const url = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL); assert.ok(url)
 const pool = createPostgresPool(url, { max: 2, application_name: `maintenance-http-${randomUUID()}` })
-async function removeOrganization(id) {
-  const tables = (await pool.query("SELECT table_name FROM information_schema.columns WHERE table_schema='harness' AND column_name='organization_id' AND table_name<>'organizations'")).rows
-  for (let pass = 0; pass < 12; pass += 1) {
-    let blocked = false
-    for (const { table_name: table } of tables) {
-      try { await pool.query(`DELETE FROM harness."${table.replaceAll('"', '""')}" WHERE organization_id=$1`, [id]) }
-      catch (error) { if (error.code === '23503') blocked = true; else throw error }
-    }
-    if (!blocked) break
-  }
-  await pool.query('DELETE FROM harness.outbox WHERE organization_id=$1', [id]); await pool.query('DELETE FROM harness.organizations WHERE id=$1', [id])
-}
 
 try {
   const { current: schemaVersion } = await runMigrations(pool, process.env.DSH_AUDIT_MAINTENANCE_MIGRATIONS ?? fileURLToPath(new URL('../../deploy/postgres/migrations', import.meta.url)))
@@ -113,7 +102,7 @@ try {
         release?.(); await close(async () => { await pending })
         if (gateway?.listening) await close(() => new Promise((done, fail) => { gateway.closeAllConnections(); gateway.close(error => error ? fail(error) : done()) }))
         if (manager !== undefined) await close(() => manager.stopAll())
-        for (const id of organizations.reverse()) await close(() => removeOrganization(id))
+        for (const id of organizations.reverse()) await close(() => removeFixtureOrganization(pool, id))
         await close(() => rm(root, { recursive: true, force: true }))
         if (errors.length > 0) throw new AggregateError(primaryError === undefined ? errors : [primaryError, ...errors], 'Maintenance HTTP cleanup failed')
       }

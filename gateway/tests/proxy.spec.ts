@@ -1,11 +1,11 @@
 import { once } from 'node:events'
 import { Agent, createServer, get, type IncomingMessage, type Server } from 'node:http'
 import { generateKeyPairSync } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import type { AddressInfo, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
@@ -1072,6 +1072,35 @@ describe('projectRuntimeGrants', () => {
       expect(projectRuntimeGrants(cfg, standard)).toEqual([
         { path: '/srv/standard', mode: 'rw', label: 'Standard' },
       ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the same runtime grants with and without a separate Steward Git source', () => {
+    const root = mkdtempSync(join(tmpdir(), 'hgw-grants-'))
+    try {
+      const release = realpathSync(join(import.meta.dirname, '../..'))
+      const logs = join(root, 'logs')
+      const workspace = join(root, 'steward', 'workspace')
+      const env = {
+        HGW_RELEASE_ROOT: release, HGW_STEWARD: 'on', HGW_STEWARD_ROOT: join(root, 'steward'),
+        HGW_STEWARD_READ_ROOTS: JSON.stringify([logs]),
+      }
+      for (const settings of [
+        env, { ...env, HGW_STEWARD_SOURCE: join(root, 'source') },
+        { ...env, HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([realpathSync(import.meta.dirname)]) },
+      ]) {
+        const cfg = testConfig(root, settings)
+        expect(projectRuntimeGrants(cfg, { ...steward, path: workspace })).toEqual([
+          { path: workspace, mode: 'rw', label: steward.name },
+          { path: dirname(release), mode: 'ro', label: dirname(release) },
+          { path: logs, mode: 'ro', label: logs },
+        ])
+        expect(projectRuntimeGrants(cfg, standard)).toEqual([
+          { path: standard.path, mode: 'rw', label: standard.name },
+        ])
+      }
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

@@ -1,0 +1,34 @@
+- region "Send only the message below to “Delivery · Build verification” in another workspace?":
+  - button "Collapse the question card" [expanded]:
+    - img
+  - button "Dismiss all questions":
+    - img
+  - heading "Send only the message below to “Delivery · Build verification” in another workspace?" [level=2]
+  - text: Please verify build 17 and report any failed checks.
+  - radiogroup:
+    - radio "Decline"
+    - radio "Send message"
+  - button "Previous question" [disabled]:
+    - img
+  - text: 1 / 1
+  - button "Next question" [disabled]:
+    - img
+  - status
+  - button "Submit" [disabled]
+- region "要联系其他工作区的「Delivery · Build verification」吗？仅发送下方这条消息。":
+  - button "收起问题卡片" [expanded]:
+    - img
+  - button "放弃整组问题":
+    - img
+  - heading "要联系其他工作区的「Delivery · Build verification」吗？仅发送下方这条消息。" [level=2]
+  - text: Please verify build 17 and report any failed checks.
+  - radiogroup:
+    - radio "拒绝"
+    - radio "同意发送"
+  - button "上一题" [disabled]:
+    - img
+  - text: 1 / 1
+  - button "下一题" [disabled]:
+    - img
+  - status
+  - button "提交" [disabled]

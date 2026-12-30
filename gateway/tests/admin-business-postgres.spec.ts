@@ -2,6 +2,7 @@ import type { RuntimeId } from '../src/runtime-catalog.ts'
 import type { ConversationSessionIdentity } from '../src/session-identity.ts'
 /** PostgreSQL business-rule regressions: archive ownership, document authority, desktop locking, webhook targeting. */
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -56,37 +57,11 @@ afterEach(async () => {
     try { await dispose() } catch (error) { failures.push(error) }
   }
   for (const organizationId of [...fixtureOrganizations]) {
-    try { await removeFixtureOrganization(organizationId) } catch (error) { failures.push(error) }
+    try { await removeFixtureOrganization(pool, organizationId) } catch (error) { failures.push(error) }
   }
   fixtureOrganizations.clear()
   if (failures.length > 0) throw new AggregateError(failures, 'postgres fixture cleanup failed')
 })
-
-/** Delete only the rows a fixture organization owns; unrelated fixtures stay untouched. */
-async function removeFixtureOrganization(organizationId: string): Promise<void> {
-  const tables = (await pool.query<{ table_name: string }>(`SELECT table_name
-    FROM information_schema.columns
-    WHERE table_schema='harness' AND column_name='organization_id' AND table_name <> 'organizations'`))
-    .rows.map(row => row.table_name)
-  // Composite foreign keys make one pass order-dependent; retry until every
-  // table clears or the ordering can never resolve.
-  for (let pass = 0; pass < 12; pass += 1) {
-    let blocked = false
-    for (const table of tables) {
-      try {
-        await pool.query(`DELETE FROM harness.${table} WHERE organization_id=$1`, [organizationId])
-      } catch (error) {
-        if ((error as { code?: string }).code === '23503') blocked = true
-        else throw error
-      }
-    }
-    if (!blocked) break
-  }
-  // Access-invalidation triggers enqueue an outbox row while other fixture
-  // rows are being deleted, so the outbox clears after the table passes.
-  await pool.query('DELETE FROM harness.outbox WHERE organization_id=$1', [organizationId])
-  await pool.query('DELETE FROM harness.organizations WHERE id=$1', [organizationId])
-}
 
 function gate(): { passed: Promise<void>; release: () => void } {
   let release!: () => void

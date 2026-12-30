@@ -64,6 +64,8 @@ Time-zone inventory and localization are offline. `Intl` reads ICU/CLDR tables e
 
 When a computer supports preparing a conversation, New opens the draft editor immediately. The editor owns cancellation and retry on the chosen computer, so closing the task page during this handoff preserves unsent input. If creation proceeds directly, leaving the task page cancels the pending navigation.
 
+The Rules tab edits comma-separated shared resource names with the same validator as Schedule. Saved names participate in conflict detection. The live waiting or in-use label reports the latest delivery’s actual resource set, which can differ from an edited rule. It never enters the saved draft.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

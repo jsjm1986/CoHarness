@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/user-questions.md
 document:
-  en: 38bafeac862555b545cf4946e50895dee2c02f76
-  zh: 9ea446b57e87b21cd64c23845296def172252029
+  en: 87fcda8e4b05ee22affcc4985984dd9914a4af80
+  zh: cfda67cdefe202a4c60fc438de8cbb24c12804da
 /user-interaction:
   en: bc5bf42af08a66aa
   zh: a90222f49abd2d0c
 /user-interaction/question-options:
-  en: 88cceb3cf383248e
-  zh: 8e1d2627823b1ffc
+  en: ee8f2ca508c269cb
+  zh: 2636ff89a0ee8909
 /user-interaction/presentation-intent:
   en: aca3811ea3f0c2ef
   zh: 6cf2aea40c7dece8
@@ -27,8 +27,8 @@ document:
   en: 6ef1d948e81a6818
   zh: 6496dae3aa3e07e8
 /user-interaction/shared-project-questions:
-  en: a7576557f43be08c
-  zh: 65451fe9d70c52df
+  en: 485525fc9706ca99
+  zh: 492b92f980c7e9ff
 /user-interaction/errors:
   en: 5762b1498a426ab6
   zh: bb9987ec82103620

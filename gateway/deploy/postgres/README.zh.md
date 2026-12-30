@@ -61,6 +61,22 @@ npm run pg:check
 
 迁移 [166](migrations/166_browser_profiles.sql) 新增节点作用域的持久化受管浏览器身份表（`harness.browser_profiles`，保存明文 `fingerprint_config` JSONB、可选宿主机 Chrome 挂载元数据及 URL/DevTools 安全策略）、Runtime 级授权表（`harness.browser_profile_grants`）、单活独占租约表（`harness.browser_profile_leases`）、严格 FIFO 排队表（`harness.browser_profile_queue`）与身份审计表（`harness.browser_profile_audit_events`），并通过标记 `browserProfileId` 的访问失效触发器实现即时断开。
 
+迁移 [167](migrations/167_session_share_policy_insert.sql) 在首次写入分享策略时使权限缓存失效。迁移 [168](migrations/168_shared_resource_queue.sql) 按节点和持有进程代次管理定时资源队列。迁移 [169](migrations/169_thread_message_policy.sql) 增加账号轮数偏好、个人 Runtime 覆盖、项目限制和一次性审核记录。已有账号保留原开关，默认自动三轮，到限后申请人工授权。
+
+迁移 [170](migrations/170_thread_workspace_scope.sql) 将同一空间内的跨工作区权限从跨空间权限中拆出。账号默认值、个人覆盖和项目限制分别沿用该层原值，保留继承状态。此后两个开关独立保存。
+
+迁移 [171](migrations/171_browser_queue_control.sql) 记录首次排队时请求的控制方，并防止人工接管期间因空闲而自动释放。已有队列记录默认由人控制。这两个字段只用于实时协调，治理恢复时不导入。
+
+迁移 [172](migrations/172_temporary_browser.sql) 将临时浏览器绑定到所属节点和根对话。协调记录不含网站登录状态，治理恢复时不导入占用者标识。
+
+迁移 [173](migrations/173_artifact_shares.sql) 记录独立的发布副本。[174](migrations/174_external_users.sql) 将外部身份与内部成员资格分开。[175](migrations/175_download_controls.sql) 新增下载策略和准入记录。[176](migrations/176_follow_artifacts.sql) 允许发布者主动选择跟随源文件更新。已有快照保持不变。
+
+[迁移历史](../migration-history.json) 记录数据库域、版本、文件名和原始 SQL 字节的 SHA-256。各域已接受的历史前缀连同换行符一起保留。治理库的 [171](migrations/171_browser_queue_control.sql) 属于浏览器队列控制。遇到冲突台账时暂停升级，先查明来源。
+
+[175](migrations/175_download_controls.sql) 已生效的校验值包含文件末尾的空行。Git 仅对此路径允许末尾空行，删除该空行会使历史检查失败。
+
+每次新增迁移通过评审后，在对应域按顺序追加 SQL 文件和历史条目，补齐[发行必需文件](../required-release-files.txt)中的对应区段。治理库提高版本前先评审重建时各字段的处置方式。根据已批准的历史追加独立的[校验摘要](../../src/release-migrations.ts)。各域分别按顺序计算摘要，每行依次写十进制版本、文件名和小写 SHA-256，字段用制表符分隔，每行以一个 LF 结尾。在仓库根目录运行 `pnpm run verify-release-migrations`。
+
 已执行的迁移必须与发布包中的文件名和校验值一致。161 对应验证机，162 对应代码工作视图。若账本在 161 记录代码工作视图或在 162 记录跨对话消息，升级会停止，迁移账本和账号数据保持不变。部署命令仍可能记录这次失败的操作。执行 163 后，回退包也必须识别完整的 163 账本。
 
 从 159、任一受支持的 160、161 或 162 的加密治理备份重建到 163 时，Gateway 按源版本的列清单读取偏好，并为跨对话消息使用默认权限。162 及之后的备份保留代码工作视图选择和导入时间，163 的备份还保留三个消息开关。

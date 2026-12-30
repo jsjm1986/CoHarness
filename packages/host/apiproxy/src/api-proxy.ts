@@ -24,6 +24,8 @@ import { symbols, type Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller'
 import { executionAuthorityOf, sameExecutionAuthority, type ExecutionInheritance } from '@deepseek-ai/dsh-execution-authority'
 import { AgentExecutionRestrictedError, installModelSelection } from '@deepseek-ai/dsh-agent'
+import { isConsultation, threadMessageKind } from './api/thread-message.ts'
+import { consultationCutoff, initializeConsultation, protectConsultations } from './consultation.ts'
 import type { Agent, AgentSetup, ModelSelection, ModelSelectionRef, AgentOptions, AgentStatus } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
 import { AttachmentError, admitEncodedImages } from '@deepseek-ai/dsh-attachment'
@@ -4978,6 +4980,173 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     agent: sessionId => agentFor(sessionId),
   })
 
+  protectConsultations(ctx)
+
+  async function forkSession(
+    request: Parameters<ApiProxy['sessions']['fork']>[0], consultation?: SessionId,
+  ): ReturnType<ApiProxy['sessions']['fork']> {
+    const { sessionId, atSeq } = request.payload
+    const authorized = await authorizeSession(sessionId, 'write')
+    if ('error' in authorized) return err(request, authorized.error)
+    const sharedForkRefusal = rejectShared(authorized.authority, 'write', sessionId)
+    if (sharedForkRefusal !== undefined) return err(request, sharedForkRefusal)
+    const { forkPurpose } = request.payload
+    const initialize = consultation ? initializeConsultation
+      : forkPurpose === undefined ? undefined : ctx.bail('session/fork-setup', forkPurpose)
+    if (isConsultation(sessionId) || (forkPurpose !== undefined || consultation) && (!initialize
+      || ctx.get('workspaceRegistry')?.archivedSessionIds.includes(sessionId))) {
+      return err(request, { code: 'fork-unavailable', message: 'This fork mode is unavailable.', details: { sessionId } })
+    }
+    let admission: Disposable
+    try {
+      admission = ctx.agents.reserveUse([sessionId])
+    } catch (error: unknown) {
+      if (error instanceof AgentExecutionRestrictedError) {
+        return err(request, { code: error.code, message: error.message, details: { sessionId: error.sessionId } })
+      }
+      return err(request, { code: 'fork-unavailable', message: String(error), details: { sessionId } })
+    }
+    using _admission = admission
+    let source: SessionReadState
+    try {
+      source = await readSessionState(sessionId)
+    } catch (error: unknown) {
+      if (error instanceof SessionNotFound) {
+        return err(request, { code: 'session-not-found', message: error.message, details: { sessionId } })
+      }
+      ctx.logger.warn('The source Session is unavailable for forking.', error)
+      return err(request, {
+        code: 'internal',
+        message: 'The source Session is unavailable for forking.',
+        details: {},
+      })
+    }
+    if (initialize && source.header.origin === 'subagent') {
+      return err(request, { code: 'fork-unavailable', message: 'Unavailable for a delegated agent.', details: { sessionId } })
+    }
+    const authority = executionAuthorityOf(ctx)
+    let executionScope: ExecutionInheritance | undefined
+    try {
+      executionScope = await authority?.captureSession(sessionId)
+    } catch (error: unknown) {
+      return err(request, collaborationRefusal(error, 'write', sessionId))
+    }
+    const events = source.events
+    // An in-log anchor belongs to the turn containing it and must never
+    // clip backward to an earlier completed turn. Omitted and past-end
+    // anchors retain the last-completed-turn shortcut.
+    const lastSeq = events.at(-1)?.seq ?? -1
+    const anchoredBoundary = atSeq === undefined
+      ? undefined
+      : events.find(e => e.type === 'turn/end' && e.seq >= atSeq)
+    const boundary = anchoredBoundary
+      ?? (atSeq === undefined || atSeq > lastSeq
+        ? events.findLast(e => e.type === 'turn/end')
+        : undefined)
+    if (boundary === undefined) {
+      return err(request, {
+        code: 'fork-unavailable',
+        message: atSeq !== undefined && atSeq <= lastSeq
+          ? `session "${sessionId}" has not completed the turn containing event ${String(atSeq)}`
+          : `session "${sessionId}" has no completed turn to fork from`,
+        details: { sessionId },
+      })
+    }
+    // Extend the cut through trailing out-of-band appends (session/title,
+    // injections) up to the next turn/start: they are standalone events, so
+    // the seed stays balanced, and the child inherits a title generated
+    // right after the boundary turn.
+    let cut = boundary.seq + 1
+    if (!consultation) while (cut < events.length && events[cut]?.type !== 'turn/start') cut++
+    let workspace: Workspace | undefined
+    try {
+      workspace = await forkWorkspace(source)
+    } catch (error: unknown) {
+      ctx.logger.warn('Could not locate the source Workspace.', error)
+      return err(request, {
+        code: 'internal',
+        message: 'Could not locate the source Workspace.',
+        details: {},
+      })
+    }
+    const childId = consultation ?? brandSessionId(`session-${randomUUID()}`)
+    // The child inherits the parent's composition for the same reason a
+    // resumed session keeps its own: the seeded history was produced under
+    // those tools, and composing anything else would strand the tool calls
+    // it already carries. Now that no model-facing row sits in the host
+    // plane, composing nothing would leave the child with no tools at all.
+    try {
+      const forkComposition = await composeAgent(resolveSessionPreset(source), source.header.sshTarget)
+      sessionOwner.own(await ctx.agents.create({
+        sessionId: childId,
+        seed: events.slice(0, cut),
+        parentSource: { sessionId: source.id, endSeq: SessionLogOffset(Math.min(cut, source.persistedEventCount ?? cut)) },
+        meta: {
+          ...source.header.cwd === undefined ? {} : { cwd: source.header.cwd },
+          parentSession: source.id,
+          isSeeded: true,
+          ...forkComposition.agentPreset === undefined
+            ? {}
+            : { agentPreset: forkComposition.agentPreset },
+          ...source.header.sshTarget === undefined ? {} : { sshTarget: source.header.sshTarget },
+        },
+        inheritedEventCount: SessionLogOffset(cut),
+        agentOptions: agentOptions(),
+        setup: (agentCtx, agent) => {
+          if (executionScope !== undefined && authority !== undefined) authority.inherit(agent.session, executionScope)
+          const prepared = forkComposition.setup(agentCtx, agent)
+          if (!initialize) return prepared
+          return Promise.resolve(prepared).then(async (commit) => {
+            const access = await authorized.authority?.authorize(sessionId, 'write')
+            if ((access && !access.canWrite) || ctx.get('workspaceRegistry')?.archivedSessionIds.includes(sessionId)) {
+              throw new Error('Session fork permission changed')
+            }
+            initialize(agent)
+            return commit
+          })
+        },
+      }))
+    } catch (error: unknown) {
+      const sshError = sshRpcError(error, 'session.fork')
+      if (sshError !== undefined) return err(request, sshError)
+      ctx.logger.warn('Could not fork the Session.', error)
+      return err(request, {
+        code: 'internal',
+        message: 'Could not fork the Session.',
+        details: {},
+      })
+    }
+    const childSession = ctx.sessions.get(childId)
+    if (authorized.authority !== undefined && childSession !== undefined) {
+      // Under collaboration authority, follow-up reads such as opening a
+      // side conversation check persisted conversation rows immediately;
+      // flush the child header/seed before returning its identity.
+      try {
+        await ctx.sessions.flush(childSession)
+      } catch (error: unknown) {
+        ctx.logger.warn('Could not confirm forked Session persistence.', error)
+      }
+    }
+    // An ordinary source keeps its direct Workspace. A subagent source is
+    // not listed there, so its ordinary fork joins the nearest owning
+    // ancestor instead. The child is already published if attach fails.
+    if (workspace !== undefined) {
+      try {
+        await workspace.attachSession(childId)
+      } catch (error: unknown) {
+        return err(request, {
+          code: 'workspace-attach-failed',
+          message: `session "${childId}" was forked but could not attach to workspace "${workspace.id}": ${String(error)}`,
+          details: { sessionId: childId, workspaceId: workspace.id },
+        })
+      }
+    }
+    const projections = childSession === undefined
+      ? undefined
+      : listProjectionsFor(ctx, childSession.header, childSession, false)
+    return ok(request, { sessionId: childId, ...(projections === undefined ? {} : { projections }) })
+  }
+
   return {
     openPersonalSessionCatalog: () => openPersonalSessionCatalog(ctx, catalogLifetime.signal, listReadableSessionSummaries),
     desktop: createDesktopApi(ctx, {
@@ -5817,166 +5986,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         }
       },
 
-      async fork(request) {
-        const { sessionId, atSeq } = request.payload
-        const authorized = await authorizeSession(sessionId, 'write')
-        if ('error' in authorized) return err(request, authorized.error)
-        const sharedForkRefusal = rejectShared(authorized.authority, 'write', sessionId)
-        if (sharedForkRefusal !== undefined) return err(request, sharedForkRefusal)
-        const { forkPurpose } = request.payload
-        const initialize = forkPurpose === undefined ? undefined : ctx.bail('session/fork-setup', forkPurpose)
-        if (forkPurpose !== undefined && (!initialize || ctx.get('workspaceRegistry')?.archivedSessionIds.includes(sessionId))) {
-          return err(request, { code: 'fork-unavailable', message: 'This fork mode is unavailable.', details: { sessionId } })
-        }
-        let admission: Disposable
-        try {
-          admission = ctx.agents.reserveUse([sessionId])
-        } catch (error: unknown) {
-          if (error instanceof AgentExecutionRestrictedError) {
-            return err(request, { code: error.code, message: error.message, details: { sessionId: error.sessionId } })
-          }
-          return err(request, { code: 'fork-unavailable', message: String(error), details: { sessionId } })
-        }
-        using _admission = admission
-        let source: SessionReadState
-        try {
-          source = await readSessionState(sessionId)
-        } catch (error: unknown) {
-          if (error instanceof SessionNotFound) {
-            return err(request, { code: 'session-not-found', message: error.message, details: { sessionId } })
-          }
-          ctx.logger.warn('The source Session is unavailable for forking.', error)
-          return err(request, {
-            code: 'internal',
-            message: 'The source Session is unavailable for forking.',
-            details: {},
-          })
-        }
-        if (initialize && source.header.origin === 'subagent') {
-          return err(request, { code: 'fork-unavailable', message: 'Unavailable for a delegated agent.', details: { sessionId } })
-        }
-        const authority = executionAuthorityOf(ctx)
-        let executionScope: ExecutionInheritance | undefined
-        try {
-          executionScope = await authority?.captureSession(sessionId)
-        } catch (error: unknown) {
-          return err(request, collaborationRefusal(error, 'write', sessionId))
-        }
-        const events = source.events
-        // An in-log anchor belongs to the turn containing it and must never
-        // clip backward to an earlier completed turn. Omitted and past-end
-        // anchors retain the last-completed-turn shortcut.
-        const lastSeq = events.at(-1)?.seq ?? -1
-        const anchoredBoundary = atSeq === undefined
-          ? undefined
-          : events.find(e => e.type === 'turn/end' && e.seq >= atSeq)
-        const boundary = anchoredBoundary
-          ?? (atSeq === undefined || atSeq > lastSeq
-            ? events.findLast(e => e.type === 'turn/end')
-            : undefined)
-        if (boundary === undefined) {
-          return err(request, {
-            code: 'fork-unavailable',
-            message: atSeq !== undefined && atSeq <= lastSeq
-              ? `session "${sessionId}" has not completed the turn containing event ${String(atSeq)}`
-              : `session "${sessionId}" has no completed turn to fork from`,
-            details: { sessionId },
-          })
-        }
-        // Extend the cut through trailing out-of-band appends (session/title,
-        // injections) up to the next turn/start: they are standalone events, so
-        // the seed stays balanced, and the child inherits a title generated
-        // right after the boundary turn.
-        let cut = boundary.seq + 1
-        while (cut < events.length && events[cut]?.type !== 'turn/start') cut++
-        let workspace: Workspace | undefined
-        try {
-          workspace = await forkWorkspace(source)
-        } catch (error: unknown) {
-          ctx.logger.warn('Could not locate the source Workspace.', error)
-          return err(request, {
-            code: 'internal',
-            message: 'Could not locate the source Workspace.',
-            details: {},
-          })
-        }
-        const childId = `session-${randomUUID()}` as SessionId
-        // The child inherits the parent's composition for the same reason a
-        // resumed session keeps its own: the seeded history was produced under
-        // those tools, and composing anything else would strand the tool calls
-        // it already carries. Now that no model-facing row sits in the host
-        // plane, composing nothing would leave the child with no tools at all.
-        try {
-          const forkComposition = await composeAgent(resolveSessionPreset(source), source.header.sshTarget)
-          sessionOwner.own(await ctx.agents.create({
-            sessionId: childId,
-            seed: events.slice(0, cut),
-            parentSource: { sessionId: source.id, endSeq: SessionLogOffset(Math.min(cut, source.persistedEventCount ?? cut)) },
-            meta: {
-              ...source.header.cwd === undefined ? {} : { cwd: source.header.cwd },
-              parentSession: source.id,
-              isSeeded: true,
-              ...forkComposition.agentPreset === undefined
-                ? {}
-                : { agentPreset: forkComposition.agentPreset },
-              ...source.header.sshTarget === undefined ? {} : { sshTarget: source.header.sshTarget },
-            },
-            inheritedEventCount: SessionLogOffset(cut),
-            agentOptions: agentOptions(),
-            setup: (agentCtx, agent) => {
-              if (executionScope !== undefined && authority !== undefined) authority.inherit(agent.session, executionScope)
-              const prepared = forkComposition.setup(agentCtx, agent)
-              if (!initialize) return prepared
-              return Promise.resolve(prepared).then(async (commit) => {
-                const access = await authorized.authority?.authorize(sessionId, 'write')
-                if ((access && !access.canWrite) || ctx.get('workspaceRegistry')?.archivedSessionIds.includes(sessionId)) {
-                  throw new Error('Session fork permission changed')
-                }
-                initialize(agent)
-                return commit
-              })
-            },
-          }))
-        } catch (error: unknown) {
-          const sshError = sshRpcError(error, 'session.fork')
-          if (sshError !== undefined) return err(request, sshError)
-          ctx.logger.warn('Could not fork the Session.', error)
-          return err(request, {
-            code: 'internal',
-            message: 'Could not fork the Session.',
-            details: {},
-          })
-        }
-        const childSession = ctx.sessions.get(childId)
-        if (authorized.authority !== undefined && childSession !== undefined) {
-          // Under collaboration authority, follow-up reads such as opening a
-          // side conversation check persisted conversation rows immediately;
-          // flush the child header/seed before returning its identity.
-          try {
-            await ctx.sessions.flush(childSession)
-          } catch (error: unknown) {
-            ctx.logger.warn('Could not confirm forked Session persistence.', error)
-          }
-        }
-        // An ordinary source keeps its direct Workspace. A subagent source is
-        // not listed there, so its ordinary fork joins the nearest owning
-        // ancestor instead. The child is already published if attach fails.
-        if (workspace !== undefined) {
-          try {
-            await workspace.attachSession(childId)
-          } catch (error: unknown) {
-            return err(request, {
-              code: 'workspace-attach-failed',
-              message: `session "${childId}" was forked but could not attach to workspace "${workspace.id}": ${String(error)}`,
-              details: { sessionId: childId, workspaceId: workspace.id },
-            })
-          }
-        }
-        const projections = childSession === undefined
-          ? undefined
-          : listProjectionsFor(ctx, childSession.header, childSession, false)
-        return ok(request, { sessionId: childId, ...(projections === undefined ? {} : { projections }) })
-      },
+      fork: request => forkSession(request),
 
       async prompt(request, observe) {
         const { sessionId, mode, content, clientTimeZone, requestId } = request.payload
@@ -5986,6 +5996,29 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             message: 'prompt content must include non-whitespace text or an attachment',
             details: { issues: [] },
           })
+        }
+        // A missing fork or unsupported receiver must never deliver the question to the source.
+        const { consultFrom } = request.payload
+        if (consultFrom !== undefined || isConsultation(sessionId)) {
+          const denied = () => err<{ accepted: true }>(request, {
+            code: 'fork-unavailable', message: 'A read-only consultation requires an authorized chat with a closed turn.', details: { sessionId },
+          })
+          if (!consultFrom || !isConsultation(sessionId) || isConsultation(consultFrom)
+            || mode !== 'queue' || request.payload.durable !== true || !requestId
+            || !/^thread-message-NEW_TASK-[0-9a-f]{64}$/u.test(requestId)
+            || threadMessageKind({ rpcId: requestId }, content) !== 'NEW_TASK') return denied()
+          const parent = await authorizeSession(consultFrom, 'write')
+          if ('error' in parent || parent.authority?.participant.share || archivedInputError(consultFrom)) return denied()
+          const header = ctx.sessions.get(sessionId)?.header ?? await ctx.get('sessionPersistence')?.readHeader(sessionId)
+          if (!header) {
+            if (requestId !== 'thread-message-NEW_TASK-' + sessionId.slice('consult-'.length)) return denied()
+            const fork = await forkSession({ rpcId: request.rpcId, payload: { sessionId: consultFrom } }, sessionId)
+            if (!fork.result.ok) return err(request, fork.result.error)
+          } else {
+            if (!header.isSeeded || header.parentSession !== consultFrom) return denied()
+            const child = await authorizeSession(sessionId, 'write')
+            if ('error' in child || child.authority?.participant.share) return denied()
+          }
         }
         const unavailable = () => err<{ accepted: true }>(request, { code: 'prompt-durability-unavailable',
           message: 'The input receipt could not be verified on this Runtime.', details: { sessionId } })
@@ -6005,10 +6038,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         if (authorized.authority?.participant.share !== undefined && content.some(part => part.type === 'document')) {
           return err(request, collaborationRefusal(new CollaborationError('forbidden'), 'write', sessionId))
         }
-        // An archived session admits no input; clients may hold a stale
-        // mounted view until the archive baseline lands.
+        // A consultation may resume after archiving. Check receipts first so a retry stays archived.
         const archived = archivedInputError(sessionId)
-        if (archived !== undefined) return err(request, archived)
+        if (archived !== undefined && !consultFrom) return err(request, archived)
         const canonicalTimeZone = clientTimeZone === undefined
           ? undefined
           : canonicalClientTimeZone(clientTimeZone)
@@ -6079,6 +6111,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               }
             }
             const durable = await durablePromptContent(ctx, content)
+            const header = durable.blocks[0]
+            if (consultFrom && header?.type === 'text') {
+              if (ctx.workspaceRegistry.isArchived(sessionId)) await ctx.workspaceRegistry.unarchiveSession(sessionId)
+              const cutoff = consultationCutoff(agent)
+              durable.blocks[0] = { ...header, text: header.text.replace('\n', ` Source history through ${cutoff}. State that cutoff for status questions.\n`) }
+            }
             const messageSource: MessageSource = durable.documents.length === 0
               ? source
               : { ...source, documents: durable.documents }

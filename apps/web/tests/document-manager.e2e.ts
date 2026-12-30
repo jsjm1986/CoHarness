@@ -304,12 +304,18 @@ describe('web e2e: document manager', () => {
       denied = true
       await manager.locator('[data-documents-toolbar-more]').click()
       await page.locator('[data-documents-sheet="toolbar-more"]').getByRole('button', { name: 'Refresh', exact: true }).click()
-      await manager.getByText('Project access revoked', { exact: true }).waitFor()
+      await manager.getByText('This location is unavailable. Check your access or choose another location.', { exact: true }).waitFor()
+      await manager.getByRole('button', { name: 'Location unavailable', exact: true }).waitFor()
       expect(await manager.getByText('preview-layout.pdf', { exact: true }).count()).toBe(0)
       expect(await manager.getByRole('button', { name: 'Upload Document', exact: true }).isDisabled()).toBe(true)
       await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'computer-scope-denied.expected.md'),
         await captureStableAria(page, '[role="dialog"][aria-label="Document Manager"]', scaffold.workspaceCwd), MODE)
       await auditWorkflowState(page, 'documents', 'computer-access-denied', manager)
+      await manager.locator('[data-documents-scope-trigger]').click()
+      await scopeSheet.getByRole('button', { name: /Personal documents/ }).waitFor()
+      expect(await scopeSheet.getByRole('button', { name: /Isolated research/ }).count()).toBe(0)
+      await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'computer-scope-denied-picker.expected.md'),
+        await captureStableAria(page, '[data-documents-sheet="scope-view"]', scaffold.workspaceCwd), MODE)
       expect(requests).toEqual(['read', 'denied'])
       expect(metadataReads.filter(path => path === '/account/api/project-metadata')).toHaveLength(1)
     } finally { releaseLocations() }
@@ -458,6 +464,170 @@ describe('web e2e: document manager', () => {
     await information.getByRole('button', { name: 'Close', exact: true }).click()
     await expect.poll(() => manager.isVisible()).toBe(true)
   }, workflowMatrixEnabled ? 180_000 : 60_000)
+
+  async function prepareDocumentSharing() {
+    page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'en-US' })
+    page.setDefaultTimeout(10_000)
+    tripwire = watchConsole(page)
+    const nodeId = '10000000-0000-4000-8000-000000000001'
+    const entry = { nodeId, name: 'Local computer' }
+    const state = { allowDownloads: true, showExisting: false, rejectNextCreate: false }
+    const runtimeId = '20000000-0000-4000-8000-000000000001'
+    await page.route(/\/api\/host\.describe(?:\?.*)?$/, async (route) => {
+      const response = await route.fetch()
+      const body = await response.json() as {
+        result: { ok: true; value: { executionAuthorityRequired: boolean; runtimeTarget: { kind: 'personal'; runtimeId: string; nodeId: string } } } | { ok: false }
+      }
+      expect(body.result.ok).toBe(true)
+      if (body.result.ok) {
+        body.result.value.executionAuthorityRequired = true
+        body.result.value.runtimeTarget = { kind: 'personal', runtimeId, nodeId }
+      }
+      await route.fulfill({ response, json: body })
+    })
+    await page.route('**/account/api/deployment/context*', route => route.fulfill({ json: {
+      mode: 'multi', revision: '1', entry, allowDownloads: state.allowDownloads, allowSharing: true,
+      primary: { ...entry, origin: new URL(scaffold.authenticatedUrl).origin },
+      role: 'primary', scope: 'organization', refreshAfterMs: 30000, legacyMigrationRequired: false,
+    } }))
+    await page.route('**/account/api/context*', route => route.fulfill({ json: {
+      scope: { kind: 'personal' }, user: { id: 7, username: 'fixture', displayName: 'Fixture', role: 'admin' },
+      projects: [], environment: { id: runtimeId, nodeId, nodeName: entry.name },
+    } }))
+    await page.route('**/account/api/document-locations*', route => route.fulfill({ json: {
+      items: [{ scope: { kind: 'personal', nodeId }, name: 'Personal', nodeName: entry.name, mode: 'rw' }], nextCursor: null,
+    } }))
+    const requests: unknown[] = []
+    const receipt = {
+      id: '8bd5b99d-cc69-4c8a-9c2a-002f2c3ad765', filename: 'brief.txt', audience: 'guest',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(), following: true, ownLink: true,
+      revision: 1, downloadable: false, protected: false, syncIssue: null,
+    }
+    const paths = { fixed: '/a/dsha_' + 'A'.repeat(43), following: '/a/dsha_' + 'Q'.repeat(43) }
+    await page.route('**/account/api/artifact-shares*', (route) => {
+      const input: unknown = route.request().postDataJSON()
+      requests.push(input)
+      if (typeof input !== 'object' || input === null || !('action' in input)) throw new Error('Expected a share command')
+      const { id, revision, expiresAt } = receipt
+      switch (input.action) {
+        case 'inspect':
+          return route.fulfill({ json: {
+            policy: { allowDownloads: state.allowDownloads, allowGuestLinks: true, defaultTtlSeconds: 3600, maxTtlSeconds: 86400 },
+            preview: true, items: state.showExisting ? [receipt] : [],
+          } })
+        case 'create': {
+          if (!('follow' in input) || typeof input.follow !== 'boolean') throw new Error('Expected a share mode')
+          if (state.rejectNextCreate) {
+            state.rejectNextCreate = false
+            return route.fulfill({ status: 409, json: { error: 'quota', message: 'quota' } })
+          }
+          const path = input.follow ? paths.following : paths.fixed
+          return route.fulfill({ json: { action: 'create', id, path, following: input.follow, revision, expiresAt } })
+        }
+        case 'freeze':
+          return route.fulfill({ json: { action: 'freeze', id, revision } })
+        case 'update':
+          return route.fulfill({ json: { action: 'update', id, following: true, revision, expiresAt } })
+        default:
+          throw new Error('Unexpected share command')
+      }
+    })
+    await mockDocuments(page)
+    return { state, requests, receipt, paths, source: { nodeId, scope: 'personal', file: { docId: '2026-08-14/brief.txt' } } }
+  }
+
+  async function openBriefActions() {
+    await page.getByRole('button', { name: 'Documents', exact: true }).click()
+    const manager = page.getByRole('dialog', { name: 'Document Manager', exact: true })
+    // The document list can settle before the account selects its computer.
+    await manager.locator('header').getByRole('group', { name: 'Document computer', exact: true })
+      .getByText('Local computer', { exact: true }).waitFor()
+    await manager.getByRole('button', { name: 'More actions: brief.txt' }).click()
+  }
+
+  it.each(['fixed', 'following'] as const)('creates a %s document link and copies the address from the receipt', async (mode) => {
+    const { state, requests, paths, source } = await prepareDocumentSharing()
+    const copied: string[] = []
+    await page.exposeFunction('recordDocumentLink', (value: string) => { copied.push(value) })
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    await openBriefActions()
+    await page.evaluate(() => {
+      const { recordDocumentLink } = window as typeof window & { recordDocumentLink: (value: string) => Promise<void> }
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: recordDocumentLink } })
+    })
+    await page.getByText('Share file', { exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Share file', exact: true })
+    const create = dialog.getByRole('button', { name: 'Create and copy link' })
+    await create.waitFor()
+    const inspect = { action: 'inspect', name: 'brief.txt', source }
+    expect(requests).toEqual([inspect])
+    const follow = dialog.getByRole('switch', { name: 'Follow source file changes' })
+    expect(await follow.getAttribute('aria-checked')).toBe('false')
+    const following = mode === 'following'
+    if (following) {
+      await follow.click()
+      expect(await follow.getAttribute('aria-checked')).toBe('true')
+    }
+    const snapshot = await captureStableAria(page, '[role="dialog"]:has(summary)', scaffold.workspaceCwd)
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, following ? 'file-share-live.expected.md' : 'file-share.expected.md'), snapshot, MODE)
+    const command = { action: 'create', source, audience: 'guest', ttlSeconds: 3600, downloadable: false, follow: following }
+    const address = dialog.getByRole('textbox', { name: 'Copy link' })
+    const open = dialog.getByRole('link', { name: 'Open link' })
+    if (following) {
+      state.rejectNextCreate = true
+      await create.click()
+      expect(await dialog.getByRole('alert').textContent()).toBe('Sharing limit reached. Revoke unused links first.')
+      expect(requests).toEqual([inspect, command])
+      expect(await follow.getAttribute('aria-checked')).toBe('true')
+      expect(await address.count()).toBe(0)
+      expect(await open.count()).toBe(0)
+      expect(copied).toEqual([])
+    }
+    await create.click()
+    await dialog.getByText('Link copied', { exact: true }).waitFor()
+    expect(requests).toEqual(following ? [inspect, command, command] : [inspect, command])
+    expect(await dialog.getByRole('alert').count()).toBe(0)
+    const url = new URL(paths[mode], page.url()).href
+    expect(await address.inputValue()).toBe(url)
+    expect(await address.isEditable()).toBe(false)
+    expect(await open.getAttribute('href')).toBe(url)
+    expect(copied).toEqual([url])
+  }, 60_000)
+
+  it('keeps preview-only sharing available and manages an existing link when downloads are disabled', async () => {
+    const { state, requests, receipt, source } = await prepareDocumentSharing()
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    await openBriefActions()
+    await page.getByText('Download', { exact: true }).waitFor()
+    state.allowDownloads = false
+    await page.reload({ waitUntil: 'load' })
+    await openBriefActions()
+    await page.getByText('Share file', { exact: true }).waitFor()
+    expect(await page.getByText('Download', { exact: true }).count()).toBe(0)
+    await page.getByText('Share file', { exact: true }).click()
+    await page.getByText(/Downloads are disabled/).waitFor()
+    const previewOnly = await captureStableAria(page, '[role="dialog"]:has(summary)', scaffold.workspaceCwd)
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'preview-only-share.expected.md'), previewOnly, MODE)
+    state.showExisting = true
+    await page.reload({ waitUntil: 'load' })
+    await openBriefActions()
+    await page.getByText('Share file', { exact: true }).click()
+    const follow = page.getByRole('switch', { name: 'Follow source file changes' })
+    expect(await follow.getAttribute('aria-checked')).toBe('true')
+    await follow.click()
+    await page.getByRole('button', { name: 'Keep last version' }).click()
+    await page.getByText('Fixed at version 1.').waitFor()
+    const inspect = { action: 'inspect', name: 'brief.txt', source }
+    expect(requests).toEqual([inspect, inspect, expect.objectContaining({ action: 'freeze', id: receipt.id })])
+    expect(await follow.getAttribute('aria-checked')).toBe('false')
+    await follow.click()
+    await page.getByRole('button', { name: 'Turn on auto-updates' }).click()
+    await page.getByText(/Auto-updates are on/).waitFor()
+    expect(requests).toHaveLength(4)
+    expect(requests.at(-1)).toEqual({ action: 'update', follow: true, id: receipt.id, revision: 1, source })
+    expect(await follow.getAttribute('aria-checked')).toBe('true')
+  }, 60_000)
+
 
   it('desktop: lists folders and date groups with named row actions in a centered dialog', async () => {
     page = await browser.newPage({ ...workflowTouchOptions, viewport: { width: 1280, height: 800 }, locale: 'en-US' })
@@ -2030,6 +2200,7 @@ describe('web e2e: document manager', () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'computer-upload-targets.expected.md',
       'computer-scope-denied.expected.md',
+      'computer-scope-denied-picker.expected.md',
       'compact-actions.expected.md',
       'compact-batch.expected.md',
       'compact.expected.md',
@@ -2040,6 +2211,7 @@ describe('web e2e: document manager', () => {
       'desktop.expected.md',
       'default-personal-upload.expected.md',
       'default-project-upload.expected.md',
+      'file-share.expected.md', 'file-share-live.expected.md', 'preview-only-share.expected.md',
       'folder-search.expected.md',
       'scope-search.expected.md',
       'secondary-move.expected.md',

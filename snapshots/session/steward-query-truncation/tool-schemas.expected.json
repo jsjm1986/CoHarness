@@ -346,6 +346,27 @@
       }
     },
     {
+      "name": "steward_diagnostics",
+      "description": "Read this computer’s Runtime and plugin inventory. Use {} for an overview, restart notices, faults and a settings check on the first failed Runtime. Search with plugin to find existing capabilities. Offline reports are historical. Never starts a Runtime.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "plugin": {
+            "type": "string",
+            "description": "Part of a bundle name or localized title, or * for selected or installed bundles. Omit runtime_id."
+          },
+          "runtime_id": {
+            "type": "string",
+            "description": "Exact Runtime UUID from the inventory. Never guess from a title."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "For lists only, use the previous nextOffset when more rows are needed."
+          }
+        }
+      }
+    },
+    {
       "name": "steward_query",
       "description": "Run one audited SQL statement against the deployment database. SELECT-family statements run directly; statements that write, alter, or administer first ask the operator for approval in this conversation. Use dry_run to preview a statement plan without applying it. Prefer a LIMIT or a narrow row_limit for large result sets.",
       "parameters": {

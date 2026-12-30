@@ -12,6 +12,7 @@
 
 - Node.js 支持 22.19+ 与 24+。CI 覆盖 22.19、24 和 26；见 [Node 引擎下限 Agent Note](../.agents/notes/implemented/process/2026-07-06-node-engine-floor.zh.md)。
 - 使用 [package.json](../package.json) 中 `packageManager` 固定的 pnpm 版本。在仓库根目录运行 `pnpm --version` 检查本机版本。
+- 改动依赖后运行 `pnpm run constraints`。检查涵盖本地链接与工作区归属、Gateway 与管理端两种锁文件，以及桌面端和两个私有部署插件的 npm 锁。传递依赖解析由冻结安装验证。
 - Git 2.26 或更高版本；钩子设置会启用 Git 的 worktree 专属配置扩展。
 - 可选：一个 DeepSeek API key，用于 Web、headless 和 ACP（Agent Client Protocol）自动化 agent（智能体）演示以及真实 API 的 e2e 测试。
 
@@ -114,7 +115,9 @@ lefthook 在 `lefthook.yml` 中配置，作为快速的本地检查点：
 
 - `pre-commit` 对照暂存的配对文档 blob 校验暂存的配对记录，使用不加载项目的 `.oxlintrc.staged.json` 配置验证暂存文件，并通过一次有界重试应用 Oxlint 修复，在暂存文件属于 `THIRD_PARTY_NOTICES.md` 的输入时重新生成该文件，然后检查暂存 diff 中的空白错误，并运行 vendor manifest（元数据清单）守卫；
 - `pre-merge-commit` 在 Git 创建自动合并提交前执行同样以索引为准的配对检查；
-- `pre-push` 依次运行私有值检查、`pnpm run verify-test-honesty` 和 `pnpm run typecheck`。类型检查先用 Typert 构建 Host，再检查 Client。
+- `pre-push` 先检查私有值，运行 `pnpm run verify-test-honesty`，再用 `pnpm run verify-release-migrations --pre-push` 检查每个待推送的 Git 文件树，最后运行 `pnpm run typecheck`。类型检查先用 Typert 构建 Host，再检查 Client。
+
+运行 `pnpm run verify-release-migrations` 可检查工作区的[迁移历史与发行条目](../gateway/deploy/postgres/README.zh.md)。相关输入变动时，PR 预检会选中这项检查。静态 CI 读取已检出的提交。推送钩子从 Git 的标准输入读取目标对象 ID。
 
 vendor manifest 守卫检查 `vendor/*/src` 下的改动是否连同对应的 `vendor/README.md` manifest 更新一起暂存。请在编辑 vendor 代码前先阅读 `vendor/README.md`。
 
@@ -144,7 +147,7 @@ CI 在选择 PR 任务前检查工作流依赖、提供方选择、测试分组�
 
 ### 插件表面与性能
 
-`pnpm run test:web:focused -- --scenarios '<JSON array>'` 针对已完整构建的产物运行登记的场景键；数组必须包含全部必需冒烟场景。使用 `--print-plan` 可在执行前查看选择结果。分组与精确场景互斥。`pnpm run verify:web-fixtures -- --focused --scenarios '<JSON array>'` 在构建前校验已录制的 Session 输入。本地 `DSH_SNAPSHOT=refresh` 只改选中的所属场景；随后应使用相同选择，在 `DSH_SNAPSHOT=replay` 下回放。保留完整组装场景验证公共界面，在功能所属区域采集 golden，不削弱文字、状态、顺序或几何断言。
+`pnpm run test:web:focused -- --scenarios '<JSON array>'` 针对已完整构建的产物运行登记的场景键；数组必须包含全部必需冒烟场景。使用 `--print-plan` 可在执行前查看选择结果。分组与精确场景互斥。`pnpm run verify:web-fixtures -- --focused --scenarios '<JSON array>'` 在构建前校验已录制的 Session 输入。对于 ACP 示例录制，直接回放会检查指定文件，`selectedSessionFixture` 会检查所请求的主会话或子会话的最高代。调用 `launchPersonalComputersFixture` 的场景即使使用远端回放，也需要本地种子文件。通过 `join(REPO_ROOT, …)` 指定的本地 `seed.jsonl` 和 `session.jsonl` 必须存在，即使快照目录中仍有其他文件。同一份文件每次预检只解码一次。本地 `DSH_SNAPSHOT=refresh` 只改选中的所属场景；随后应使用相同选择，在 `DSH_SNAPSHOT=replay` 下回放。保留完整组装场景验证公共界面，在功能所属区域采集 golden，不削弱文字、状态、顺序或几何断言。
 
 `pnpm run verify-plugin-surfaces` 报告运行时插件、静态客户端、Bundle 与浏览器预取分层，不向运行时增加元数据。普通 Web 启动会向已打开页面传递插件清单变化，不轮询产物；只有在 `pnpm run dev:web` 正在重建 bundle 且需要无刷新代码替换时才设置 `DSH_CLIENT_HMR=1`。`pnpm run perf:command -- --label <name> -- <command> [args...]` 会带预热运行构建命令并输出 P95；性能测量应与正确性测试分开，并使用相同的 Node、平台和构建产物进行比较。
 

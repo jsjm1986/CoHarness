@@ -1,5 +1,5 @@
 /** Gateway document for reading project progress and recording a decision while its workbench is stopped. */
-import { escapeHtml, layout, type GatePageLanguage } from './html.ts'
+import { escapeHtml, gateLanguage, layout, type GatePageLanguage } from './html.ts'
 import { projectHandoffScript } from './project-handoff-script.ts'
 import type { ProjectDecisionView } from './project-decisions.ts'
 
@@ -48,8 +48,20 @@ html:has(.handoff.compact) main{margin:0;padding:4px}.handoff.compact h1{font-si
 </style>`
 
 /**
+ * Use a single supported workbench language for this view without changing account preferences.
+ * @param query - project handoff page selectors.
+ * @param cookie - account language fallback for standalone links.
+ * @returns the page language for the form and any account change notice.
+ */
+export function projectHandoffLanguage(query: URLSearchParams, cookie: string | undefined): GatePageLanguage {
+  const languages = query.getAll('dshLang')
+  const [language] = languages
+  return languages.length === 1 && (language === 'en' || language === 'zh') ? language : gateLanguage(cookie)
+}
+
+/**
  * Render the account-owned handoff document. Reads and writes stay pinned to the signed-in principal and exact Runtime.
- * @param language - account display language used for labels and receipts.
+ * @param language - resolved workbench or account language for labels and receipts.
  * @param principalId - authenticated account id rechecked on each browser request.
  * @param original - authorized matching question, null when unavailable, or undefined for the independent list view.
  * @returns the document, with no workbench assets or startup requests.

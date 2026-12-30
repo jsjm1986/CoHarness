@@ -12,6 +12,7 @@ import { PostgresModelGovernanceService } from '../src/postgres/model-governance
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import type { GatewayModelGovernanceService } from '../src/services.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 const describePg = databaseUrl === undefined ? describe.skip : describe
@@ -41,21 +42,7 @@ describePg('PostgreSQL administrator model authority', () => {
           await pool.query('DELETE FROM harness.model_prices WHERE model_id IN (SELECT id FROM harness.model_catalog WHERE organization_id=$1)', [organizationId])
           await pool.query('DELETE FROM harness.user_quotas WHERE user_id IN (SELECT id FROM harness.users WHERE organization_id=$1)', [organizationId])
           await pool.query('DELETE FROM harness.project_quotas WHERE project_id IN (SELECT id FROM harness.projects WHERE organization_id=$1)', [organizationId])
-          const tables = (await pool.query<{ table_name: string }>(`SELECT table_name FROM information_schema.columns
-            WHERE table_schema='harness' AND column_name='organization_id' AND table_name<>'organizations'`)).rows
-          for (let pass = 0; pass < 12; pass += 1) {
-            let blocked = false
-            for (const { table_name: table } of tables) {
-              try { await pool.query(`DELETE FROM harness."${table.replaceAll('"', '""')}" WHERE organization_id=$1`, [organizationId]) }
-              catch (error) {
-                if ((error as { code?: string }).code === '23503') blocked = true
-                else throw error
-              }
-            }
-            if (!blocked) break
-          }
-          await pool.query('DELETE FROM harness.outbox WHERE organization_id=$1', [organizationId])
-          await pool.query('DELETE FROM harness.organizations WHERE id=$1', [organizationId])
+          await removeFixtureOrganization(pool, organizationId)
         }
       } finally { await rm(root, { recursive: true, force: true }) }
     }

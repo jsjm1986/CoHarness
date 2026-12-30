@@ -5,6 +5,7 @@ import {NodeContentUnavailable,type NodeContentBinding,type NodeContentStore} fr
 import { mkdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { isMap, isSeq, parseDocument } from 'yaml'
+import { z } from 'zod'
 import type { QueryResult, QueryResultRow } from 'pg'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { transaction } from './postgres/database.ts'
@@ -147,8 +148,8 @@ function managedRow(document: ReturnType<typeof parseDocument>, index: number): 
     && (name === undefined || typeof name === 'string')
 }
 
-/** Read the profile patch's managed rows verbatim, in file order; an unreadable patch yields none. */
-async function readManagedRows(patchPath: string): Promise<PluginStateEntry[]> {
+/** A missing patch has no overrides. A damaged patch has no reliable projection. */
+async function readManagedRows(patchPath: string): Promise<PluginStateEntry[] | undefined> {
   let text: string
   try {
     text = await readFile(patchPath, 'utf8')
@@ -157,7 +158,7 @@ async function readManagedRows(patchPath: string): Promise<PluginStateEntry[]> {
     throw error
   }
   const document = parseDocument(text, { customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }] })
-  if (document.errors.length > 0 || !isSeq(document.contents)) return []
+  if (document.errors.length > 0 || !isSeq(document.contents)) return undefined
   const entries: PluginStateEntry[] = []
   for (let index = 0; index < document.contents.items.length; index += 1) {
     if (!managedRow(document, index)) continue
@@ -168,8 +169,12 @@ async function readManagedRows(patchPath: string): Promise<PluginStateEntry[]> {
   return entries
 }
 
-/** Read `dsh.profile.bundles` out of the profile manifest, tolerating absence and damage. */
-async function readManifestBundles(manifestPath: string): Promise<string[] | undefined> {
+const managedManifest = z.object({
+  dsh: z.object({ profile: z.object({ bundles: z.array(z.string()).optional() }).optional() }).optional(),
+})
+
+/** Diagnostics need a complete selection. Storage discovery retains individually readable bundle references. */
+async function readManifestBundles(manifestPath: string, strict: boolean): Promise<string[] | undefined> {
   let manifest: unknown
   try {
     manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
@@ -178,15 +183,25 @@ async function readManifestBundles(manifestPath: string): Promise<string[] | und
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw error
   }
+  if (strict) {
+    const parsed = managedManifest.safeParse(manifest)
+    return parsed.success ? parsed.data.dsh?.profile?.bundles ?? [] : undefined
+  }
   const bundles = (manifest as { dsh?: { profile?: { bundles?: unknown } } })?.dsh?.profile?.bundles
   return Array.isArray(bundles) ? bundles.filter((item): item is string => typeof item === 'string') : []
 }
 
-/** The desired state the profile files currently express; null before the first launch materializes them. */
-export async function readObservedState(profileDir: string): Promise<PluginDesiredState | null> {
-  const bundles = await readManifestBundles(join(profileDir, 'package.json'))
+/**
+ * Read the profile's managed projection without running the loader.
+ * @param profileDir - directory containing the manifest and Cordis patch.
+ * @param mode - storage discovery keeps any readable bundle names while diagnosis requires a complete projection.
+ * @returns the observable selection, or null for a missing manifest or an incomplete diagnostic read.
+ */
+export async function readObservedState(profileDir: string, mode: 'storage' | 'diagnosis' = 'storage'): Promise<PluginDesiredState | null> {
+  const bundles = await readManifestBundles(join(profileDir, 'package.json'), mode === 'diagnosis')
   if (bundles === undefined) return null
-  return { entries: await readManagedRows(join(profileDir, 'cordis.patch.yml')), bundles }
+  const entries = await readManagedRows(join(profileDir, 'cordis.patch.yml'))
+  return entries === undefined && mode === 'diagnosis' ? null : { entries: entries ?? [], bundles }
 }
 
 /**
@@ -604,10 +619,10 @@ export class PostgresPluginState {
    * Read the on-disk composition for an offline editor: the profile's current
    * managed rows and selected bundles.
    * @param dshHome - the owner's runtime home.
-   * @returns the observed composition, or null before the first launch.
+   * @returns the observed composition, or null when the files are missing or unreadable.
    */
   async observed(dshHome: string): Promise<PluginDesiredState | null> {
-    return readObservedState(join(dshHome, 'profiles', INSTANCE_PROFILE))
+    return readObservedState(join(dshHome, 'profiles', INSTANCE_PROFILE), 'diagnosis')
   }
 
   /**

@@ -15,12 +15,21 @@ it('reviews the latest bundled PostgreSQL migration before exporting a recovery 
   const files = await readdir(new URL('../deploy/postgres/migrations/', import.meta.url))
   const latest = files.filter(name => /^\d{3}_[a-z0-9_-]+\.sql$/u.test(name)).sort().at(-1)
   expect(GOVERNANCE_REBUILD_SCHEMA_VERSION).toBe(Number(latest?.slice(0, 3)))
-  for (const name of files.filter(name => /^16[0-4]_.+\.sql$/u.test(name))) {
-    const version = Number(name.slice(0, 3))
+  const history = createHash('sha256')
+  for (let version = 135; version <= GOVERNANCE_REBUILD_SCHEMA_VERSION; version++) {
+    const matches = files.filter(name => name.startsWith(`${version}_`))
+    expect(matches).toHaveLength(1)
+    const name = matches[0]!
     const sql = await readFile(new URL('../deploy/postgres/migrations/' + name, import.meta.url))
     const checksum = createHash('sha256').update(sql).digest('hex')
-    expect(governanceRebuildInventory(version, checksum)).toBe(governanceRebuildInventory(version))
+    const inventory = governanceRebuildInventory(version, checksum)
+    expect(inventory, name).toBeDefined()
+    expect(inventory, name).toBe(governanceRebuildInventory(version))
+    if (version >= 160) expect(governanceRebuildInventory(version, '0'.repeat(64)), name).toBeUndefined()
+    if (version <= 176) history.update(`${version}\t${inventory!.digest}\n`)
   }
+  expect(history.digest('hex')).toBe('a6258c61a429dcf34e7f2cac711b785eab42328c770d9f55ef3ce60aeaac181e')
+  expect(governanceRebuildInventory(171, '25ef4a26f77ca67b26fe99f6154c22390d293594fc0e7da78e84cf19881c6473')).toBeUndefined()
 })
 
 it('keeps canonical verification at 161 and restores coding view preferences only from 162', () => {
@@ -52,6 +61,16 @@ it('leaves old inventories untouched and keeps all dedicated verification access
     expect(governanceRebuildInventory(160)?.tables[table]).toBeUndefined()
     expect(governanceRebuildInventory(161)?.tables[table]?.length).toBeGreaterThan(0)
     expect(governanceRebuildSafeColumns(table)).toEqual([])
+  }
+})
+
+it('preserves the combined grant in schema 169 and restores each workspace choice separately in 170', () => {
+  const checksum = '9f297bace55d397c75410b44e6180b1f4a5ede44cdfded1783d807e883b6e499'
+  expect(governanceRebuildInventory(169, checksum)).toBeUndefined()
+  expect(governanceRebuildInventory(170, checksum)).toBe(governanceRebuildInventory(170))
+  for (const table of ['user_preferences', 'thread_message_runtime_preferences', 'thread_message_project_limits'] as const) {
+    const name = table === 'user_preferences' ? 'thread_messages_cross_workspace' : 'cross_workspace'
+    expect(governanceRebuildSafeColumns(table, 170)).toEqual([...governanceRebuildSafeColumns(table, 169), name].sort())
   }
 })
 

@@ -185,6 +185,7 @@ function nodeTurn(node: { readonly location: { readonly kind: string; readonly t
 /** Chat node kinds that never fold into a turn's collapsed process window. */
 const TURN_PROCESS_INDEPENDENT: ReadonlySet<string> = new Set([
   'system-prompt', 'user', 'steering', 'turn-trigger', 'turn-process', 'turn-error', 'turn-max-tokens', 'turn-tail',
+  'project-question',
 ])
 
 /**

@@ -7,6 +7,8 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
+受管入口随部署信息读取下载与分享开关。浏览器导出生成的内容前会向 Gateway 申请，申请只携带拟用文件名，不传输文件内容。
+
 客户端 cordis 启动与不依赖 React 的对象服务：SlotRegistry 包装 SlotCore 并提供 renderer 数据源；SessionRuntime 拥有 Session 对象、列表与 scope 状态，以及供已注册 conversation view target 共用的事件窗口与历史分页。WorkspaceRuntime 依赖 SessionRuntime，拥有 Workspace 对象、列表／操作、默认目标派生、历史优先的 Workspace 入口（`openWorkspace`）、Workspace 重连入口（`connectWorkspace`），以及不带草稿选项的 New Session 全新 Session+Agent 铸造（`startSession`）。运行时把共享 Host 流分发给 Session 与 Workspace 所有者，并把每个通用 `host/remote-event` 帧交给 `ctx.remote.$dispatch`；各领域包通过 `ctx.remote.$on` 订阅自身 owner 事件，并自行决定使哪些缓存或会话行失效。客户端会话由 Host 创建；目录成员关系本身不分配浏览器 scope。首个显式引用创建本地代次，最后一个引用释放后销毁 scope 和历史窗口，但不终止 Host Agent。每个 `Session` 持有一个通用的 `ProjectionValueStore`，由历史记录尾部的 `projections` 块播种，并经 `session/projection` 帧按 seq 高者胜更新；领域键（含 `todos`）经 `projections.faceOf`／`useProjection` 读取，不经 `ConversationSnapshot`。该 store 还会通过 `SessionSummary.projectionValues` 发布一份引用稳定的完整值映射，使全局列表消费方无需为每个会话创建订阅，即可复用同一组投影。
 
 阅读提醒按已验证的账号、Runtime 和项目记录完成状态与手动未读标记。这些状态只保存在浏览器中。身份缺失或存储不可用时仅在内存中保留。首次加载列表不会把已有历史标为新消息。恢复提醒时先比较可见内容的序号，缺少序号时才比较修改时间。打开会话会清除待查看的完成和失败提示。
@@ -97,7 +99,9 @@ Session 权限目录要求存在当前所有者。撤下 runtime 时，先移除
 
 `source(request)` 暴露原生 `getSnapshot`/`subscribe` 快照协议，消费方通过渲染器的 `keyedHooks` 机制绑定它，而不直接持有 registry。
 
-浏览器文件传输辅助函数（`downloadWorkspaceFile`、`uploadWorkspaceFile`、`downloadBlob`、`downloadTextFile`、`safeDownloadFilename`）经由目标运行时的认证 API 代理路由流式下载和上传工作区文件，并生成安全的单段下载文件名。可选的 `SaveToDocumentsService`（`ctx.userDocSave`）与 `observeUserDocSave(ctx)` 允许各插件在不硬依赖 `@deepseek-ai/dsh-client-ui-documents` 的前提下提供「保存到我的文档」能力。
+工作区上传、下载和「保存到我的文档」都会从浏览器会话标识中取出 Host 使用的原始编号，并绑定所属 Runtime 和账号。若显式指定的 Runtime 与会话不符，客户端会在发送请求前停止。`downloadBrowserFile` 先用 HEAD 检查附件，再将同一地址交给浏览器。插件通过 `observeUserDocSave(ctx)` 使用可选的 `ctx.userDocSave` 服务。
+
+`ui-documents` 插件为已登录的工作区提供 `ctx.artifactShare`。显示分享操作前检查 `available()`。调用 `open` 时传入工作区文件及其所属会话和 Runtime。切换当前对话后，分享窗口仍使用原文件来源。
 
 <a id="slot-declaration-injection"></a>
 ## Slot 声明注入
@@ -191,6 +195,8 @@ Sessions Pool 保存当前账号下已连接且已核验的 Runtime 和电脑组
 
 浏览器拒绝访问存储对象时，草稿预留保存在内存中。`WorkspaceRuntime.connectWorkspace(workspaceId)` 解析 Workspace 重连最终落入的会话——`openWorkspace` 的历史回退以及携带草稿的新会话启动：它从列表镜像收集该 Workspace 的既有空会话（`blank && cwd == workspace.path && sessionIds.includes(id)`——Host 自己的成员规则，绝不只按 cwd，避免劫持 cwd 匹配但未入账的空白会话），排除已归档行，再让 `SessionRuntime.createOrReuse()` 返回首个与插件创建选项兼容的候选项，或者创建新会话。新建分支携带稳定的 draft id 和预分配 Session id；收到可见消息前，这对身份会保存在受限浏览器存储中，因此刷新或并发的草稿启动操作会复用同一 reservation，但不会保存凭据。草稿预留保存原始 Host ID；仅对池化创建返回值解码回该表示，避免再次创建时把浏览器键预留为新的 Session。共享的 `startSession` 操作优先使用明确指定的 Workspace，其次使用当前 Session 所属 Workspace，再其次使用派生的最近活跃 Workspace；一个 Workspace 都没有时则清空选择，进入空白 New Session 页面。不带草稿选项的 `startSession` 调用始终新建 Session+Agent：只携带 Workspace 身份发送 `session.create`，不提供成员空会话，也不采用该 Workspace 未完成的草稿预留——预留 Session 会按其记录的组合恢复，因此裸调用将其留给草稿流程复用或退役。同一 Workspace 的并发裸调用合并到进行中的创建；重连复用尝试与已完成的创建各自只服务自己的调用方。携带草稿初始化的 `startSession(workspaceId?, options?)` 仍走重连分支：`prompt` 为最终保留的 Session 预填编辑器（不发送），`clearPreviousDraft` 先丢弃其草稿文字；`conversation/draft-initialize` 事件只作用于已提交导航所保留的 Session，被取代的导航不会写稿。`SessionSummary.blank` 镜像 Host 的“没有可见内容”位：由 `session.list`／`host/session-added` 帧播种，只有收到非空对话事件才转为非 blank，因此已受理但最终为空的轮次仍可复用；列表重拉会在合并本地已观测证据后重新对齐。列表界面隐藏 blank 行；store 保留每一行。`SessionRuntime.create` 接受可选的、由调用方预先分配的 SessionId，失败时抛出 `SessionCreateError`（携带 `requestedSessionId`）。
 
+新建根会话时，`createRuntimeSession` 把指定的预设和可见性传给所选 Runtime。独立会话使用该 Runtime 的默认工作区，原有草稿和预留保持不变。
+
 `WorkspaceRuntime.openWorkspace(workspaceId)` 从现有列表快照中选择该 Workspace 最新的、当前用户可见、非空、未归档的根 Session，不额外请求列表；没有符合条件的历史 Session 时委托 `connectWorkspace`，因此调用方仍会得到正常复用或新建的空会话。启动流程与 Hero 工作区选择器使用历史优先入口，明确的新会话操作走 `startSession` 的两个分支。
 
 `sessions/prepare-create` 是创建根会话时使用的 Client waterfall。`SessionRuntime.create()` 与 `SessionRuntime.createOrReuse()` 会在复用空会话或分发 RPC 之前，让调用方提供的 `SessionCreateOptions` 经过该事件；监听器可以增加插件自有字段或拒绝整个操作。随后，`createOrReuse()` 会把完整准备后的选项与每个空白候选项交给 `sessions/confirm-blank-reuse`。确认监听器调用 `next()`，并在插件自有创建字段与既有根会话不匹配时返回 false；只有全部监听器都接受，候选项才会被复用。每个 waterfall 监听器都必须先调用 `next()`，再应用自己的贡献，让独立插件能够组合。`SessionCreateOptions.agentPreset` 指定对话运行的组合，省略时使用 Host 默认值；复用的空会话按此次选择运行而非沿用其原记录的预设，被 Host 拒绝的候选项保持不变，响应返回新创建的 Session，并由权威列表拉取校准其陈旧行。当请求的预设已不在名单中时，自动回退到默认值并重试一次，而不是让创建失败。fork 与 subagent 均不使用这两个事件。
@@ -206,7 +212,7 @@ Sessions Pool 保存当前账号下已连接且已核验的 Runtime 和电脑组
 
 本地回显会在提交期间显示进度。宿主收件箱观测或托管持久回执确认同一请求后，回显显示电脑已收到。对应队列或对话事件到达后，由事件接替回显。
 
-在明确所属电脑的受管对话中，排队发送可以等待短暂断线恢复。原标签页保留草稿和请求 ID，直到所属 Runtime 确认受理。每次补发前读取持久回执，并重新核对账号、电脑、Runtime 和 Session。目标变化、明确拒绝或等候到期时，输入框保留草稿并恢复操作。自动补发适用于排队输入。
+在明确所属电脑的受管对话中，排队发送可以等待短暂断线恢复。原标签页保留草稿和完整的[请求 ID](../../host/apiproxy/README.zh.md)，包括插件附带的目标。所属 Runtime 确认受理后，标签页只清除对应回执，下一条指令可以立即发送。每次补发前读取持久回执，并重新核对账号、电脑、Runtime 和 Session。目标变化、明确拒绝或等候到期时，输入框保留草稿并恢复操作。自动补发适用于排队输入。
 
 <a id="conversation-assembly"></a>
 ## Conversation 组装

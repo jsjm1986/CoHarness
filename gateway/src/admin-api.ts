@@ -77,8 +77,10 @@ import { MaintenanceError } from './postgres/maintenance-service.ts'
 import { BackupError } from './postgres/backup-service.ts'
 import { DeploymentCommandError } from './deployment-commands.ts'
 import { TunnelAccessError } from './tunnel-access.ts'
-import { ResourceAccessError, resourcePolicyOwner } from './resource-access.ts'
+import { permissionLane, ResourceAccessError, resourcePolicyOwner } from './resource-access.ts'
 import { stewardPolicyOwner } from './steward-access.ts'
+import { canManageSteward, independentDiagnostics } from './steward-diagnostics.ts'
+import { rescueApproval } from './steward-credentials.ts'
 import { readResponseJson, ResponseBodyTooLargeError } from './response-budget.ts'
 
 const DEPLOYMENT_OVERVIEW_SECTIONS = [
@@ -1116,27 +1118,38 @@ async function dispatch(
     return true
   }
 
+  if (pathname === '/admin/api/steward/diagnostics' && method === 'POST') {
+    const report = await independentDiagnostics(deps, admin)
+    await deps.audit.write({ userId: admin.id, ip, action: 'admin.steward.diagnostics', status: report.status,
+      detail: JSON.stringify({ nodeId: deps.nodeServiceIdentity?.nodeId }) })
+    await reply.readJson(report.status, report.value)
+    return true
+  }
+  if (pathname === '/admin/api/steward/credentials' && method === 'POST') {
+    const approval = await rescueApproval(deps, admin, ip, parseObject(body))
+    await reply.readJson(approval.status, approval.value, { 'cache-control': 'no-store' })
+    return true
+  }
   if (pathname === '/admin/api/steward' && method === 'GET') {
     if (deps.stewardAccess === undefined) { await reply.error(503, 'steward-access-unavailable'); return true }
     const space = await deps.projects.stewardProject?.() ?? null
+    const nodeId = deps.nodeServiceIdentity?.nodeId
+    const entry = nodeId && deps.cfg.steward.rescueUrls?.get(nodeId)
+    const rescue = entry && await canManageSteward(deps, admin, space?.id)
+      ? { nodeId, name: deps.cfg.computeNodeName, publicUrl: entry.publicUrl, fallbackUrl: entry.fallbackUrl } : undefined
     await reply.json(200, {
-      enabled: deps.cfg.steward.enabled,
+      enabled: deps.cfg.steward.enabled, rescue,
       space: space === null ? null : {
         ...space,
-        runtime: await deps.instances.stateOf({ kind: 'project', id: space.id }),
+        entryConfigured: nodeId !== undefined && deps.cfg.steward.rescueUrls?.has(nodeId) === true,
       },
       members: await deps.stewardAccess.list(admin.id),
     })
     return true
   }
 
-  if ((pathname === '/admin/api/desktops/permissions' || pathname === '/admin/api/terminals/permissions'
-    || pathname === '/admin/api/ssh/permissions' || pathname === '/admin/api/plugins/permissions'
-    || pathname === '/admin/api/steward/permissions' || pathname === '/admin/api/memory/permissions')
-    && (method === 'GET' || method === 'POST')) {
-    const resource = pathname.includes('/terminals/') ? 'terminal' : pathname.includes('/ssh/') ? 'ssh'
-      : pathname.includes('/plugins/') ? 'plugin' : pathname.includes('/steward/') ? 'steward'
-      : pathname.includes('/memory/') ? 'memory' : 'desktop'
+  const resource = permissionLane(pathname)
+  if (resource !== undefined && (method === 'GET' || method === 'POST')) {
     const access = resource === 'terminal' ? deps.terminalAccess : resource === 'ssh' ? deps.sshAccess
       : resource === 'plugin' ? deps.pluginAccess : resource === 'steward' ? deps.stewardAccess
       : resource === 'memory' ? deps.memoryAccess : deps.desktopAccess
@@ -2244,6 +2257,41 @@ async function dispatch(
     return false
   }
 
+  if (pathname === '/admin/api/file-downloads' && method === 'GET') {
+    if (!deps.fileDownloads) { await reply.error(503, 'unavailable'); return true }
+    const q = new URL(req.url ?? '/', 'http://gateway').searchParams
+    const filter = z.object({
+      before: z.string().regex(/^[1-9]\d{0,17}$/u).optional(),
+      from: z.iso.datetime().optional(), until: z.iso.datetime().optional(),
+      status: z.enum(['started','sent','authorized','denied','failed','interrupted']).optional(),
+      q: z.string().max(512).optional(),
+    }).safeParse(Object.fromEntries(q))
+    if (!filter.success) { await reply.error(400, 'invalid-filter'); return true }
+    await reply.json(200, await deps.fileDownloads.list(new URLSearchParams(filter.data)))
+    return true
+  }
+
+  if (pathname === '/admin/api/external-users') {
+    if (!deps.externalUsers) { await reply.error(503, 'unavailable'); return true }
+    const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u
+    if (method === 'GET') {
+      const q = new URL(req.url ?? '/', 'http://x').searchParams
+      const viewer = q.get('viewer'), before = q.get('before')
+      if (viewer !== null && !uuid.test(viewer) || before !== null && !/^[1-9]\d{0,17}$/u.test(before)) {
+        await reply.error(400,'invalid-filter'); return true
+      }
+      await reply.json(200,await deps.externalUsers.directory(viewer,before,(q.get('q') ?? '').trim().slice(0,40)))
+      return true
+    }
+    if (method !== 'POST') return false
+    const { id,enabled } = parseObject(body)
+    if (typeof id !== 'string' || !uuid.test(id) || typeof enabled !== 'boolean') { await reply.error(400,'invalid-user'); return true }
+    if (!await deps.externalUsers.setEnabled(id,enabled)) { await reply.error(404,'unavailable'); return true }
+    await write(enabled ? 'admin.external.enable' : 'admin.external.disable',{ id })
+    await reply.json(200,{ id })
+    return true
+  }
+
   if (pathname === '/admin/api/session-shares') {
     if (method !== 'GET') return false
     if (deps.sessionShares === undefined) { await reply.error(503, 'session-shares-unavailable'); return true }
@@ -2259,7 +2307,19 @@ async function dispatch(
       deps.sessionShares.getPolicy(),
       deps.sessionShares.listForAdmin({ includeInactive, ...(limit === undefined ? {} : { limit }) }),
     ])
-    await reply.json(200, { policy, items: shares })
+    const artifacts = await deps.artifactShares?.list(undefined, includeInactive, limit)
+    await reply.json(200, { policy, items: shares, artifacts })
+    return true
+  }
+
+  const artifactRevoke = /^\/admin\/api\/artifact-shares\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/revoke$/u.exec(pathname)
+  if (method === 'POST' && artifactRevoke?.[1]) {
+    const id = artifactRevoke[1]
+    if (!deps.artifactShares || !await deps.artifactShares.revoke(admin, id)) {
+      await reply.error(404, 'unavailable'); return true
+    }
+    await write('admin.artifact.revoke', { id })
+    await reply.json(200, { id })
     return true
   }
 
@@ -2282,6 +2342,7 @@ async function dispatch(
       return input[key]
     }
     const enabled = boolField('enabled')
+    const allowDownloads = boolField('allowDownloads')
     const allowGuestLinks = boolField('allowGuestLinks')
     const allowPersonalShares = boolField('allowPersonalShares')
     const allowRwShares = boolField('allowRwShares')
@@ -2291,6 +2352,7 @@ async function dispatch(
       const policy = await deps.sessionShares.updatePolicy(admin.id, {
         ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
         ...(enabled === undefined ? {} : { enabled }),
+        ...(allowDownloads === undefined ? {} : { allowDownloads }),
         ...(allowGuestLinks === undefined ? {} : { allowGuestLinks }),
         ...(allowPersonalShares === undefined ? {} : { allowPersonalShares }),
         ...(allowRwShares === undefined ? {} : { allowRwShares }),

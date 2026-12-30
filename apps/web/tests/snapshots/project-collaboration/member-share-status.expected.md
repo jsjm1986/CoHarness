@@ -7,6 +7,6 @@
   - paragraph: 你没有为此会话创建分享的权限
   - separator
   - heading "生效中的分享（1）" [level=3]
-  - text: 免登录访客链接 对话协作 剩余 23 小时 37 分钟 · 已访问 0 次 · LongLabelLongLabelLongLabelLongLabelLongLabelLongLabelLongLabelLongLabelLongLabelLongLabel · dshs_LongS…
+  - text: 登记访问链接 对话协作 剩余 23 小时 37 分钟 · 已访问 0 次 · LongLabelLongLabelLongLabelLongLabelLongLabelLongLabelLongLabelLongLabelLongLabelLongLabel · dshs_LongS…
   - contentinfo:
     - button "关闭"

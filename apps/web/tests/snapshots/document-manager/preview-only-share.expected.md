@@ -1,0 +1,14 @@
+- dialog "Share file":
+  - heading "Share file" [level=2]
+  - button "Close":
+    - img
+  - text: brief.txt Follow source file changes
+  - switch "Follow source file changes"
+  - text: Share this version only. You can update the link manually later. Who can view
+  - combobox "Who can view":
+    - option "Anyone signed in with the link" [selected]
+    - option "One account"
+  - text: New visitors register once. Downloads are disabled. You can only share files that support online preview.
+  - group: More options · Expires in 1 hr · View only
+  - button "Cancel"
+  - button "Create and copy link"

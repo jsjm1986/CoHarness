@@ -1,0 +1,12 @@
+- article:
+  - heading "Answer received" [level=3]
+  - paragraph: Original conversation · release
+  - paragraph: Continuation needs review
+  - paragraph: Receipt · Version 2 · Rae
+  - heading "Who reviews <release>?" [level=3]
+  - paragraph: Primary
+  - heading "Choose a slot" [level=3]
+  - paragraph: Thursday
+  - heading "Why this slot?" [level=3]
+  - paragraph: Available
+  - button "Withdraw answer"

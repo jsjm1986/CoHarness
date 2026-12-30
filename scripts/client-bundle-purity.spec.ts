@@ -122,6 +122,12 @@ describe('client bundle purity gate', () => {
     expect(resolveId('@deepseek-ai/dsh-typert-protocol')).toBeNull()
   })
 
+  it('inlines the browser-safe schedule parser without admitting the Host service', () => {
+    expect(resolveId('@deepseek-ai/dsh-schedule/client')).toBeNull()
+    expect(() => resolveId('@deepseek-ai/dsh-schedule')).toThrow(/purity/)
+    expect(() => resolveId('@deepseek-ai/dsh-schedule/client/private')).toThrow(/purity/)
+  })
+
   it('admits only the pinned session-format surface subpath', () => {
     expect(() => resolveId('@deepseek-ai/dsh-session-format')).toThrow(/purity/)
     expect(() => resolveId('@deepseek-ai/dsh-session-format/catalog')).toThrow(/purity/)

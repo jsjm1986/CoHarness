@@ -36,6 +36,10 @@ describe('plugin inventory report validation', () => {
     })
     expect(report.bundles).toEqual([bundleFixture])
     expect(report.plugins).toEqual([pluginFixture])
+    expect(report.restartNotice).toBeUndefined()
+    const notice = { target: 'reports', reason: 'no-hmr' }
+    expect(parseInventoryReport({ ...report, restartNotice: { ...notice, extra: true } }).restartNotice).toEqual(notice)
+    expect(() => parseInventoryReport({ ...report, restartNotice: { target: '' } })).toThrow(/target/u)
   })
 
   it('rejects malformed reports instead of storing partial compositions', () => {
@@ -89,8 +93,8 @@ describePg('PostgreSQL plugin_inventory', () => {
     projectPublicId = Number(project.public_id)
     const nodeId = (await pool.query<{ id: string }>(
       `SELECT id FROM harness.compute_nodes WHERE organization_id=$1 AND name=$2`, [organizationId, nodeName])).rows[0]!.id
-    await pool.query(`INSERT INTO harness.instances(organization_id,user_id,assigned_node_id,port,observed_state)
-      VALUES($1,$2,$3,41011,'ready')`, [organizationId, userInternalId, nodeId])
+    await pool.query(`INSERT INTO harness.instances(organization_id,user_id,assigned_node_id,port,observed_state,desired_state,observed_generation)
+      VALUES($1,$2,$3,41011,'ready','running',1)`, [organizationId, userInternalId, nodeId])
     await pool.query(`INSERT INTO harness.instances(organization_id,project_id,assigned_node_id,port)
       VALUES($1,$2,$3,41012)`, [organizationId, projectInternalId, nodeId])
     userRuntimeId = (await pool.query<{ runtime_id: RuntimeId }>(
@@ -118,6 +122,7 @@ describePg('PostgreSQL plugin_inventory', () => {
     const rows = await inventory.list()
     const userRow = rows.find(row => row.target.kind === 'user' && row.target.id === userPublicId)
     expect(userRow?.live).toBe(true)
+    expect(userRow?.diagnosis).toMatchObject({ observed: 'ready', readyRecorded: true, allocation: 'unknown', report: 'current', reportGeneration: 1, issue: null })
     expect(userRow?.reportedAt).not.toBeNull()
     expect(userRow?.inventory?.bundles[0]?.source).toBe('file:/home/owner/plugins/collab')
     expect(userRow?.inventory?.plugins[0]?.fiberPhase).toBe('active')
@@ -144,6 +149,8 @@ describePg('PostgreSQL plugin_inventory', () => {
       `SELECT generation::text FROM harness.plugin_inventory WHERE organization_id=$1 AND runtime_id=$2`,
       [organizationId, userRuntimeId])
     expect(stored.rows[0]?.generation).toBe('9')
+    const row = (await inventory.list()).find(item => item.target.runtimeId === userRuntimeId)
+    expect(row?.diagnosis).toMatchObject({ report: 'historical', reportGeneration: 9, issue: 'unconfirmed' })
   })
 
   it('lists every instance, including unreported spaces with their saved composition', async () => {
@@ -156,6 +163,7 @@ describePg('PostgreSQL plugin_inventory', () => {
     const rows = await inventory.list()
     const projectRow = rows.find(row => row.target.kind === 'project' && row.target.id === projectPublicId)
     expect(projectRow?.live).toBe(false)
+    expect(projectRow?.diagnosis).toMatchObject({ report: 'missing', savedRevision: '4', appliedRevision: '0', issue: 'pending' })
     expect(projectRow?.reportedAt).toBeNull()
     expect(projectRow?.inventory).toBeNull()
     expect(projectRow?.desired).toEqual({ entries: [{ id: 'row', disabled: false }], bundles: ['@deepseek-ai/dsh-web'] })

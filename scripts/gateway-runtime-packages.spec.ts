@@ -71,3 +71,23 @@ it('creates release-local links and preserves them on repeated assembly', () => 
   unlinkSync(first.entry)
   expect(() => { ensureGatewayRuntimePackages(root) }).toThrow(/incomplete/)
 })
+
+it('refuses package names that escape the scoped directory before creating links', () => {
+  const { root, packages } = fixture(false)
+  writeFileSync(join(packages[0]!.directory, 'package.json'), '{"name":"../foreign"}')
+  expect(() => ensureGatewayRuntimePackages(root)).toThrow(/package name/u)
+  expect(gatewayRuntimePackageLinksValid(root)).toBe(false)
+})
+
+it('rejects a redirected package scope even when each link resolves to the local package', () => {
+  const { root, packages } = fixture(true)
+  const foreign = join(root, 'foreign')
+  const scope = dirname(packages[0]!.link)
+  rmSync(scope, { recursive: true })
+  mkdirSync(foreign)
+  const kind = process.platform === 'win32' ? 'junction' : 'dir'
+  symlinkSync(foreign, scope, kind)
+  for (const pkg of packages) symlinkSync(pkg.directory, pkg.link, kind)
+  expect(gatewayRuntimePackageLinksValid(root)).toBe(false)
+  expect(() => ensureGatewayRuntimePackages(root)).toThrow(/directory/u)
+})

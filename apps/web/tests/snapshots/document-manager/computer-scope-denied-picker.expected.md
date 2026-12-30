@@ -1,0 +1,13 @@
+- heading "Choose document scope" [level=2]
+- button "Close":
+  - img
+- paragraph: "Choose the document scope to view:"
+- img
+- textbox "Search document scopes"
+- group "Document scopes":
+  - button "All accessible documents Metadata only":
+    - strong: All accessible documents
+    - text: Metadata only
+  - button "Personal documents You can view, upload, and manage documents in this scope":
+    - strong: Personal documents
+    - text: You can view, upload, and manage documents in this scope

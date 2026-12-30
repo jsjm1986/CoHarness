@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/host/userdoc-http/README.md
 document:
-  en: 96ad9b7768e02f0b667506b05999e335665584a7
-  zh: 86c38df2a1543bb5d3514272db58824b327a8932
+  en: f50568b8923073f1a6823795a72928e518d8325b
+  zh: 7b6afb6179944bb8532abc837a1ee000250eeab7
 /:
   en: 850dbb491603744d
   zh: 425ccf8197267115
@@ -24,8 +24,8 @@ document:
   en: 47f982e326fe77fd
   zh: c2241315dc0c89c9
 /deepseek-ai-dsh-host-userdoc-http/known-limitations-and-deferred-work:
-  en: 80f9f1daf05b7aff
-  zh: 9489aebb407e4677
+  en: 6cc20cb18e383279
+  zh: c9f346e2e1eabc9d
 /deepseek-ai-dsh-host-userdoc-http/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

@@ -30,6 +30,7 @@ import {
   createUserDocClient, UserDocHttpError, UserDocServiceUnavailableError,
   type UserDocUploadPhase,
 } from './userdoc-client.ts'
+import type { DocumentsKey } from './locales.ts'
 import { readApiResponseJson } from '@deepseek-ai/dsh-client-runtime/client'
 
 export type {
@@ -64,6 +65,27 @@ export interface DocumentsScopeReadResult {
   readonly scope: DocumentsWorkspaceScope
   /** True when the response was valid; false means the scope is stale/unavailable. */
   readonly available: boolean
+}
+
+/**
+ * Localize known document transfer failures for both uploads and saved copies.
+ * @param error - failure reported by the upload client.
+ * @returns a translation key, or undefined when the caller provides its own fallback.
+ */
+export function uploadErrorKey(error: unknown): DocumentsKey | undefined {
+  if (error instanceof Error && 'code' in error && error.code === 'DOCUMENT_UPLOAD_VERIFY_TIMEOUT') {
+    return 'modal.upload.error.unconfirmed'
+  }
+  if (!(error instanceof UserDocHttpError)) return undefined
+  if (error.code === 'DOCUMENT_CATALOG_RECOVERY_REQUIRED') return 'modal.upload.error.catalog'
+  if (error.code === 'DOCUMENT_UPLOAD_STORAGE') return 'modal.upload.error.storage'
+  if (error.code === 'DOCUMENT_UPLOAD_EXPIRED') return 'modal.upload.error.expired'
+  if (error.code === 'DOCUMENT_UPLOAD_HASH') return 'modal.upload.error.hash'
+  if (error.code === 'DOCUMENT_UPLOAD_PROTOCOL') return 'modal.upload.error.protocol'
+  if (error.code === 'DOCUMENT_UPLOAD_BUSY') return 'modal.upload.error.busy'
+  if (error.status === 403) return 'modal.upload.error.denied'
+  if (error.status === 507) return 'modal.upload.error.storage'
+  return undefined
 }
 
 export { createUserDocClient, UserDocHttpError, UserDocServiceUnavailableError }

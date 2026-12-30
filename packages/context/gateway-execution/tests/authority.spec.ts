@@ -840,6 +840,19 @@ describe('managed execution identity', () => {
     expect(request).not.toHaveBeenCalled()
   })
 
+  it.each(['guest', 'user'] as const)('attributes a project message to the verified %s share participant', async (audience) => {
+    const f = await fixture()
+    const base = principal()
+    const scope = { kind: 'project' as const, projectId: 9, projectName: 'Shared project', mode: 'rw' as const }
+    const share = { shareId: 'published', sessionId: f.agent.session.id, mode: 'rw' as const,
+      expiresAt: Date.now() + 60_000, audience, actorDisplayName: 'Reader', ...(audience === 'user' ? { actorUserId: 4 } : {}) }
+    f.setPrincipal({ ...base, claims: { ...base.claims, scope, share } })
+    f.request.mockImplementationOnce(async () => Response.json({ inputId: A }))
+    const message = createUserMessage({ content: [{ type: 'text', text: 'Question' }], source: { kind: 'user' } })
+    const stamped = await f.ctx.executionAuthority.stamp(f.agent.session, message)
+    expect(stamped.source).toMatchObject({ participant: { share, userId: base.claims.user.id } })
+  })
+
   it('stamps only a live caller and preserves an earlier editor reference', async () => {
     const f = await fixture()
     const message = createUserMessage({ content: [{ type: 'text', text: 'edited' }], source: { kind: 'user', gatewayExecutionInput: A } })
@@ -1549,6 +1562,26 @@ describe('immutable current execution', () => {
     const event = f.agent.session.append('user/message', message, { surfaceOp: 'append' })
     await f.ctx.serial('agent/message-entered', { agent: f.agent, event, turn, step: 1, signal } as never)
   }
+
+  it('clears the waking tool scope before background admission and rechecks the delivered scope', async () => {
+    const f = await fixture()
+    scopedReplies(f, [first(), second()])
+    const authority = f.ctx.executionAuthority
+    const origin = { parentSessionId: f.agent.id, scopeId: firstId, inputs: [A], primaryActorUserId: 1, unverifiedHistory: false }
+    await authority.runCaptured(f.agent, origin, async () => {
+      await agentEvents(f.ctx, f.agent).waterfall('agent/background', {}, async () => {
+        expect(authority.current()).toBeUndefined()
+        await enterMessage(f, createUserMessage({ content: [{ type: 'text', text: 'background input' }],
+          source: { kind: 'tool-jobs', form: 'notice', summary: 'ready', gatewayExecutionScope: {
+            ...origin, scopeId: secondId, inputs: [B], primaryActorUserId: 2,
+          } } }), 1)
+        expect(authority.capture(f.agent).inputs).toEqual([B])
+        f.responses.set('/authorize', async () => new Response(null, { status: 403 }))
+        await expect(authority.authorize('execute', f.agent, new AbortController().signal)).rejects.toThrow(/Gateway refused/)
+      })
+      expect(authority.current()?.scopeId).toBe(firstId)
+    })
+  })
 
   it('combines entered inputs within a turn and starts a fresh root turn from its own receipt', async () => {
     const f = await fixture()

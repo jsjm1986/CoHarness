@@ -14,8 +14,8 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-client-ui-directory-picker-browse": "*",
-    "@deepseek-ai/dsh-host-directory-picker-browse": "*"
+    "@deepseek-ai/dsh-client-ui-directory-picker-browse": "file:../../packages/client/ui-directory-picker-browse",
+    "@deepseek-ai/dsh-host-directory-picker-browse": "file:../../packages/host/directory-picker-browse"
   },
   "dsh": {
     "bundle": {
@@ -26,10 +26,19 @@
     "@deepseek-ai/cordis": "*",
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/dsh-fs": "*",
+    "@deepseek-ai/dsh-gateway-runtime": "*",
     "@deepseek-ai/dsh-host-apiproxy": "*",
     "@deepseek-ai/dsh-working-directory": "*"
   },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-gateway-runtime": { "optional": true }
+  },
   "devDependencies": {
+    "@deepseek-ai/cordis": "file:../../vendor/cordis",
+    "@deepseek-ai/dsh-tools": "file:../../packages/core/tools",
+    "@deepseek-ai/dsh-fs": "file:../../packages/fs/fs",
+    "@deepseek-ai/dsh-host-apiproxy": "file:../../packages/host/apiproxy",
+    "@deepseek-ai/dsh-working-directory": "file:../../packages/session/working-directory",
     "@types/node": "^22.20.0",
     "tsx": "^4.22.4",
     "typescript": "^5.9.2",

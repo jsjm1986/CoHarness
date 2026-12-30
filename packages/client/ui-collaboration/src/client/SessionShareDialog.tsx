@@ -1,6 +1,6 @@
 /**
  * Sharer management dialog for creating and revoking time-bounded external
- * session shares (both anonymous guest links and named-user grants).
+ * session shares (both registered visitor links and named-user grants).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import clsx from 'clsx'

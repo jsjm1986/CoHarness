@@ -1,0 +1,2 @@
+- button "Session status":
+  - img

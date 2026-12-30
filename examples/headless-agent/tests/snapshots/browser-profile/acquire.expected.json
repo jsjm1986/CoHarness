@@ -11,7 +11,7 @@
   "rendered": [
     {
       "type": "text",
-      "text": "Acquired profile 11111111-1111-4111-8111-111111111111 (reused session lease, control: agent)."
+      "text": "Acquired profile 11111111-1111-4111-8111-111111111111 (reused session lease, control: agent). Pass profileId=\"11111111-1111-4111-8111-111111111111\" for all actions and handoff."
     }
   ]
 }

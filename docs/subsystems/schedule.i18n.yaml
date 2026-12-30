@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/schedule.md
 document:
-  en: c8cb359fdc4a5918a39fc85151a858f47fb9c557
-  zh: 65bfd6e18d974550c45b3e268295f811f27d7b79
+  en: 7e62c991b71ca758c8b628d0e94c0453e1cdb51c
+  zh: e4de117de78a093da50cd86c9561aa2894a6da19
 /host-wide-schedule:
   en: 71c4686e65a7c7f9
   zh: dfba124c28db2f63
 /host-wide-schedule/durable-records:
-  en: 41cd197b5c74bfa3
-  zh: 18ed11259036d726
+  en: 6e11472721278c0c
+  zh: e22236aa5a73849e
 /host-wide-schedule/absolute-time-input:
   en: 324e9fb4457522dd
   zh: f7b5562701df8328

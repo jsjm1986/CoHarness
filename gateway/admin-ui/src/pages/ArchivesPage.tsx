@@ -1,3 +1,4 @@
+import { useDeploymentContext } from '../deployment-context.tsx'
 import {
   Archive,
   ChevronLeft,
@@ -488,11 +489,12 @@ function ArchiveSyncState({ row }: { row: ConversationArchiveRow }) {
 
 function DetailFooter({ detail, pendingAction, onAction }: { detail: ConversationArchiveDetail; pendingAction: ArchiveAction | null; onAction: (action: ArchiveAction) => void }) {
   const t = useMemo(() => translateCopy(adminLanguage(), { zh: archivesZh, en: archivesEn }), [])
+  const downloads = useDeploymentContext().value?.allowDownloads !== false
   const record = detail.record
   const pending = record.syncState === 'pending'
   const labels = archiveActionLabels(t)
   return <div className="dialogActionRow">
-    {record.state === 'purged' ? <Button variant="secondary" disabled>{t('exportAction')}</Button> : <a className="button button-secondary" href={exportArchive(record.archiveId)}>{t('exportAction')}</a>}
+    {!downloads || record.state === 'purged' ? <Button variant="secondary" disabled>{t('exportAction')}</Button> : <a className="button button-secondary" href={exportArchive(record.archiveId)}>{t('exportAction')}</a>}
     {record.state === 'purged' ? null : TAB_ACTIONS[record.state === 'trash' ? 'trash' : 'archived'].map(action => { const meta = archiveActionMeta(action); return <Button key={action} icon={meta.icon} variant={action === 'restore' ? 'secondary' : 'danger'} onClick={() => onAction(action)} loading={pendingAction === action} disabled={pending}>{labels[action]}</Button> })}
     {pending ? <Button variant="secondary" icon={StopCircle} onClick={() => onAction('settle')} loading={pendingAction === 'settle'}>{t('settle')}</Button> : null}
   </div>

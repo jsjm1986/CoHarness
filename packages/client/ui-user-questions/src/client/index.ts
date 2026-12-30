@@ -584,6 +584,7 @@ export function apply(ctx: ClientContext): void {
       store: questionDraftStore,
       inject: (sessionId: SessionId) => ({
         keyedHooks: { questionCard: (key: string) => cards.source(key) },
+        resolveText: (text: { en: string; [locale: string]: string }) => ctx.locale.resolveText(text),
         appendToDraft: ctx.get('conversation')?.captureDraftAppender(sessionId) ?? (() => false),
       }),
       children: { 'conversation.plan-review.actions': { kind: 'list', scope: 'session' } },
@@ -600,7 +601,11 @@ export function apply(ctx: ClientContext): void {
     }), 'ui-user-questions: original project conversation'))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node', key: 'project-question', locale: NS,
-    inject: sessionId => ({ address: projectQuestionAddress(sessionId, ctx.sessions.runtimeIdentityFor?.(sessionId)), policy: ctx.get('projectUiPolicy') }),
+    inject: sessionId => ({
+      resolveText: (text: { en: string; [locale: string]: string }) => ctx.locale.resolveText(text),
+      address: projectQuestionAddress(sessionId, ctx.sessions.runtimeIdentityFor?.(sessionId), () => ctx.locale.resolveText({ en: 'en', zh: 'zh' })),
+      hooks: { projectPolicy: ctx.get('projectUiPolicy') ?? { getSnapshot: () => undefined, subscribe: () => () => {} } },
+    }),
   }, ProjectQuestionView))
   ctx.conversationEvents.register(questionReplyDefinition)
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({

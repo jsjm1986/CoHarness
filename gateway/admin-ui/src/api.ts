@@ -864,10 +864,39 @@ export interface StewardAccessEntry {
   revision: string
 }
 
+/** Credential-free routes of the computer selected by the current operator. */
+export interface StewardRescueEntry {
+  nodeId: RuntimeNodeId
+  name: string
+  publicUrl: string
+  fallbackUrl?: string
+}
+
+/**
+ * Request a one-use approval. The computer returns the key directly to the browser.
+ * @param input - target, password and challenge for this operation only.
+ * @param signal - cancelled when the operator closes the dialog.
+ * @returns signed approval with no password or rescue key.
+ */
+export function approveRescueAction(input: {
+  nodeId: RuntimeNodeId; action: 'view' | 'rotate'; password: string; challenge: string; confirm: boolean
+}, signal: AbortSignal): Promise<{ approval: string }> {
+  return request('/admin/api/steward/credentials', { method: 'POST', body: JSON.stringify(input), signal, redirect: 'error' })
+}
+
+/**
+ * @param nodeId - computer whose direct addresses belong in the download.
+ * @returns script-free HTML with no credentials.
+ */
+export function rescueDirectory(nodeId: RuntimeNodeId): Promise<{ directory: string }> {
+  return request('/admin/api/steward/credentials', { method: 'POST', body: JSON.stringify({ nodeId, action: 'download' }) })
+}
+
 /** Steward space overview: provisioning plus every member's qualification state. */
 export interface StewardOverview {
+  rescue?: StewardRescueEntry
   enabled: boolean
-  space: { id: number; name: string; path: string; runtime: string } | null
+  space: { id: number; name: string; path: string; entryConfigured: boolean } | null
   members: StewardAccessEntry[]
 }
 
@@ -1536,6 +1565,8 @@ export interface PluginInventoryPlugin {
 export interface PluginInventoryReport { bundles: PluginInventoryBundle[]; plugins: PluginInventoryPlugin[] }
 /** One space's inventory row as the cross-space list returns it. */
 export interface PluginInventorySpaceRow {
+  /** Absent on nodes that still serve the original inventory. */
+  diagnosis?: import('../../src/plugin-diagnostics.ts').PluginDiagnosis
   target: { kind: 'user' | 'project'; id: number; runtimeId?: import('../../src/runtime-catalog.ts').RuntimeId; label: string; steward: boolean }
   live: boolean
   generation: number | null
@@ -2068,6 +2099,7 @@ export function changeVerificationHost(change: HostChange): Promise<HostIdentity
 /** Organization-wide governance policy for time-bounded external session shares. */
 export interface AdminSessionSharePolicy {
   enabled: boolean
+  allowDownloads: boolean
   allowGuestLinks: boolean
   allowPersonalShares: boolean
   allowRwShares: boolean
@@ -2076,7 +2108,106 @@ export interface AdminSessionSharePolicy {
   updatedAt?: string
 }
 
-/** Sanitized share record shown in the organization governance console. */
+/** Registered link-only identity displayed in the organization directory. */
+export interface VisitorAccount {
+  id: string
+  username: string
+  createdAt: string
+  disabledAt: string | null
+  visits: number
+  lastVisit: string | null
+}
+export interface LinkVisit {
+  id: string
+  kind: 'internal' | 'external'
+  username: string | null
+  action: 'view' | 'download' | 'session'
+  title: string | null
+  shareId: string
+  revision: number | null
+  publisher: string | null
+  occurredAt: string
+}
+export interface DownloadRecord {
+  id: string
+  requestedAt: string
+  finishedAt: string | null
+  kind: 'internal' | 'external'
+  username: string
+  viewerId: string
+  source: 'workspace' | 'document' | 'session' | 'artifact' | 'browser'
+  resource: string
+  nodeId: string | null
+  runtimeId: string | null
+  scope: string | null
+  sessionId: string | null
+  shareId: string | null
+  revision: number | null
+  /** Historical admissions only captured the requested revision, even on a completed response. */
+  revisionAt: 'requested' | 'sent' | null
+  ip: string | null
+  status: 'started' | 'sent' | 'authorized' | 'denied' | 'failed' | 'interrupted'
+  httpStatus: number | null
+}
+
+/** Read the organization's download log without transferring file contents.
+ * @param query - Search, date interval, status and older-record cursor.
+ * @param signal - Cancel a superseded request.
+ * @returns One page of attempts in reverse admission order.
+ */
+export function downloadHistory(query: URLSearchParams, signal: AbortSignal): Promise<{ items: DownloadRecord[]; more: boolean }> {
+  return request('/admin/api/file-downloads?' + query.toString(), { signal, cache: 'no-store' }, 'organization')
+}
+
+export interface VisitorDirectory {
+  users: VisitorAccount[]
+  visits: LinkVisit[]
+  more: boolean
+}
+
+/** Read the organization visitor directory with an optional activity filter.
+ * @param query - Visitor, search text and activity page cursor.
+ * @param signal - Cancel a superseded request.
+ * @returns Accounts and activity without access tokens.
+ */
+export function visitorDirectory(query: URLSearchParams, signal: AbortSignal): Promise<VisitorDirectory> {
+  return request('/admin/api/external-users?' + query.toString(), { signal, cache: 'no-store' }, 'organization')
+}
+
+/** Change sign-in permission for an external account.
+ * @param id - External id.
+ * @param enabled - Whether the user may sign in.
+ * @returns Updated account id.
+ */
+export function setVisitorAccess(id: string, enabled: boolean): Promise<{ id: string }> {
+  return request('/admin/api/external-users', { method: 'POST', body: JSON.stringify({ id,enabled }) }, 'organization')
+}
+
+export interface AdminArtifactShare {
+  following: boolean
+  syncIssue: 'missing' | 'retry' | null
+  id: string
+  filename: string
+  revision: number
+  publisher: string
+  recipient: string | null
+  audience: 'guest' | 'user' | 'members'
+  protected: boolean
+  downloadable: boolean
+  expiresAt: string
+  accessCount: number
+  revokedAt: string | null
+  active: boolean
+}
+
+/** Withdraw a file link and erase its published copy.
+ * @param id - Administrator-visible receipt id.
+ * @returns The invalidated receipt id.
+ */
+export function revokeAdminArtifactShare(id: string): Promise<{ id: string }> {
+  return request('/admin/api/artifact-shares/' + encodeURIComponent(id) + '/revoke', { method: 'POST' })
+}
+
 export interface AdminSessionShareItem {
   id: string
   runtimeId: string
@@ -2117,7 +2248,7 @@ export interface AdminSessionShareItem {
 export function listAdminSessionShares(
   includeInactive = false,
   signal?: AbortSignal,
-): Promise<{ policy: AdminSessionSharePolicy; items: AdminSessionShareItem[] }> {
+): Promise<{ policy: AdminSessionSharePolicy; items: AdminSessionShareItem[]; artifacts?: AdminArtifactShare[] }> {
   const query = includeInactive ? '?includeInactive=1' : ''
   return request(`/admin/api/session-shares${query}`, {
     cache: 'no-store',

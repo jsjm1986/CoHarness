@@ -501,7 +501,7 @@
     },
     {
       "name": "send_message",
-      "description": "Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. This call returns no answer from the agent — only confirmation that the message was delivered. A failure means the message was NOT delivered.",
+      "description": "Send only within this subagent tree, including Agent Team members. Never use for user chats. A working agent receives it at its next step; an idle agent starts a new turn with it. This call returns no answer from the agent — only confirmation that the message was delivered. A failure means the message was NOT delivered.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -516,6 +516,27 @@
         },
         "required": [
           "agent",
+          "message"
+        ]
+      }
+    },
+    {
+      "name": "send_thread_message",
+      "description": "Contact a user-visible conversation or reply to a signed chat request. Only use this tool for chats, including across projects. Never use for subagents or Agent Team members.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "description": "Exact chat title named by the user, chat:<ID> for a specific chat, or the reply address from the current header."
+          },
+          "message": {
+            "type": "string",
+            "description": "Self-contained request, result or essential follow-up."
+          }
+        },
+        "required": [
+          "threadId",
           "message"
         ]
       }
@@ -1076,7 +1097,7 @@
     },
     {
       "name": "wait_threads",
-      "description": "Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Use the original chat: or queue: address or the full reply: address from your latest follow-up. Returns status only. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.",
+      "description": "Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Reuse the original title or address even after a rename. Returns status only. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1088,7 +1109,7 @@
               "properties": {
                 "threadId": {
                   "type": "string",
-                  "description": "Original chat: or queue: address or full reply: address from your latest follow-up."
+                  "description": "Exact title or address used to send the task or its latest follow-up."
                 },
                 "afterCursor": {
                   "type": "string",

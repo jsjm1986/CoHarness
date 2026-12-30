@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createWebSnapshotPlan, type WebSnapshotPlan } from './run-web-snapshots.ts'
+import { createWebSnapshotPlan, type WebSnapshotPlan } from './web-snapshot-plan.ts'
 import { loadWebTestPolicy, WEB_TESTS_ROOT } from './web-test-policy.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -20,6 +20,7 @@ const expectedSerial = [
   'queue-actions.e2e.ts',
   'workflow-run.e2e.ts',
   'personal-runtime-latency.e2e.ts',
+  'project-handoff-postgres.e2e.ts',
 ].map(file => `${WEB_TESTS_ROOT}${file}`)
 
 describe('browser execution plan', () => {
@@ -46,6 +47,28 @@ describe('browser execution plan', () => {
     expect(plan.scenarios).toContain('goal-bar.e2e.ts')
     expect(plan.scenarios).not.toContain('workbench.e2e.ts')
     for (const smoke of policy.smokeScenarios) expect(plan.scenarios).toContain(smoke)
+  })
+
+  it('gives the PostgreSQL handoff one private process only when selected, including across shards', () => {
+    const handoff = 'project-handoff-postgres.e2e.ts'
+    const owner = `${WEB_TESTS_ROOT}${handoff}`
+    const focused = createWebSnapshotPlan(root, ['--focused', '--scenarios', JSON.stringify([...policy.smokeScenarios, handoff])], {})
+    const workbench = createWebSnapshotPlan(root, ['--focused', '--groups', 'workbench'], {})
+    const other = createWebSnapshotPlan(root, ['--focused', '--groups', 'documents'], {})
+    const full = createWebSnapshotPlan(root, [], {})
+    for (const plan of [focused, workbench, full]) {
+      expect(plan.serial.filter(file => file === owner)).toEqual([owner])
+      expect(plan.pool).not.toContain(owner)
+    }
+    expect(focused.pool).toEqual(policy.smokeScenarios.map(file => `${WEB_TESTS_ROOT}${file}`).sort())
+    expect(other.scenarios).not.toContain(handoff)
+    for (const count of [2, 3, 5]) {
+      const shards = Array.from({ length: count }, (_, index) =>
+        createWebSnapshotPlan(root, [], { DSH_WEB_SHARD: `${index + 1}/${count}` }))
+      expect(shards.flatMap(plan => plan.serial).filter(file => file === owner)).toEqual([owner])
+      expect(shards.flatMap(plan => plan.pool)).not.toContain(owner)
+      expect(shards.flatMap(plan => plan.scenarios).sort()).toEqual(full.scenarios)
+    }
   })
 
   it('lets argv override its own environment selection without accepting mixed selectors', () => {
@@ -115,6 +138,36 @@ function cli(args: readonly string[], additions: NodeJS.ProcessEnv = {}) {
 }
 
 describe('browser runner CLI', () => {
+  it('fails CI when the selected handoff cannot start PostgreSQL and still runs the independent pool', { timeout: 30_000 }, () => {
+    const directory = mkdtempSync(join(tmpdir(), 'handoff-runner-'))
+    try {
+      const entry = join(directory, 'pnpm.cjs')
+      writeFileSync(entry, `
+        if (!process.argv.includes('--fileParallelism') || process.argv.some(arg => arg.endsWith('/project-handoff-postgres.e2e.ts'))) process.exit(2)
+        if (process.env.HGW_TEST_DATABASE_URL || process.env.DSH_WEB_HANDOFF_DATABASE_URL) process.exit(3)
+        console.log('independent pool ran')
+      `)
+      const result = spawnSync(process.execPath, [
+        '--import', 'tsx/esm', join(root, 'scripts/run-web-snapshots.ts'), '--focused', '--scenarios',
+        JSON.stringify([...policy.smokeScenarios, 'project-handoff-postgres.e2e.ts']),
+      ], {
+        cwd: root, encoding: 'utf8', timeout: 20_000,
+        env: {
+          ...process.env, CI: 'true', npm_execpath: entry, HGW_TEST_PG_BINDIR: join(directory, 'absent'),
+          HGW_TEST_DATABASE_URL: 'unrelated', DSH_WEB_HANDOFF_DATABASE_URL: 'unrelated',
+          DSH_WEB_GROUPS: '', DSH_WEB_SCENARIOS: '', DSH_WEB_SHARD: '', DSH_WEB_SNAPSHOT_WORKERS: '1',
+        },
+      })
+      expect(result.error).toBeUndefined()
+      expect(result.signal).toBeNull()
+      expect(result.status).toBe(1)
+      expect(result.stderr).toMatch(/PostgreSQL handoff failed.*initdb/s)
+      expect(result.stdout).toContain('independent pool ran')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   it('prints the full inventory without requiring pnpm or starting a browser', { timeout: 30_000 }, () => {
     const result = cli([], { npm_execpath: undefined })
     expect(result.error).toBeUndefined()

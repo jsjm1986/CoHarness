@@ -31,13 +31,13 @@ import type { PostgresRuntimeContext } from './postgres/runtime-context.ts'
 
 /** Structured service error with HTTP status and stable machine code. */
 export class BrowserProfileError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
-    super(message)
+  constructor(readonly status: number, readonly code: string, message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'BrowserProfileError'
   }
 }
 
-export type BrowserProfileScope = 'system' | 'user'
+export type BrowserProfileScope = 'system' | 'user' | 'temporary'
 export type BrowserProfileSourceKind = 'managed' | 'mounted_host_profile'
 export type BrowserProfileStatus = 'active' | 'disabled' | 'resetting'
 export type BrowserGrantTargetKind = 'user_runtime' | 'project_runtime'
@@ -123,6 +123,8 @@ export interface BrowserProfileView {
   readonly allowAgentUse?: boolean
   /** Present on Runtime-scoped queries: caller's 1-based queue position if waiting. */
   readonly callerQueuePosition?: number | null
+  /** Only the calling Session's agent wait, for attaching a viewer without creating a queue entry. */
+  readonly callerAgentQueueId?: string
   /** Present on Runtime-scoped queries: whether caller's session holds the active lease. */
   readonly callerHoldsLease?: boolean
 }
@@ -178,12 +180,21 @@ export interface BrowserSessionCaller {
 /** Outcome of requesting exclusive access to a profile. */
 export type LeaseAcquireResult =
   | { readonly status: 'acquired'; readonly lease: BrowserProfileLeaseView; readonly reused: boolean }
-  | { readonly status: 'queued'; readonly queueId: string; readonly position: number; readonly aheadCount: number; readonly holderUsername: string | null }
+  | {
+    readonly status: 'queued'
+    readonly queueId: string
+    /** True for an existing ticket, including a poll by its creator. */
+    readonly reused: boolean
+    readonly requestedControl: BrowserControlOwner
+    readonly position: number
+    readonly aheadCount: number
+    readonly holderUsername: string | null
+  }
 
 /** Create input for a system or user browser profile. */
 export interface CreateBrowserProfileInput {
   readonly nodeId: string
-  readonly scope: BrowserProfileScope
+  readonly scope: Exclude<BrowserProfileScope, 'temporary'>
   readonly ownerUserId: string | null
   readonly createdByUserId: string
   readonly sourceKind: BrowserProfileSourceKind
@@ -218,6 +229,7 @@ export interface UpdateBrowserProfileInput {
 
 /** Options controlling host Chrome profile mount path safety and platform defaults. */
 export interface BrowserProfileServiceOptions {
+  readonly temporaryIdleSeconds?: number
   readonly hostMountAllowedRoots: readonly string[]
   readonly hostMountForbiddenRoots: readonly string[]
   readonly hostPlatform?: FingerprintPlatform
@@ -367,7 +379,7 @@ function mapProfileRow(row: ProfileRow): BrowserProfileView {
 // The caller supplies a single candidate or a queue row. Read membership, runtime placement
 // and grant expiry together, including when a previously admitted waiter reaches the front.
 const SESSION_ACCESS = `
-  SELECT COALESCE(g.allow_agent_use, bp.scope = 'user') AS agent, g.expires_at
+  SELECT COALESCE(g.allow_agent_use, bp.scope IN ('user', 'temporary')) AS agent, g.expires_at
   FROM harness.browser_profiles bp
   JOIN harness.runtime_environments r ON r.organization_id = bp.organization_id
     AND r.id = candidate.runtime_id AND r.node_id = bp.node_id AND r.retired_at IS NULL
@@ -384,12 +396,16 @@ const SESSION_ACCESS = `
   WHERE bp.id = candidate.profile_id AND bp.deleted_at IS NULL AND bp.status = 'active'
     AND candidate.root_session_id IS NOT NULL AND (r.owner_kind <> 'user' OR r.owner_id = u.id)
     AND ((bp.scope = 'user' AND r.owner_kind = 'user' AND bp.owner_user_id = u.id)
-      OR (bp.scope = 'system' AND g.id IS NOT NULL))
+      OR (bp.scope = 'system' AND g.id IS NOT NULL)
+      OR (bp.scope = 'temporary' AND bp.temporary_holder_key = candidate.holder_key
+        AND (r.owner_kind = 'user' OR pm.user_id IS NOT NULL)))
     AND NOT EXISTS (SELECT 1 FROM harness.session_shares sh WHERE sh.organization_id = bp.organization_id
       AND sh.runtime_id = r.id AND sh.session_id = candidate.root_session_id AND sh.mode = 'rw'
       AND sh.revoked_at IS NULL AND sh.expires_at > clock_timestamp())`
 
 interface ReleaseOptions {
+  readonly agentOnly?: boolean
+  readonly startupFailed?: boolean
   readonly holderKey?: string
   readonly force?: boolean
   readonly expired?: boolean
@@ -470,14 +486,19 @@ export class BrowserProfileService {
   private async access(client: PoolClient, profileId: string, runtimeId: string | null, root: string | null, actor: string) {
     const { rows } = await client.query<{ agent: boolean; expires_at: Date | null }>(
       `SELECT permission.* FROM (SELECT $1::uuid profile_id, $2::uuid runtime_id,
-         $3::text root_session_id, $4::uuid actor_user_id) candidate
-       CROSS JOIN LATERAL (${SESSION_ACCESS}) permission`, [profileId, runtimeId, root, actor])
+         $3::text root_session_id, $4::uuid actor_user_id, $5::text holder_key) candidate
+       CROSS JOIN LATERAL (${SESSION_ACCESS}) permission`, [profileId, runtimeId, root, actor, runtimeId && root
+        ? browserLeaseHolderKey({ kind: 'session', organizationId: this.organizationId, runtimeId, rootSessionId: root })
+        : null])
     return rows[0]
   }
 
   private async pruneQueue(client: PoolClient, profileId: string): Promise<void> {
     await client.query(`UPDATE harness.browser_profile_queue candidate SET state = 'expired', settled_at = now()
-      WHERE candidate.profile_id = $1 AND candidate.state = 'queued' AND NOT EXISTS (${SESSION_ACCESS})`, [profileId])
+      WHERE candidate.profile_id = $1 AND candidate.state = 'queued' AND NOT EXISTS (
+        SELECT 1 FROM LATERAL (${SESSION_ACCESS}) permission
+        WHERE candidate.requested_control = 'human' OR permission.agent
+      )`, [profileId])
   }
 
   /** Recheck a held lease and any queued sessions under the same lock used for granting access. */
@@ -512,7 +533,7 @@ export class BrowserProfileService {
   async listAdminProfiles(filter?: { readonly nodeId?: string; readonly scope?: BrowserProfileScope }): Promise<BrowserProfileView[]> {
     if (filter?.nodeId && filter.nodeId !== this.context.nodeId) throw new BrowserProfileError(409, 'wrong-node', 'Select this node to manage its browser profiles')
     const params: unknown[] = [this.organizationId, this.context.nodeId]
-    const clauses = ['bp.organization_id = $1', 'bp.deleted_at IS NULL', 'bp.node_id = $2']
+    const clauses = ['bp.organization_id = $1', 'bp.deleted_at IS NULL', 'bp.node_id = $2', 'bp.temporary_holder_key IS NULL']
     if (filter?.scope !== undefined) {
       params.push(filter.scope)
       clauses.push(`bp.scope = $${params.length}`)
@@ -626,7 +647,7 @@ export class BrowserProfileService {
     const createdId = await this.withTx(async (client) => {
       // Load existing fingerprints on this node so the new profile gets a distinct, non-colliding fingerprint.
       const existingRows = await client.query<{ fingerprint_config: unknown }>(
-        `SELECT fingerprint_config FROM harness.browser_profiles WHERE organization_id = $1 AND node_id = $2 AND deleted_at IS NULL`,
+        `SELECT fingerprint_config FROM harness.browser_profiles WHERE organization_id = $1 AND node_id = $2 AND deleted_at IS NULL AND temporary_holder_key IS NULL`,
         [this.organizationId, input.nodeId],
       )
       const existing = existingRows.rows.map(r => browserFingerprintSchema.parse(r.fingerprint_config))
@@ -952,6 +973,55 @@ export class BrowserProfileService {
   }
 
   /**
+   * Resolve a selected identity or a temporary browser for one Runtime and root session.
+   * An omitted target must never switch a signed-in task into a different browser.
+   * @param target - saved UUID, explicit temporary selection or an omitted target (default).
+   * @param caller - authenticated session issuing the request.
+   * @param create - whether to provision the browser if this is its first use.
+   * @returns the internal ID used by the same leases and viewer tickets as saved profiles.
+   */
+  async resolveProfileId(target: string, caller: BrowserSessionCaller, create = false): Promise<string> {
+    if (target !== 'temporary' && target !== 'default') return target
+    const key = browserLeaseHolderKey({ kind: 'session', organizationId: this.organizationId,
+      runtimeId: caller.runtimeId, rootSessionId: caller.rootSessionId })
+    const args = [this.organizationId, this.context.nodeId, key]
+    const { rows } = await this.pool.query<{ id: string; saved: boolean }>(
+      `SELECT bp.id, bp.scope <> 'temporary' AS saved FROM harness.browser_profiles bp
+       WHERE bp.organization_id=$1 AND bp.node_id=$2 AND (bp.temporary_holder_key=$3
+         OR ($4 AND bp.scope <> 'temporary' AND (
+           EXISTS (SELECT 1 FROM harness.browser_profile_leases l WHERE l.profile_id=bp.id AND l.state='held' AND l.holder_key=$3)
+           OR EXISTS (SELECT 1 FROM harness.browser_profile_queue q WHERE q.profile_id=bp.id AND q.state='queued' AND q.holder_key=$3))))`,
+      [...args, target === 'default'])
+    if (rows.some(row => row.saved)) {
+      throw new BrowserProfileError(409, 'browser-target-required',
+        'No action taken. A saved browser is in use or queued. Repeat with its profileId from browser_profile_list or specify "temporary" for a separate browser without a login.')
+    }
+    if (rows[0]) return rows[0].id
+    if (!create) throw new BrowserProfileError(409, 'browser-not-open', 'Open a public URL in the temporary browser first.')
+    const fingerprint = generateUniqueFingerprint({
+      ...(this.options.hostPlatform === undefined ? {} : { hostPlatform: this.options.hostPlatform }),
+      ...(this.options.hostArch === undefined ? {} : { hostArch: this.options.hostArch }),
+      ...(this.options.hostChromeVersion === undefined ? {} : { hostChromeVersion: this.options.hostChromeVersion }),
+      existing: [],
+    })
+    return this.withTx(async client => {
+      const result = await client.query<{ id: string }>(
+        `INSERT INTO harness.browser_profiles
+          (organization_id,node_id,temporary_holder_key,scope,source_kind,display_name,storage_subpath,
+           fingerprint_config,denied_url_patterns,idle_release_seconds)
+         VALUES ($1,$2,$3,'temporary','managed','Temporary browser','temporary/' || $3,$4,$5,$6)
+         ON CONFLICT (organization_id,node_id,temporary_holder_key) WHERE temporary_holder_key IS NOT NULL
+         DO UPDATE SET temporary_holder_key = EXCLUDED.temporary_holder_key RETURNING id`,
+        [...args, JSON.stringify(fingerprint), DEFAULT_SENSITIVE_URL_DENYLIST, this.options.temporaryIdleSeconds ?? 300])
+      const id = result.rows[0]!.id
+      if (!(await this.access(client, id, caller.runtimeId, caller.rootSessionId, caller.userId))) {
+        throw new BrowserProfileError(403, 'browser-profile-forbidden', 'This session cannot use a temporary browser')
+      }
+      return id
+    })
+  }
+
+  /**
    * List all profiles available to one authenticated Runtime session on the
    * same node (caller's personal profiles + Runtime-granted system profiles),
    * annotated with caller lease ownership and FIFO queue position.
@@ -973,6 +1043,11 @@ export class BrowserProfileService {
         WHERE bp.organization_id = $1 AND bp.node_id = $2 AND bp.deleted_at IS NULL
           AND bp.status = 'active' AND bp.scope = 'user' AND bp.owner_user_id = $3 AND $4 = 'user'
         UNION ALL
+        SELECT bp.id AS profile_id, true AS allow_agent_use
+        FROM harness.browser_profiles bp
+        WHERE bp.organization_id = $1 AND bp.node_id = $2 AND bp.temporary_holder_key = $7
+          AND bp.status = 'active' AND bp.deleted_at IS NULL
+        UNION ALL
         SELECT bp.id AS profile_id, g.allow_agent_use
         FROM harness.browser_profiles bp
         JOIN harness.browser_profile_grants g ON g.profile_id = bp.id AND g.organization_id = bp.organization_id
@@ -988,25 +1063,28 @@ export class BrowserProfileService {
       ORDER BY base.scope ASC, base.display_name ASC`,
     [
       caller.organizationId, caller.nodeId, caller.userId,
-      caller.runtimeKind, caller.projectId, caller.projectRole ?? 'ro',
+      caller.runtimeKind, caller.projectId, caller.projectRole ?? 'ro', holderKey,
     ])
 
-    const queueRows = await this.pool.query<{ profile_id: string; rank: string }>(
-      `SELECT profile_id, rank FROM (
-         SELECT profile_id, holder_key, row_number() OVER (PARTITION BY profile_id ORDER BY position ASC) AS rank
+    const queueRows = await this.pool.query<{ profile_id: string; rank: string; agent_wait: string | null }>(
+      `SELECT profile_id, rank, agent_wait FROM (
+         SELECT profile_id, holder_key, CASE WHEN requested_control = 'agent' THEN id END AS agent_wait,
+           row_number() OVER (PARTITION BY profile_id ORDER BY position ASC) AS rank
          FROM harness.browser_profile_queue
          WHERE organization_id = $1 AND state = 'queued'
        ) ranked WHERE holder_key = $2`,
       [caller.organizationId, holderKey],
     )
-    const queueByProfile = new Map(queueRows.rows.map(r => [r.profile_id, Number(r.rank)]))
+    const queueByProfile = new Map(queueRows.rows.map(r => [r.profile_id, r]))
 
     return rows.map(row => {
       const view = mapProfileRow(row)
+      const wait = queueByProfile.get(view.id)
       return {
         ...view,
         callerHoldsLease: view.activeLease?.holderKey === holderKey,
-        callerQueuePosition: queueByProfile.get(view.id) ?? null,
+        callerQueuePosition: wait ? Number(wait.rank) : null,
+        ...(wait?.agent_wait ? { callerAgentQueueId: wait.agent_wait } : {}),
       }
     })
   }
@@ -1029,10 +1107,15 @@ export class BrowserProfileService {
     profileId: string,
     caller: BrowserSessionCaller,
     requestedControl: BrowserControlOwner = 'human',
+    expected?: { queueId?: string; leaseId?: string },
   ): Promise<LeaseAcquireResult> {
-    const { profile, allowAgentUse } = await this.authorizeProfileForSession(profileId, caller)
-    if (requestedControl === 'agent' && !allowAgentUse) {
-      throw new BrowserProfileError(403, 'browser-profile-agent-forbidden', 'Agent use is not enabled for this browser profile grant')
+    const resolved = await this.resolveProfileId(profileId, caller, true)
+    if (resolved === profileId) {
+      const { profile, allowAgentUse } = await this.authorizeProfileForSession(profileId, caller)
+      if (requestedControl === 'agent' && !allowAgentUse) {
+        throw new BrowserProfileError(403, 'browser-profile-agent-forbidden', 'Agent use is not enabled for this browser profile grant')
+      }
+      if (profile.engineKind !== 'chromium_lite') requestedControl = 'human'
     }
     const holderKey = browserLeaseHolderKey({
       kind: 'session',
@@ -1040,13 +1123,35 @@ export class BrowserProfileService {
       runtimeId: caller.runtimeId,
       rootSessionId: caller.rootSessionId,
     })
-    return this.acquireLeaseInternal(profileId, {
+    return this.acquireLeaseInternal(resolved, {
       holderKey,
       holderKind: 'session',
       runtimeId: caller.runtimeId,
       rootSessionId: caller.rootSessionId,
       actorUserId: caller.userId,
-      requestedControl: profile.engineKind === 'chromium_lite' ? requestedControl : 'human',
+      requestedControl,
+    }, expected)
+  }
+
+  /**
+   * Check grants and ownership without changing control.
+   * @param profileId - authorized identity.
+   * @param caller - requesting conversation.
+   * @param includePaused - also report an explicit human takeover so the caller can wait without executing.
+   * @returns current lease for this conversation.
+   */
+  async requireAgentLease(profileId: string, caller: BrowserSessionCaller, includePaused = false): Promise<BrowserProfileLeaseView> {
+    return this.withTx(async client => {
+      await this.lockProfile(client, profileId)
+      const permission = await this.access(client, profileId, caller.runtimeId, caller.rootSessionId, caller.userId)
+      if (!permission?.agent) throw new BrowserProfileError(403, 'browser-profile-forbidden', 'Browser automation is not authorized')
+      const holder = browserLeaseHolderKey({ kind: 'session', organizationId: this.organizationId,
+        runtimeId: caller.runtimeId, rootSessionId: caller.rootSessionId })
+      const { rows } = await client.query<{ id: string }>(
+        `SELECT id FROM harness.browser_profile_leases WHERE profile_id = $1 AND holder_key = $2
+         AND state = 'held' AND (control_owner = 'agent' OR ($3 AND awaiting_return))`, [profileId, holder, includePaused])
+      if (!rows[0]) throw new BrowserProfileError(409, 'agent-control-required', 'No active agent lease. Check browser_profile_list and wait for the user if they took over.')
+      return this.loadLeaseTx(client, rows[0].id)
     })
   }
 
@@ -1076,6 +1181,7 @@ export class BrowserProfileService {
       readonly actorUserId: string
       readonly requestedControl: BrowserControlOwner
     },
+    expected?: { queueId?: string; leaseId?: string },
   ): Promise<LeaseAcquireResult> {
     return this.withTx(async (client) => {
       const profRes = await client.query<{ id: string; node_id: string; status: BrowserProfileStatus; fencing_seq: string; queue_seq: string }>(
@@ -1103,25 +1209,36 @@ export class BrowserProfileService {
         [profileId],
       )
       const active = activeRes.rows[0]
+      // A retry can only observe its original ticket or the lease promoted from it.
+      if (expected?.leaseId && (active?.id !== expected.leaseId || active.holder_key !== holder.holderKey)) {
+        throw new BrowserProfileError(409, 'lease-changed', 'The selected browser was released.')
+      }
+      const ended = () => new BrowserProfileError(409, 'wait-ended', 'The original wait was cancelled or expired. Do not join the queue again.')
+      if (expected?.queueId && (!active || (active.holder_key === holder.holderKey && !(await client.query(
+        `SELECT 1 FROM harness.browser_profile_queue WHERE id=$1 AND profile_id=$2 AND holder_key=$3 AND state='promoted' AND lease_id=$4`,
+        [expected.queueId, profileId, holder.holderKey, active.id])).rowCount))) throw ended()
       if (active !== undefined) {
         if (active.holder_key === holder.holderKey) {
-          // Idempotent reuse by the same root session (human + Agent share one lease).
+          const lease = await this.loadLeaseTx(client, active.id)
+          if (holder.requestedControl === 'agent' && lease.controlOwner === 'human') {
+            throw new BrowserProfileError(409, 'human-control-required', 'User in control. Wait for the user to return control in the browser sidebar.')
+          }
           await client.query(
             `UPDATE harness.browser_profile_leases SET heartbeat_at = now(), last_activity_at = now() WHERE id = $1`,
             [active.id],
           )
-          const lease = await this.loadLeaseTx(client, active.id)
           return { status: 'acquired', lease, reused: true }
         }
         // Strictly exclusive: enqueue waiter in FIFO order (or return existing queue slot).
         if (holder.holderKind === 'admin_maintenance') {
           throw new BrowserProfileError(409, 'profile-in-use', 'Release the current lease before opening maintenance')
         }
-        const existingQueue = await client.query<{ id: string; position: string }>(
-          `SELECT id, position FROM harness.browser_profile_queue
+        const existingQueue = await client.query<{ id: string; position: string; requested_control: BrowserControlOwner }>(
+          `SELECT id, position, requested_control FROM harness.browser_profile_queue
            WHERE profile_id = $1 AND holder_key = $2 AND state = 'queued'`,
           [profileId, holder.holderKey],
         )
+        if (expected?.queueId && existingQueue.rows[0]?.id !== expected.queueId) throw ended()
         let queueId: string
         let position: number
         if (existingQueue.rows[0] !== undefined) {
@@ -1133,9 +1250,9 @@ export class BrowserProfileService {
           position = nextPos
           await client.query(`UPDATE harness.browser_profiles SET queue_seq = $2 WHERE id = $1`, [profileId, nextPos])
           await client.query(
-            `INSERT INTO harness.browser_profile_queue (id, organization_id, profile_id, position, holder_key, runtime_id, root_session_id, actor_user_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-            [queueId, this.organizationId, profileId, nextPos, holder.holderKey, holder.runtimeId, holder.rootSessionId, holder.actorUserId],
+            `INSERT INTO harness.browser_profile_queue (id, organization_id, profile_id, position, holder_key, runtime_id, root_session_id, actor_user_id, requested_control)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+            [queueId, this.organizationId, profileId, nextPos, holder.holderKey, holder.runtimeId, holder.rootSessionId, holder.actorUserId, holder.requestedControl],
           )
           await this.insertAuditTx(client, {
             profileId,
@@ -1157,6 +1274,8 @@ export class BrowserProfileService {
         return {
           status: 'queued',
           queueId,
+          reused: existingQueue.rows[0] !== undefined,
+          requestedControl: existingQueue.rows[0]?.requested_control ?? holder.requestedControl,
           position: aheadCount + 1,
           aheadCount,
           holderUsername: active.username,
@@ -1223,7 +1342,7 @@ export class BrowserProfileService {
       if (row.control_owner === nextOwner) return this.loadLeaseTx(client, row.id)
       await client.query(
         `UPDATE harness.browser_profile_leases
-         SET control_owner = $2, handoff_reason = $3, heartbeat_at = now(), last_activity_at = now()
+         SET control_owner = $2, awaiting_return = ($2 = 'human'), handoff_reason = $3, heartbeat_at = now(), last_activity_at = now()
          WHERE id = $1`,
         [row.id, nextOwner, reason?.trim() || null],
       )
@@ -1240,6 +1359,23 @@ export class BrowserProfileService {
       })
       return this.loadLeaseTx(client, row.id)
     })
+  }
+
+  /**
+   * Confirm an account handoff after rechecking connected viewers.
+   * @param lease - Committed handoff for the requesting session on this node.
+   * @returns Whether this generation is still held by the session under the requested controller at this read.
+   */
+  async isCurrentHandoff(lease: BrowserProfileLeaseView): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      `SELECT 1 FROM harness.browser_profile_leases l
+       JOIN harness.browser_profiles bp ON bp.organization_id = l.organization_id AND bp.id = l.profile_id
+       WHERE l.organization_id = $1 AND bp.node_id = $2 AND bp.status = 'active' AND bp.deleted_at IS NULL
+         AND l.profile_id = $3 AND l.id = $4 AND l.fencing = $5 AND l.holder_key = $6
+         AND l.holder_kind = 'session' AND l.state = 'held' AND l.control_owner = $7`,
+      [this.organizationId, this.nodeId, lease.profileId, lease.id, lease.fencing, lease.holderKey, lease.controlOwner],
+    )
+    return rowCount === 1
   }
 
   /** Agent input counts as activity only on the current Agent-controlled generation. */
@@ -1259,7 +1395,7 @@ export class BrowserProfileService {
        WHERE l.organization_id = $1 AND l.profile_id = $2 AND l.holder_key = $3 AND l.state = 'held'
          AND ($5::uuid IS NULL OR (l.id = $5 AND l.fencing = $6))
          AND (l.holder_kind = 'admin_maintenance' OR EXISTS (
-           SELECT 1 FROM (SELECT l.profile_id, l.runtime_id, l.root_session_id, COALESCE($7::uuid, l.actor_user_id) actor_user_id) candidate
+           SELECT 1 FROM (SELECT l.profile_id, l.runtime_id, l.root_session_id, l.holder_key, COALESCE($7::uuid, l.actor_user_id) actor_user_id) candidate
            CROSS JOIN LATERAL (${SESSION_ACCESS}) permission
            WHERE l.control_owner = 'human' OR permission.agent
          ))
@@ -1270,13 +1406,13 @@ export class BrowserProfileService {
     return row ? { id: row.id, fencing: Number(row.fencing), controlOwner: row.control_owner } : null
   }
 
-  /** Detect a handoff that won a race with sidebar cancellation, without joining a new queue. */
-  async holdsPromotedLease(profileId: string, holderKey: string, queueId: string): Promise<boolean> {
-    const { rowCount } = await this.pool.query(
-      `SELECT 1 FROM harness.browser_profile_queue q JOIN harness.browser_profile_leases l ON l.id = q.lease_id
+  /** Return only the active lease originally promoted from the specified wait. */
+  async promotedLeaseId(profileId: string, holderKey: string, queueId: string): Promise<string | undefined> {
+    const { rows } = await this.pool.query<{ id: string }>(
+      `SELECT l.id FROM harness.browser_profile_queue q JOIN harness.browser_profile_leases l ON l.id = q.lease_id
        WHERE q.organization_id = $1 AND q.profile_id = $2 AND q.holder_key = $3 AND q.id = $4
          AND q.state = 'promoted' AND l.state = 'held'`, [this.organizationId, profileId, holderKey, queueId])
-    return rowCount === 1
+    return rows[0]?.id
   }
 
   /** Cancel a caller's queued entry. */
@@ -1302,8 +1438,8 @@ export class BrowserProfileService {
 
   private async releaseTx(client: PoolClient, profileId: string, options: ReleaseOptions) {
     const prof = await this.lockProfile(client, profileId)
-    const activeRes = await client.query<{ id: string; holder_key: string; runtime_id: string | null; root_session_id: string | null }>(
-      `SELECT id, holder_key, runtime_id, root_session_id FROM harness.browser_profile_leases
+    const activeRes = await client.query<{ id: string; holder_key: string; runtime_id: string | null; root_session_id: string | null; control_owner: BrowserControlOwner; awaiting_return: boolean }>(
+      `SELECT id, holder_key, runtime_id, root_session_id, control_owner, awaiting_return FROM harness.browser_profile_leases
        WHERE organization_id = $1 AND profile_id = $2 AND state IN ('held', 'stopping')`,
       [this.organizationId, profileId],
     )
@@ -1317,10 +1453,14 @@ export class BrowserProfileService {
       throw new BrowserProfileError(403, 'lease-not-owned', 'Cannot release a lease owned by another session')
     }
 
+    if (options.startupFailed && active.awaiting_return) return { releasedLeaseId: null, promotedLease: null }
+    if (options.agentOnly && active.control_owner !== 'agent') {
+      throw new BrowserProfileError(409, 'human-control-required', 'Only the user can release a browser under human control')
+    }
     const isExpired = options.expired === true
     if (isExpired) {
       const idle = await client.query(`SELECT l.id FROM harness.browser_profile_leases l
-        JOIN harness.browser_profiles bp ON bp.id = l.profile_id WHERE l.id = $1 AND l.state = 'held'
+        JOIN harness.browser_profiles bp ON bp.id = l.profile_id WHERE l.id = $1 AND l.state = 'held' AND NOT l.awaiting_return
         AND l.last_activity_at < clock_timestamp() - make_interval(secs => bp.idle_release_seconds) FOR UPDATE OF l`, [active.id])
       if (!idle.rowCount) return { releasedLeaseId: null, promotedLease: null }
     }
@@ -1335,7 +1475,7 @@ export class BrowserProfileService {
       runtimeId: active.runtime_id,
       sessionId: active.root_session_id,
       leaseId: active.id,
-      actorMode: isExpired ? 'system' : options.force ? 'admin_maintenance' : 'human',
+      actorMode: isExpired ? 'system' : options.force ? 'admin_maintenance' : options.agentOnly ? 'agent' : 'human',
       eventType: 'lease.released',
       detail: { reason: options.reason, forced: options.force === true, expired: isExpired },
     })
@@ -1348,9 +1488,9 @@ export class BrowserProfileService {
   private async promoteTx(client: PoolClient, profileId: string, prof: { node_id: string; fencing_seq: string }) {
     await this.pruneQueue(client, profileId)
     const nextRes = await client.query<{
-      id: string; holder_key: string; runtime_id: string | null; root_session_id: string | null; actor_user_id: string
+      id: string; holder_key: string; runtime_id: string | null; root_session_id: string | null; actor_user_id: string; requested_control: BrowserControlOwner
     }>(
-      `SELECT id, holder_key, runtime_id, root_session_id, actor_user_id
+      `SELECT id, holder_key, runtime_id, root_session_id, actor_user_id, requested_control
        FROM harness.browser_profile_queue
        WHERE profile_id = $1 AND state = 'queued'
        ORDER BY position ASC LIMIT 1 FOR UPDATE`,
@@ -1366,8 +1506,8 @@ export class BrowserProfileService {
       `INSERT INTO harness.browser_profile_leases (
          id, organization_id, profile_id, fencing, holder_key, holder_kind,
          runtime_id, root_session_id, actor_user_id, control_owner, state
-       ) VALUES ($1,$2,$3,$4,$5,'session',$6,$7,$8,'human','held')`,
-      [promotedId, this.organizationId, profileId, nextFencing, next.holder_key, next.runtime_id, next.root_session_id, next.actor_user_id],
+       ) VALUES ($1,$2,$3,$4,$5,'session',$6,$7,$8,$9,'held')`,
+      [promotedId, this.organizationId, profileId, nextFencing, next.holder_key, next.runtime_id, next.root_session_id, next.actor_user_id, next.requested_control],
     )
     await client.query(
       `UPDATE harness.browser_profile_queue SET state = 'promoted', settled_at = now(), lease_id = $2 WHERE id = $1`,
@@ -1393,7 +1533,7 @@ export class BrowserProfileService {
       `SELECT l.profile_id, l.actor_user_id, l.id, l.fencing
        FROM harness.browser_profile_leases l
        JOIN harness.browser_profiles bp ON bp.id = l.profile_id
-       WHERE l.organization_id = $1 AND bp.node_id = $2 AND l.state = 'held'
+       WHERE l.organization_id = $1 AND bp.node_id = $2 AND l.state = 'held' AND NOT l.awaiting_return
          AND l.last_activity_at < now() - make_interval(secs => bp.idle_release_seconds)`,
       [this.organizationId, nodeId],
     )

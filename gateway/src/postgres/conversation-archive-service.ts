@@ -1,5 +1,5 @@
 import type { ArchiveVolumeSession } from '../node-archive-session.ts'
-import type { ConversationSessionIdentity } from '../session-identity.ts'
+import { consultationId, type ConversationSessionIdentity } from '../session-identity.ts'
 import { escapeLiteral, type Pool, type PoolClient } from 'pg'
 import type { RuntimeId, RuntimeNodeId } from '../runtime-catalog.ts'
 import type { ConversationArchiveId } from '../archive-identity.ts'
@@ -1186,6 +1186,8 @@ export class ConversationArchiveService {
     }
     const grouped = new Map<string, string[]>()
     for (const sessionId of snapshot.archivedSessionIds) {
+      // The Host closes each private consultation automatically, including on older snapshots.
+      if (consultationId.test(sessionId)) continue
       const rootSessionId = rootFor(sessionId)
       const group = grouped.get(rootSessionId)
       if (group === undefined) grouped.set(rootSessionId, [sessionId])

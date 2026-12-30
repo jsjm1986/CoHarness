@@ -1984,6 +1984,21 @@ it('reports the observed inventory after startup settles and after a committed c
   await vi.waitFor(() => { expect(reports.length).toBeGreaterThan(0) }, { timeout: 5000 })
   const next = reports.at(-1)!
   expect(next.bundles.find(bundle => bundle.name === 'extra')?.enabled).toBe(false)
+  expect(next.restartNotice).toBeUndefined()
+})
+
+it('keeps an explicit restart request in the inventory of a startup-only Host', async () => {
+  const reports: PluginInventoryReport[] = []
+  const { manager } = await fixture('startup', false, (ctx) => {
+    ctx.provide('pluginManagementAuthorization', {
+      protectedModules: new Set<string>(), authorize: async () => {},
+      reportInventory: async (snapshot) => { reports.push(snapshot) },
+    })
+  }, { authorization: 'required' })
+  expect(await manager.setBundleEnabled('extra', false)).toMatchObject({ application: 'restart-required', changed: true })
+  await vi.waitFor(() => { expect(reports.at(-1)?.restartNotice).toEqual({ target: 'extra', reason: 'no-hmr' }) })
+  expect(await manager.setBundleEnabled('extra', false)).toMatchObject({ changed: false })
+  expect(reports.at(-1)?.bundles.find(bundle => bundle.name === 'extra')?.enabled).toBe(false)
 })
 
 it('keeps committed changes working while the inventory store is unreachable', async () => {

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-29-follow-file-shares.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-29-follow-file-shares.md
+document:
+  en: b38493ca64bc55b0074edae606b57c7c295431a1
+  zh: d0f4749071f15f30f5efe44860b5f123c4fef4a4
+/agent-note-source-updates-and-visitor-identity-on-shared-links:
+  en: 6febfe21737a07ce
+  zh: e18b609550c4a119
+/agent-note-source-updates-and-visitor-identity-on-shared-links/problem:
+  en: 582cde945511f52c
+  zh: d97cac46449bd2a8
+/agent-note-source-updates-and-visitor-identity-on-shared-links/decision:
+  en: b45481b7ccdb8c7e
+  zh: be0d534a75b9d522
+/agent-note-source-updates-and-visitor-identity-on-shared-links/alternatives-considered:
+  en: 895ef21980dc0e73
+  zh: 9cca14cbe98fedf9
+/agent-note-source-updates-and-visitor-identity-on-shared-links/consequences:
+  en: adfb18a33b745719
+  zh: 9fea6fe9ab8a66a6

@@ -160,6 +160,92 @@ describePg('BrowserProfileService (PostgreSQL)', () => {
     return { ...fixture, controller, adminRequest, request, grant, projectGrant, a, b, acquire, id, profile }
   }
 
+  it('scopes temporary access to one active Runtime and root without granting a saved identity', async () => {
+    const { ctx, service, a, b, alice, aliceUuid, adminUuid, id, project, projects, bob } = await sharedFixture()
+    await expect(service.resolveProfileId('temporary', a, false)).rejects.toMatchObject({ code: 'browser-not-open' })
+    const [first, again] = await Promise.all([service.resolveProfileId('temporary', a, true), service.resolveProfileId('temporary', a, true)])
+    expect(first).toBe(again)
+    const second = await service.resolveProfileId('temporary', { ...b, rootSessionId: a.rootSessionId }, true)
+    expect(first).not.toBe(second)
+    expect((await service.listAdminProfiles()).map(p => p.id)).toEqual([id])
+    await expect(service.createGrant({ profileId: first, targetKind: 'user_runtime', targetUserId: aliceUuid,
+      grantedByUserId: adminUuid })).rejects.toMatchObject({ status: 400 })
+    await expect(service.acquireAdminMaintenanceLease(first, adminUuid)).rejects.toMatchObject({ status: 403 })
+    await expect(service.acquireSessionLease(first, b, 'agent')).rejects.toMatchObject({ status: 403 })
+    await expect(service.acquireSessionLease(first, { ...a, rootSessionId: 'another' })).rejects.toMatchObject({ status: 403 })
+    await expect(service.acquireSessionLease(id, a, 'agent')).rejects.toMatchObject({ status: 403 })
+    const mine = await service.createProfile({ nodeId: ctx.nodeId, scope: 'user', ownerUserId: aliceUuid,
+      createdByUserId: aliceUuid, sourceKind: 'managed', displayName: 'Personal' })
+    await projects.setMember(project.id, alice.id, 'rw')
+    await expect(service.acquireSessionLease(mine.id, { ...b, userId: aliceUuid }, 'agent')).rejects.toMatchObject({ status: 403 })
+    const login = await service.acquireSessionLease(id, b, 'agent')
+    if (login.status !== 'acquired') throw new Error('Expected to hold saved browser')
+    await expect(service.acquireSessionLease('default', b, 'agent')).rejects.toMatchObject({ code: 'browser-target-required' })
+    await expect(service.resolveProfileId('default', b)).rejects.toMatchObject({ code: 'browser-target-required' })
+    await service.releaseLease(id, { actorUserId: b.userId, holderKey: login.lease.holderKey, reason: 'finished' })
+    const acquired = await service.acquireSessionLease('default', b, 'agent')
+    if (acquired.status !== 'acquired') throw new Error('Temporary browser should be private to this root')
+    const { profileId } = acquired.lease
+    await expect(service.requireAgentLease(profileId, a)).rejects.toMatchObject({ status: 403 })
+    expect((await service.getProfile(profileId))!.idleReleaseSeconds).toBe(300)
+    await pool.query("UPDATE harness.browser_profile_leases SET last_activity_at=now()-interval '6 minutes' WHERE id=$1", [acquired.lease.id])
+    expect(await service.expireIdleLeases(ctx.nodeId)).toContain(profileId)
+    await service.acquireSessionLease('temporary', b, 'agent')
+    await projects.removeMember(project.id, bob.id)
+    await service.reconcileAccess(profileId)
+    expect((await service.getProfile(profileId))!.activeLease).toBeNull()
+    await expect(service.acquireSessionLease('temporary', b, 'agent')).rejects.toMatchObject({ status: 403 })
+  })
+
+  it.skipIf(!process.env.HGW_TEST_CHROME_PATH)('opens without a grant, respects manual takeover and discards site storage on release', async () => {
+    const { controller, service, ctx, project, b, bob, root, id, adminUuid, projectGrant } = await sharedFixture()
+    await service.revokeGrant(id, projectGrant.id, adminUuid)
+    expect(await service.listAuthorizedForSession(b)).toEqual([])
+    const server = createServer((_req, res) => {
+      res.setHeader('content-type', 'text/html')
+      res.end(`<body><script>
+        document.body.textContent = document.cookie + '/' + localStorage.getItem('value')
+        document.cookie = 'sample=present; Max-Age=3600; Path=/'
+        localStorage.setItem('value', 'stored')
+      </script></body>`)
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    releases.push(async () => {
+      server.closeAllConnections()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Loopback listener missing')
+    const api = (op: string, input: object = {}) => handleRuntimeBrowserProfiles(controller, {
+      req: { method: 'POST' }, url: new URL('http://runtime/internal/runtime/browser-profiles/default/' + op),
+      body: JSON.stringify({ sessionId: b.rootSessionId, ...input }), context: ctx,
+      subject: { organizationId: ctx.organizationId, projectInternalId: b.projectId!, generation: 1,
+        target: { kind: 'project', id: project.id, runtimeId: b.runtimeId as RuntimeId } },
+      authorizeExecution: async () => ({ primaryActorUserId: bob.id, actors: [{ userId: bob.id }], revision: '1', inputs: [], unverifiedHistory: false }),
+    })
+    const open = async () => (await api('action', { operation: { action: 'open', url: 'http://127.0.0.1:' + address.port } }) as { page: string }).page
+    await expect(api('action', { operation: { action: 'snapshot' } })).rejects.toMatchObject({ code: 'browser-not-open' })
+    expect(await open()).toContain('/null')
+    expect(await open()).toContain('sample=present/stored')
+    const handoff = await api('lease/handoff', { controlOwner: 'human' }) as { lease: { id: string } }
+    await expect(open()).rejects.toMatchObject({ code: 'human-control-required' })
+    await expect(api('lease/release')).rejects.toMatchObject({ status: 409 })
+    await expect(api('lease/handoff', { controlOwner: 'agent' })).rejects.toMatchObject({ status: 403 })
+    await handleAccountBrowserProfiles(controller, ctx, {
+      method: 'POST', pathname: '/account/api/browser-profiles/temporary/lease/handoff',
+      body: JSON.stringify({ sessionId: b.rootSessionId, leaseId: handoff.lease.id, controlOwner: 'agent' }),
+      searchParams: new URLSearchParams(), runtimeId: b.runtimeId, runtimeKind: 'project',
+      projectRole: 'rw', projectPublicId: project.id, userPublicId: bob.id,
+    })
+    expect(await open()).toContain('sample=present/stored')
+    await api('lease/release')
+    expect(await readdir(join(root, 'temporary'))).toEqual([])
+    expect(await open()).toContain('/null')
+    await api('lease/release')
+    expect(await readdir(join(root, 'temporary'))).toEqual([])
+  }, 60_000)
+
   it.skipIf(!process.env.HGW_TEST_CHROME_PATH)('shares a live Chrome view within a project session, preserves logins across handoff and clears them on reset', async () => {
     const { ctx, controller, service, admin, adminRequest, request, project, projects, id, a, b, alice, bob, grant } = await sharedFixture()
     await projects.setMember(project.id, alice.id, 'rw')
@@ -174,7 +260,11 @@ describePg('BrowserProfileService (PostgreSQL)', () => {
         return
       }
       res.setHeader('content-type', 'text/html')
-      res.end(`<body style="background:orange">Shared session<script>
+      res.end(`<title>Shared test ${url.pathname}</title><body style="background:orange">Shared session
+        <input aria-label="Batch"><select aria-label="Zone"><option>East</option><option>West</option></select>
+        <button onclick="document.querySelector('output').textContent = document.querySelector('input').value + '/' + document.querySelector('select').value">Save</button>
+        <button onclick="window.open('/popup','_blank')">Other tab</button>
+        <output></output><span>${url.pathname === '/popup' ? 'Second tab' : 'Original tab'}</span><script>
         const step = location.pathname.slice(1)
         if (step === 'login') {
           document.cookie = 'qa=ok; Max-Age=3600; Path=/'
@@ -204,14 +294,21 @@ describePg('BrowserProfileService (PostgreSQL)', () => {
       const frames: string[] = []
       const tabs: string[] = []
       const controls: string[] = []
+      const targets = new Map<string, string>()
       ws.on('message', data => {
         const msg = JSON.parse(data.toString())
         if (msg.type === 'frame') frames.push(msg.data)
         if (msg.type === 'control') controls.push(msg.controlOwner)
-        if (msg.type === 'tabs') tabs.push(...msg.tabs.map((tab: { url: string }) => tab.url))
+        if (msg.type === 'tabs') {
+          targets.clear()
+          for (const tab of msg.tabs) {
+            tabs.push(tab.url)
+            targets.set(tab.url, tab.targetId)
+          }
+        }
       })
       await once(ws, 'open', { signal: AbortSignal.timeout(5_000) })
-      return { ws, frames, tabs, controls }
+      return { ws, frames, tabs, controls, targets }
     }
     const connect = async (caller: BrowserSessionCaller, publicId: number) => {
       const result = await request(caller, publicId)
@@ -246,28 +343,101 @@ describePg('BrowserProfileService (PostgreSQL)', () => {
         expect(viewer.tabs).not.toContain('http://' + host + '/login')
       }, { timeout: 5_000 })
     }
-    const runtime = await handleRuntimeBrowserProfiles(controller, {
-      req: { method: 'POST' }, url: new URL('http://runtime/internal/runtime/browser-profiles/' + id + '/lease/acquire'),
-      body: JSON.stringify({ sessionId: b.rootSessionId }), context: ctx,
+    const api = (op: string, input: object = {}) => handleRuntimeBrowserProfiles(controller, {
+      req: { method: 'POST' }, url: new URL('http://runtime/internal/runtime/browser-profiles/' + id + '/' + op),
+      body: JSON.stringify({ sessionId: b.rootSessionId, ...input }), context: ctx,
       subject: { organizationId: ctx.organizationId, projectInternalId: b.projectId!, generation: 1,
         target: { kind: 'project', id: project.id, runtimeId: b.runtimeId as RuntimeId } },
       authorizeExecution: async () => ({ primaryActorUserId: bob.id, actors: [{ userId: bob.id }], revision: '1', inputs: [], unverifiedHistory: false }),
-    }) as { cdpWsEndpoint: string; lease: { id: string } }
-    const agent = new WebSocket(runtime.cdpWsEndpoint)
-    try {
-      await once(agent, 'open', { signal: AbortSignal.timeout(5_000) })
-      await handleAccountBrowserProfiles(controller, ctx, {
-        method: 'POST', pathname: '/account/api/browser-profiles/' + id + '/lease/handoff',
-        body: JSON.stringify({ sessionId: b.rootSessionId, leaseId: runtime.lease.id, controlOwner: 'human' }),
-        searchParams: new URLSearchParams(), runtimeId: b.runtimeId, runtimeKind: 'project',
-        projectRole: 'rw', projectPublicId: project.id, userPublicId: alice.id,
-      })
-      await vi.waitFor(() => {
-        expect(agent.readyState).toBe(WebSocket.CLOSED)
-        expect(first.controls).toEqual(['agent', 'human'])
-        expect(colleague.controls).toEqual(first.controls)
-      })
-    } finally { agent.terminate() }
+    })
+    const human = (controlOwner: 'agent' | 'human', leaseId: string) => handleAccountBrowserProfiles(controller, ctx, {
+      method: 'POST', pathname: '/account/api/browser-profiles/' + id + '/lease/handoff',
+      body: JSON.stringify({ sessionId: b.rootSessionId, leaseId, controlOwner }),
+      searchParams: new URLSearchParams(), runtimeId: b.runtimeId, runtimeKind: 'project',
+      projectRole: 'rw', projectPublicId: project.id, userPublicId: alice.id,
+    })
+    const leaseId = (await service.getProfile(id))!.activeLease!.id
+    const snapshot = () => api('action', { operation: { action: 'snapshot' } })
+    await expect(api('lease/acquire')).rejects.toMatchObject({ status: 409 })
+    await human('agent', leaseId)
+    const runtime = await api('lease/acquire') as { lease: { id: string } }
+    expect(runtime).not.toHaveProperty('cdpWsEndpoint')
+    await expect(snapshot()).resolves.toMatchObject({ page: expect.stringContaining('Shared session') })
+    await expect(api('action', { operation: { action: 'click', ref: 'body', session: 'other' } })).rejects.toMatchObject({ status: 400 })
+    const act = async (operation: object) => (await api('action', { operation }) as { page: string }).page
+    const page = await act({ action: 'open', url: 'http://' + host + '/form' })
+    const field = /textbox "Batch".*?ref=(e[0-9]+)/u.exec(page)?.[1]
+    const choice = /combobox "Zone".*?ref=(e[0-9]+)/u.exec(page)?.[1]
+    const save = /button "Save".*?ref=(e[0-9]+)/u.exec(page)?.[1]
+    expect(field && choice && save).toBeTruthy()
+    await act({ action: 'fill', ref: field, text: 'T-347' })
+    await act({ action: 'press', text: 'Tab' })
+    await act({ action: 'select', ref: choice, text: 'West' })
+    await act({ action: 'click', ref: save })
+    const form = await act({ action: 'snapshot' })
+    expect(form).toContain('T-347/West')
+    const popup = /button "Other tab".*?ref=(e[0-9]+)/u.exec(form)?.[1]
+    expect(popup).toBeTruthy()
+    const original = first.targets.get('http://' + host + '/form')
+    expect(original).toBeTruthy()
+    await act({ action: 'click', ref: popup })
+    const otherUrl = 'http://' + host + '/popup'
+    await vi.waitFor(() => expect(first.targets.has(otherUrl)).toBe(true), { timeout: 5000 })
+    const readTab = (targetId: string) => api('action', { operation: { action: 'snapshot' }, view: { leaseId, targetId } })
+    await expect(readTab(original!)).resolves.toMatchObject({ page: expect.stringContaining('T-347/West') })
+    const popupTarget = first.targets.get(otherUrl)!
+    await expect(readTab(popupTarget)).rejects.toMatchObject({ code: 'tab-changed' })
+    const only = { leaseId, targetId: original! }
+    for (const operation of [
+      { action: 'tabs' }, { action: 'new_tab' }, { action: 'new_window' }, { action: 'open', url: otherUrl },
+      { action: 'switch_tab', tabId: 't2' }, { action: 'close_tab', tabId: 't2' },
+    ]) {
+      await expect(api('action', { operation, view: only, scope: 'page' })).rejects.toMatchObject({ code: 'page-only' })
+    }
+    await expect(api('action', { operation: { action: 'tabs' }, view: only })).rejects.toMatchObject({ code: 'page-only' })
+    await expect(api('action', { operation: { action: 'switch_tab', tabId: popupTarget } })).rejects.toMatchObject({ status: 400 })
+    const tabs = await act({ action: 'tabs' })
+    const firstTab = /^\* (t\d+) W1/mu.exec(tabs)?.[1]
+    const secondTab = /^(t\d+) W1/mu.exec(tabs)?.[1]
+    expect(firstTab && secondTab).toBeTruthy()
+    await expect(api('action', { scope: 'browser', view: only, operation: { action: 'switch_tab', tabId: secondTab } }))
+      .resolves.toMatchObject({ page: expect.stringContaining('Second tab'), view: { leaseId, targetId: popupTarget } })
+    const third = await act({ action: 'new_tab', url: 'http://' + host + '/third' })
+    const thirdId = /^\[(t\d+) W1/u.exec(third)?.[1]
+    expect(thirdId).toBeTruthy()
+    const batch = /textbox "Batch".*?ref=(e[0-9]+)/u.exec(third)?.[1]
+    await act({ action: 'fill', ref: batch, text: 'T-347' })
+    const fourth = await act({ action: 'new_window', url: 'http://' + host + '/fourth' })
+    const fourthId = /^\[(t\d+) W2/u.exec(fourth)?.[1]
+    expect(fourthId).toBeTruthy()
+    expect(await act({ action: 'tabs' })).toContain('Shared test /fourth')
+    await act({ action: 'press', text: 'End' })
+    await act({ action: 'press', text: 'Home' })
+    await expect(act({ action: 'press', text: 'Control+t' })).rejects.toMatchObject({ status: 400 })
+    expect(await act({ action: 'switch_tab', tabId: thirdId })).toContain('T-347')
+    await act({ action: 'close_tab', tabId: fourthId })
+    await expect(act({ action: 'switch_tab', tabId: fourthId })).rejects.toMatchObject({ code: 'tab-changed' })
+    expect(await act({ action: 'switch_tab', tabId: firstTab })).toContain('T-347/West')
+    const view = { leaseId, targetId: 'F'.repeat(32) }
+    const read = { action: 'snapshot' }
+    await expect(api('action', { operation: read, view })).rejects.toMatchObject({ code: 'tab-changed' })
+    await expect(api('action', { operation: read, view: { ...view, leaseId: randomUUID() } })).rejects.toMatchObject({ code: 'lease-changed' })
+    await human('human', leaseId)
+    await expect(api('lease/status', { leaseId })).resolves.toMatchObject({ lease: { id: leaseId, controlOwner: 'human' } })
+    await expect(api('lease/status', { leaseId: randomUUID() })).rejects.toMatchObject({ code: 'lease-changed' })
+    await expect(api('lease/acquire')).rejects.toMatchObject({ status: 409 })
+    await expect(api('lease/handoff', { controlOwner: 'agent' })).rejects.toMatchObject({ status: 403 })
+    await expect(api('lease/release')).rejects.toMatchObject({ status: 409 })
+    await expect(snapshot()).resolves.toEqual({ pausedLeaseId: leaseId })
+    await vi.waitFor(() => {
+      expect(first.controls).toEqual(['agent', 'human'])
+      expect(colleague.controls).toEqual(first.controls)
+    })
+    await human('agent', leaseId)
+    await expect(act({ action: 'click', ref: save })).rejects.toMatchObject({ code: 'browser-snapshot-required' })
+    await expect(snapshot()).resolves.toMatchObject({ page: expect.stringContaining('Shared session') })
+    await api('lease/handoff', { controlOwner: 'human', reason: 'Confirm the account' })
+    await expect(snapshot()).resolves.toEqual({ pausedLeaseId: leaseId })
     const anotherRoot = { ...b, rootSessionId: 'other-project-session' }
     expect(await request(anotherRoot, bob.id)).toMatchObject({ status: 'queued', position: 1 })
     expect(await request(a, alice.id)).toMatchObject({ status: 'queued', position: 2 })
@@ -291,8 +461,12 @@ describePg('BrowserProfileService (PostgreSQL)', () => {
     await vi.waitFor(() => expect(next.ws.readyState).toBe(WebSocket.CLOSED))
     const clean = await connect(a, alice.id)
     await visit(clean.ws, 'clean', '/null')
+    expect(await api('lease/acquire')).toMatchObject({ status: 'queued', position: 1 })
     await adminRequest('grants/' + grant.id, 'DELETE')
     await vi.waitFor(() => expect(clean.ws.readyState).toBe(WebSocket.CLOSED))
+    expect(controller.daemon.hasBrowser(id)).toBe(false)
+    expect(await act({ action: 'open', url: 'http://' + host + '/unattended' })).toContain('Shared session')
+    await api('lease/release')
   }, 60_000)
 
   const xvfbChrome = process.env.HGW_TEST_XVFB_CHROME_PATH
@@ -352,6 +526,160 @@ describePg('BrowserProfileService (PostgreSQL)', () => {
     await independent.expectScreen('lime')
   }, 100_000)
 
+  it.each([false, true])('confirms uncontested control and rejects a superseded handoff with takeover=%s', async (takeover) => {
+    const { ctx, service, controller, project, bob, b, id } = await sharedFixture()
+    const result = await service.acquireSessionLease(id, b, 'human')
+    if (result.status !== 'acquired') throw new Error('Expected to acquire lease')
+    const lease = result.lease
+    await controller.refreshLiveCache(id)
+    const published = { profileId: id, leaseId: lease.id, fencing: lease.fencing }
+    expect(controller.daemon.ownsLease(published, 'human')).toBe(true)
+    const handoff = (controlOwner: 'human' | 'agent', gateway = controller) => handleAccountBrowserProfiles(gateway, ctx, {
+      method: 'POST', pathname: '/account/api/browser-profiles/' + id + '/lease/handoff',
+      body: JSON.stringify({ sessionId: b.rootSessionId, leaseId: lease.id, controlOwner }),
+      searchParams: new URLSearchParams(), runtimeId: b.runtimeId, runtimeKind: 'project',
+      projectRole: 'rw', projectPublicId: project.id, userPublicId: bob.id,
+    })
+    // The second window commits between the first COMMIT and its cache refresh.
+    const owners: string[] = []
+    const response = handoff('agent', {
+      ...controller,
+      async refreshLiveCache(profileId) {
+        const owner = (await service.getProfile(profileId))?.activeLease?.controlOwner
+        expect(owner).toBe(owners.length === 0 ? 'agent' : 'human')
+        if (owner) owners.push(owner)
+        if (takeover && owners.length === 1) await expect(handoff('human')).resolves.toMatchObject({ status: 200 })
+        await controller.refreshLiveCache(profileId)
+      },
+    })
+    if (takeover) {
+      await expect(response).rejects.toMatchObject({ status: 409, code: 'lease-changed' })
+    } else {
+      await expect(response).resolves.toMatchObject({ status: 200, body: { lease: { id: lease.id, controlOwner: 'agent' } } })
+    }
+    expect(owners).toEqual(takeover ? ['agent', 'human'] : ['agent'])
+    const owner = takeover ? 'human' : 'agent'
+    expect(controller.daemon.ownsLease(published, owner)).toBe(true)
+    expect((await service.getProfile(id))?.activeLease).toMatchObject({ id: lease.id, controlOwner: owner })
+  })
+
+  it('rejects a takeover committed after the viewer check began but before handoff confirmation', async () => {
+    const { ctx, service, controller, project, bob, b, acquire, id } = await sharedFixture()
+    const lease = await acquire(b)
+    const recheck = controller.broker.recheckViewers.bind(controller.broker)
+    const during = vi.spyOn(controller.broker, 'recheckViewers').mockImplementationOnce(async profileId => {
+      expect((await service.getProfile(profileId))?.activeLease?.controlOwner).toBe('agent')
+      await service.handoffLease(id, lease.holderKey, b.userId, 'human', 'Manual takeover', lease.id)
+      await recheck(profileId)
+    })
+    const warnings = vi.spyOn(console, 'warn')
+    try {
+      await expect(handleAccountBrowserProfiles(controller, ctx, {
+        method: 'POST', pathname: '/account/api/browser-profiles/' + id + '/lease/handoff',
+        body: JSON.stringify({ sessionId: b.rootSessionId, leaseId: lease.id, controlOwner: 'agent' }),
+        searchParams: new URLSearchParams(), runtimeId: b.runtimeId, runtimeKind: 'project',
+        projectRole: 'rw', projectPublicId: project.id, userPublicId: bob.id,
+      })).rejects.toMatchObject({ status: 409, code: 'lease-changed' })
+      expect(during).toHaveBeenCalledWith(id)
+      expect(warnings.mock.calls.some(([label]) => label === '[browser-profiles] viewer refresh failed after handoff conflict')).toBe(false)
+      expect(controller.daemon.viewerControl({ profileId: id, leaseId: lease.id, fencing: lease.fencing }))
+        .toEqual({ controlOwner: 'human', handoffReason: 'Manual takeover' })
+    } finally {
+      warnings.mockRestore()
+      during.mockRestore()
+    }
+  })
+
+  it('keeps a confirmed handoff conflict if the recovery read loses its database connection', async () => {
+    const { ctx, service, controller, project, bob, b, acquire, id } = await sharedFixture()
+    const lease = await acquire(b)
+    const dedicated = createPostgresPool(databaseUrl!, { max: 2 })
+    let refreshes = 0
+    const warnings = vi.spyOn(console, 'warn')
+    ctx.pool = dedicated
+    try {
+      await expect(handleAccountBrowserProfiles({
+        ...controller,
+        async refreshLiveCache(profileId) {
+          refreshes++
+          if (refreshes === 1) {
+            await controller.refreshLiveCache(profileId)
+            await service.handoffLease(id, lease.holderKey, b.userId, 'human', 'Manual takeover', lease.id)
+          } else {
+            await dedicated.end()
+            await controller.refreshLiveCache(profileId)
+          }
+        },
+      }, ctx, {
+        method: 'POST', pathname: '/account/api/browser-profiles/' + id + '/lease/handoff',
+        body: JSON.stringify({ sessionId: b.rootSessionId, leaseId: lease.id, controlOwner: 'agent' }),
+        searchParams: new URLSearchParams(), runtimeId: b.runtimeId, runtimeKind: 'project',
+        projectRole: 'rw', projectPublicId: project.id, userPublicId: bob.id,
+      })).rejects.toMatchObject({ status: 409, code: 'lease-changed', cause: expect.any(Error) })
+      expect(refreshes).toBe(2)
+      const event = '[browser-profiles] viewer refresh failed after handoff conflict'
+      expect(warnings.mock.calls.filter(([label]) => label === event)).toEqual([[event]])
+      expect(controller.daemon.viewerControl({ profileId: id, leaseId: lease.id, fencing: lease.fencing })).toBeUndefined()
+    } finally {
+      warnings.mockRestore()
+      ctx.pool = pool
+      if (refreshes < 2) await dedicated.end()
+    }
+    expect((await service.getProfile(id))?.activeLease?.controlOwner).toBe('human')
+  })
+
+  it('owns the published control state after the initial profile read and before viewer registration', async () => {
+    const { service, controller, b, id } = await sharedFixture()
+    const result = await service.acquireSessionLease(id, b, 'agent')
+    if (result.status !== 'acquired') throw new Error('Expected to acquire lease')
+    const lease = result.lease
+    await controller.refreshLiveCache(id)
+    const ticket = { profileId: id, leaseId: lease.id, fencing: lease.fencing }
+    const before = await service.getProfile(id)
+    expect(before?.activeLease?.controlOwner).toBe('agent')
+    await service.handoffLease(id, lease.holderKey, b.userId, 'human', 'Manual takeover', lease.id)
+    await controller.refreshLiveCache(id)
+    expect(controller.daemon.viewerControl(ticket)).toEqual({ controlOwner: 'human', handoffReason: 'Manual takeover' })
+    expect(controller.daemon.viewerControl({ ...ticket, fencing: ticket.fencing + 1 })).toBeUndefined()
+    expect(controller.daemon.viewerControl({ ...ticket, leaseId: randomUUID() })).toBeUndefined()
+    await service.releaseLease(id, { holderKey: lease.holderKey, actorUserId: b.userId, reason: 'done' })
+    await controller.refreshLiveCache(id)
+    expect(controller.daemon.viewerControl(ticket)).toBeUndefined()
+  })
+
+  it('distinguishes a new manual wait from the same chat joining it through a tool', async () => {
+    const { service, a, b, acquire, id } = await sharedFixture()
+    const first = await acquire(a)
+    const manual = await service.acquireSessionLease(id, b, 'human')
+    if (manual.status !== 'queued') throw new Error('Expected a manual ticket')
+    expect(manual).toMatchObject({ reused: false, requestedControl: 'human', position: 1 })
+    expect(await service.acquireSessionLease(id, b, 'agent')).toMatchObject({
+      status: 'queued', reused: true, requestedControl: 'human', queueId: manual.queueId, position: 1,
+    })
+    const { promotedLease } = await service.releaseLease(id, { holderKey: first.holderKey, actorUserId: a.userId, reason: 'done' })
+    expect(promotedLease?.controlOwner).toBe('human')
+    await expect(service.requireAgentLease(id, b)).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('retains the first queue request, rechecks control and waits for explicit user return', async () => {
+    const { ctx, service, a, b, acquire, id } = await sharedFixture()
+    const first = await acquire(a)
+    expect(await service.acquireSessionLease(id, b, 'agent')).toMatchObject({ status: 'queued', position: 1 })
+    expect(await service.acquireSessionLease(id, b, 'human')).toMatchObject({ status: 'queued', position: 1, requestedControl: 'agent' })
+    const { promotedLease } = await service.releaseLease(id, { holderKey: first.holderKey, actorUserId: a.userId, reason: 'done' })
+    expect(promotedLease?.controlOwner).toBe('agent')
+    const lease = await service.requireAgentLease(id, b)
+    await expect(service.requireAgentLease(id, { ...b, rootSessionId: 'other' })).rejects.toMatchObject({ status: 409 })
+    await service.handoffLease(id, lease.holderKey, b.userId, 'human')
+    await pool.query("UPDATE harness.browser_profile_leases SET last_activity_at = now() - interval '2 days' WHERE id = $1", [lease.id])
+    expect(await service.expireIdleLeases(ctx.nodeId)).toEqual([])
+    await expect(service.acquireSessionLease(id, b, 'agent')).rejects.toMatchObject({ status: 409 })
+    await expect(service.releaseLease(id, { holderKey: lease.holderKey, actorUserId: b.userId, reason: 'retry', agentOnly: true }))
+      .rejects.toMatchObject({ status: 409 })
+    await service.handoffLease(id, lease.holderKey, b.userId, 'agent', undefined, lease.id)
+    expect((await service.requireAgentLease(id, b)).id).toBe(lease.id)
+  })
+
   it('disconnects old viewers and retires the browser before a queued session takes over', async () => {
     const { controller, adminRequest, service, a, b, acquire, id } = await sharedFixture()
     const first = await acquire(a)
@@ -364,6 +692,16 @@ describePg('BrowserProfileService (PostgreSQL)', () => {
     expect(stop).toHaveBeenCalledWith(id)
   })
 
+  it('gives only the waiting session a reference to its agent queue entry', async () => {
+    const { service, a, b, acquire, id } = await sharedFixture()
+    await acquire(a)
+    const wait = await service.acquireSessionLease(id, b, 'agent')
+    if (wait.status !== 'queued') throw new Error('Expected to queue')
+    const visible = async (caller: typeof b) => (await service.listAuthorizedForSession(caller)).find(item => item.id === id)
+    expect(await visible(b)).toMatchObject({ callerAgentQueueId: wait.queueId, callerQueuePosition: 1 })
+    expect((await visible(a))?.callerAgentQueueId).toBeUndefined()
+  })
+
   it('binds delayed cancellation, release, heartbeat and control changes to the displayed generation', async () => {
     const { service, a, b, acquire, id } = await sharedFixture()
     await acquire(a)
@@ -372,10 +710,12 @@ describePg('BrowserProfileService (PostgreSQL)', () => {
     await service.releaseLease(id, { force: true, actorUserId: a.userId, reason: 'handoff' })
     const first = await acquire(b)
     expect(await service.cancelQueue(id, first.holderKey, waiting.queueId)).toBe(false)
-    expect(await service.holdsPromotedLease(id, first.holderKey, waiting.queueId)).toBe(true)
+    expect(await service.promotedLeaseId(id, first.holderKey, waiting.queueId)).toBe(first.id)
+    await expect(service.acquireSessionLease(id, b, 'human', { queueId: waiting.queueId })).resolves.toMatchObject({ status: 'acquired', reused: true })
     await service.releaseLease(id, { holderKey: first.holderKey, actorUserId: b.userId, reason: 'done' })
     const second = await acquire(b)
-    expect(await service.holdsPromotedLease(id, first.holderKey, waiting.queueId)).toBe(false)
+    expect(await service.promotedLeaseId(id, first.holderKey, waiting.queueId)).toBeUndefined()
+    await expect(service.acquireSessionLease(id, b, 'human', { queueId: waiting.queueId })).rejects.toMatchObject({ code: 'wait-ended' })
     expect(await service.heartbeatLease(id, first.holderKey, true, { ...first, leaseId: first.id })).toBeNull()
     await expect(service.handoffLease(id, first.holderKey, b.userId, 'agent', undefined, first.id)).rejects.toMatchObject({ status: 409 })
     const stale = await service.releaseLease(id, { holderKey: first.holderKey, actorUserId: b.userId, expectedId: first.id, reason: 'delayed' })
@@ -675,7 +1015,8 @@ describePg('BrowserProfileService (PostgreSQL)', () => {
     expect(acq1.lease.controlOwner).toBe('human')
 
     // 2. Same root session reuses the lease without queueing (human + Agent share one lease).
-    const acqSame = await service.acquireSessionLease(sysA.id, alicePersonalCaller, 'agent')
+    await expect(service.acquireSessionLease(sysA.id, alicePersonalCaller, 'agent')).rejects.toMatchObject({ status: 409 })
+    const acqSame = await service.acquireSessionLease(sysA.id, alicePersonalCaller, 'human')
     expect(acqSame.status).toBe('acquired')
     if (acqSame.status === 'acquired') {
       expect(acqSame.reused).toBe(true)

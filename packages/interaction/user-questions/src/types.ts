@@ -12,6 +12,19 @@ import type { ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority/type
 /** Project-owned business decision identity, scoped to the original root conversation. */
 export type ProjectDecisionId = Branded<'ProjectDecisionId'>
 
+/** Catalog choices offered for one question. The original label is still the exact Gateway answer. */
+export interface ProjectQuestionChoices {
+  kind: string
+  questionId: string
+  options: readonly {
+    label: string
+    name: string
+    id: Branded<string>
+    scope: string
+    description: { en: string; zh: string }
+  }[]
+}
+
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /** A managed root registered these questions and its original execution scope in its content database. */
@@ -19,6 +32,7 @@ declare module '@deepseek-ai/dsh-session/types' {
       decisionId: ProjectDecisionId
       callId: ToolCallId
       questions: readonly AskUserQuestionItem[]
+      choices?: ProjectQuestionChoices
       scopeId: ExecutionScopeId
     }
     /** Turn dedicated to continuing work from a previously adopted, uniquely identified answer. */
@@ -37,6 +51,8 @@ export interface AskUserQuestionOption {
   label: string
   /** Optional extra context rendered by capable UIs. */
   description?: string
+  /** Localized supporting text for a literal choice. It never forms part of the submitted label. */
+  displayDescription?: { en: string; [locale: string]: string }
 }
 
 /**
@@ -82,6 +98,8 @@ export interface AskUserQuestionItem {
   id: string
   /** The question to display. */
   question: string
+  /** Localized heading for a blocking choice with a verbatim preview. Answer labels stay unchanged. */
+  displayQuestion?: { en: string; [locale: string]: string }
   /** Optional supporting detail rendered with the question but kept out of option labels. */
   detail?: string
   /** Optional short heading/group label. */
@@ -209,6 +227,14 @@ declare module '@deepseek-ai/cordis' {
      * @dshScopeScan unsupported — Runtime-wide hint with no Session or Agent identity.
      */
     'project-questions/changed'(): void
+    /**
+     * Bind displayed choices to a catalog already authorized for this instruction.
+     * @param request - owning Agent and original logged questions, which remain unchanged.
+     * @mode bail
+     */
+    'project-questions/choices'(
+      this: Scoped<Agent>, request: { agent: Agent; questions: readonly AskUserQuestionItem[] },
+    ): ProjectQuestionChoices | undefined
     /**
      * Ask composed answerers for structured user input. Return an answer to
      * claim the request or call `next()` to delegate. Scope-filtered dispatch

@@ -9,13 +9,30 @@
  * verification.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { posix, resolve } from 'node:path'
+import type { Node } from 'typescript'
 
 /** Reserved package mapping that expands to every business group. */
 const ALL_GROUPS = 'all'
 
 /** Repository-relative prefix of the web browser test tree; `scenarios` keys are paths below it. */
 export const WEB_TESTS_ROOT = 'apps/web/tests/'
+
+/** Repository-relative Web expectation tree, including replay overrides. */
+export const WEB_EXPECTED_ROOT = WEB_TESTS_ROOT + 'expected/'
+
+/**
+ * Keep snapshots and Web expectations with identical directory names independent.
+ * @param path - Repository-relative path from the changed-file list.
+ * @returns The ownership key, or undefined when directory selection does not apply.
+ */
+export function webGoldenDirectory(path: string): string | undefined {
+  if (!path.startsWith(WEB_TESTS_ROOT)) return undefined
+  const relative = path.slice(WEB_TESTS_ROOT.length)
+  if (relative.startsWith('snapshots/')) return /^snapshots\/([^/]+)\//u.exec(relative)?.[1]
+  return /^(expected\/[\w-]+)\/(?:[^/]+\/)*[^/]+\.(?:expected|aria)\.md$/u.exec(relative)?.[1]
+}
 
 /** A `snapshots/<directory>` segment in scenario source, capturing the golden directory name. */
 const GOLDEN_DIRECTORY_REFERENCE = /(?:^|[^A-Za-z0-9_-])snapshots\/([A-Za-z0-9_.-]+)/g
@@ -221,6 +238,19 @@ export function exactScenarioFiles(policy: WebTestPolicy, scenarios: readonly st
 }
 
 /**
+ * Decide whether installation and replay need the built Admin pages.
+ * @param policy - Browser policy with shared Admin input owners.
+ * @param scenarios - Expanded selection including the smoke scenarios.
+ * @returns Whether at least one selected scenario needs the Admin application.
+ */
+export function requiresAdminAssets(policy: WebTestPolicy, scenarios: readonly string[]): boolean {
+  // The runtime start fixture opens a real Admin user page in its admin-browser phase.
+  if (scenarios.some(file => file.startsWith('admin-') || file === 'runtime-start-feedback.e2e.ts')) return true
+  return Object.entries(policy.sharedInputs).some(([path, owners]) =>
+    path.startsWith('gateway/admin-ui/') && owners.some(file => scenarios.includes(file)))
+}
+
+/**
  * Discover every browser scenario file under {@link WEB_TESTS_ROOT}.
  * @param root - Repository root holding `apps/web/tests/`.
  * @returns Scenario paths relative to `WEB_TESTS_ROOT`, matching the
@@ -253,28 +283,151 @@ export function verifiedWebScenarioFiles(root: string, policy: WebTestPolicy): r
   return registered
 }
 
+const PERSONAL_FIXTURE = 'personal-computers-fixture.ts'
+const PERSONAL_LAUNCH = 'launchPersonalComputersFixture'
+
+// Most gate commands load the policy without inspecting any TypeScript source.
+function typescript(): typeof import('typescript') {
+  return createRequire(import.meta.url)('typescript') as typeof import('typescript')
+}
+
+// Parse only sources with a potential expectation path. Comments do not own a baseline.
+function collectExpectations(file: string, text: string, directories: Set<string>): void {
+  if (!/expected(?:\/|['"`])/u.test(text)) return
+  const ts = typescript()
+  function record(path: string): void {
+    if (!path.includes('expected/')) return
+    const directory = /^(?:apps\/web\/tests\/)?expected\/([\w-]+)(?:\/|$)/u.exec(posix.normalize(path))?.[1]
+    if (directory) directories.add('expected/' + directory)
+  }
+  function literalPath(node: Node): string | undefined {
+    if (ts.isStringLiteralLike(node)) return node.text
+    if (!ts.isTemplateExpression(node)) return undefined
+    // Interpolation may extend a partial directory name. Only complete segments identify readers.
+    const head = node.head.text
+    return head.slice(0, head.lastIndexOf('/') + 1)
+  }
+  function visit(node: Node): void {
+    const path = literalPath(node)
+    if (path) record(path)
+    if (ts.isCallExpression(node)) {
+      for (const [index, argument] of node.arguments.entries()) {
+        if (!ts.isStringLiteralLike(argument) || !argument.text.includes('expected')) continue
+        const next = node.arguments[index + 1]
+        const suffix = next && literalPath(next)
+        if (suffix) record(posix.join(argument.text, suffix))
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest))
+}
+
+function launchesPersonalComputers(file: string, text: string): boolean {
+  if (!text.includes(PERSONAL_FIXTURE)) return false
+  const ts = typescript()
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest)
+  const names = new Set<string>()
+  const namespaces = new Set<string>()
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue
+    const path = statement.moduleSpecifier.text
+    const clause = statement.importClause
+    if (!path.startsWith('.') || posix.join(posix.dirname(file), path) !== PERSONAL_FIXTURE
+      || clause?.isTypeOnly || !clause?.namedBindings) continue
+    const bindings = clause.namedBindings
+    if (ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text)
+    else for (const specifier of bindings.elements) {
+      if (!specifier.isTypeOnly && (specifier.propertyName ?? specifier.name).text === PERSONAL_LAUNCH) names.add(specifier.name.text)
+    }
+  }
+  const usesLaunch = (node: Node): boolean => {
+    if (ts.isCallExpression(node)) {
+      const call = node.expression
+      if (ts.isIdentifier(call) && names.has(call.text)) return true
+      if (ts.isPropertyAccessExpression(call) && ts.isIdentifier(call.expression)
+        && namespaces.has(call.expression.text) && call.name.text === PERSONAL_LAUNCH) return true
+    }
+    return ts.forEachChild(node, usesLaunch) === true
+  }
+  return usesLaunch(source)
+}
+
+/** The fixture reads one module-relative seed before choosing either Host's replay. */
+function personalComputerSeed(root: string): string {
+  const ts = typescript()
+  const path = resolve(root, WEB_TESTS_ROOT, PERSONAL_FIXTURE)
+  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest)
+  const seeds = new Set<string>()
+  const visit = (node: Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'readFile') {
+      const [file] = node.arguments
+      const url = file && ts.isCallExpression(file) && ts.isIdentifier(file.expression) && file.expression.text === 'fileURLToPath'
+        ? file.arguments[0] : file
+      if (url && ts.isNewExpression(url) && ts.isIdentifier(url.expression) && url.expression.text === 'URL') {
+        const [input, base] = url.arguments ?? []
+        if (input && ts.isStringLiteralLike(input) && /^\.\/snapshots\/[\w-]+\/seed\.jsonl$/u.test(input.text)
+          && base && ts.isPropertyAccessExpression(base) && base.name.text === 'url'
+          && ts.isMetaProperty(base.expression) && base.expression.keywordToken === ts.SyntaxKind.ImportKeyword) {
+          seeds.add(posix.join(WEB_TESTS_ROOT, input.text))
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  for (const statement of source.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.name?.text === PERSONAL_LAUNCH && statement.body) visit(statement.body)
+  }
+  const [seed] = seeds
+  if (seeds.size !== 1 || !seed) throw new Error(`${PERSONAL_FIXTURE}: expected one local seed URL in ${PERSONAL_LAUNCH}`)
+  return seed
+}
+
 /**
- * Attribute every golden directory under `apps/web/tests/snapshots/` to the
- * scenario files whose sources reference it.
- * @param root - Repository root holding `apps/web/tests/`.
- * @returns Golden directory name to the sorted, de-duplicated scenario keys
- *   that reference it. A reference is any `snapshots/<name>` path segment in
- *   the scenario source, so the scan may over-attribute but cannot miss a
- *   directory a scenario reads.
+ * Keep direct golden directories separate from the exact file read by a fixture.
+ * @param root - Repository containing the Web tests.
+ * @param scenarios - Scenario paths relative to the Web tests directory.
+ * @returns Each scenario's source, directory references and any indirect local seed.
+ * @throws If a selected fixture caller has no unambiguous module-relative seed.
  */
-export function scanGoldenOwners(root: string): ReadonlyMap<string, readonly string[]> {
+export function* webGoldenReferences(root: string, scenarios: readonly string[]): Generator<{
+  scenario: string
+  text: string
+  directories: Set<string>
+  seed: string | undefined
+}> {
+  let sharedSeed: string | undefined
+  for (const scenario of scenarios) {
+    const text = readFileSync(resolve(root, WEB_TESTS_ROOT, scenario), 'utf8')
+    const directories = new Set<string>()
+    for (const match of text.matchAll(GOLDEN_DIRECTORY_REFERENCE)) {
+      if (match[1] !== undefined) directories.add(match[1])
+    }
+    const launches = launchesPersonalComputers(scenario, text)
+    if (launches) sharedSeed ??= personalComputerSeed(root)
+    yield { scenario, text, directories, seed: launches ? sharedSeed : undefined }
+  }
+}
+
+/**
+ * Attribute each Web golden directory to direct references and personal computer fixture callers.
+ * @param root - Repository root holding `apps/web/tests/`.
+ * @param paths - Complete changed paths including both rename sides. Omit for the full expectation inventory.
+ * @returns Snapshot names and requested `expected/<name>` keys with sorted, unique scenario paths for CI and summaries.
+ */
+export function scanGoldenOwners(root: string, paths?: readonly string[]): ReadonlyMap<string, readonly string[]> {
+  const includeExpectations = paths === undefined || paths.some(path => path.startsWith(WEB_EXPECTED_ROOT))
   const owners = new Map<string, Set<string>>()
-  for (const file of listWebScenarioFiles(root)) {
-    const source = readFileSync(resolve(root, WEB_TESTS_ROOT, file), 'utf8')
-    for (const match of source.matchAll(GOLDEN_DIRECTORY_REFERENCE)) {
-      const directory = match[1]
-      if (directory === undefined) continue
+  for (const { scenario, text, directories, seed } of webGoldenReferences(root, listWebScenarioFiles(root))) {
+    if (seed) directories.add(posix.basename(posix.dirname(seed)))
+    if (includeExpectations) collectExpectations(scenario, text, directories)
+    for (const directory of directories) {
       let list = owners.get(directory)
       if (list === undefined) {
         list = new Set<string>()
         owners.set(directory, list)
       }
-      list.add(file)
+      list.add(scenario)
     }
   }
   return new Map([...owners.entries()]

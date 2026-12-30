@@ -39,6 +39,7 @@ export interface DeliverablesInjected {
   /** Open one turn's review in the right Sidebar on the file at an index. */
   openChangesReview: (coordinates: ChangesReviewCoordinates, index: number) => void
   /** Download one delivered Workspace file through the authenticated streaming route. */
+  sharePresented?: (path: string) => void
   downloadPresented?: (path: string) => void
   /** Save one delivered Workspace file into My Documents via the destination picker. */
   savePresentedToDocuments?: (path: string) => void
@@ -75,7 +76,7 @@ export function DeliverablesTail(props: PropsRuntime<'conversation.chat.turnTail
 export function Deliverables({
   matched, openFile, t, sessionId, useSessions, openPresented, openChangesReview, usePresentedOpen, usePresentedHost,
   usePresentedApps, useChangesSummary, useChangesDiff, reloadPresentedHost, loadChangesSummary, loadChangesDiff, loadPresentedApps,
-  useShowCodeDiff, downloadPresented, savePresentedToDocuments,
+  useShowCodeDiff, downloadPresented, sharePresented, savePresentedToDocuments,
 }: Pick<TurnTailOwnerProps, 'openFile'> & {
   matched: DeliverablesMatch
 } & PropsLocale<typeof NS> & Pick<SessionStandardProps, 'sessionId'> & Pick<GlobalStandardProps, 'useSessions'> & InjectFace<DeliverablesInjected>) {
@@ -130,6 +131,7 @@ export function Deliverables({
             onLoadApps={() => { loadPresentedApps(key, file.path) }}
             onAction={(action, application) => { void openPresented(sessionId, file.seq, file.index, action, file.path, application) }}
             onDownload={downloadPresented === undefined ? undefined : () => { downloadPresented(file.path) }}
+            onShare={sharePresented === undefined ? undefined : () => { sharePresented(file.path) }}
             onSaveToDocuments={savePresentedToDocuments === undefined ? undefined : () => { savePresentedToDocuments(file.path) }}
             onCopyPath={() => { void writeClipboard(file.path) }} />
         })}

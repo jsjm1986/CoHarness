@@ -1,11 +1,12 @@
 /** Strict per-session header/body content inserted into the resident conversation layout. */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { SessionStatuses } from './SessionStatuses.tsx'
 import { SessionPanel } from './SessionPanel.tsx'
 import { createPortal } from 'react-dom'
 import type { CSSProperties } from 'react'
 import clsx from 'clsx'
-import { StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
+import { StateDot, useTitleMarquee } from '@deepseek-ai/dsh-client-ui-primitives'
 import { parseClientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionId, SessionListState, SessionSummary } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
@@ -63,16 +64,12 @@ function equalBreadcrumbs(left: readonly Breadcrumb[], right: readonly Breadcrum
     })
 }
 
-/**
- * The title's one state marker: an interaction waiting on the human is a
- * warning, work in flight is the animated matrix, and everything quieter
- * draws no dot at all — an idle session has nothing to announce.
- */
-function sessionDotState(list: SessionListState, id: SessionId): StateDotState | undefined {
+/** The chat's own attention state is independent of its plugins. */
+function sessionDotState(list: SessionListState, id: SessionId) {
   const summary = list.byId[id]
-  if (summary === undefined) return undefined
-  if (summary.pendingInteraction !== undefined) return 'warning'
-  if (summary.running) return 'ongoing'
+  if (summary?.pendingInteraction) return 'warning'
+  if (summary?.running) return 'ongoing'
+  if (summary?.completionFailed) return 'error'
   return undefined
 }
 
@@ -92,11 +89,15 @@ export const ConversationSessionHeader = memo(function ConversationSessionHeader
   const selectedId = useStore(s => s.view)
   const active = resolveActiveView(tabs, selectedId)
   const ancestry = useSessions(s => deriveAncestry(s, sessionId), equalBreadcrumbs)
+  const titleRef = useRef<HTMLSpanElement>(null)
+  const marquee = useTitleMarquee(titleRef)
   const workspaceName = useSessions(s => s.byId[sessionId]?.workspaceName)
   const runtime = parseClientSessionKey(sessionId)?.runtime
   const scopeLabel = workspaceName ?? (runtime?.kind === 'project'
     ? t('viewport.project', { id: runtime.projectId }) : t('viewport.personal'))
   const dotState = useSessions(s => sessionDotState(s, sessionId))
+  const dotLabel = t(dotState === 'warning' ? 'session.status.waiting'
+    : dotState === 'error' ? 'session.status.failed' : 'session.status.running')
   const composerPhase = useSession(s => s.composerPhase)
   const blank = useSession(s => s.blank)
   const hideChrome = blank && composerPhase === 'blank'
@@ -106,6 +107,50 @@ export const ConversationSessionHeader = memo(function ConversationSessionHeader
   }, [toolsHostId])
   const shared = toolsHostId !== undefined && toolsHost !== null
 
+  // Moving the portal host keeps plugin instances and their state intact.
+  // Only the viewport changes the compact prop a plugin receives.
+  const [toolGroup] = useState(() => {
+    const group = document.createElement('div')
+    group.className = clsx(css.headerTools)
+    return group
+  })
+  const attachTools = useCallback((slot: HTMLDivElement | null) => {
+    if (!slot) return
+    // Phone fitting can leave individual controls inert when the portal
+    // moves back to a desktop group. Only reset the header's own anchors.
+    const folded = ':scope > * > [data-slot] > [data-folded], :scope > * > [data-session-panel-toggle][data-folded]'
+    for (const item of toolGroup.querySelectorAll(folded)) {
+      item.removeAttribute('data-folded')
+      item.removeAttribute('inert')
+    }
+    slot.appendChild(toolGroup)
+  }, [toolGroup])
+  const tools = <div ref={attachTools} style={{ display: 'contents' }} />
+  const cluster = useRef<HTMLDivElement>(null)
+  const [foldTools, setFoldTools] = useState(false)
+  const inMenu = compact || (!shared && foldTools)
+  useLayoutEffect(() => {
+    const center = cluster.current
+    if (!center || compact || shared || typeof ResizeObserver === 'undefined') return
+    const fit = () => {
+      // Measure the inline arrangement even when the tools are in the menu.
+      // A visible dropdown lays its contents out vertically until dismissed.
+      if (!center.getClientRects().length || toolGroup.closest('[data-tools][data-expanded]')) return
+      const toolsWidth = toolGroup.getBoundingClientRect().width
+      const gap = Number.parseFloat(getComputedStyle(center).columnGap)
+      const room = center.getBoundingClientRect().width - (foldTools ? toolsWidth + gap : 0)
+      const lineage = center.querySelector('[data-workbench-duplicate-title] + [data-slot] > *')
+      // Keep space for a readable title, its status and the overflow button.
+      const required = 192 + (lineage?.getBoundingClientRect().width ?? 0)
+      setFoldTools(toolsWidth > 0 && room < required)
+    }
+    const observer = new ResizeObserver(fit)
+    observer.observe(center)
+    observer.observe(toolGroup)
+    if (titleRef.current) observer.observe(titleRef.current)
+    fit()
+    return () => { observer.disconnect() }
+  }, [compact, shared, foldTools, hideChrome, toolGroup])
   const header = (
     <header
       className={clsx(css.header, hideChrome && css.headerBlank, shared && css.sharedHeader)}
@@ -120,14 +165,14 @@ export const ConversationSessionHeader = memo(function ConversationSessionHeader
       {!hideChrome && (
         <>
           <div className={css.titleRow}>
-            {leading}
+            {!compact && leading}
             {shared && <span className={css.toolsContext}>{t('viewport.currentTools')}</span>}
             {shared && <span className={css.toolsScope} title={scopeLabel}>{scopeLabel}</span>}
-            <div className={css.titleCluster}>
+            <div ref={cluster} className={css.titleCluster}>
               {dotState === undefined ? null : (
-                <span className={css.sessionDot} data-session-state={dotState} title={t(dotState === 'warning' ? 'session.status.waiting' : 'session.status.running')}>
-                  <StateDot state={dotState} size={8} />
-                  <span className={css.srOnly}>{t(dotState === 'warning' ? 'session.status.waiting' : 'session.status.running')}</span>
+                <span className={css.sessionDot} data-session-state={dotState} title={dotLabel}>
+                  <StateDot state={dotState} size={compact ? 12 : 8} />
+                  <span className={css.srOnly}>{dotLabel}</span>
                 </span>
               )}
               <nav
@@ -143,15 +188,19 @@ export const ConversationSessionHeader = memo(function ConversationSessionHeader
               >
                 {ancestry.map((summary, index) => {
                   const last = index === ancestry.length - 1
+                  const single = ancestry.length === 1 && !summary.subagent
                   const title = (
                     <button
                       type="button"
                       className={clsx(css.crumb, last && css.crumbCurrent)}
-                      data-workbench-duplicate-title={ancestry.length === 1 && !summary.subagent ? '' : undefined}
+                      data-workbench-duplicate-title={single ? '' : undefined}
+                      title={last ? summary.displayTitle : undefined}
                       disabled={last}
                       onClick={() => { open(summary.id) }}
                     >
-                      {summary.displayTitle}
+                      {single
+                        ? <span ref={titleRef} className={css.titleText}>{summary.displayTitle}</span>
+                        : summary.displayTitle}
                     </button>
                   )
                   const lineageOwner = {
@@ -160,7 +209,9 @@ export const ConversationSessionHeader = memo(function ConversationSessionHeader
                     ...last ? {} : { openTitle: () => { open(summary.id) } },
                   }
                   return (
-                    <span key={summary.id} className={css.crumbSeg}>
+                    <span key={summary.id} className={css.crumbSeg}
+                      onPointerEnter={single ? marquee.enter : undefined}
+                      onPointerLeave={single ? marquee.leave : undefined}>
                       {index > 0 && <span className={css.crumbSep}>/</span>}
                       {summary.subagent
                         ? renderSlot(
@@ -183,51 +234,56 @@ export const ConversationSessionHeader = memo(function ConversationSessionHeader
                 })}
                 {ancestry.length === 0 && <span className={css.crumbCurrent} data-workbench-duplicate-title="">{sessionId}</span>}
               </nav>
-              <div className={css.titleMeta}>
+              <SessionStatuses key={sessionId} t={t} compact={compact}
+                menuTools={inMenu && tools}>
                 {renderSlot('conversation.session.header.titleMeta', { compact })}
-              </div>
+              </SessionStatuses>
             </div>
-            {tabs.length > 1 && (
-              <div
-                className={css.tabs}
-                role="tablist"
-                /* Pill position without measuring JS: the bar divides into equal
-                   columns and slides --dsh-tab-index to the active tab. */
-                style={{
-                  '--dsh-tab-count': tabs.length,
-                  '--dsh-tab-index': Math.max(0, tabs.findIndex(t => t.id === active?.id)),
-                } as CSSProperties}
-              >
-                {tabs.map(viewTab => (
-                  <button
-                    key={viewTab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={viewTab.id === active?.id}
-                    className={clsx(css.tab, viewTab.id === active?.id && css.tabActive)}
-                    onClick={() => { actions.setView(viewTab.id) }}
-                  >
-                    {viewTab.label}
-                  </button>
-                ))}
+            <div className={css.headerControls}>
+              {tabs.length > 1 && (
+                <div
+                  className={css.tabs}
+                  role="tablist"
+                  /* Pill position without measuring JS: the bar divides into equal
+                     columns and slides --dsh-tab-index to the active tab. */
+                  style={{
+                    '--dsh-tab-count': tabs.length,
+                    '--dsh-tab-index': Math.max(0, tabs.findIndex(t => t.id === active?.id)),
+                  } as CSSProperties}
+                >
+                  {tabs.map(viewTab => (
+                    <button
+                      key={viewTab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={viewTab.id === active?.id}
+                      className={clsx(css.tab, viewTab.id === active?.id && css.tabActive)}
+                      onClick={() => { actions.setView(viewTab.id) }}
+                    >
+                      {viewTab.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!inMenu && tools}
+              <div className={css.headerCorner} data-conversation-header-corner="">
+                {renderSlot('conversation.session.header.corner', {})}
               </div>
-            )}
-            <div className={css.headerTools}>
-              <div className={css.headerActions}>
-                {renderSlot('conversation.session.header.actions', { compact })}
-              </div>
-              <div className={css.headerUtilities}>
-                {panel !== undefined && toolsActive && active?.id === 'chat' && (
-                  <SessionPanel key={sessionId} panel={panel} t={t} sessionId={sessionId} useSessions={useSessions}
-                    compact={compact || toolsHostId !== undefined} open={open} />
-                )}
-                {renderSlot('conversation.session.header.utilities', { compact })}
-              </div>
-            </div>
-            <div className={css.headerCorner} data-conversation-header-corner="">
-              {renderSlot('conversation.session.header.corner', {})}
             </div>
           </div>
+          {createPortal(<>
+            {compact && leading}
+            <div className={css.headerActions}>
+              {renderSlot('conversation.session.header.actions', { compact })}
+            </div>
+            <div className={css.headerUtilities}>
+              {panel !== undefined && toolsActive && active?.id === 'chat' && (
+                <SessionPanel key={sessionId} panel={panel} t={t} sessionId={sessionId} useSessions={useSessions}
+                  compact={inMenu || toolsHostId !== undefined} inMenu={inMenu} open={open} />
+              )}
+              {renderSlot('conversation.session.header.utilities', { compact })}
+            </div>
+          </>, toolGroup)}
         </>
       )}
     </header>

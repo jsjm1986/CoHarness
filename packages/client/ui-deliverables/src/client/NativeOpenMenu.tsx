@@ -6,7 +6,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Menu,
-  IconBrowseOutline16,
+  IconBrowseOutline16, IconShareOutline16,
   IconCopyOutline16,
   IconDownloadOutline16,
   IconFolderOpenOutline16,
@@ -40,6 +40,7 @@ function ApplicationIcon({ source }: { source: string | null }): ReactNode {
  * @param props.onClose - invoked on outside click or Escape.
  * @param props.onAction - emit the decoded native action for the owning surface.
  * @param props.onDownload - optional browser download callback.
+ * @param props.onShare - optional file-only sharing action.
  * @param props.onSaveToDocuments - optional Save to My Documents callback.
  * @param props.onCopyPath - optional copy-workspace-path callback.
  * @param props.t - localized copy.
@@ -47,7 +48,7 @@ function ApplicationIcon({ source }: { source: string | null }): ReactNode {
  */
 export function NativeOpenMenu({
   open, anchor, apps, host, align = 'end', className, onClose, onAction,
-  onDownload, onSaveToDocuments, onCopyPath, t,
+  onDownload, onShare, onSaveToDocuments, onCopyPath, t,
 }: {
   open: boolean
   anchor: ReactNode
@@ -58,6 +59,7 @@ export function NativeOpenMenu({
   onClose: () => void
   onAction: (action: PresentedAction, application?: string) => void
   onDownload?: (() => void) | undefined
+  onShare?: (() => void) | undefined
   onSaveToDocuments?: (() => void) | undefined
   onCopyPath?: (() => void) | undefined
 } & PropsLocale<typeof NS>): ReactNode {
@@ -78,6 +80,7 @@ export function NativeOpenMenu({
     : []
   const webItems: MenuEntry[] = [
     ...(onDownload === undefined ? [] : [{ id: 'web:download', icon: <IconDownloadOutline16 size={16} className={css.menuActionIcon} />, label: t('presented.download') }]),
+    ...(onShare === undefined ? [] : [{ id: 'web:share', icon: <IconShareOutline16 size={16} className={css.menuActionIcon} />, label: t('presented.share') }]),
     ...(onSaveToDocuments === undefined ? [] : [{ id: 'web:save', icon: <IconBrowseOutline16 size={16} className={css.menuActionIcon} />, label: t('presented.saveToDocuments') }]),
     ...(onCopyPath === undefined ? [] : [{ id: 'web:copy', icon: <IconCopyOutline16 size={16} className={css.menuActionIcon} />, label: t('presented.copyPath') }]),
   ]
@@ -95,6 +98,7 @@ export function NativeOpenMenu({
     {...(footer === undefined ? {} : { footer })}
     onSelect={(id) => {
       if (id === 'web:download') { onClose(); onDownload?.() }
+      else if (id === 'web:share') { onClose(); onShare?.() }
       else if (id === 'web:save') { onClose(); onSaveToDocuments?.() }
       else if (id === 'web:copy') { onClose(); onCopyPath?.() }
       else if (id === 'reveal') onAction('reveal')

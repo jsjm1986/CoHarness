@@ -6,6 +6,11 @@ import { Client, type Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { GatewayExecutionIdentity, verifyExecutionAttribution, type ExecutionIdentityState } from '../src/execution-identity.ts'
+import { PostgresPluginInventory } from '../src/plugin-inventory.ts'
+import { PostgresUserService } from '../src/postgres/user-service.ts'
+import { StewardQueryService } from '../src/postgres/steward-query.ts'
+import { StewardAccess } from '../src/steward-access.ts'
+import { testConfig } from './test-config.ts'
 import { createExecutionFixture, type Receipt } from './execution-fixture.ts'
 
 const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
@@ -52,6 +57,99 @@ describePg('current execution scopes', () => {
   afterAll(async () => {
     await pool?.end()
     clientQueries?.mockRestore()
+  })
+
+  it('binds local Steward diagnostics to the live actor and withholds results after grant withdrawal', async () => {
+    const state = vi.fn(async () => ({ revision: '0', appliedRevision: '0', generation: 1, state: null, observed: null }))
+    const f = await createExecutionFixture(pool, { steward: context => ({
+      stewardQuery: new StewardQueryService(context, true, pool),
+      stewardDiagnostics: {
+        nodeSample: () => ({ reason: 'pressure-memory', memory: 'warning', observationAgeMs: 43 }),
+        users: new PostgresUserService(context, testConfig('/tmp/steward-diagnostics')),
+        management: { inventory: () => new PostgresPluginInventory(context).list(), state },
+      },
+    }) })
+    cleanup.push(f.dispose)
+    const { project, other, context, admin, organizationId } = f
+    const post = async (data: object, runtime = project) => fetch(f.base + '/internal/runtime/steward/diagnostics', {
+      method: 'POST', headers: f.headers(runtime), body: JSON.stringify(data),
+    })
+    await pool.query("UPDATE harness.projects SET kind='steward',steward_node_id=$2 WHERE id=$1", [project.uuid, context.nodeId])
+    const access = new StewardAccess(context)
+    const owner = { kind: 'user' as const, id: admin.id }
+    const grant = async (enabled: boolean) => access.set(owner, enabled, (await access.get(owner)).revision)
+    await grant(true)
+    const sessionId = await f.session()
+    const { messageId, contentHash, inputId } = await f.admit(sessionId)
+    const entered = await f.call<ExecutionIdentityState>('enter', { sessionId, inputId, messageId, contentHash,
+      currentScopeId: null, unverifiedHistory: false })
+    expect(entered.status).toBe(200)
+    const source = { sessionId, scopeId: entered.body.scopeId }
+    const inventory = new PostgresPluginInventory(context)
+    await inventory.report({ organizationId, generation: other.generation, projectInternalId: other.uuid,
+      target: { kind: 'project', id: other.id, runtimeId: other.runtimeId } }, {
+      plugins: [{ entryId: 'reports', enabled: true, moduleName: 'secret-module', fiberPhase: 'failed' }],
+      restartNotice: { target: 'reports', reason: 'host-module' },
+      bundles: [{ name: 'reports', enabled: true, installed: true, optional: false, removable: true,
+        version: '2.0.1', meta: { title: { en: 'Reporting tools', zh: '报表工具' }, description: 'secret-description' },
+        source: 'file:/secret-path', error: { code: 'load', diagnostic: 'secret-log' }, rows: [], overrides: [] }],
+    })
+    const list = await post(source)
+    expect(list.status).toBe(200)
+    expect(list.headers.get('cache-control')).toBe('no-store')
+    const summary = await list.json()
+    expect(summary.currentNodeSample).toMatchObject({ reason: 'pressure-memory', observationAgeMs: 43 })
+    expect(summary.rows[0]).toMatchObject({ runtimeId: other.runtimeId, issue: 'plugin', failedEntries: 1, bundleErrors: 1,
+      failedEntryExamples: ['reports'], bundleErrorExamples: ['reports'] })
+    expect(JSON.stringify(summary)).not.toContain('secret')
+    expect(summary.overview).toMatchObject({ currentReports: 1, pluginIssues: 1, restartNotices: 1 })
+    expect(summary.rows[0].restartNotice).toEqual({ target: 'reports', reason: 'host-module' })
+    for (const plugin of ['报表', 'REPORTING', 'reports', '*']) {
+      const search = await (await post({ ...source, plugin })).json()
+      expect(search).toMatchObject({ total: 1, matches: [{ name: 'reports', version: '2.0.1',
+        runtimeId: other.runtimeId, selected: true, activeEntries: 0, loadError: true, report: 'current' }] })
+      expect(JSON.stringify(search)).not.toContain('secret')
+    }
+    expect((await (await post({ ...source, plugin: 'secret' })).json()).matches).toEqual([])
+    expect((await post({ ...source, plugin: '*', runtimeId: project.runtimeId })).status).toBe(400)
+    expect((await post({ ...source, plugin: '*' }, other)).status).toBe(403)
+    expect((await post(source, other)).status).toBe(403)
+    expect((await post({ ...source, actor: admin.id })).status).toBe(400)
+    expect((await post({ sessionId })).status).toBe(400)
+    expect((await post({ ...source, sessionId: randomUUID() })).status).not.toBe(200)
+    expect((await post({ ...source, runtimeId: randomUUID() })).status).toBe(404)
+    expect(await (await post({ ...source, runtimeId: project.runtimeId })).json()).toMatchObject({ profile: 'fixed' })
+    expect(state).not.toHaveBeenCalled()
+    const detail = { ...source, runtimeId: other.runtimeId }
+    const response = await (await post(detail)).json()
+    expect(response).toMatchObject({ failedEntryExamples: ['reports'], bundleErrorExamples: ['reports'] })
+    expect(JSON.stringify(response)).not.toContain('secret')
+    expect(state).toHaveBeenCalledWith(expect.objectContaining({ id: admin.id }),
+      { kind: 'project', id: other.id, runtimeId: other.runtimeId })
+    state.mockClear()
+    for (const runtime of [f.personal, f.peerPersonal]) {
+      await f.instances.markStopped({ kind: 'user', id: runtime.id, runtimeId: runtime.runtimeId }, runtime.generation, 'failed')
+    }
+    state.mockRejectedValueOnce(new Error('secret file path'))
+    const failures = await (await post(source)).json()
+    expect(failures.rows[0]).toMatchObject({ issue: 'runtime', profile: 'unknown' })
+    expect(failures.rows[1]).toMatchObject({ issue: 'runtime' })
+    expect(failures.rows[1]).not.toHaveProperty('profile')
+    expect(JSON.stringify(failures)).not.toContain('secret')
+    expect(state).toHaveBeenCalledOnce()
+    await f.instances.markStopped({ kind: 'project', id: other.id, runtimeId: other.runtimeId }, other.generation, 'manual')
+    const stopped = await (await post({ ...source, plugin: 'reports' })).json()
+    expect(stopped.matches[0].report).toBe('historical')
+    expect(stopped.matches[0]).not.toHaveProperty('restartNotice')
+    expect(stopped.overview).toMatchObject({ currentReports: 0, pluginIssues: 0, restartNotices: 0 })
+    state.mockImplementationOnce(async () => {
+      await grant(false)
+      return { revision: '0', appliedRevision: '0', generation: 1, state: null, observed: null }
+    })
+    const revoked = await post(detail)
+    expect(revoked.status).toBe(403)
+    expect(await revoked.text()).not.toContain('reports')
+    expect((await post(source)).status).toBe(403)
   })
 
   it('authorizes inherited personal witnesses and checks current computer access on every dispatch', async () => {

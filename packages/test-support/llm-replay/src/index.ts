@@ -861,7 +861,7 @@ function readOverrideDoc(value: unknown, file: string): ReplayOverrideDoc {
  */
 export function loadReplayScript(config: ReplayConfig): ReplayEntry[] {
   const fixture = readPrimaryFixture(config)
-  return resolveReplayScript(config, fixture)
+  return resolveReplayScript(config, fixture?.events)
 }
 
 /** Read a primary JSONL unless a whole-script sidecar intentionally occupies the same path. */
@@ -875,17 +875,23 @@ function readDeclaredOverride(file: string) {
   return readOverrideDoc(JSON.parse(readFileSync(file, 'utf8')), file)
 }
 
-/** Resolve an override or derive from one already validated and migrated fixture. */
-function resolveReplayScript(
-  config: ReplayConfig,
-  fixture: ParsedSessionFixture | undefined,
+/**
+ * Resolve a primary replay script without reopening the Session file.
+ * @param config - Path identifying the recording and optional script to read.
+ * @param events - Events from `parseSessionLog` for this recording, or undefined if absent.
+ * @returns A new script derived from the events or supplied by the override.
+ * @throws If the declared override is missing or invalid, or the script needs an absent recording.
+ */
+export function resolveReplayScript(
+  config: Pick<ReplayConfig, 'file' | 'overrideFile'>,
+  events: SessionEvent[] | undefined,
 ): ReplayEntry[] {
   if (config.overrideFile !== undefined) {
     const doc = readDeclaredOverride(config.overrideFile)
     if (Array.isArray(doc)) return doc
-    return applyOverrideDoc(doc, config.overrideFile, deriveScriptFromFixture(config.file, fixture))
+    return applyOverrideDoc(doc, config.overrideFile, deriveScriptFromFixture(config.file, events))
   }
-  return deriveScriptFromFixture(config.file, fixture)
+  return deriveScriptFromFixture(config.file, events)
 }
 
 /** Apply `{ patches }` augmentation to a derived script. */
@@ -909,11 +915,11 @@ function applyOverrideDoc(doc: { patches: ReplayOverridePatch[] }, file: string,
 }
 
 /** Derive a script from an already migrated fixture, failing loud when it is absent. */
-function deriveScriptFromFixture(file: string, fixture: ParsedSessionFixture | undefined): ReplayEntry[] {
-  if (fixture === undefined) {
+function deriveScriptFromFixture(file: string, events: SessionEvent[] | undefined): ReplayEntry[] {
+  if (events === undefined) {
     throw new Error(`llm-replay: fixture not found: ${file} — run \`pnpm run test:snapshot:record\` first`)
   }
-  return deriveReplayScript(fixture.events)
+  return deriveReplayScript(events)
 }
 
 /**
@@ -925,7 +931,7 @@ function deriveScriptFromFixture(file: string, fixture: ParsedSessionFixture | u
  */
 export function loadSessionScripts(config: ReplayConfig): SessionScript[] {
   const primaryFixture = readPrimaryFixture(config)
-  const primaryEntries = resolveReplayScript(config, primaryFixture)
+  const primaryEntries = resolveReplayScript(config, primaryFixture?.events)
   // The override path replaces the derived script but carries no header; read
   // the header off the JSONL when it exists, else use a stable default so an
   // override-only fixture (header-less) still orders first as the primary.

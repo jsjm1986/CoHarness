@@ -43,19 +43,34 @@ export function renderStewardRescueFleet(input: unknown) {
     if (nodeId !== undefined) gatewayDiscovery[nodeId] = { publicUrl: config.publicUrl,
       ...(config.fallbackUrl === undefined ? {} : { fallbackUrl: config.fallbackUrl }) }
   }
-  const rows = nodes.map(({ name, config }) => {
-    const host = new URL(config.publicUrl).hostname.replace(/^\[|\]$/gu, '')
-    const label = isIP(host) === 0 ? '默认入口' : 'IP 直连'
-    const link = (url: string, text: string): string => `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${text}（新标签页）</a>`
-    return `<li><h2>${escape(name)}</h2><p class="address">${escape(config.publicUrl)}</p><nav aria-label="${escape(name)}入口">${link(config.publicUrl, label)}${config.fallbackUrl === undefined ? '' : link(config.fallbackUrl, '隧道备用')}</nav></li>`
-  }).join('\n')
-  const hash = createHash('sha256').update(css).digest('base64')
-  const directoryHtml = `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'"><title>独立维护入口 · CoHarness</title><style>${css}</style></head>
-<body><main><h1>独立维护入口</h1><p>选择电脑进入独立维护服务。此目录不依赖主 Gateway 或数据库，也不代表节点当前在线。</p><p>发布计划：${escape(parsed.release)}。各节点须分别验收，本页不证明部署完成。</p><ul>${rows}</ul><footer>可将此文件保存在本机。每个入口需要独立认证；目录不保存登录令牌，不自动探测内网，不切换现有会话。</footer></main></body></html>
-`
+  const directoryHtml = renderRescueDirectory(nodes, parsed.release)
   for (const node of nodes) node.files.push({ name: 'maintenance.html', content: directoryHtml })
   const result = { release: parsed.release, nodes, gatewayDiscovery, directoryHtml }
   if (Buffer.byteLength(directoryHtml) > 64 * 1024 || Buffer.byteLength(JSON.stringify(result, null, 2) + '\n') > 1024 * 1024) throw new Error('Rescue fleet output exceeds its publication limit')
   return result
+}
+
+/**
+ * Generate an offline list with addresses only, usable even if every Gateway is down.
+ * @param nodes - selected computer names and validated independent entries.
+ * @param label - operator-visible directory label.
+ * @returns a self-contained bilingual HTML document with no scripts or secrets.
+ */
+export function renderRescueDirectory(nodes: readonly { name: string; config: StewardRescueEntry }[], label: string): string {
+  const rows = nodes.map(({ name, config }) => {
+    const host = new URL(config.publicUrl).hostname.replace(/^\[|\]$/gu, '')
+    const label = isIP(host) === 0 ? '默认入口 / Primary' : 'IP 直连 / Direct IP'
+    const link = (url: string, text: string): string => `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${text} ↗</a>`
+    return `<li><h2>${escape(name)}</h2><p class="address">${escape(config.publicUrl)}</p><nav aria-label="${escape(name)}">${link(config.publicUrl, label)}${config.fallbackUrl === undefined ? '' : link(config.fallbackUrl, '备用入口 / Backup')}</nav></li>`
+  }).join('\n')
+  const hash = createHash('sha256').update(css).digest('base64')
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'"><title>独立维护入口 · CoHarness</title><style>${css}</style></head>
+<body><main><h1>救援中心 / Recovery center</h1>
+<p>选择原来的电脑。如果默认入口打不开，请尝试备用入口，用这台电脑的救援密钥登录。</p>
+<p lang="en">Choose the same computer. If the primary address fails, try the backup and sign in with that computer’s rescue key.</p>
+<ul>${rows}</ul><footer>离线目录 / Offline directory · ${escape(label)}
+<p>链接在新标签页打开。此目录不保存密钥，也不代表节点当前在线。</p>
+<p lang="en">Links open in a new tab. This file stores no keys and does not check availability.</p></footer></main></body></html>
+`
 }

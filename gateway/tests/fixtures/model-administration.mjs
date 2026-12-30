@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { postgresTestDatabaseUrl } from '../postgres-test-database.mjs'
+import { removeFixtureOrganization } from './postgres-fixture-cleanup.mjs'
 
 const [mode, backend, artifactRoot] = process.argv.slice(2)
 assert.ok(mode === 'src' || mode === 'lib'); assert.ok(backend === 'sqlite' || backend === 'postgres')
@@ -213,17 +214,7 @@ try {
         await pool.query('DELETE FROM harness.model_prices WHERE model_id IN (SELECT id FROM harness.model_catalog WHERE organization_id=$1)', [context.organizationId])
         await pool.query('DELETE FROM harness.user_quotas WHERE user_id IN (SELECT id FROM harness.users WHERE organization_id=$1)', [context.organizationId])
         await pool.query('DELETE FROM harness.project_quotas WHERE project_id IN (SELECT id FROM harness.projects WHERE organization_id=$1)', [context.organizationId])
-        const tables = (await pool.query("SELECT table_name FROM information_schema.columns WHERE table_schema='harness' AND column_name='organization_id' AND table_name<>'organizations'")).rows
-        for (let pass = 0; pass < 12; pass += 1) {
-          let blocked = false
-          for (const { table_name: table } of tables) {
-            try { await pool.query(`DELETE FROM harness."${table.replaceAll('"', '""')}" WHERE organization_id=$1`, [context.organizationId]) }
-            catch (error) { if (error.code === '23503') blocked = true; else throw error }
-          }
-          if (!blocked) break
-        }
-        await pool.query('DELETE FROM harness.outbox WHERE organization_id=$1', [context.organizationId])
-        await pool.query('DELETE FROM harness.organizations WHERE id=$1', [context.organizationId])
+        await removeFixtureOrganization(pool, context.organizationId)
       })
       await close(() => rm(root, { recursive: true, force: true }))
       if (failures.length > 0) throw new AggregateError(primaryError === undefined ? failures : [primaryError, ...failures], 'Model administration replay cleanup failed')

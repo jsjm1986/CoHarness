@@ -489,3 +489,92 @@
   gap: 8px;
   margin-top: 12px;
 }
+
+.browserActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--dsw-space-2);
+  align-items: center;
+}
+
+.taskModal.taskModal {
+  width: min(474px, 100%);
+}
+
+.taskBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsw-space-3);
+  padding-bottom: 2px;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+}
+
+.taskScope {
+  display: grid;
+  gap: var(--dsw-space-2);
+}
+
+.windowLabel {
+  flex: none;
+  padding: 0 var(--dsw-space-1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+.taskContext {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--dsw-space-2) var(--dsw-space-4);
+  margin: 0;
+  padding: var(--dsw-space-3);
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.taskContext dt,
+.taskHint {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.taskContext dd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  margin: 0;
+}
+
+.taskHint,
+.taskError {
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.taskError {
+  color: var(--dsw-alias-state-error-label);
+}
+
+.taskInput {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  min-height: 88px;
+  max-height: 36vh;
+  font: var(--dsw-font-s-14);
+  line-height: 1.55;
+  padding: var(--dsw-space-3);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+}
+
+.taskInput:focus {
+  outline: 2px solid var(--dsw-alias-state-business-label, var(--dsw-alias-label-primary));
+  outline-offset: -1px;
+}

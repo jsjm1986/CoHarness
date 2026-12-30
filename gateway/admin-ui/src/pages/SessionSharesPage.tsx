@@ -1,9 +1,10 @@
 /** Organization governance page for time-bounded external session shares. */
+import { useDeploymentContext } from '../deployment-context.tsx'
 import { useEffect, useMemo, useState } from 'react'
 import {
   AdminRequestError,
   listAdminSessionShares,
-  revokeAdminSessionShare,
+  revokeAdminSessionShare, revokeAdminArtifactShare, type AdminArtifactShare,
   updateAdminSessionSharePolicy,
   type AdminSessionShareItem,
   type AdminSessionSharePolicy,
@@ -19,7 +20,9 @@ function formatTimestamp(iso: string): string {
 
 export function SessionSharesPage() {
   const t = useMemo(() => translateCopy(adminLanguage(), { zh: sharesZh, en: sharesEn }), [])
+  const deployment = useDeploymentContext()
   const [policy, setPolicy] = useState<AdminSessionSharePolicy | null>(null)
+  const [draftDownloads, setDraftDownloads] = useState(true)
   const [draftEnabled, setDraftEnabled] = useState(true)
   const [draftGuest, setDraftGuest] = useState(true)
   const [draftPersonal, setDraftPersonal] = useState(true)
@@ -27,11 +30,13 @@ export function SessionSharesPage() {
   const [draftMaxMinutes, setDraftMaxMinutes] = useState('1440')
   const [draftDefaultMinutes, setDraftDefaultMinutes] = useState('60')
   const [items, setItems] = useState<AdminSessionShareItem[]>([])
+  const [artifacts, setArtifacts] = useState<AdminArtifactShare[]>([])
   const [includeInactive, setIncludeInactive] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [confirmOff, setConfirmOff] = useState(false)
   const [saving, setSaving] = useState(false)
   const [revoking, setRevoking] = useState(false)
-  const [confirmTarget, setConfirmTarget] = useState<AdminSessionShareItem | null>(null)
+  const [confirmTarget, setConfirmTarget] = useState<AdminSessionShareItem | AdminArtifactShare | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
@@ -43,12 +48,14 @@ export function SessionSharesPage() {
       .then((result) => {
         if (controller.signal.aborted) return
         setPolicy(result.policy)
+        setDraftDownloads(result.policy.allowDownloads)
         setDraftEnabled(result.policy.enabled)
         setDraftGuest(result.policy.allowGuestLinks)
         setDraftPersonal(result.policy.allowPersonalShares)
         setDraftRw(result.policy.allowRwShares)
         setDraftMaxMinutes(String(Math.round(result.policy.maxTtlSeconds / 60)))
         setDraftDefaultMinutes(String(Math.round(result.policy.defaultTtlSeconds / 60)))
+        setArtifacts(result.artifacts ?? [])
         setItems(Array.isArray(result.items) ? result.items : [])
         setError('')
       })
@@ -79,6 +86,7 @@ export function SessionSharesPage() {
       const updated = await updateAdminSessionSharePolicy({
         expectedUpdatedAt: policy.updatedAt ?? null,
         enabled: draftEnabled,
+        allowDownloads: draftDownloads,
         allowGuestLinks: draftGuest,
         allowPersonalShares: draftPersonal,
         allowRwShares: draftRw,
@@ -86,6 +94,7 @@ export function SessionSharesPage() {
         defaultTtlSeconds: defaultMin * 60,
       })
       setPolicy(updated.policy)
+      void deployment.refresh()
       setNotice(t('policySaved'))
       setReload(value => value + 1)
     } catch (cause: unknown) {
@@ -103,9 +112,10 @@ export function SessionSharesPage() {
     setError('')
     setNotice('')
     try {
-      await revokeAdminSessionShare(confirmTarget.id)
+      if ('filename' in confirmTarget) await revokeAdminArtifactShare(confirmTarget.id)
+      else await revokeAdminSessionShare(confirmTarget.id)
       setConfirmTarget(null)
-      setNotice(t('noticeRevoked'))
+      setNotice(t('filename' in confirmTarget ? 'fileRevoked' : 'noticeRevoked'))
       setReload(value => value + 1)
     } catch (cause: unknown) {
       setConfirmTarget(null)
@@ -121,9 +131,18 @@ export function SessionSharesPage() {
       <ErrorBanner message={error} />
       {notice === '' ? null : <p role="status">{notice}</p>}
 
+      <ConfirmDialog open={confirmOff} title={t('stopTitle')} description={t('toggleEnabledHelp')}
+        pending={saving} confirmLabel={t('stopConfirm')} onClose={() => { setConfirmOff(false) }}
+        onConfirm={() => { setConfirmOff(false); void savePolicy() }} />
       <Section title={t('sectionPolicy')}>
         {loading && policy === null ? <LoadingState label={t('loading')} /> : (
           <div className="formGrid">
+            <label className="checkboxRow">
+              <input type="checkbox" checked={draftDownloads} disabled={saving}
+                onChange={event => { setDraftDownloads(event.target.checked) }} />
+              <span><strong>{t('toggleDownloads')}</strong>
+                <span className="muted"> — {t('toggleDownloadsHelp')}</span></span>
+            </label>
             <label className="checkboxRow">
               <input
                 type="checkbox"
@@ -140,7 +159,7 @@ export function SessionSharesPage() {
               <input
                 type="checkbox"
                 checked={draftGuest}
-                disabled={saving}
+                disabled={saving || !draftEnabled}
                 onChange={event => { setDraftGuest(event.target.checked) }}
               />
               <span>
@@ -152,7 +171,7 @@ export function SessionSharesPage() {
               <input
                 type="checkbox"
                 checked={draftPersonal}
-                disabled={saving}
+                disabled={saving || !draftEnabled}
                 onChange={event => { setDraftPersonal(event.target.checked) }}
               />
               <span>
@@ -164,7 +183,7 @@ export function SessionSharesPage() {
               <input
                 type="checkbox"
                 checked={draftRw}
-                disabled={saving}
+                disabled={saving || !draftEnabled}
                 onChange={event => { setDraftRw(event.target.checked) }}
               />
               <span>
@@ -196,7 +215,7 @@ export function SessionSharesPage() {
             </Field>
             <p className="muted">{t('ttlRangeHint')}</p>
             <div className="formActions">
-              <Button variant="primary" disabled={saving || loading} onClick={() => { void savePolicy() }}>
+              <Button variant="primary" disabled={saving || loading} onClick={() => { if (policy?.enabled && !draftEnabled) setConfirmOff(true); else void savePolicy() }}>
                 {saving ? t('savingPolicy') : t('savePolicy')}
               </Button>
             </div>
@@ -269,7 +288,7 @@ export function SessionSharesPage() {
                       <td data-label={t('colWindow')}>
                         <div>{formatTimestamp(item.expiresAt)}</div>
                         <div className="muted">
-                          {t('visits', { count: String(item.accessCount) })}
+                          {t('entries', { count: String(item.accessCount) })}
                           {item.lastAccessorLabel ? ` · ${item.lastAccessorLabel}` : ''}
                         </div>
                       </td>
@@ -294,10 +313,29 @@ export function SessionSharesPage() {
         )}
       </Section>
 
+      <Section title={t('files')}>
+        {!loading && artifacts.length === 0 && <p className="muted">{t('noFiles')}</p>}
+        {artifacts.length > 0 && <div className="tableWrap stackedTable">
+          <table className="dataTable" aria-label={t('files')}>
+            <thead><tr>{(['colSharer','file','colAudience','colMode','colWindow','colStatus','colActions'] as const).map(key => <th key={key}>{t(key)}</th>)}</tr></thead>
+            <tbody>{artifacts.map(row => <tr key={row.id}>
+              <td data-label={t('colSharer')}>@{row.publisher}</td>
+              <td data-label={t('file')}>{row.filename} · v{row.revision}
+                <div className="muted">{t(row.syncIssue === 'retry' ? 'syncDelayed' : row.syncIssue === 'missing' ? 'syncStopped' : row.following ? 'following' : 'fixed')}</div></td>
+              <td data-label={t('colAudience')}>{row.recipient ? '@' + row.recipient : t(row.audience === 'members' ? 'members' : row.protected ? 'audienceGuestPasscode' : 'audienceGuest')}</td>
+              <td data-label={t('colMode')}>{t(row.downloadable ? policy?.allowDownloads === false ? 'downloadDisabled' : 'download' : 'modeRo')}</td>
+              <td data-label={t('colWindow')}>{formatTimestamp(row.expiresAt)}<div className="muted">{t('visits', {count:String(row.accessCount)})}</div></td>
+              <td data-label={t('colStatus')}><StatusBadge tone={row.active ? 'success' : 'neutral'}>{t(row.active ? 'statusActive' : row.revokedAt ? 'statusRevoked' : 'statusExpired')}</StatusBadge></td>
+              <td className="tableActionCell">{row.active && <Button variant="danger" disabled={revoking} onClick={() => { setConfirmTarget(row) }}>{t('revoke')}</Button>}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+      </Section>
+
       <ConfirmDialog
         open={confirmTarget !== null}
-        title={t('confirmTitle')}
-        description={t('confirmDescription', {
+        title={t(confirmTarget && 'filename' in confirmTarget ? 'fileConfirm' : 'confirmTitle')}
+        description={confirmTarget && 'filename' in confirmTarget ? t('fileWarning',{name: confirmTarget.filename}) : t('confirmDescription', {
           sharer: confirmTarget?.sharerDisplayName ?? '',
           session: confirmTarget?.sessionTitle || confirmTarget?.sessionId || '',
         })}

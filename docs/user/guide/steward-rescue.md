@@ -4,7 +4,9 @@ English | [中文](steward-rescue.zh.md)
 
 ## Summary
 
-An independent rescue service lets a trusted operator use a computer's terminal and coding agent without the main Gateway, its PostgreSQL database, or its model proxy. Each computer owns its service and local history. The main application can display an entry, but it neither authenticates the rescue operator nor controls the service. Keep each computer's direct HTTPS address available outside the main application.
+Use one independent Runtime per computer for everyday operations and recovery. The main site links to it when online. Bookmark the computer’s direct HTTPS address and keep its rescue credential separately. If the Gateway, PostgreSQL and ordinary Runtimes stop, open this address, sign in independently and continue the same conversation. Its history, tools and terminal live on the computer. Agent responses need an independent model connection.
+
+During an outage, leave existing chat tabs open. If a new main-site page offers **Open recovery center**, choose it. If the site itself is unreachable, use your saved recovery address. If the directory is also down, open the saved `maintenance.html` file. Choose the **same computer**, try **Backup** if needed, check the address and enter that computer’s rescue key. Open the original conversation in the sidebar.
 
 ## Table of Contents
 
@@ -40,6 +42,7 @@ Create an operator-owned JSON document. This macOS example uses placeholder path
   "serviceUser": "operator",
   "toolPath": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
   "publicUrl": "https://rescue-node.example.test/",
+  "managementUrl": "https://gateway.example.test/",
   "port": 19099
 }
 ```
@@ -59,6 +62,8 @@ The first command creates no state. The second creates private directories and f
 
 The generated plan selects `dsh --profile web` with the [rescue overlay](../../../apps/cli/config/examples/steward-rescue/cordis.patch.yml), a loopback listener by default, explicit trusted authorities and a clean environment. It uses `<stateRoot>/home` for Harness data and `<stateRoot>/work` as its invocation directory, so the ordinary project's `.env` is not loaded. The overlay disables configuration HMR, client HMR, online plugin management and session upload. Model settings and credentials remain independently configurable in that Harness home.
 
+Optional `managementUrl` adds **Independent operations** actions to the composer. Use the main site’s credential-free HTTPS root on a different hostname from both rescue addresses. The service never needs this URL to start. Choose **Add online diagnostics to draft** and sign in to the main site if prompted. The Gateway verifies this computer’s permissions and audits the request. Review the timestamp, counts and first affected Runtime ID before sending. **Open site administration** uses the normal administrator session and approvals.
+
 <a id="configure-independent-access"></a>
 
 ## Configure independent access
@@ -73,19 +78,25 @@ Configure an independently operated HTTPS proxy or tunnel to the generated loopb
 
 `publicUrl` accepts an HTTPS IP address with a port; a domain name is not required. `fallbackUrl` optionally names a distinct HTTPS tunnel entry; both authorities are admitted explicitly. Keep the default loopback listener behind an independent HTTPS proxy or tunnel, or set `listenHost` to one concrete local interface IP and supply `tls: { "certFile": "/absolute/rescue-chain.pem", "keyFile": "/absolute/rescue-key.pem" }`. Wildcard listeners and non-loopback plaintext listeners are rejected. Native TLS files must be separate from ordinary managed roots; preflight checks readability and an owner-private key of at most 64 KiB. The receiving TLS listener validates the PEM pair; the operator verifies certificate coverage and browser trust. Native TLS loads its certificate at activation; use independent TLS termination when renewal must not restart the maintenance process.
 
-The maintenance account opens the logs under `<stateRoot>/logs`. When replacing a service that logged as root, archive the old logs in private storage and give the account writable private log files before starting the new service. Treat the native launch URL as an administrator credential and exchange it for the browser cookie. Keep an operator channel available during a Gateway outage to obtain the current URL for first login, expiry and new origins. Main-system membership changes do not revoke independent authentication. Keep its token out of discovery and ordinary project access.
+On first start the independent service creates a random key in `<stateRoot>/home/rescue.key`. Keep it in an operator vault available without the main site. Only enter it at the verified node’s HTTPS sign-in page. The directory never takes a key. Each address issues its own browser cookie. Restarting the service preserves the key and conversations. Removing a main-site grant leaves this key valid. To rotate it, stop the independent service, move the key to private storage, restart and distribute the new key securely.
+
+**Optional Admin access.** Set `managementUrl` to the exact HTTPS root that serves Admin. Map this computer’s UUID to its primary rescue address in [Gateway discovery](#advertise-the-entry). Verify the selected Gateway’s `principal-public.pem` in `HGW_PRINCIPAL_KEY_DIR` (default `<Gateway stateRoot>/principal-keys`). Copy only that public file to the independent service as `<stateRoot>/home/rescue-admin.pub`. Use a regular file writable only by its owner. The service checks it on each request. Remove that copy to disable online key access. Independent sign-in works without it.
+
+This trusts that Gateway to approve key access for administrators who have both computer access and online maintenance access. In **Admin → Maintenance space → Rescue credentials**, check the computer and enter your main-site password to view or regenerate its key. Regeneration requires confirmation. Save the new key separately from the downloaded offline directory. Test a fresh sign-in at each address. To withdraw a known key, regenerate it even if you have already revoked online access.
+
+Keep the native launch URL and `<stateRoot>/logs` private. When replacing a service that logged as root, archive the old logs and give the maintenance account writable private log files before starting the new service.
 
 <a id="advertise-the-entry"></a>
 
 ## Advertise the entry
 
-Optionally set `HGW_STEWARD_RESCUE_URLS` on the main Gateway to a JSON object mapping its compute-node UUIDs to HTTPS root strings or `{ "publicUrl": "https://192.0.2.10:19099/", "fallbackUrl": "https://node.rescue.example.test/" }` entries. Each primary and fallback origin is unique; credentials, query strings, fragments and path prefixes are rejected. Only an already-admitted administrator's steward project receives `rescueUrl` in account context. The existing `/?environments=1` page reuses that authorization to show direct and backup links, without starting or switching a managed Runtime; ordinary members receive neither destination.
+To publish the entry, set `HGW_STEWARD=on` and map each computer UUID in `HGW_STEWARD_RESCUE_URLS` to an HTTPS root or a pair such as `{ "publicUrl": "https://192.0.2.10:19099/", "fallbackUrl": "https://node.rescue.example.test/" }`. Each origin must be unique and contain no credentials, query, fragment or path prefix. The environment chooser (`/?environments=1`) shows links to active administrators with access to that computer and its maintenance grant.
 
-Set `HGW_STEWARD_RESCUE_CONSOLE_URL` on the main Gateway. When upgrading, move the existing `consoleUrl` value out of the node map so a rollback can still read that map. Use `/console/` on that node’s primary HTTPS rescue origin. Administrators with access to that node’s steward project see **Open rescue console** in the environment chooser. Bookmark the direct URL for Gateway outages and use the independent rescue sign-in there.
+An optional `HGW_STEWARD_RESCUE_CONSOLE_URL` points to `/console/` on one configured primary rescue origin. Keep it outside the node map for rollback. Authorized operators can bookmark this static list of computers as well as each direct address.
 
 Generate the static console with `node gateway/scripts/render-rescue-console.mjs INVENTORY.json NEW_DIRECTORY`. Keep this trusted operator file private. Its `machines` array supplies each computer's `name`, HTTPS root `url`, deployed `directory` and `routes`. Give each route a unique `id`, `title`, `address` and SSH argument arrays `standard` and `mac`. Use only published connection information. Never include passwords, private keys or tokens. For a Mac host alias, supply its independently verified SHA256 `fingerprint` and optional `macKnownHosts` path under `~/.ssh/`. Serve only `index.html`, apply the policy from `manifest.json` and retain both files for rollback. Rebuild after a directory change and verify the copied commands with host key checking enabled.
 
-The existing space picker labels a configured destination as an independent entry and opens it in a separate tab without preparing or switching a managed Runtime. An unconfigured node keeps its managed maintenance entry. This discovery setting grants no rescue access and makes no availability claim from the main node heartbeat. Existing managed histories stay in their original runtime; the independent service owns separate local history.
+The space picker opens the independent service in a separate tab. Unconfigured computers have no maintenance shortcut. An entry indicates configuration only. It gives no login rights and does not attest service health. Keep the direct address and its sign-in procedure accessible during outages.
 
 Use the [three-computer example](../../../apps/cli/config/examples/steward-rescue/fleet.example.json) as one deployment manifest. Replace its reserved addresses, UUIDs, accounts and paths. Set `release` to the reviewed release identifier and build that revision's artifacts for each target platform; the label does not attest installed versions or health. Each node has a name, its main-system `nodeId`, and a `deployment` document using the fields above. Omit all node UUIDs for offline-only planning; partial or duplicate UUIDs are rejected.
 
@@ -95,10 +106,24 @@ pnpm --dir gateway exec tsx --tsconfig tsconfig.run.json scripts/steward-rescue.
 
 This command renders plans for every target platform and exclusively writes a credential-free, script-free HTML backup directory. It performs no target-host preflight, service installation or network activation. Each node plan includes the same `maintenance.html`; keep a local copy outside the main application. `gatewayDiscovery` derives the main-system address map from those same node records; publish only entries whose node has passed acceptance. The main environment page remains the everyday entry, and the saved directory remains an outage fallback, not a second workbench or control service.
 
+Use the same manifest to generate two static pages in a new directory. Give the recovery center its own HTTPS origin. Anyone who can reach the directory can see computer names and primary URLs. Review them before publication. Keep the manifest, command output and offline copy with backup addresses private.
+
+```sh
+pnpm --dir gateway exec tsx --tsconfig tsconfig.run.json scripts/steward-rescue.ts /absolute/fleet.json --portal https://recovery.example.test/ /absolute/new-pages
+```
+
+Run the [recovery directory](../../../gateway/deploy/rescue.Caddyfile) and the [main-site proxy](../../../gateway/deploy/gateway-edge.Caddyfile) as separate services with `caddy run --config FILE --adapter caddyfile`. Set `HGW_RESCUE_PAGES` in each service to its own local directory. Copy only `index.html` to the directory service and `unavailable.html` to the main-site proxy. Set separate loopback ports for `HGW_PORTAL_PORT` and `HGW_EDGE_PORT`. Set `HGW_PORT` on the proxy to the local Gateway port. Point the two HTTPS tunnels at their respective loopback ports and supervise them outside the Gateway.
+
+The proxy returns a 503 page for new HTML document navigations when it cannot reach the Gateway. The recovery link opens a new tab only on click. API calls, live Gateway responses and existing tabs keep their normal behavior. The directory checks each primary `GET /rescue/status` without cookies on load and on **Check again**. A response confirms reachability only.
+
+Give `fallbackUrl` a route to the same Runtime through an independently managed network, such as a private operations VPN. Two names behind the same tunnel still fail together. Keep the backup address, certificate trust and access instructions available offline.
+
 <a id="verify-and-operate"></a>
 
 ## Verify and operate
 
-Before changing an existing maintenance entry, verify in an isolated test deployment that the independent URL authenticates, a user terminal opens and closes, a direct model request completes, and local conversation history survives a controlled test-service restart while the main Gateway and database are unavailable. Do not stop production components to rehearse this check.
+Before cutover, start a conversation through the published entry in an isolated deployment. Stop that test Gateway, its database and all ordinary Runtimes. In a clean browser check that the direct URL requires a rescue credential. Sign in, reopen the original conversation, verify a model reply uses its context and test the terminal. Restart only the independent service and check both turns again.
 
-Ordinary releases and plugin changes must not replace the pinned rescue installation or its service configuration. Upgrade a rescue service only through an explicit node-specific maintenance operation. Keep the old managed maintenance Runtime until the operator approves its handover. Host power loss, operating-system failure, network failure and upstream model failure still need separate recovery arrangements; no local service can repair a powered-off computer.
+Stop the test main-site proxy, directory and primary rescue route. From another network, open the saved backup link in a clean browser and resume the same conversation. Another computer has its own history.
+
+Plan the retirement of the previous managed Runtime separately. Its historical conversations stay in their original storage and are not imported automatically. Protect the independent installation from ordinary releases and plugin changes. Power, operating system, network and model outages need separate contingency plans.

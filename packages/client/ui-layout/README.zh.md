@@ -23,7 +23,7 @@ kind: "package-reference"
 
 `layout.openDetails(sessionId, target)` 把工具调用交给唯一的辅助栏所有者；`target.callId` 明确指定调用，标签不依赖聊天中当前选中的调用。`layout.focusRightbar(sessionId)` 只切换辅助栏目标，不改变中间窗格选择。该 Session 被选中后，再离开它会释放框架目标，侧栏随之显示新选中对话保留的标签。辅助栏向框架报告是否显示、是否占轨道以及是否全屏；折叠不会结束 Host Session。
 
-紧凑页头按全部已注册操作调整操作列宽度；标题让出可用宽度，各操作保留触控目标。
+紧凑页头为各操作保留触控区域。电脑名最多占用标题区的一半，标题使用剩余宽度。
 
 ## 概述
 

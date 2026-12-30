@@ -2,6 +2,9 @@
 import { z } from 'zod'
 import type { RuntimeId } from './runtime-catalog.ts'
 
+/** Private reply branches cannot be addressed as chats or initiate a root archive. */
+export const consultationId = /^consult-[0-9a-f]{64}$/u
+
 /** One Host root on its recorded Runtime. */
 export interface ConversationSessionIdentity {
   readonly rootSessionId: string

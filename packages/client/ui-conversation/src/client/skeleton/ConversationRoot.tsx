@@ -281,9 +281,10 @@ const ComposerChainSlot = memo(function ComposerChainSlot({
 export function ConversationContent({
   sessionId, useSession, useSessions, useWorkspaces, useInput, useComposerBlock,
   useDisplaySettings, useProjectPolicy, setDisplayWidth, renderSlot, renderSlotChain, selectWorkspace,
-  t, useFactorySlot, variant = 'main', compact = false, active = true, workbench = false, headerLeading, toolsHostId, toolsActive = active,
+  t, useFactorySlot, variant = 'main', compact = false, multiplePanes = false, active = true, workbench = false, headerLeading, toolsHostId, toolsActive = active,
   pendingIntent, onIntentInput, onIntentRetry, onIntentHide,
 }: ConversationContentOwnProps) {
+  const compactContent = compact || multiplePanes
   const Views = useFactorySlot('views', ConversationSessionView)
   const openState = useSession(s => s.openState)
   const composerPhase = useSession(s => s.composerPhase)
@@ -511,7 +512,7 @@ export function ConversationContent({
 
   const heroWorkspaceRow = (
     <div className={css.heroWorkspaceRow}>
-      {initialSelectionPending ? null : headerLeading}
+      {compact || initialSelectionPending ? null : headerLeading}
       <WorkspaceChip
         buttonRef={pickerAnchor}
         label={chipTitle}
@@ -526,7 +527,7 @@ export function ConversationContent({
         onPick: chooseWorkspace,
         onClose: () => { setPickerOpen(false) },
       })}
-      {renderSlot('conversation.hero.context', { compact, ...(sessionId === undefined ? {} : { conversationId: sessionId }) })}
+      {renderSlot('conversation.hero.context', { compact: compactContent, ...(sessionId === undefined ? {} : { conversationId: sessionId }) })}
       {renderSlot('conversation.hero.agentPreset', {})}
       {sessionId === undefined ? null : renderSlot('conversation.hero.options', {})}
     </div>
@@ -549,7 +550,7 @@ export function ConversationContent({
     : renderSlot('conversation.composer.bar', {
       variant: hero ? 'hero' : 'composer',
       active,
-      compact,
+      compact: compactContent,
       ...(recoveryReadOnly
         ? { disabled: true, placeholder: t('placeholder.recoveryReadOnly') }
         : inert
@@ -710,7 +711,7 @@ export function ConversationContent({
       data-phase={phase}
       data-chat-fill={displaySettings.chatFullWidth || undefined}
     >
-      {initialSelectionPending && headerLeading !== undefined && (
+      {!compact && initialSelectionPending && headerLeading !== undefined && (
         <header className={css.header}><div className={css.titleRow}>{headerLeading}</div></header>
       )}
       {variant === 'embedded' || preparing ? null : renderSlot('conversation.session.header', { compact, leading: hero ? undefined : headerLeading, toolsHostId, toolsActive })}
@@ -719,7 +720,7 @@ export function ConversationContent({
           <span aria-hidden="true"><IconLoadingOutline16 size={24} className={css.initialLoadingIcon} /></span>
         </div>}
         <div className={css.scrollBody} data-conversation-scroll="" aria-busy={initialSelectionPending || undefined}>
-          {sessionId === undefined || preparing ? null : <Views compact={compact} />}
+          {sessionId === undefined || preparing ? null : <Views compact={compactContent} />}
           {composerSeat}
         </div>
         {/* Width handles only while a transcript is on screen; the hero has no
@@ -924,7 +925,7 @@ export function ConversationRoot(props: ConversationRootProps) {
     <div className={css.workbenchRoot}>
       {retryStorage}{saved}
       {props.renderFactorySlot('conversation.content', { variant: 'main', compact, workbench: false,
-        headerLeading: available ? props.renderSlot('conversation.workbench.toolbar', { viewport, tabbed: false, inline: true }) : undefined })}
+        headerLeading: available && !compact ? props.renderSlot('conversation.workbench.toolbar', { viewport, tabbed: false, inline: true }) : undefined })}
     </div>
   )
   return (
@@ -995,7 +996,7 @@ export function ConversationRoot(props: ConversationRootProps) {
                               onSolo: () => { props.onViewportSolo(id) },
                             })}
                             <div className={css.paneBody} hidden={isCollapsed}>
-                              {props.renderFactorySlot('conversation.content', { variant: 'main', compact: compact || viewport.paneIds.length > 1, active: id === activePane, workbench: true, toolsHostId, toolsActive: id === focusedPane })}
+                              {props.renderFactorySlot('conversation.content', { variant: 'main', compact, multiplePanes: viewport.paneIds.length > 1, active: id === activePane, workbench: true, toolsHostId, toolsActive: id === focusedPane })}
                             </div>
                           </>
                         )}

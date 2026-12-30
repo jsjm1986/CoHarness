@@ -923,10 +923,46 @@ describe('InstanceManager', () => {
     const proc: InstanceProc = { hasExited: () => true, terminate }
     manager = new InstanceManager(db, cfg, { instancesOutliveGateway: false, start: async () => proc })
     await expect(manager.ensureRunning(alice)).rejects.toThrow('failed to become ready')
+    const target = { kind: 'user' as const, id: alice.id }
+    expect(manager.launchFailure(target, await manager.generationOf(target))).toMatchObject({
+      lastCompleted: 'launcherReturned', reason: 'process-exited', readinessProbes: 0,
+    })
     expect(manager.capacitySnapshot()).toMatchObject({ resident: 1, starting: 1 })
     await manager.stop(alice.id)
     expect(terminate).toHaveBeenCalledTimes(2)
     expect(manager.capacitySnapshot()).toMatchObject({ resident: 0, starting: 0 })
+  })
+
+  it('stops readiness polling on a supervisor exit indication and still confirms termination', async () => {
+    const { alice, cfg, db } = await setup()
+    const target = { kind: 'user' as const, id: alice.id }
+    const terminate = vi.fn(async () => {})
+    cfg.readinessTimeoutMs = 1000
+    manager = new InstanceManager(db, cfg, { instancesOutliveGateway: false, start: async () => ({
+      hasExited: () => false, observeExit: async () => {}, terminate,
+    }) })
+    await expect(manager.ensureRunning(alice, 'explicit')).rejects.toThrow('failed to become ready')
+    expect(manager.launchFailure(target, await manager.generationOf(target))?.reason).toBe('process-exited')
+    expect(terminate).toHaveBeenCalledTimes(1)
+    expect(manager.capacitySnapshot()).toMatchObject({ resident: 0, starting: 0 })
+  })
+
+  it('distinguishes a readiness deadline from early exit and clears the failure after recovery', async () => {
+    const { alice, cfg, db } = await setup()
+    const target = { kind: 'user' as const, id: alice.id }
+    const local = new LocalLauncher(cfg)
+    let retry = false
+    manager = new InstanceManager(db, cfg, { instancesOutliveGateway: false, start: async runtime =>
+      retry ? local.start(runtime) : { hasExited: () => false, terminate: async () => {} } })
+    const timeout = cfg.readinessTimeoutMs
+    cfg.readinessTimeoutMs = 50
+    await expect(manager.ensureRunning(alice, 'explicit')).rejects.toThrow('failed to become ready')
+    const generation = await manager.generationOf(target)
+    expect(manager.launchFailure(target, generation)).toMatchObject({ reason: 'readiness-timeout', lastCompleted: 'launcherReturned' })
+    cfg.readinessTimeoutMs = timeout
+    retry = true
+    await manager.ensureRunning(alice, 'explicit')
+    expect(manager.launchFailure(target, generation)).toBeUndefined()
   })
 
   it('refuses an accepted start reaching its operation after shutdown begins', async () => {
@@ -1140,6 +1176,12 @@ describe('InstanceManager', () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     try {
       await expect(manager.ensureRunning(alice, 'explicit')).rejects.toThrow('fixture-private-policy')
+      const target = { kind: 'user' as const, id: alice.id }
+      const generation = await manager.generationOf(target)
+      const failure = manager.launchFailure(target, generation)
+      expect(failure).toMatchObject({ generation, claimed: true, lastCompleted: 'profileReady', reason: 'unknown', readinessProbes: 0 })
+      expect(JSON.stringify(failure)).not.toContain('fixture-private-policy')
+      expect(manager.launchFailure(target, generation + 1)).toBeUndefined()
       const lines = info.mock.calls.map(([line]) => String(line)).filter(line => line.startsWith('[runtime-start-timing] '))
       expect(lines).toHaveLength(enabled ? 1 : 0)
       if (enabled) {
@@ -1894,7 +1936,9 @@ describe('InstanceManager', () => {
       + `    endpointsFile: ${JSON.stringify(join(root, 'state', 'remote-desktop', 'endpoints.json'))}\n`
       + `    grantsFile: ${JSON.stringify(join(root, 'state', 'remote-desktop', 'grants.jsonl'))}\n`
       + `    auditFile: ${JSON.stringify(join(root, 'state', 'remote-desktop', 'audit.jsonl'))}\n`
-      + `    recordingDir: ${JSON.stringify(join(root, 'state', 'remote-desktop', 'recordings'))}\n`,
+      + `    recordingDir: ${JSON.stringify(join(root, 'state', 'remote-desktop', 'recordings'))}\n`
+      + "- insert:\n    - id: browser-profile-gateway\n      name: '@deepseek-ai/dsh-browser-profile-gateway'\n"
+      + "    - id: tool-browser-profile\n      name: '@deepseek-ai/dsh-tool-browser-profile'\n",
     )
     for (const plugin of ['dsh-directory-guard', 'dsh-model-governance']) {
       const installed = join(modules, plugin)

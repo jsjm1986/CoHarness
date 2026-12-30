@@ -118,6 +118,7 @@
   "plan-review.e2e.ts": "conversation",
   "plugin-administration.e2e.ts": "settings",
   "plugin-config.e2e.ts": "settings",
+  "plugin-from-chat.e2e.ts": "settings",
   "plugin-install-approve.e2e.ts": "settings",
   "plugin-inventory-demand.e2e.ts": "settings",
   "plugin-market-responsive.e2e.ts": "settings",
@@ -204,6 +205,9 @@
   "voice-cloud.e2e.ts": "conversation"
  },
  "sharedInputs": {
+  "apps/cli/config/examples/steward-rescue/fleet.example.json": [
+   "steward-rescue-directory.e2e.ts"
+  ],
   "apps/web/tests/default-model.overlay.yml": [
    "default-model.e2e.ts",
    "model-transport-recovery.e2e.ts"
@@ -226,6 +230,31 @@
   ],
   "examples/acp-agent/tests/snapshots/workflow-run/session.v6.jsonl": [
    "workflow-run.e2e.ts"
+  ],
+  "examples/acp-agent/tests/snapshots/background-job-admission/session.v7.jsonl": [
+   "tool-details.e2e.ts"
+  ],
+  "examples/acp-agent/tests/snapshots/cancel-tool-calls/session.v7.jsonl": [
+   "bash-abort-row.e2e.ts"
+  ],
+  "examples/acp-agent/tests/snapshots/fs-edit/session.v7.jsonl": [
+   "diff-context.e2e.ts"
+  ],
+  "examples/acp-agent/tests/snapshots/multi-turn/session.v7.jsonl": [
+   "managed-prompt-reload.e2e.ts"
+  ],
+  "examples/acp-agent/tests/snapshots/product-subagent-result-diagnostic/session.v7.jsonl": [
+   "tool-details.e2e.ts"
+  ],
+  "examples/acp-agent/tests/snapshots/skill-load/session.v7.jsonl": [
+   "skill-tool-row.e2e.ts"
+  ],
+  "examples/acp-agent/tests/snapshots/workflow-run/session.1.v7.jsonl": [
+   "workflow-run.e2e.ts"
+  ],
+  "examples/acp-agent/tests/snapshots/workflow-run/session.v7.jsonl": [
+   "workflow-run.e2e.ts",
+   "tool-details.e2e.ts"
   ],
   "examples/web-schedule/cordis.yml": [
    "schedule-after.e2e.ts"
@@ -470,6 +499,8 @@
  ],
  "webInfraPrefixes": [
   "gateway/",
+  "packages/test-support/llm-replay/src/index.ts",
+  "packages/test-support/session-snapshot/src/session-files.ts",
   "scripts/build.ts",
   "scripts/bundle-input-isolation.ts",
   "scripts/ci-pr-scope.ts",
@@ -481,7 +512,12 @@
   "scripts/run-gates.ts",
   "scripts/run-web-snapshots.ts",
   "scripts/snapshot-preflight.ts",
+  "scripts/verify-web-fixtures.ts",
+  "scripts/web-handoff-postgres.ts",
   "scripts/web-product-bundle-isolation.ts",
+  "scripts/web-recording-inputs.ts",
+  "scripts/web-replay-providers.ts",
+  "scripts/web-snapshot-plan.ts",
   "scripts/web-test-policy.json",
   "scripts/web-test-policy.ts",
   "vitest.web-stress.config.ts",

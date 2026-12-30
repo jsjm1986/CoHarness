@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-22-remote-web-plugin-adaptation.md
 document:
-  en: 2507c156a07f60647b2ae4d210884ffae2955f2c
-  zh: e8b1390c97c3ae145294bb8de8cfb89befcbe697
+  en: 8aeead2d35842db72352266b8e4473f11d4548d0
+  zh: 23028e4d1c80c6a348e713b445054f6d5f961c14
 /agent-note-remote-web-ui-plugin-adaptation-workspace-file-transfer-and-save-to-my-documents:
   en: 4c3b949b604a3bb3
   zh: d56ed475d65b2803
@@ -12,8 +12,8 @@ document:
   en: 76211d154714a09a
   zh: 3fb50c47955ea953
 /agent-note-remote-web-ui-plugin-adaptation-workspace-file-transfer-and-save-to-my-documents/decision:
-  en: 38a1542aa5675992
-  zh: 03453c91e1d028a7
+  en: 81a6c9e41c260dc5
+  zh: d9a36539adb771b8
 /agent-note-remote-web-ui-plugin-adaptation-workspace-file-transfer-and-save-to-my-documents/alternatives-considered:
   en: 36c6394cc3f1a7e0
   zh: efb5f929a5dbd741

@@ -29,6 +29,7 @@ const POSITIONS: Readonly<Record<string, ChatGroupTree>> = {
   'turn-process': 'turn',
   'turn-tail': 'turn',
   'turn-error': 'turn',
+  'project-question': 'turn',
   'turn-max-tokens': 'turn',
   'model-retry': 'process',
   'compaction-activity': 'process',

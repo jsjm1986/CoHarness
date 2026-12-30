@@ -1,9 +1,12 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve } from 'node:path'
+import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
-import { clientSurfacePackages } from './ci-pr-scope.ts'
+import { parseSessionFixtureName, sessionFixtureFiles } from '../packages/test-support/session-snapshot/src/session-files.ts'
+import { clientSurfacePackages, loadWebRecordingPolicy } from './ci-pr-scope.ts'
+import { inspectWebFixtures } from './verify-web-fixtures.ts'
 import {
   expandPackageGroups,
   exactScenarioFiles,
@@ -44,6 +47,195 @@ describe('web test policy document', () => {
     for (const scenario of Object.keys(policy.scenarios)) {
       const path = resolve(root, WEB_TESTS_ROOT, scenario)
       expect(statSync(path).isFile(), scenario).toBe(true)
+    }
+  })
+
+  it.each([
+    'bash-abort-row.e2e.ts', 'diff-context.e2e.ts', 'skill-tool-row.e2e.ts', 'tool-details.e2e.ts',
+    'workflow-run.e2e.ts', 'managed-prompt-reload.e2e.ts', 'steward-rescue-directory.e2e.ts',
+  ])('registers the external example paths used by %s even when older recordings still exist', (scenario) => {
+    const file = resolve(root, WEB_TESTS_ROOT, scenario)
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)
+    const recordings = 'examples/acp-agent/tests/snapshots/'
+    const inputs = new Set<string>()
+    const cases = new Set<string>()
+    let role: number | undefined
+    const visit = (node: ts.Node): void => {
+      if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'URL') {
+        const [literal] = node.arguments ?? []
+        if (literal && ts.isStringLiteralLike(literal)) {
+          const path = posix.join(WEB_TESTS_ROOT, literal.text)
+          if (path.startsWith(recordings) || path.startsWith('apps/cli/config/examples/steward-rescue/')) inputs.add(path)
+        }
+      } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'join') {
+        const [base, literal, parameter, name] = node.arguments
+        if (base && ts.isIdentifier(base) && base.text === 'REPO_ROOT' && literal && ts.isStringLiteralLike(literal)) {
+          if (literal.text.startsWith(recordings)) inputs.add(literal.text)
+          if (literal.text + '/' === recordings && parameter && ts.isIdentifier(parameter) && parameter.text === 'fixture'
+            && name && ts.isStringLiteralLike(name)) role = parseSessionFixtureName(name.text)?.index
+        }
+      } else if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === 'fixture'
+        && ts.isStringLiteralLike(node.initializer)) cases.add(node.initializer.text)
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+    if (scenario === 'tool-details.e2e.ts') {
+      // The detail cases use selectedSessionFixture, so their parent can advance without a source edit.
+      expect(role).toBe(0)
+      expect(cases.size).toBeGreaterThanOrEqual(3)
+      for (const fixture of cases) {
+        const directory = posix.join(recordings, fixture)
+        const [parent] = sessionFixtureFiles(readdirSync(resolve(root, directory)))
+        inputs.add(posix.join(directory, parent!.name))
+      }
+    }
+    expect(inputs.size).toBeGreaterThanOrEqual(scenario === 'workflow-run.e2e.ts' ? 2 : 1)
+    for (const input of inputs) expect(policy.sharedInputs[input] ?? [], input).toContain(scenario)
+    const preflight = inspectWebFixtures(root, [scenario])
+    expect(preflight.problems).toEqual([])
+    expect(preflight.files.filter(file => file.startsWith(recordings))).toEqual(
+      [...inputs].filter(file => file.startsWith(recordings)).sort(),
+    )
+  })
+
+  it('uses the directory actually read by the scenario when recording roles change', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'web-role-selection-'))
+    try {
+      const scenario = 'tool-details.e2e.ts'
+      const dir = 'examples/acp-agent/tests/snapshots/workflow-run/'
+      const first = dir + 'session.v6.jsonl'
+      const next = dir + 'session.v7.jsonl'
+      const child = dir + 'session.1.v7.jsonl'
+      const gap = dir + 'session.3.v7.jsonl'
+      mkdirSync(resolve(tmp, dir), { recursive: true })
+      mkdirSync(resolve(tmp, WEB_TESTS_ROOT), { recursive: true })
+      mkdirSync(resolve(tmp, 'scripts'))
+      writeFileSync(resolve(tmp, 'scripts/web-test-policy.json'), JSON.stringify({
+        ...policy, sharedInputs: { [first]: [scenario] },
+        scenarios: { [scenario]: 'conversation' }, smokeScenarios: [scenario],
+      }))
+      writeFileSync(resolve(tmp, WEB_TESTS_ROOT, scenario), `
+        import { selectedSessionFixture } from './scaffold.ts'
+        await selectedSessionFixture(join(REPO_ROOT, '${first}'))
+      `)
+      const readers = (path: string) => loadWebRecordingPolicy(tmp, [path]).sharedInputs[path]
+      for (const name of [first, next, child]) writeFileSync(resolve(tmp, name), readFileSync(resolve(root, name)))
+      expect(readers(first)).toEqual([scenario])
+      expect(readers(next)).toEqual([scenario])
+      expect(inspectWebFixtures(tmp, [scenario])).toEqual({ files: [next], problems: [] })
+      expect(readers(child)).toBeUndefined()
+      writeFileSync(resolve(tmp, gap), '{}')
+      expect(readers(gap)).toEqual([scenario])
+      expect(inspectWebFixtures(tmp, [scenario]).problems[0]?.message).toContain('roles must be contiguous')
+      rmSync(resolve(tmp, gap))
+      rmSync(resolve(tmp, next))
+      expect(readers(next)).toEqual([scenario])
+      expect(inspectWebFixtures(tmp, [scenario])).toEqual({ files: [first], problems: [] })
+      rmSync(resolve(tmp, first))
+      expect(() => readers(first)).toThrow(/existing regular file/)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('tracks the personal computer seed through local calls without matching names or type imports alone', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'web-seed-owners-'))
+    try {
+      const tests = join(tmp, WEB_TESTS_ROOT)
+      mkdirSync(join(tests, 'nested'), { recursive: true })
+      writeFileSync(join(tests, 'personal-computers-fixture.ts'), `
+        export function launchPersonalComputersFixture() {
+          return readFile(new URL('./snapshots/renamed/seed.jsonl', import.meta.url), 'utf8')
+        }
+        export function unrelated() { return new URL('./snapshots/other/seed.jsonl', import.meta.url) }
+      `)
+      const imported = "import { launchPersonalComputersFixture as start } from './personal-computers-fixture.ts'"
+      writeFileSync(join(tests, 'alias.e2e.ts'), `${imported}\nstart()\nstart()`)
+      writeFileSync(join(tests, 'nested/owner.e2e.ts'), `
+        import * as fixtures from '../personal-computers-fixture.ts'
+        fixtures.launchPersonalComputersFixture()
+      `)
+      writeFileSync(join(tests, 'direct.snapshot.ts'), "const seed = './snapshots/renamed/seed.jsonl'")
+      writeFileSync(join(tests, 'unused.e2e.ts'), `${imported}\n// start()\nconst s = 'start()'`)
+      writeFileSync(join(tests, 'types.e2e.ts'), `
+        import { type launchPersonalComputersFixture as run } from './personal-computers-fixture.ts'
+        import type * as fixture from './personal-computers-fixture.ts'
+        function run() {}
+        run()
+      `)
+      writeFileSync(join(tests, 'near.e2e.ts'), `${imported.replace('./', './nested/')}\nstart()`)
+      writeFileSync(join(tests, 'other.e2e.ts'), `
+        import * as tools from './personal-computers-fixture.ts'
+        tools.unrelated()
+      `)
+      expect([...scanGoldenOwners(tmp)]).toEqual([['renamed', ['alias.e2e.ts', 'direct.snapshot.ts', 'nested/owner.e2e.ts']]])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('separates Web expectations from snapshots with the same directory name', () => {
+    const root = mkdtempSync(join(tmpdir(), 'web-expected-'))
+    try {
+      const tests = join(root, WEB_TESTS_ROOT)
+      mkdirSync(tests, { recursive: true })
+      writeFileSync(join(tests, 'aria.e2e.ts'), "new URL('./expected/chat/ui.aria.md', import.meta.url)")
+      writeFileSync(join(tests, 'joined.e2e.ts'), "join(import.meta.dirname, 'expected',\r\n 'chat', 'ui.expected.md')")
+      writeFileSync(join(tests, 'snap.snapshot.ts'), "join(base, 'snapshots/chat/ui.expected.md')")
+      writeFileSync(join(tests, 'other.e2e.ts'), "join(base, 'unexpected/chat/ui.expected.md')")
+      expect([...scanGoldenOwners(root)]).toEqual([
+        ['chat', ['snap.snapshot.ts']],
+        ['expected/chat', ['aria.e2e.ts', 'joined.e2e.ts']],
+      ])
+    } finally {
+      rmSync(root, { force: true, recursive: true })
+    }
+  })
+
+  it('keeps shared expectation readers across comments and ignores commented paths', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'web-expected-readers-'))
+    try {
+      const tests = join(tmp, WEB_TESTS_ROOT)
+      mkdirSync(tests, { recursive: true })
+      writeFileSync(join(tests, 'one.e2e.ts'), "new URL('./expected/chat/ui.aria.md', import.meta.url)")
+      writeFileSync(join(tests, 'two.e2e.ts'), "join(import.meta.dirname, 'expected', /* suite */ 'chat', 'ui.expected.md')")
+      writeFileSync(join(tests, 'unused.e2e.ts'), "// join(import.meta.dirname, 'expected/chat')")
+      expect(scanGoldenOwners(tmp).get('expected/chat')).toEqual(['one.e2e.ts', 'two.e2e.ts'])
+    } finally {
+      rmSync(tmp, { force: true, recursive: true })
+    }
+  })
+
+  it('keeps literal expectation directories up to an interpolated filename in either path form', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'web-expected-templates-'))
+    try {
+      const tests = join(tmp, WEB_TESTS_ROOT)
+      mkdirSync(tests, { recursive: true })
+      writeFileSync(join(tests, 'url.e2e.ts'), 'new URL(`./expected/chat/${name}.aria.md`, import.meta.url)')
+      writeFileSync(join(tests, 'joined.e2e.ts'), "join(import.meta.dirname, 'expected', `chat/${name}.aria.md`)")
+      writeFileSync(join(tests, 'prefix.e2e.ts'), 'new URL(`./expected/chat${suffix}/ui.aria.md`, import.meta.url)')
+      writeFileSync(join(tests, 'snapshot.e2e.ts'), "readFile('snapshots/history/seed.jsonl')")
+      const full = scanGoldenOwners(tmp)
+      expect(full.get('expected/chat')).toEqual(['joined.e2e.ts', 'url.e2e.ts'])
+      expect(scanGoldenOwners(tmp, ['apps/web/tests/expected/chat/old.aria.md', 'docs/testing.md'])).toEqual(full)
+      expect([...scanGoldenOwners(tmp, ['apps/web/tests/snapshots/history/seed.jsonl'])])
+        .toEqual([['history', ['snapshot.e2e.ts']]])
+    } finally {
+      rmSync(tmp, { force: true, recursive: true })
+    }
+  })
+
+  it('normalizes separators between adjacent expectation path arguments', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'web-expected-parts-'))
+    try {
+      const tests = join(tmp, WEB_TESTS_ROOT)
+      mkdirSync(tests, { recursive: true })
+      writeFileSync(join(tests, 'a.e2e.ts'), "join(import.meta.dirname, 'expected', `chat/${file}`)")
+      writeFileSync(join(tests, 'b.e2e.ts'), "join(import.meta.dirname, 'expected/', `chat/${file}`)")
+      writeFileSync(join(tests, 'c.e2e.ts'), "join(import.meta.dirname, './expected//', './chat', 'ui.aria.md')")
+      expect(scanGoldenOwners(tmp).get('expected/chat')).toEqual(['a.e2e.ts', 'b.e2e.ts', 'c.e2e.ts'])
+    } finally {
+      rmSync(tmp, { force: true, recursive: true })
     }
   })
 

@@ -67,7 +67,7 @@ function fixture(): { root: string; base: string } {
     'scripts/gen-plugin-packages.ts', 'scripts/gen-dependency-catalog.ts', 'scripts/gen-workflow-guest.ts',
     'scripts/gen-doc-graphs.ts', 'scripts/gen-module-graph.ts', 'scripts/run-oxlint.ts',
     'scripts/verify-no-unknown-casts.ts', 'scripts/verify-export-jsdoc.ts', 'scripts/check-workspace-constraints.ts',
-    'scripts/verify-coverage-exclusions.ts', 'scripts/verify-test-honesty.ts',
+    'scripts/verify-coverage-exclusions.ts', 'scripts/verify-test-honesty.ts', 'scripts/verify-release-migrations.ts',
     'scripts/verify-agent-note-format.ts', 'scripts/verify-agent-note-classification.ts',
   ]) {
     write(root, path, "process.stdout.write('mechanical check\\n')\n")
@@ -76,7 +76,7 @@ function fixture(): { root: string; base: string } {
     scenarios: { 'smoke.e2e.ts': 'smoke', 'subject.e2e.ts': 'conversation' }, packages: {}, sharedInputs: {}, fullPrefixes: [], webInfraPrefixes: [],
     smokeScenarios: ['smoke.e2e.ts'], unknown: 'full' })
   write(root, 'apps/web/tests/smoke.e2e.ts', '// smoke\n')
-  write(root, 'apps/web/tests/subject.e2e.ts', "const golden = 'snapshots/subject'\n")
+  write(root, 'apps/web/tests/subject.e2e.ts', "const golden = 'snapshots/subject'; const aria = 'expected/subject/screen.aria.md'\n")
   write(root, 'scripts/translation-pairing.manifest.json', { excluded: [] })
   write(root, 'docs/guide.md', '# Guide\n')
   write(root, 'docs/guide.zh.md', '# 指南\n')
@@ -97,6 +97,21 @@ function state(root: string): { head: string; index: string; status: string } {
 }
 
 describe('local PR preflight', () => {
+  it('selects one migration check for a deleted SQL file and an untracked replacement', { timeout: 60_000 }, () => {
+    const { root } = fixture()
+    symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+    const old = 'gateway/deploy/postgres/migrations/001_old.sql'
+    write(root, old, 'SELECT 1;\n')
+    const base = commit(root)
+    rmSync(join(root, old))
+    for (const replacement of [false, true]) {
+      if (replacement) write(root, 'gateway/deploy/node-content/migrations/001_new.sql', 'SELECT 2;\n')
+      const { report } = runPrPreflight(['--base', base, '--check'], root)
+      expect(report.diagnostics).toEqual([])
+      expect(report.executedChecks.filter(check => check.id === 'release-migrations')).toHaveLength(1)
+    }
+  })
+
   it('selects test honesty for the replay corpus without a conventional test suffix', { timeout: 60_000 }, () => {
     const { root, base } = fixture()
     symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
@@ -261,6 +276,32 @@ describe('local PR preflight', () => {
       expect.objectContaining({ code: 'missing-entry', path: 'scripts/verify-translation-pairing.ts' }),
     ]))
     expect(existsSync(join(root, '.product-check-ran'))).toBe(false)
+  })
+
+  it('keeps browser-only expectations out of the consumer plan until runtime inputs change', () => {
+    const { root, base } = fixture()
+    write(root, 'apps/web/tests/expected/subject/screen.aria.md', 'changed\n')
+    const report = plan(base, root)
+    expect(report.runtimeSelection).toMatchObject({ runExpensive: false, snapshotMode: 'focused' })
+    const web = report.requiredCommands.find(command => command.id === 'web')
+    expect(JSON.parse(web?.env.DSH_WEB_SCENARIOS ?? 'null')).toEqual(['smoke.e2e.ts', 'subject.e2e.ts'])
+    expect(report.requiredCommands.map(command => command.id)).not.toContain('consumers')
+    write(root, 'apps/web/src/main.ts', 'export {}\n')
+    const runtime = plan(base, root)
+    expect(runtime.runtimeSelection?.runExpensive).toBe(true)
+    expect(runtime.requiredCommands.map(command => command.id)).toContain('consumers')
+  })
+
+  it('prints the literal Web expectation path and its owner in a real Git summary', { timeout: 30_000 }, () => {
+    const { root, base } = fixture()
+    const file = 'apps/web/tests/expected/subject/中文.aria.md'
+    git(root, 'config', 'core.quotePath', 'true')
+    write(root, file, 'updated\n')
+    commit(root)
+    const result = execFileSync(process.execPath, [tsx, resolve(import.meta.dirname, 'summarize-expected-changes.ts'), '--base', base], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' },
+    })
+    expect(result).toContain(`| ${file} | subject.e2e.ts |`)
   })
 
   it('uses exact browser owners and smoke scenarios from the shared selector', () => {

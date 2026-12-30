@@ -15,7 +15,13 @@
       "path": "../../context/gateway-runtime"
     },
     {
+      "path": "../../core/agent"
+    },
+    {
       "path": "../../core/session"
+    },
+    {
+      "path": "../../interaction/user-questions"
     },
     {
       "path": "../../../vendor/cordis"

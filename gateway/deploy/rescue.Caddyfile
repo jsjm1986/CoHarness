@@ -1,0 +1,24 @@
+# Independent directory origin. Serve only the public page, never the source inventory.
+{
+	admin off
+	auto_https off
+}
+
+http://:{$HGW_PORTAL_PORT} {
+	bind 127.0.0.1
+	@portal {
+		method GET HEAD
+		path /
+	}
+	handle @portal {
+		header {
+			Cache-Control no-store
+			Referrer-Policy no-referrer
+			X-Frame-Options DENY
+			X-Content-Type-Options nosniff
+		}
+		root * "{$HGW_RESCUE_PAGES}"
+		file_server
+	}
+	respond 404
+}

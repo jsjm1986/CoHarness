@@ -12,6 +12,10 @@ import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { HostConnectionService } from '@deepseek-ai/dsh-client-connection'
+import Storage from '@deepseek-ai/dsh-storage'
+import * as StorageJson from '@deepseek-ai/dsh-storage-json'
+import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
+import Schedule from '@deepseek-ai/dsh-schedule'
 import GatewayRuntime, { GATEWAY_PRINCIPAL_HEADER, type GatewayRuntimeCredential } from '@deepseek-ai/dsh-gateway-runtime'
 import GatewayResourceBudget from '@deepseek-ai/dsh-gateway-runtime/resource-budget'
 import LlmRuntime, { createUserMessage, LlmAdapter, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -78,6 +82,8 @@ afterEach(async () => {
 interface Ready {
   ready: true
   credential: GatewayRuntimeCredential
+  otherCredential: GatewayRuntimeCredential
+  otherPrincipal: string
   admin: number
   member: number
   principals: { admin: string; member: string; terminalAdmin: string }
@@ -420,6 +426,61 @@ async function registeredProjectQuestion(options: Omit<ProjectRun, 'phase'> = {}
 // The dedicated keyless command rejects a missing database before Vitest; the
 // general provider inventory can discover this suite without provisioning one.
 describe.skipIf(process.env.HGW_TEST_DATABASE_URL === undefined)('Gateway execution through Loader and PostgreSQL', () => {
+  it('hands a phone between scheduled turns in independently authenticated project Hosts', async () => {
+    const server = await gateway()
+    async function project(other: boolean) {
+      const credential = other ? server.otherCredential : server.credential
+      const { ctx, directory, model } = await composition(credential, false, false, true)
+      const sessionId = SessionId(String(await server.command('session', { other, cwd: directory })))
+      const { agent } = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions: { provider: 'fixture', model: 'fixture' } })
+      const principal = other ? server.otherPrincipal : server.principals.admin
+      const resolver = createApiRemoteAgentResolver(ctx, { agentOptions: () => ({ provider: 'fixture', model: 'fixture' }),
+        onResumed: handle => ctx.effect(() => () => handle.dispose()) })
+      ctx.provide('sessionController', { resolveAgent: resolver.agentFor })
+      await ctx.plugin(Storage)
+      await ctx.plugin(StorageJson, { root: join(directory, 'domains') })
+      await ctx.plugin(StorageDomain, { backend: 'json' })
+      await ctx.plugin(Schedule)
+      const schedule = () => withHuman(ctx, principal, '/api/test/send', () => ctx.executionAuthority.runRequest(agent,
+        { action: 'schedule' }, () => ctx.schedule.create(sessionId, {
+          title: 'Private task', prompt: 'Check the attached phone.', resources: [other ? 'PHONE:usb' : 'phone:usb'], after_seconds: 1,
+        })))
+      const activity = async () => (await ctx.schedule.catalog())[0]?.resourceActivity?.state
+      const notices = () => agent.session.snapshotEvents().flatMap(event =>
+        event.type === 'user/message' && event.data.source.kind === 'shared-resources'
+          ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []) : [])
+      return { agent, model, schedule, activity, notices }
+    }
+    const first = await project(false), second = await project(true)
+    first.model.script.push('gated-text', 'text')
+    second.model.script.push('gated-text')
+    const notify = vi.spyOn(first.agent, 'inject')
+    try {
+      await first.schedule()
+      await vi.waitFor(() => { expect(first.model.requestScopes).toHaveLength(1) }, { timeout: 8000 })
+      // Publishing the delivery receipt can trail the first model call or contention notice.
+      await vi.waitFor(async () => { expect(await first.activity()).toBe('held') }, { timeout: 8000 })
+      await second.schedule()
+      await vi.waitFor(() => { expect(notify).toHaveBeenCalledOnce() }, { timeout: 8000 })
+      await vi.waitFor(async () => { expect(await second.activity()).toBe('waiting') }, { timeout: 8000 })
+      expect(second.model.requestScopes).toHaveLength(0)
+      first.model.resume.resolve(undefined)
+      await vi.waitFor(() => { expect(second.model.requestScopes).toHaveLength(1) }, { timeout: 8000 })
+      expect(await first.activity()).toBeUndefined()
+      await vi.waitFor(async () => { expect(await second.activity()).toBe('held') }, { timeout: 8000 })
+      second.model.resume.resolve(undefined)
+      await Promise.all([first.agent.whenIdle(), second.agent.whenIdle()])
+      expect(await second.activity()).toBeUndefined()
+      expect(second.notices()[0]).toContain('after waiting')
+      const transcript = ['## First project', ...first.notices(), '## Waiting project', ...second.notices()]
+      await expect(transcript.join('\n\n') + '\n').toMatchFileSnapshot(
+        fileURLToPath(new URL('./expected/shared-resources.md', import.meta.url)))
+    } finally {
+      first.model.resume.resolve(undefined)
+      second.model.resume.resolve(undefined)
+    }
+  }, 35_000)
+
   it('adopts only the final stopped-project answer and resumes the original Session without a browser', async () => {
     const { server, member, peer, first, sessionId, handle, pendingMaterial, submit, current } = await registeredProjectQuestion()
     await handle.dispose()

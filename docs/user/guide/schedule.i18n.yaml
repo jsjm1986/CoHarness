@@ -3,29 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/schedule.md
 document:
-  en: d52af84f52d34011e0fe75cba8b34cfebff4bb0b
-  zh: 498ae414c7c9cce3535d13556c41d15a84a4851f
+  en: 369ea3c30c3591b7ac2a1e8400444904919d37bc
+  zh: fa347ecb98b83bc1b314214b869699d7af2f270e
 /schedule-reminders:
   en: c3cb91d1d53b7603
   zh: 715ced3f1a2e9dd5
 /schedule-reminders/summary:
-  en: bc85e4ac935f2fd5
-  zh: c39e54e4beaa3f9a
+  en: 7ce6af3f1788c44c
+  zh: ac96286efb576a04
 /schedule-reminders/table-of-contents:
   en: b3b2a6e0ce02bdee
   zh: 2ddb168de79fd19c
 /schedule-reminders/create-reminders:
-  en: be10ac770946030f
-  zh: 3c4e9af9cd0c75b6
+  en: 1251790c5bcfca02
+  zh: 1904a80cd0068856
 /schedule-reminders/inspect-and-delete-tasks:
   en: b74bc63a1273680b
   zh: b6d806e91c361b99
 /schedule-reminders/edit-an-active-task:
-  en: b3426f5dbc185958
-  zh: ccf118e2415a5e77
+  en: 7a1fa48788f11463
+  zh: dd83bb6a876a20ba
 /schedule-reminders/timing-and-delivery-reference:
   en: 6e5aa8ae5906df4f
-  zh: afdf670a31fae2bb
+  zh: 1d62f772a7dc4f4b
 /schedule-reminders/further-exploration:
   en: b7eb797281f028c0
   zh: 3754f9d19127a3c5

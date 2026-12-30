@@ -191,7 +191,10 @@ export type LegacyScheduleRecord =
 export type RecurringScheduleRecord = EveryScheduleRecord | DailyScheduleRecord | WeeklyScheduleRecord | CronScheduleRecord
 
 /** Reminder rule and target, stored with its original Session binding. */
-export type ScheduleRecord = OneShotScheduleRecord | RecurringScheduleRecord
+export type ScheduleRecord = (OneShotScheduleRecord | RecurringScheduleRecord) & {
+  /** Canonical names reserved together for each delivery on the execution host. Omitted for independent work. */
+  readonly resources?: string[]
+}
 
 /** Durable Session inbox delivery acknowledgment, not model execution completion. */
 export interface ScheduleDeliveryReceipt {
@@ -215,6 +218,8 @@ export type ScheduleCatalogEntry = ScheduleRecord & {
   readonly sessionId: SessionId
   /** Inactive reminders remain visible but never schedule another delivery. */
   readonly status: 'active' | 'inactive'
+  /** Live coordination for the last delivery, including the actual names if the rule has since changed. */
+  readonly resourceActivity?: { readonly state: 'waiting' | 'held'; readonly resources: readonly string[] }
   /** Most recent durably acknowledged inbox delivery, when available. */
   readonly lastDelivery?: ScheduleDeliveryReceipt
 }
@@ -368,6 +373,8 @@ declare module '@deepseek-ai/dsh-session/types' {
 
 /** Reminder creation selector, shared by the model consumer and Host service. */
 export interface ScheduleCreateRequest {
+  /** Resources to reserve together. An omitted or empty list requests no reservation. */
+  resources?: readonly string[]
   /** Non-empty reminder text. */
   prompt: string
   /** Required task name of at most 120 characters, non-empty after trimming; names the card, detail heading, and task lists. */
@@ -406,8 +413,10 @@ export type ScheduleTimingChange =
   | { readonly kind: 'weekly'; readonly weekly: WeeklyInput }
   | { readonly kind: 'cron'; readonly cron: CronInput }
 
-/** Replacement task name and instruction carried by one compare-and-update request. */
+/** Replacement task name, instruction and resource names carried by one compare-and-update request. */
 export interface ScheduleUpdateContent {
+  /** Replace the resource names. Omission preserves them and an empty array clears them. */
+  readonly resources?: readonly string[]
   /** Task name of at most 120 characters, non-empty after trimming; omitted keeps the stored name. */
   readonly title?: string
   /** Reminder instruction, non-empty after trimming; omitted keeps the stored instruction. */
@@ -472,7 +481,7 @@ export type ScheduleDeliveryHistoryResult =
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    /** Durable task set changed; clients refetch global task and Session-active catalogs.
+    /** Tasks or live resource reservations changed; clients refetch global task and Session-active catalogs.
      * @mode emit
      */
     'schedule/changed'(): void

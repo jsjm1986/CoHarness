@@ -192,6 +192,17 @@ it('serves stopped project decisions to the exact signed-in account and never st
   expect(page.headers.get('cache-control')).toContain('no-store')
   expect(page.headers.get('content-security-policy')).toBe("frame-ancestors 'self'")
   expect(await page.text()).toContain('/account/api/project-decisions')
+  const handoff = '/account/project-handoff' + query
+  for (const [hint, saved, expected] of [
+    ['en', 'zh', 'en'], ['zh', 'en', 'zh-CN'], ['fr', 'en', 'en'], ['en&dshLang=zh', 'zh', 'zh-CN'],
+  ]) {
+    const html = await get(handoff + '&dshLang=' + hint, cookie + '; hgw_lang=' + saved)
+    expect(html.headers.getSetCookie().some(value => value.startsWith('hgw_lang='))).toBe(false)
+    expect(await html.text()).toContain('<html lang="' + expected + '">')
+  }
+  const changed = await fetch(base + handoff + '&dshPrincipal=99&dshLang=en', { headers: { cookie, accept: 'text/html' } })
+  expect(changed.status).toBe(409)
+  expect(await changed.text()).toContain('<html lang="en">')
   const response = await get(path + query + '&sessionId=s', cookie)
   expect(await response.json()).toEqual({ decisions: [decision] })
   expect(list).toHaveBeenCalledWith(1, id, 7, 's')
@@ -1938,6 +1949,10 @@ describe('gateway server', () => {
     ]
     deps.collaboration!.projectsForUser = async () => scopes
     const cookie = await login(base, 'root-admin', 'pw-12345678')
+    deps.cfg.steward.enabled = false
+    const disabled = await fetch(`${base}/account/api/context`, { headers: { cookie } })
+    expect(await disabled.json()).toMatchObject({ projects: [{ projectId: 993 }] })
+    deps.cfg.steward.enabled = true
     const response = await fetch(`${base}/account/api/context`, { headers: { cookie } })
     expect(response.status).toBe(200)
     const body = await response.json() as { projects: Array<{ projectId: number; rescueUrl?: string }> }

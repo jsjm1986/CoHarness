@@ -4,7 +4,8 @@ import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ChatFileMentions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { downloadWorkspaceFile, resolveWorkspacePath, workspacePathForResource } from '@deepseek-ai/dsh-client-runtime/client'
+import { browserDownloadNotice, createSnapshotStore, downloadBrowserFile, workspaceFileDownloadUrl, resolveWorkspacePath, workspacePathForResource } from '@deepseek-ai/dsh-client-runtime/client'
+import { DownloadToast, type DownloadFeedback, type DownloadInjected } from './DownloadToast.tsx'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 // Type-only: the ctx.settingsScope Context merge (the developerTools member
 // supplies the changed-files gate). Cross-plugin collaboration goes through
@@ -155,9 +156,18 @@ export function apply(ctx: ClientContext): void {
     const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
     return workspacePathForResource(cwd, path)
   }
+  const download = createSnapshotStore<DownloadFeedback | null>(null)
+  let downloadId = 0
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay', id: 'deliverables.download', locale: NS,
+    inject: (): DownloadInjected => ({ hooks: { download }, dismiss: () => { download.set(null) } }),
+  }, DownloadToast))
   const downloadForSession = (sessionId: SessionId) => (path: string): void => {
-    const target = ctx.sessions.runtimeTargetFor?.(sessionId)
-    void downloadWorkspaceFile(connection, sessionId, relativeWorkspacePath(sessionId, path), target === undefined ? undefined : { target })
+    void downloadBrowserFile(() => workspaceFileDownloadUrl(
+      connection, sessionId, relativeWorkspacePath(sessionId, path), ctx.sessions.runtimeTargetFor?.(sessionId),
+    ), { fileName: path.split('/').at(-1) ?? 'download' }).then((outcome) => {
+      download.set({ id: ++downloadId, message: browserDownloadNotice(outcome) })
+    })
   }
   const saveForSession = (sessionId: SessionId): ((path: string) => void) | undefined => {
     const userDocSave = ctx.get('userDocSave')
@@ -176,6 +186,7 @@ export function apply(ctx: ClientContext): void {
     name: 'conversation.chat.turnTail', id: '@deepseek-ai/dsh-client-ui-deliverables', locale: NS,
     inject: (sessionId): DeliverablesInjected => {
       const { summaries, diffs, opener } = forSession(sessionId)
+      const share = ctx.get('artifactShare')
       const savePresentedToDocuments = saveForSession(sessionId)
       return {
         hooks: {
@@ -193,7 +204,12 @@ export function apply(ctx: ClientContext): void {
           if (coordinates.sessionId !== sessionId) throw new Error('Review navigation belongs to another Session')
           ctx.sidebarRight.openSessionResource(sessionId, changesReviewAddress(coordinates), { params: { index } })
         },
-        downloadPresented: downloadForSession(sessionId),
+        ...(ctx.get('deploymentContext')?.getSnapshot().context?.allowDownloads === false ? {} : { downloadPresented: downloadForSession(sessionId) }),
+        ...(share?.available() ? { sharePresented: (path: string) => {
+          const runtimeTarget = ctx.sessions.runtimeTargetFor?.(sessionId)
+          share.open({ kind: 'workspace-file', sessionId, path: relativeWorkspacePath(sessionId, path),
+            ...(runtimeTarget === undefined ? {} : { runtimeTarget }) })
+        } } : {}),
         ...(savePresentedToDocuments === undefined ? {} : { savePresentedToDocuments }),
       }
     },
@@ -220,7 +236,7 @@ export function apply(ctx: ClientContext): void {
         reloadPresentedHost: () => opener.loadHost(),
         loadPresentedApps: (key, path) => { opener.loadApplications(key, path) },
         openChanged: (id, seq, index, action, path, application) => opener.openChanged(id, seq, index, action, path, application),
-        downloadChanged: downloadForSession(sessionId),
+        ...(ctx.get('deploymentContext')?.getSnapshot().context?.allowDownloads === false ? {} : { downloadChanged: downloadForSession(sessionId) }),
         ...(saveChangedToDocuments === undefined ? {} : { saveChangedToDocuments }),
       }
     },

@@ -1,4 +1,6 @@
 /** Coordinator failures retain their scope, cancellation and ownership across retries. */
+import { randomUUID } from 'node:crypto'
+import type { SharedResourceRequest } from '@deepseek-ai/dsh-resource-budget'
 import { setImmediate } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import { RESOURCE_BLOCKER_HEADER, RESOURCE_PRESSURE_HEADER, RESOURCE_UNRESERVED_HEADER } from '@deepseek-ai/dsh-resource-budget/wire'
@@ -218,4 +220,58 @@ it('does not resume admission on a successful HTTP response containing a cancell
   await setImmediate()
   await expect(provider.acquire(model)).rejects.toMatchObject({ detailReason: 'accounting-failed' })
   expect(calls.map(c => c.action)).toEqual(['register', 'request', 'finish'])
+})
+
+function namedRequest(signal: AbortSignal, sshTarget?: number): SharedResourceRequest {
+  return { signal, resources: ['phone:usb'], sessionId: 'private' as SharedResourceRequest['sessionId'],
+    scopeId: randomUUID() as SharedResourceRequest['scopeId'], ...(sshTarget !== undefined && { sshTarget }) }
+}
+
+it('keeps device names private, isolates SSH targets and retries observation and release without requeueing', async () => {
+  const keys: string[] = []
+  let observations = 0, releases = 0
+  const { provider } = await fixture(({ action }, init) => {
+    if (action === 'finish') return ++releases === 1 ? busy() : Response.json({ released: true })
+    if (action !== 'shared-resources') return
+    const input = JSON.parse(String(init.body))
+    expect(String(init.body)).not.toContain('phone:usb')
+    if (input.action === 'queue') {
+      keys.push(input.keys[0])
+      return Response.json({ id: randomUUID() })
+    }
+    if (++observations === 1) return busy()
+    return Response.json({ held: true, contended: input.phase === 'held' })
+  })
+  for (const target of [undefined, undefined, 7]) {
+    const lease = await provider.reserveShared!(namedRequest(new AbortController().signal, target))
+    const notify = vi.fn()
+    await lease.watch(notify)
+    expect(notify).toHaveBeenCalledOnce()
+    lease.release()
+    lease.release()
+  }
+  await vi.waitFor(() => expect(releases).toBe(4))
+  expect(keys).toHaveLength(3)
+  expect(keys[0]).toBe(keys[1])
+  expect(keys[0]).not.toBe(keys[2])
+})
+
+it('withdraws an acknowledged waiter on cancellation and never retries a lost initial receipt', async () => {
+  const controller = new AbortController()
+  let queues = 0, releases = 0
+  const { provider } = await fixture(({ action }, init) => {
+    if (action === 'finish') {
+      releases++
+      return Response.json({ released: true })
+    }
+    if (action !== 'shared-resources') return
+    const input = JSON.parse(String(init.body))
+    if (input.action === 'queue') return ++queues === 1 ? Response.json({ id: randomUUID() }) : busy()
+    if (input.phase === 'waiting') controller.abort()
+    return Response.json({ held: false, contended: false })
+  })
+  await expect(provider.reserveShared!(namedRequest(controller.signal))).rejects.toThrow()
+  await expect(provider.reserveShared!(namedRequest(new AbortController().signal))).rejects.toThrow()
+  expect(queues).toBe(2)
+  expect(releases).toBe(1)
 })

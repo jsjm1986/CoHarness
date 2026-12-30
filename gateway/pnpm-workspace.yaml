@@ -3,3 +3,4 @@ allowBuilds:
   better-sqlite3: true
   esbuild: true
   koffi: true
+  agent-browser: false

@@ -818,11 +818,11 @@ Source: [`packages/subagent/subagent/src/index.ts`](../../packages/subagent/suba
 
 #### `subagent/chat-route` — bail
 
-Resolve the optional chat transport used by the standard send_message tool.
+Resolve the optional Web chat tools for the current agent preset.
 
 ```ts cordis-catalog
 /**
- * Resolve the optional chat transport used by the standard send_message tool.
+ * Resolve the optional Web chat tools for the current agent preset.
  * @mode bail
  */
 'subagent/chat-route'(): ChatRoute | undefined

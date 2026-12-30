@@ -1218,6 +1218,32 @@ it('streams a large JSON attachment without applying a metadata response limit t
   expect(f.counters()).toEqual({ localCalls: 0, remoteCalls: 1 })
 })
 
+it('keeps only the policy write receipt during a node qualification change and still cancels it on account revocation', async () => {
+  const f = await fixture()
+  const headers = { cookie: f.cookie, origin: f.base, 'content-type': 'application/json' }
+  const policy = { kind: 'user' as const, id: f.admin.id, enabled: true, revision: '1' }
+  const url = `${f.base}/admin/api/steward/permissions?dshNode=${f.nodeId}`
+  const submit = () => fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...policy, revision: '0' }) })
+  const invalidate = () => f.proxy.invalidate({ nodeId: f.nodeId, userId: f.admin.id })
+  const set = vi.fn(async () => { invalidate(); return policy })
+  f.remoteDeps.stewardAccess = { set, get: async () => { invalidate(); return policy }, list: async () => [] }
+  const saved = await submit()
+  expect(saved.status).toBe(200)
+  expect(await saved.json()).toEqual(policy)
+  const read = await fetch(`${url}&kind=user&id=${f.admin.id}`, { headers })
+  expect(read.status).toBe(409)
+  expect(await read.json()).toEqual({ error: 'node-service/cancelled' })
+  for (const subject of [
+    { userId: f.admin.id }, { nodeId: f.nodeId }, { nodeId: f.nodeId, userId: f.admin.id, restartRuntime: true },
+  ]) {
+    set.mockImplementationOnce(async () => { f.proxy.invalidate(subject); return policy })
+    const revoked = await submit()
+    expect(revoked.status).toBe(409)
+    expect(await revoked.json()).toEqual({ error: 'node-service/cancelled' })
+  }
+  expect(set).toHaveBeenCalledTimes(4)
+})
+
 it('reports the actual center identity and refuses a selected remote computer when forwarding is disabled', async () => {
   const f = await fixture()
   const context = await fetch(`${f.base}/admin/api/deployment/current-node`, { headers: { cookie: f.cookie } })

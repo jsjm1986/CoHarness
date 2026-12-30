@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-28-remote-permissions-and-managed-desktop-startup.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-28-remote-permissions-and-managed-desktop-startup.md
+document:
+  en: 67ba0f4503218d3fd72429143ef50d3a76eaff97
+  zh: 8508b18c637d03ba8e4186a5c9321c58e1f7d99e
+/agent-note-preserve-remote-permission-results-and-select-compatible-managed-desktop-tools:
+  en: 31571261164e8142
+  zh: b7ce0b56a7412fb1
+/agent-note-preserve-remote-permission-results-and-select-compatible-managed-desktop-tools/problem:
+  en: 1ec99fe47dcd06c5
+  zh: 494efcc485d55075
+/agent-note-preserve-remote-permission-results-and-select-compatible-managed-desktop-tools/decision:
+  en: a8e0329f8ed616d1
+  zh: a3fa0269c56de2e7
+/agent-note-preserve-remote-permission-results-and-select-compatible-managed-desktop-tools/alternatives-considered:
+  en: f1128fde1e356e5a
+  zh: 04d75beacb96f7c2
+/agent-note-preserve-remote-permission-results-and-select-compatible-managed-desktop-tools/consequences:
+  en: cb8d0437269bb8e2
+  zh: 43f005805536cc11

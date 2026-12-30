@@ -97,9 +97,15 @@ export function apply(ctx: ClientContext): void {
     {
       downloadFile: async (sessionId, path) => {
         const relative = directoryRelative(path, cwdOf(sessionId))
-        if (relative === undefined || relative === '') return
+        if (relative === undefined || relative === '') throw new Error(t('download.failed'))
         const outcome = await downloadWorkspaceFile(connection, sessionId, relative, { target: targetOf(sessionId) })
         if (!outcome.ok) throw new Error(outcome.message)
+      },
+      canDownload: () => ctx.get('deploymentContext')?.getSnapshot().context?.allowDownloads !== false,
+      canShare: () => ctx.get('artifactShare')?.available() === true,
+      shareFile: (sessionId, path) => {
+        const relative = directoryRelative(path, cwdOf(sessionId))
+        if (relative) ctx.get('artifactShare')?.open({ kind: 'workspace-file', sessionId, path: relative, runtimeTarget: targetOf(sessionId) })
       },
       saveFileToDocuments: (sessionId, path) => {
         const userDocSave = ctx.get('userDocSave')

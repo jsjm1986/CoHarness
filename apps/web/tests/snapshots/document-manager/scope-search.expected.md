@@ -10,7 +10,8 @@
       - img
   - complementary "Document scopes":
     - img
-    - textbox "Find a space or computer"
+    - textbox "Find a space or computer":
+      - /placeholder: Space or computer
     - button "All accessible documents Metadata only":
       - strong: All accessible documents
       - text: Metadata only
@@ -23,7 +24,6 @@
     - button "Personal documents Linux computer":
       - strong: Personal documents
       - text: Linux computer
-    - text: Scopes
     - button "Trash":
       - img
       - text: Trash

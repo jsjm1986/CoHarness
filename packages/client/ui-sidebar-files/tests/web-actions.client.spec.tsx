@@ -32,7 +32,8 @@ describe('FilesBody remote Web row actions and upload', () => {
     const more = view.container.querySelector(`[data-files-path="${ROOT}/README.md"] [data-files-row-more]`) as HTMLButtonElement
     expect(more).not.toBeNull()
 
-    fireEvent.click(more)
+    const row = view.container.querySelector(`[data-files-path="${ROOT}/README.md"] > button`)!
+    expect(fireEvent.contextMenu(row)).toBe(false)
     fireEvent.click(screen.getByText(zh['action.download']))
     expect(downloadFile).toHaveBeenCalledWith(expect.any(String), `${ROOT}/README.md`)
 
@@ -61,16 +62,16 @@ describe('FilesBody remote Web row actions and upload', () => {
     fireEvent.click(more)
     expect(screen.queryByRole('menu')).toBeNull()
 
-    // Download failures surface Error and non-Error messages
+    // Keep the localized download error independent of the upload path.
     downloadFile.mockRejectedValueOnce(new Error('Disk busy'))
     fireEvent.click(more)
     fireEvent.click(screen.getByText(zh['action.download']))
-    expect(await screen.findByText(zh['upload.failed'].replace('{message}', 'Disk busy'))).toBeTruthy()
+    expect(await screen.findByText(zh['download.failed'])).toBeTruthy()
 
     downloadFile.mockRejectedValueOnce('raw-failure')
     fireEvent.click(more)
     fireEvent.click(screen.getByText(zh['action.download']))
-    expect(await screen.findByText(zh['upload.failed'].replace('{message}', 'raw-failure'))).toBeTruthy()
+    expect(await screen.findByText(zh['download.failed'])).toBeTruthy()
   })
 
   it('opens the row menu from the keyboard, returns focus to the file and leaves one tab stop per file', async () => {
@@ -144,11 +145,11 @@ describe('FilesBody remote Web row actions and upload', () => {
     uploadFiles.mockRejectedValueOnce(new Error('Read-only workspace'))
     fireEvent.change(input, { target: { files: [file] } })
     expect(await screen.findByRole('alert')).toBeTruthy()
-    expect(screen.getByText(zh['upload.failed'].replace('{message}', 'Read-only workspace'))).toBeTruthy()
+    expect(screen.getByText(zh['upload.failed'])).toBeTruthy()
 
     uploadFiles.mockRejectedValueOnce('plain-err')
     fireEvent.change(input, { target: { files: [file] } })
-    expect(await screen.findByText(zh['upload.failed'].replace('{message}', 'plain-err'))).toBeTruthy()
+    expect(await screen.findByText(zh['upload.failed'])).toBeTruthy()
 
     // Aborted upload settles silently without refreshing or updating state
     const pendingSuccess = Promise.withResolvers<undefined>()

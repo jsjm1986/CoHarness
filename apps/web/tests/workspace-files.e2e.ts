@@ -29,6 +29,7 @@ const SEED = fileURLToPath(new URL('./snapshots/seeded-history/seed.jsonl', impo
 const CHANGED_EXPECTED = join(SNAPSHOT_DIR, 'changed.expected.md')
 const LINKED_LINE_EXPECTED = join(SNAPSHOT_DIR, 'linked-line.expected.md')
 const MARKDOWN_EXPECTED = join(SNAPSHOT_DIR, 'markdown.expected.md')
+const DOWNLOAD_EXPECTED = join(SNAPSHOT_DIR, 'download.expected.md')
 const HTML_EXPECTED = join(SNAPSHOT_DIR, 'html.expected.md')
 const HTML_TOO_LARGE_EXPECTED = join(SNAPSHOT_DIR, 'html-too-large.expected.md')
 const MODE = webSnapshotMode()
@@ -189,6 +190,12 @@ describe('web e2e: Workspace file browsing and Host change convergence', () => {
       await source.waitFor({ timeout: 10000 })
       expect(await source.getAttribute('contenteditable')).toBe('false')
       expect(await source.textContent()).toContain('const note: string')
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        code.locator('[data-workspace-preview-download]').click(),
+      ])
+      const saved = await readFile(await download.path(), 'utf8')
+      await compareOrRefreshGolden(DOWNLOAD_EXPECTED, [download.suggestedFilename(), saved].join('\n'), MODE)
       await code.getByRole('button', { name: 'Close preview', exact: true }).click()
       await revealConversation()
       expect(await composer.inputValue()).toContain('@source sample.ts')
@@ -416,7 +423,7 @@ describe('web e2e: Workspace file browsing and Host change convergence', () => {
       expect(await page.locator('[data-slot-error]').count()).toBe(0)
       expect(tripwire.pageErrors).toEqual([])
       expect(tripwire.warnings).toEqual([])
-      await assertFixtureInventory(SNAPSHOT_DIR, ['changed.expected.md', 'linked-line.expected.md', 'markdown.expected.md', 'html.expected.md', 'html-too-large.expected.md'])
+      await assertFixtureInventory(SNAPSHOT_DIR, ['changed.expected.md', 'download.expected.md', 'linked-line.expected.md', 'markdown.expected.md', 'html.expected.md', 'html-too-large.expected.md'])
     } catch (error) {
       await saveFailureShot(page, `workspace-files-${responsiveBrowserName}-${name}`)
       throw error

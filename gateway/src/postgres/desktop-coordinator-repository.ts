@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { transaction } from './database.ts'
+import { readInstanceGeneration } from './instance-repository.ts'
+import type { RuntimeTarget } from '../runtime-instance-types.ts'
 import { lockAdministrator } from './administrator-authority.ts'
 import type { PostgresRuntimeContext } from './runtime-context.ts'
-import { DESKTOP_HISTORY_LIMIT, desktopSnapshotPage } from '../desktop-coordinator.ts'
+import { DESKTOP_HISTORY_LIMIT, desktopResourceKey, desktopSnapshotPage } from '../desktop-coordinator.ts'
 import type {
   DesktopCoordinatorRepository,
   DesktopCoordinatorTx,
@@ -81,9 +83,12 @@ interface PgQueueRow {
 }
 
 function resourceOf(organizationId: string, row: PgResourceRow): DesktopResourceRow {
+  const resourceKey = unscopedKey(organizationId, row.resource_key)
+  // Older rows also stored the organization prefix in the node column.
+  const node = unscopedKey(organizationId, row.node)
   return {
-    resourceKey: unscopedKey(organizationId, row.resource_key),
-    node: row.node,
+    resourceKey,
+    node: desktopResourceKey({ node, desktop: row.desktop }) === resourceKey ? node : row.node,
     desktop: row.desktop,
     fencingSeq: Number(row.fencing_seq),
     queueSeq: Number(row.queue_seq),
@@ -130,6 +135,15 @@ class PostgresCoordinatorTx implements DesktopCoordinatorTx {
     private readonly client: PoolClient,
     private readonly organizationId: string,
   ) {}
+
+  async queuedGeneration(resource: DesktopResourceRow, target: RuntimeTarget): Promise<number | undefined> {
+    const { node } = resource
+    if (node.includes('/') || desktopResourceKey(resource) !== resource.resourceKey) {
+      throw new Error('Desktop resource does not match its stored node')
+    }
+    const row = await readInstanceGeneration(this.client, this.organizationId, node, target, 'hold')
+    return row.stoppingOrStopped ? undefined : row.generation
+  }
 
   private key(resourceKey: string): string {
     return scopedKey(this.organizationId, resourceKey)

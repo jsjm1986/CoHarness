@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-28-independent-steward.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-28-independent-steward.md
+document:
+  en: 49d60a439e793a5f2c4056eefedbb157f9bab1e9
+  zh: 58204b11678300f1cb0f3a836d024db390d3a1d5
+/agent-note-a-single-independent-maintenance-runtime-per-computer:
+  en: 3697e2e631de4867
+  zh: 739a6651cad81063
+/agent-note-a-single-independent-maintenance-runtime-per-computer/problem:
+  en: 5ef5a73e56cde2af
+  zh: b20f4a188ff51093
+/agent-note-a-single-independent-maintenance-runtime-per-computer/decision:
+  en: 4acb9a76fdf19efd
+  zh: 3e781a46ebf27659
+/agent-note-a-single-independent-maintenance-runtime-per-computer/alternatives-considered:
+  en: 015382223ff3b096
+  zh: e22f18c09c743531
+/agent-note-a-single-independent-maintenance-runtime-per-computer/consequences:
+  en: 9cff1ee752e8e1e3
+  zh: 38cfdbbb98741193

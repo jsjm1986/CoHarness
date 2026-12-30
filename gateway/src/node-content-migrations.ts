@@ -1,5 +1,7 @@
 /** Independently versioned migrations for dedicated physical content stores. */
 import { nodeContentMigrations,checkedNodeContentVersions,NODE_CONTENT_MIGRATION_LOCK_KEY } from './node-content-manifest.ts'
+import { resolve } from 'node:path'
+import { requireMigrationWorkspace } from './release-admission.ts'
 import { escapeIdentifier } from 'pg'
 import { transaction } from './postgres/database.ts'
 import { NodeContentUnavailable, proveNodeContentVolume, type NodeContentOptions } from './node-content-store.ts'
@@ -11,6 +13,8 @@ import { NodeContentUnavailable, proveNodeContentVolume, type NodeContentOptions
  * @returns the verified schema revision.
  */
 export async function migrateNodeContent(options: NodeContentOptions, directory: string, applicationRole?: string): Promise<number> {
+  requireMigrationWorkspace(resolve(import.meta.dirname, '../..'))
+  requireMigrationWorkspace(resolve(directory, '../../../..'))
   const migrations=await nodeContentMigrations(directory)
   return transaction(options.pool, async tx => {
     await tx.query('SELECT pg_advisory_xact_lock($1)',[NODE_CONTENT_MIGRATION_LOCK_KEY])

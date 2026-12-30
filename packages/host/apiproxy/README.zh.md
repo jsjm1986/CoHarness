@@ -9,6 +9,8 @@ kind: "package-reference"
 
 `session.fork` 的可选字段 `forkPurpose` 只接受 `sidechat`。初始化函数不可用、源会话已归档或属于子智能体时，Host 会拒绝请求。初始化前再次核对写权限。项目成员和管理员均不能查看或处理独立 Host 的恢复标记。
 
+持久化跨对话请求可在 `session.prompt` 中指定 `consultFrom` 和预留的咨询 ID。Host 核验源会话权限，复制到最近一次结束的轮次，只接受发往该分支的排队请求。分支只能调用绑定的回信工具，空闲后归档。历史不足或权限不符时投递失败，原对话收件箱保持不变。
+
 实时助手通知使用不透明的 UUID 关联 ID。同一会话生命周期内的 ID 共享随机命名空间，便于压缩转发复用重复字节。事件顺序和重连游标由帧载荷提供。
 
 所有客户端共用的 API 网关由三部分组成：TypeScript API 约定（`src/api/`，不依赖 Node，可从浏览器导入）、fetch 载体对（`src/fetch/`：宿主侧的 `toFetchHandler`，以及客户端侧的 `AbstractApiClient` 与平台子类）和宿主侧实现（`src/api-proxy.ts`：`createApiProxy` 加上默认导出的 `ApiProxyService` 网关插件，其配置为 `{nativeOpen?, sessionExportCompressionLevel?, coldBlankProbeMaxBytes?, coldSummaryCacheMaxEntries?, coldSummaryCacheMaxBytes?, workspaceFileMaxBytes?, workspaceFileMaxLines?, workspaceFileMaxEntries?, workspaceFileMaxResources?}`，提供 `ctx.apiProxy`）。该包不注册任何路由；HTTP 等载体自行包装 `ctx.apiProxy`。随发行版交付的 Web 组合位于 [`packages/bundle/web-app/cordis.patch.yml`](../../bundle/web-app/cordis.patch.yml)，其默认 Agent（智能体）模型选择属于 base 组合包中的 [`@deepseek-ai/dsh-agent-default-model`](../../core/agent-default-model/README.zh.md)。
@@ -35,7 +37,7 @@ Host 的受管 HTTP 媒体读取沿用相同的会话和目录检查，并在返
 
 `workspaceFiles.renderOffice` 复用文件域的授权、相对路径及版本检查。内容权限探测在查询转换缓存前执行；队列准入后进行有界字节窗口读取，返回前再次核验源文件和权限。结果包含 PDF、缺失字体及转换代次，不暴露 Host 路径或引擎诊断。转换限制由 [Office 提供方](../../document/office-kit/README.zh.md)负责。
 
-`GET`/`HEAD /api/workspaceFiles.download` 与 `POST /api/workspaceFiles.upload` 通过相同的 Session 授权、规范路径包含、符号链接与 `workspace-files/authorize` 校验以流式传输工作区相对文件，不在 RPC JSON 中完整缓冲载荷。`HEAD` 在浏览器开始下载前核验权限与元数据，`POST` 要求 Session 写权限并拒绝目录穿越或符号链接逃逸。`nativeOpen` 拒绝非受信任远程请求，且 `host.describe.canOpenPath` 在非回环请求下返回 `false`。
+`GET`/`HEAD /api/workspaceFiles.download` 与 `POST /api/workspaceFiles.upload` 通过相同的 Session 授权、规范路径包含、符号链接与 `workspace-files/authorize` 校验以流式传输工作区相对文件，不在 RPC JSON 中完整缓冲载荷。`HEAD` 在浏览器开始下载前核验权限与元数据，`POST` 要求 Session 写权限并拒绝目录穿越或符号链接逃逸。`nativeOpen` 拒绝非受信任远程请求，且 `host.describe.canOpenPath` 在非回环请求下返回 `false`。已授权的读取请求通过 `x-dsh-workspace-source` 和 `x-dsh-workspace-version` 响应头标识路径与文件变化。这些值不授予访问权限。
 
 现有 Host 流以 `host/workspace-file-changed` 交付已授权的 Agent 观察，不执行 OS 文件监视。该文件 API 不传输 provider 路径或 `FsTargetKey`。`ApiTransportError.status` 保留 HTTP 401/403/429/503 状态，与 RPC 文件错误分开，且不读取错误响应正文。 Fetch 客户端请求取消被拒绝的响应，但不等待取消确认；HTTP 和流开启回调的失败仍是主要错误，传输所有者继续负责关闭连接。
 
@@ -49,7 +51,7 @@ Host 的受管 HTTP 媒体读取沿用相同的会话和目录检查，并在返
 
 `desktop.status` 和 `desktop.confirm` 使用会话写入授权及部署的交互确认控制器，不启动模型回合。未配置控制器且没有已知的提供方或环境限制时，状态返回 null，写入被拒绝；确认绑定页面显示的根会话、节点和桌面。Host 在异步操作完成后复核访问权限，取消或卸载后不能返回迟到的成功响应。
 
-版本化的准备与受理请求在 `x-dsh-operation-id` 中发送 UUID。新建会话使用草稿意图的 UUID，提交提示与查询受理状态共用提交 UUID。其余版本化请求使用 RPC UUID。普通 RPC 省略该请求头。 预留会话的版本化创建请求可通过 `includeInitialHistory` 同时读取首屏对话。Host 核验会话和工作区后，使用同一账号和 Runtime 代次读取活动会话的尾页。尾页放不进历史响应的大小限制时，客户端仍使用同一会话单独读取。
+版本化的准备与受理请求在 `x-dsh-operation-id` 中发送 UUID。新建会话使用草稿意图的 UUID。持久提示的提交、回执查询和标签页恢复共用请求 ID，长度为 1 至 256 个 UTF-16 码元。若此 ID 为 UUID，请求头沿用它。其余版本化请求使用 RPC UUID。普通 RPC 省略该请求头。 预留会话的版本化创建请求可通过 `includeInitialHistory` 同时读取首屏对话。Host 核验会话和工作区后，使用同一账号和 Runtime 代次读取活动会话的尾页。尾页放不进历史响应的大小限制时，客户端仍使用同一会话单独读取。
 
 Fetch 载体将 [Connection 历史上限](../../client/connection/README.zh.md#host-configuration) 应用于无游标且采用 `detail: 'conversation'` 的准备页。更早的页面和完整详情继续使用普通历史分页。恢复已保存的个人根会话时，调用方可请求 `restoreSelection: true`。会话处于活动状态、可见且具有工作目录时，Host 可以在有界尾页中附带 `restoredSelection`。
 
@@ -145,6 +147,8 @@ Mux 与 Host stream 仅合并尚未完成的授权请求。每批发布都会复
 Host 用 `promptReceiptLookupTimeoutMs`（默认 30,000 毫秒）限制 `session.promptStatus` 对归档回执的扫描时间。存储未在该时限内返回时，响应为 `prompt-durability-unavailable`。只有扫描到归档输入历史末尾时才返回 `unknown`。
 
 在 `session.promptStatus` 中传入 `watch` 可凭原参与人的回执观察已确认的活动跨对话任务。宿主在返回状态和游标前再次核验读取权限和提交者身份。只有指定的项目账号能看到待处理的私有审批。观察任务不读取归档历史、不重复刷盘、不启动智能体。只有实际消费该任务的轮次才能将它标记为完成。内存中没有对应回执时返回 `unknown`，先前已持久化的受理记录不受影响。任务自入队起跟踪，回执确认前发生的取消仍会生效。重试同一回执不会重新创建已回收的状态。
+
+`question/requested` 帧中的 `approval` 意图携带可选操作的原始标签，还可以附带多语言文案。文案映射包含英文作为回退。无论显示哪种语言，应答都返回原始选项标签。阻塞式选择也可提供 `displayQuestion`，同样以英文回退。选项可通过 `displayDescription` 单独提供多语言说明。
 
 会话模型选择属于会话领域约定。`session.models` 将当前 `ModelSelection` 与按提供方分组的建议性模型、精确模型的推理元数据和逐提供方查询失败记录分开返回。该选择可能不在这些分组中，也绝不会作为合成行注入；客户端可以提示用户作出另一项选择，而无需把目录变成路由白名单。`session.selectModel` 校验由适配器持有的可选推理强度，并指定下次组装提示词时使用的完整选择。目录成员关系不构成校验：适配器可以解析未列出的模型，而不可用的提供方或不受支持的推理强度会返回 `model-unavailable`。`session.models` 还会报告 `routable`，即当前是否有适配器为所选提供方提供服务。该值刻意不从分组推导，因为适配器可以服务未公布的模型。`session.prompt` 会依据同一事实，在开启轮次之前以 `model-unavailable` 拒绝；客户端禁用 composer 只是提示性设计，这个方法始终可被调用。模型选择投影的 `lastUsed` 保留实际推理档位。`next` 优先采用待生效选择，否则省略适配器补出的默认档位。
 

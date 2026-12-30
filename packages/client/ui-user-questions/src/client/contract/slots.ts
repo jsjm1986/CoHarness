@@ -603,6 +603,7 @@ export type QuestionComposerProps =
   & PropsRenderSlots<'conversation.plan-review.actions'>
   & InjectFace<{
     keyedHooks: { questionCard: (key: string) => PendingQuestion | undefined }
+    resolveText: (text: { en: string; [locale: string]: string }) => string
     appendToDraft: (text: string) => boolean
   }>
   & { matched: QuestionWait }

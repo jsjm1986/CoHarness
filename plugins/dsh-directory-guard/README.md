@@ -6,6 +6,8 @@ An out-of-tree dsh plugin bundle that enforces per-user directory permissions **
 
 File patches and Office tools authorize the canonical paths selected by their filesystem provider before inspecting or changing any file. Workspace file RPCs use the same grants through the Host `workspace-files/authorize` event. The listener checks the canonical provider path before metadata or content is read and returns `FS_PERMISSION_DENIED` outside every grant. It is removed with the tool listener on plugin disposal. This closes the read path independently of model tools; it does not add a second grant store.
 
+Develop this private plugin inside the checkout. Its npm lock points to the local workspace packages for required Host peers. The deployed Host supplies those services at runtime. Both directory pickers are direct dependencies. The Gateway runtime peer remains optional.
+
 ## What it does
 
 - Checks known tool paths before approval and again at the final tool guard. Structured file tools authorize the resolved target immediately before file access.
@@ -36,7 +38,9 @@ The local filesystem and grant loader use the host filesystem’s canonical path
 
 ## Boundary (honest limits)
 
-While a forwarded task or result is the latest instruction, the guard permits reads of granted files, signed replies and, for results, `wait_threads`. Commands, edits, history searches and delegation require a direct instruction in this conversation. The normal directory checks still apply to reads.
+Forwarded work permits reads of granted files, signed replies through `send_thread_message` and, on results, `wait_threads`. The messaging plugin can resolve the original bare title to a signed follow-up address. A consultation branch permits only the reply tool.
+
+For a Gateway-signed change between the same user’s chats, `write`, `edit` and `str_replace_editor` must resolve inside the destination chat’s physical working directory and match a read-write grant. A writable sibling directory remains out of scope. An unsigned task, a result or a round extension grants no writes. Commands, history searches and delegation require a direct instruction in the destination chat.
 
 For direct instructions the gate covers the **structured-path fs tools** above. It intentionally does **not** parse `bash` (arbitrary `cd`/commands) or the workspace/host API surface (`workspace.create`, `host.listDirectory`). Those are bounded by:
 

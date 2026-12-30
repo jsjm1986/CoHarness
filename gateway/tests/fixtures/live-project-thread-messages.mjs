@@ -69,14 +69,14 @@ export async function verifyProjectThreads(fixture) {
     await observeCapacity()
     const id = await create(cookie, 'project')
     const instructions = '调度台账：东区有148箱，西区有111箱，各区各冻结12箱。后续只按工单所在区域计算可发箱数，'
-      + '用 send_message 向消息头指定地址回报原工单号和阿拉伯数字。不要提及另一工单。现在只确认接手，不调用工具。'
+      + '用 send_thread_message 向消息头指定地址回报原工单号和阿拉伯数字。不要提及另一工单。现在只确认接手，不调用工具。'
     await rpc(cookie, 'session.prompt', input(id, instructions))
     await until(cookie, id, settled)
     return id
   }
   async function submit(cookie, target, ticket, area) {
     const id = await create(cookie, 'project')
-    const request = input(id, '请只调用一次 send_message 向 ' + target + ' 派单，必须附上工单号 ' + ticket
+    const request = input(id, '请只调用一次 send_thread_message 向 ' + target + ' 派单，必须附上工单号 ' + ticket
       + '。请对方只基于本对话台账核对' + area + '可发多少箱，附工单号回信。你没有台账，不能推断。'
       + '提交后结束当前轮次，收到回信后汇报。不要重试或调用包括 wait_threads 在内的其他工具。')
     await rpc(cookie, 'session.prompt', request)

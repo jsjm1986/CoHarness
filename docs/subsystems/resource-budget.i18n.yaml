@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/resource-budget.md
 document:
-  en: 626ae1d3733a9c5b590cff0a20d2608f18ee5cf5
-  zh: 25c7b47cfdd72921ebc0c91e4b62a730df0f9a3a
+  en: 3e20ef000feabe3f42313a0c96bdfa0a18c9129f
+  zh: 8473d49b71efcbf30b9b85b0e6e680cfc23caac6
 /resource-admission:
   en: 2955dd3350363920
   zh: 0546df41ca73a19c
 /resource-admission/permit-records:
-  en: 3be25ad75e6f6de3
-  zh: e2229c93a121379e
+  en: f75213603f556e29
+  zh: 19fe93d85415ba50

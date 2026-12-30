@@ -17,6 +17,24 @@ export class ResourceAccessError extends Error {
 /** Qualification lanes backed by a shared `<resource>_access_policies` table. */
 export type ResourceLane = 'desktop' | 'terminal' | 'ssh' | 'plugin' | 'steward' | 'memory'
 
+const permissionRoutes = new Map<string, ResourceLane>([
+  ['/admin/api/desktops/permissions', 'desktop'],
+  ['/admin/api/terminals/permissions', 'terminal'],
+  ['/admin/api/ssh/permissions', 'ssh'],
+  ['/admin/api/plugins/permissions', 'plugin'],
+  ['/admin/api/steward/permissions', 'steward'],
+  ['/admin/api/memory/permissions', 'memory'],
+])
+
+/**
+ * Identify the revisioned decisions served by ResourceAccess.
+ * @param pathname - exact Admin URL path without its query.
+ * @returns the resource whose decision the route reads or writes, if any.
+ */
+export function permissionLane(pathname: string): ResourceLane | undefined {
+  return permissionRoutes.get(pathname)
+}
+
 /**
  * Validate owner coordinates received from an administrative API.
  * @param kind - requested account or project scope.

@@ -1,13 +1,16 @@
 {"label":"body cannot select control policy","status":400,"state":"ready","generation":1,"stops":0,"starts":0,"dataRetained":true,"operations":0}
 {"label":"exact central stop retains the Steward Runtime","status":409,"state":"ready","generation":1,"stops":0,"starts":0,"dataRetained":true,"operations":0}
 {"label":"legacy central stop retains the Steward Runtime","status":409,"state":"ready","generation":1,"stops":0,"starts":0,"dataRetained":true,"operations":0}
-{"label":"stale exact restart","status":409,"state":"ready","generation":1,"stops":0,"starts":0,"dataRetained":true,"operations":0}
-{"label":"exact central restart replaces an incompatible Runtime","status":200,"state":"ready","generation":2,"stops":1,"starts":1,"dataRetained":true,"operations":0}
-{"label":"project confirmation cannot restart a newer generation","status":409,"state":"ready","generation":2,"stops":1,"starts":1,"dataRetained":true,"operations":0}
-{"label":"exact central restart retains a compatible Runtime","status":409,"state":"ready","generation":2,"stops":1,"starts":1,"dataRetained":true,"operations":0}
-{"label":"project cannot retire","status":400,"state":"ready","generation":2,"stops":1,"starts":1,"dataRetained":true,"operations":0}
-{"label":"central deletion remains protected","status":409,"state":"ready","stops":1,"starts":1,"dataRetained":true}
-{"label":"revoked administrator stop","status":403,"state":"ready","generation":2,"stops":1,"starts":1,"dataRetained":true,"operations":0}
-{"label":"exact central start reuses the compatible Runtime","status":200,"state":"ready","generation":2,"stops":1,"starts":1,"dataRetained":true,"operations":0}
-{"label":"restart withdrawal after approved stop","status":403,"state":"stopped","generation":2,"stops":2,"starts":1,"dataRetained":true,"operations":0}
-{"label":"personal retirement keeps destructive policy and data","status":200,"retired":true,"stops":2,"starts":1,"dataRetained":true,"operations":0}
+{"label":"exact restart leaves maintenance running","status":409,"state":"ready","generation":1,"stops":0,"starts":0,"dataRetained":true,"operations":0}
+{"label":"exact start cannot adopt maintenance","status":409,"state":"ready","generation":1,"stops":0,"starts":0,"dataRetained":true,"operations":0}
+{"label":"legacy restart leaves maintenance running","status":409,"state":"ready","generation":1,"stops":0,"starts":0,"dataRetained":true,"operations":0}
+{"label":"legacy start cannot adopt maintenance","status":409,"state":"ready","generation":1,"stops":0,"starts":0,"dataRetained":true,"operations":0}
+{"label":"project cannot retire","status":400,"state":"ready","generation":1,"stops":0,"starts":0,"dataRetained":true,"operations":0}
+{"label":"central deletion remains protected","status":409,"state":"ready","stops":0,"starts":0,"dataRetained":true}
+{"label":"revoked administrator stop","status":403,"state":"ready","generation":1,"stops":0,"starts":0,"dataRetained":true,"operations":0}
+{"label":"exact central start launches an ordinary Runtime","status":200,"state":"ready","generation":2,"stops":0,"starts":1,"dataRetained":true,"operations":0}
+{"label":"project confirmation cannot restart a newer generation","status":409,"state":"ready","generation":2,"stops":0,"starts":1,"dataRetained":true,"operations":0}
+{"label":"exact central start reuses the compatible Runtime","status":200,"state":"ready","generation":2,"stops":0,"starts":1,"dataRetained":true,"operations":0}
+{"label":"exact central restart replaces the ordinary Runtime","status":200,"state":"ready","generation":3,"stops":1,"starts":2,"dataRetained":true,"operations":0}
+{"label":"restart withdrawal after approved stop","status":403,"state":"stopped","generation":3,"stops":2,"starts":2,"dataRetained":true,"operations":0}
+{"label":"personal retirement keeps destructive policy and data","status":200,"retired":true,"stops":2,"starts":2,"dataRetained":true,"operations":0}

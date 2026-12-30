@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/tool-catalog.md
 document:
-  en: 87b5c3b82c977daa6a264a2bb1dd0596ba832873
-  zh: a926da5f37d52dc2281db3bbb452b74059dcf9eb
+  en: 3e8e08d33404054d5a94f3b2a7a1b97fd71540a0
+  zh: e72b4df700c2ba54d449d13b7dd4c73b476f4971
 /:
   en: 0be8ffbf23193557
   zh: ce2c69aa86875171
@@ -12,8 +12,8 @@ document:
   en: ddbe8316ec6b1363
   zh: b2d705c03641df84
 /tool-schema-catalog/tool-package-map:
-  en: 05fa84d922a213d4
-  zh: 04a097867a072ea4
+  en: c865e3c26971dda8
+  zh: 8aacd6754595f24b
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -201,20 +201,23 @@ document:
   en: 5bcfc051e364df29
   zh: b77e60c123800eb1
 /tool-schema-catalog/deepseek-ai-dsh-tool-schedule/schedule-update:
-  en: 45d923d180524d8d
-  zh: f1774cad4dc26e52
+  en: 010403b878e29b7e
+  zh: 9cc51e0b7a74fa35
 /tool-schema-catalog/deepseek-ai-dsh-tool-browser-profile:
   en: 418e3c10917a7a9a
   zh: 418e3c10917a7a9a
+/tool-schema-catalog/deepseek-ai-dsh-tool-browser-profile/browser-action:
+  en: ea4e61e76c7c6442
+  zh: aa1653f229885ec8
 /tool-schema-catalog/deepseek-ai-dsh-tool-browser-profile/browser-profile-handoff:
-  en: 064a35579de5f42c
-  zh: 30de6653c9b68ad0
+  en: 79d99389b5ee8f57
+  zh: c94f5716cf6036a9
 /tool-schema-catalog/deepseek-ai-dsh-tool-browser-profile/browser-profile-list:
-  en: 3c7e79fad704c1ec
-  zh: 49e7b009339a70ee
+  en: 1e8712c78c32b0b4
+  zh: a76e6cc200ec0e16
 /tool-schema-catalog/deepseek-ai-dsh-tool-browser-profile/browser-profile-use:
-  en: 6ed6131d73337409
-  zh: eeaf312273d37a9a
+  en: 2bcecfe4934e48fc
+  zh: 812565e9e296b594
 /tool-schema-catalog/deepseek-ai-dsh-tool-lsp:
   en: 32982123b1f0e5bc
   zh: 32982123b1f0e5bc
@@ -317,9 +320,12 @@ document:
 /tool-schema-catalog/deepseek-ai-dsh-thread-messaging:
   en: 85b88a1f33902171
   zh: 85b88a1f33902171
+/tool-schema-catalog/deepseek-ai-dsh-thread-messaging/send-thread-message:
+  en: e185c44490fa1686
+  zh: 882d6080f72579c2
 /tool-schema-catalog/deepseek-ai-dsh-thread-messaging/wait-threads:
-  en: 5269255a700c83eb
-  zh: a69edd99872ca29a
+  en: 725cf982c290a780
+  zh: b471d9c2c7bd7eda
 /tool-schema-catalog/deepseek-ai-dsh-tool-jobs:
   en: 9be673b1604d0114
   zh: 9be673b1604d0114

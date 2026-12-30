@@ -9,6 +9,7 @@
  * completeRestore} while administrators drive {@link enterMaintenance},
  * {@link exitMaintenance}, and {@link setNodeStatus} from the admin API.
  */
+import type { PoolClient } from 'pg'
 import { transaction, type Queryable } from './database.ts'
 import { publicNumber, type PostgresRuntimeContext } from './runtime-context.ts'
 import { CollaborationDeniedError } from '../collaboration.ts'
@@ -93,6 +94,13 @@ export class MaintenanceError extends Error {
   constructor(readonly status: 400 | 404 | 409 | 503, message: string, options?: ErrorOptions) { super(message, options) }
 }
 
+/** Current organization decision observed while rejecting a superseded startup assignment. */
+export class GatewayWindowError extends MaintenanceError {
+  constructor(readonly verdict: 'open' | 'maintenance', readonly maintenanceEpoch: bigint) {
+    super(503, 'maintenance')
+  }
+}
+
 interface ControlRow {
   mode: ClusterMode
   maintenance_epoch: string
@@ -132,6 +140,49 @@ async function ensureControl(queryable: Queryable, organizationId: string): Prom
   )
 }
 
+/**
+ * Local cleanup may release its kernel lease on this error but must keep the original file for recovery.
+ * Other database errors do not establish that the process lost its generation.
+ */
+export class GatewayWriteEpochError extends Error {
+  constructor(message = 'PostgreSQL write epoch advanced past this process; restart onto the restored snapshot') {
+    super(message)
+    this.name = 'GatewayWriteEpochError'
+  }
+}
+
+/**
+ * Hold the organization's write epoch before locking node resources, until the caller commits.
+ * @param client - Checked-out client in the writer's transaction.
+ * @param organizationId - Tenant whose control row governs the write.
+ * @param baseline - Write epoch read before loading process state.
+ * @param purpose - Initial control setup may create the first row. Settlement can drain during maintenance.
+ *   Admission requires serving mode. Restore excludes all three.
+ * @param window - Require the maintenance epoch confirmed by the scheduling heartbeat for startup writes.
+ * @returns The admitted mode, with the matching row locked through commit or rollback.
+ * @throws If the control row is missing, restoring, from another epoch or closed for admission.
+ */
+export async function lockGatewayWriteEpoch(
+  client: PoolClient, organizationId: string, baseline: bigint, purpose: 'initialize' | 'settle' | 'admit', window?: bigint,
+): Promise<'serving' | 'maintenance'> {
+  const read = async () => (await client.query<{ write_epoch: string; maintenance_epoch: string; mode: ClusterMode }>(
+    'SELECT write_epoch::text,maintenance_epoch::text,mode FROM harness.cluster_control WHERE organization_id=$1 FOR SHARE', [organizationId],
+  )).rows[0]
+  let row = await read()
+  if (!row && purpose === 'initialize' && baseline === 1n) {
+    await ensureControl(client, organizationId)
+    row = await read()
+  }
+  if (!row) throw new GatewayWriteEpochError('PostgreSQL write epoch is missing')
+  if (BigInt(row.write_epoch) !== baseline) throw new GatewayWriteEpochError()
+  if (row.mode === 'restoring') throw new GatewayWriteEpochError('PostgreSQL restore in progress')
+  if ((purpose === 'admit' && row.mode !== 'serving') || (window !== undefined && BigInt(row.maintenance_epoch) !== window)) {
+    if (window !== undefined) throw new GatewayWindowError(row.mode === 'serving' ? 'open' : 'maintenance', BigInt(row.maintenance_epoch))
+    throw new MaintenanceError(503, 'maintenance')
+  }
+  return row.mode
+}
+
 function operationView(row: Record<string, unknown>): DeploymentOperationView {
   return {
     id: String(row.id),
@@ -147,7 +198,16 @@ function operationView(row: Record<string, unknown>): DeploymentOperationView {
   }
 }
 
+function requireHeartbeatLimit(staleHeartbeatMs: number): void {
+  if (!Number.isSafeInteger(staleHeartbeatMs) || staleHeartbeatMs < 1) {
+    throw new RangeError('staleHeartbeatMs must be a positive safe integer')
+  }
+}
+
 export class PostgresMaintenanceService {
+  // Skip only the initial insert probe. The heartbeat statement checks the database generation on every report.
+  private initialControlReady = false
+
   /**
    * @param context - database and organization owned by this Gateway
    * @param staleHeartbeatMs - heartbeat age at which a node stops counting as a live writer
@@ -156,9 +216,7 @@ export class PostgresMaintenanceService {
     private readonly context: PostgresRuntimeContext,
     private readonly staleHeartbeatMs: number,
   ) {
-    if (!Number.isSafeInteger(staleHeartbeatMs) || staleHeartbeatMs < 1) {
-      throw new RangeError('staleHeartbeatMs must be a positive safe integer')
-    }
+    requireHeartbeatLimit(staleHeartbeatMs)
   }
 
   /** Resolve the HTTP-facing public user number to the internal actor uuid. */
@@ -216,6 +274,22 @@ export class PostgresMaintenanceService {
     }
   }
 
+  /**
+   * Publish this node's public assertion key only in the database generation that loaded it.
+   * @param publicKey - Public key used by other Gateways for forwarded requests.
+   * @param baseline - Write epoch read at startup.
+   * @returns Completion after the exact node update commits.
+   */
+  async publishPrincipalKey(publicKey: string, baseline: bigint): Promise<void> {
+    const { pool, organizationId, nodeId } = this.context
+    await transaction(pool, async client => {
+      await lockGatewayWriteEpoch(client, organizationId, baseline, 'initialize')
+      const updated = await client.query('UPDATE harness.compute_nodes SET principal_public_key=$3 WHERE organization_id=$1 AND id=$2',
+        [organizationId, nodeId, publicKey])
+      if (updated.rowCount !== 1) throw new Error('Gateway key publication lost its compute node')
+    })
+  }
+
   /** Read the current control row without opening the gate; used by the heartbeat loop. */
   async currentWriteEpoch(): Promise<bigint> {
     const control = await readControl(this.context.pool, this.context.organizationId)
@@ -250,8 +324,13 @@ export class PostgresMaintenanceService {
    * @param observedMaintenanceEpoch - epoch last returned by {@link writeGate}
    * @param inflightWrites - mutating requests and fenced background tasks
    *   currently executing on this node
-   * @param baselineWriteEpoch - optional data generation for this serving Gateway's heartbeat.
+   * @param baselineWriteEpoch - startup generation for the serving Gateway. A supplied generation
+   *   locks the organization's control row through commit. Generation 1 initializes a missing row
+   *   in the same transaction as the first successful report.
    * @param release - running release and its process boot ID once Gateway startup completes.
+   *   The heartbeat and release observation commit together. A boot ID can refresh its maintenance
+   *   acknowledgment but cannot change its organization, node, release or startup write epoch.
+   * @throws If the report loses its node or write epoch, or the boot ID belongs to another operation.
    */
   async heartbeat(
     observedMaintenanceEpoch: bigint, inflightWrites: number, baselineWriteEpoch?: bigint,
@@ -263,29 +342,105 @@ export class PostgresMaintenanceService {
            maintenance_applied_epoch=GREATEST(maintenance_applied_epoch,$3),
            inflight_writes=$4
        WHERE organization_id=$1 AND id=$2
-         AND ($5::bigint IS NULL OR COALESCE((SELECT write_epoch FROM harness.cluster_control WHERE organization_id=$1),1)=$5)`
+         AND ($5::bigint IS NULL OR (
+           SELECT write_epoch FROM harness.cluster_control WHERE organization_id=$1 FOR SHARE
+         )=$5)`
     const args = [this.context.organizationId, this.context.nodeId, observedMaintenanceEpoch.toString(), inflightWrites,
       baselineWriteEpoch?.toString() ?? null]
-    const updated = release === undefined
-      ? await this.context.pool.query(heartbeat, args)
-      : await this.context.pool.query(
-        `WITH heartbeat AS (${heartbeat} RETURNING last_heartbeat_at),
+    const lostNode = 'maintenance heartbeat lost its compute node or write epoch'
+    const initialize = baselineWriteEpoch === 1n && !this.initialControlReady
+    const report = async (client: Queryable) => {
+      if (initialize) {
+        const missing = await client.query(
+          `SELECT 1 FROM harness.compute_nodes WHERE organization_id=$1 AND id=$2
+             AND NOT EXISTS (SELECT 1 FROM harness.cluster_control WHERE organization_id=$1)`,
+          [this.context.organizationId, this.context.nodeId],
+        )
+        if (missing.rowCount === 1) await ensureControl(client, this.context.organizationId)
+      }
+      if (release === undefined) {
+        const updated = await client.query(heartbeat, args)
+        if (updated.rowCount !== 1) throw new Error(lostNode)
+        return
+      }
+
+      // ON CONFLICT can skip a row without raising an error. Check both writes before committing.
+      const updated = await client.query<{ registered: boolean }>(
+        `WITH heartbeat AS (${heartbeat} AND name::text=$8::text RETURNING last_heartbeat_at),
           observed AS (
             INSERT INTO harness.deployment_operations AS operation
               (id,organization_id,kind,status,node_name,detail,started_at,finished_at)
             SELECT $6,$1,'apply','completed',$8,jsonb_build_object(
               'releaseNodeId',$2::uuid,'coharnessRelease',$7::jsonb,
+              'releaseWriteEpoch',$5::bigint::text,'releaseMaintenanceEpoch',$3::bigint::text,
               'releaseObservedAt',last_heartbeat_at,'releaseHeartbeat',EXTRACT(EPOCH FROM last_heartbeat_at)
             ),last_heartbeat_at,last_heartbeat_at
             FROM heartbeat
             ON CONFLICT (id) DO UPDATE SET detail=EXCLUDED.detail
-            WHERE operation.organization_id=EXCLUDED.organization_id AND operation.kind='apply'
-              AND operation.detail->'releaseNodeId'=EXCLUDED.detail->'releaseNodeId'
+            WHERE operation.organization_id=EXCLUDED.organization_id AND operation.node_name=EXCLUDED.node_name
+              AND operation.kind='apply' AND operation.status='completed'
+              AND operation.created_by IS NULL AND operation.error IS NULL
+              AND operation.started_at=operation.created_at AND operation.finished_at=operation.started_at
+              AND jsonb_typeof(operation.detail->'releaseObservedAt')='string'
+              AND jsonb_typeof(operation.detail->'releaseHeartbeat')='number'
+              AND jsonb_typeof(operation.detail->'releaseMaintenanceEpoch')='string'
+              AND operation.detail - 'releaseObservedAt' - 'releaseHeartbeat' - 'releaseMaintenanceEpoch'
+                  = EXCLUDED.detail - 'releaseObservedAt' - 'releaseHeartbeat' - 'releaseMaintenanceEpoch'
+            RETURNING id
           )
-          SELECT 1 FROM heartbeat`,
+          SELECT EXISTS (SELECT 1 FROM observed) AS registered FROM heartbeat`,
         [...args, release.bootId, JSON.stringify(release.value), this.context.nodeName],
       )
-    if (updated.rowCount !== 1) throw new Error('maintenance heartbeat lost its compute node or write epoch')
+      if (updated.rowCount !== 1) throw new Error(lostNode)
+      if (!updated.rows[0]!.registered) throw new Error('maintenance heartbeat conflicts with an existing operation')
+    }
+    if (!initialize && release === undefined) return report(this.context.pool)
+    await transaction(this.context.pool, report)
+    if (initialize) this.initialControlReady = true
+  }
+
+  /**
+   * Check the selected Gateway and all writers in one read-only database snapshot.
+   * A stopped or isolated peer can satisfy ordinary maintenance. The switch target needs
+   * its own report strictly after the latest control update, including a completed restore.
+   * @param otherStaleMs - required positive heartbeat limit in milliseconds from the other release.
+   * @returns Both control epochs when writers are quiescent and this target has acknowledged
+   *   the exact maintenance epoch, or undefined when those observations are unavailable.
+   */
+  async releaseSwitchEpochs(
+    otherStaleMs: number,
+  ): Promise<Pick<ClusterState, 'maintenanceEpoch' | 'writeEpoch'> | undefined> {
+    requireHeartbeatLimit(otherStaleMs)
+    const { pool, organizationId, organizationSlug, nodeId, nodeName } = this.context
+    return transaction(pool, async client => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+      const state = await this.stateWithin(client, true, organizationId, otherStaleMs)
+      if (state.mode !== 'maintenance' || !state.writersQuiesced) return
+      const target = state.nodes.find(node => node.nodeId === nodeId)
+      if (!target?.release?.current || target.name !== nodeName || target.status !== 'active' || target.externallyFenced
+        || target.maintenanceAppliedEpoch !== state.maintenanceEpoch || target.inflightWrites !== 0 || target.activeRuntimes !== 0) return
+
+      // Compare native timestamps before any driver or millisecond rounding.
+      const current = await client.query<{ matches: boolean | null }>(
+        `SELECT report.status='completed' AND report.node_name=n.name AND report.created_by IS NULL
+             AND report.error IS NULL AND report.started_at=report.created_at AND report.finished_at=report.started_at
+             AND report.detail->'releaseWriteEpoch'=to_jsonb(c.write_epoch::text)
+             AND report.detail->'releaseMaintenanceEpoch'=to_jsonb(c.maintenance_epoch::text) AS matches
+           FROM harness.organizations o
+           JOIN harness.compute_nodes n ON n.organization_id=o.id
+           JOIN harness.cluster_control c ON c.organization_id=o.id
+           JOIN harness.deployment_operations report ON report.organization_id=o.id AND report.kind='apply'
+             AND report.detail->'releaseNodeId'=to_jsonb(n.id)
+             AND report.detail->'releaseHeartbeat'=to_jsonb(EXTRACT(EPOCH FROM n.last_heartbeat_at))
+         WHERE o.id=$1 AND o.slug::text=$2 AND o.status='active' AND n.id=$3
+           AND n.last_heartbeat_at>c.updated_at
+           AND n.last_heartbeat_at BETWEEN statement_timestamp()-$4::bigint*interval '1 millisecond' AND statement_timestamp()
+         LIMIT 2`,
+        [organizationId, organizationSlug, nodeId, Math.min(this.staleHeartbeatMs, otherStaleMs)],
+      )
+      if (current.rowCount !== 1 || !current.rows[0]?.matches) return
+      return { maintenanceEpoch: state.maintenanceEpoch, writeEpoch: state.writeEpoch }
+    })
   }
 
   /** Cluster mode plus per-node convergence for the admin API and the applier. */
@@ -339,7 +494,10 @@ export class PostgresMaintenanceService {
     }))
   }
 
-  private async stateWithin(queryable: Queryable, physicalIsolation = true, organizationId = this.context.organizationId): Promise<ClusterState> {
+  private async stateWithin(
+    queryable: Queryable, physicalIsolation = true, organizationId = this.context.organizationId,
+    otherStaleMs = this.staleHeartbeatMs,
+  ): Promise<ClusterState> {
     const control = await readControl(queryable, organizationId)
     const nodes = await queryable.query<{
       id: string
@@ -379,7 +537,10 @@ export class PostgresMaintenanceService {
     const epoch = BigInt(control.maintenance_epoch)
     let quiesced = true
     const views = nodes.rows.map((row): ClusterNodeView => {
-      const fresh = row.heartbeat_age_ms !== null && row.heartbeat_age_ms <= this.staleHeartbeatMs
+      // An offline peer loses its acknowledgment requirement only when stale for both releases.
+      // Other peers must still be fresh for both. Ordinary maintenance supplies a single limit.
+      const limit = row.status === 'offline' ? Math.max(this.staleHeartbeatMs, otherStaleMs) : Math.min(this.staleHeartbeatMs, otherStaleMs)
+      const fresh = row.heartbeat_age_ms !== null && row.heartbeat_age_ms <= limit
       const applied = BigInt(row.maintenance_applied_epoch) >= epoch
       const inflight = Number(row.inflight_writes)
       // Only a node that has never reported can still have the initial unknown count.
@@ -418,10 +579,16 @@ export class PostgresMaintenanceService {
     }
   }
 
+  // Expire only unspent grants. Active reservations and queue positions survive maintenance.
+  private async discardStartCredits(client: Queryable): Promise<void> {
+    await client.query('UPDATE harness.node_resource_state SET credits=0 WHERE organization_id=$1 AND credits>0',
+      [this.context.organizationId])
+  }
+
   /**
    * Enter maintenance: bump the epoch every writer must acknowledge before a
-   * restore or apply window opens. Idempotent while maintenance or restoring
-   * is already active so a second administrator cannot reset the clock.
+   * restore or apply window opens. A repeated request preserves the epoch and
+   * entry time but requires a fresh release report after the control update.
    * @param actor - current administrator retained through commit, or explicit null for the trusted applier
    * @param reason - operator-supplied window note recorded on the control row
    * @returns the accepted maintenance state before a subsequent transition can commit.
@@ -429,9 +596,10 @@ export class PostgresMaintenanceService {
   async enterMaintenance(actor: number | null, reason?: string): Promise<ClusterState> {
     return this.administrationTransaction(actor, async (client, actorUserId) => {
       const prior = await this.lockControl(client)
+      // The next statement starts after lock acquisition. The transaction may predate a concurrent report.
       await client.query(
         `INSERT INTO harness.cluster_control(organization_id,mode,maintenance_epoch,reason,actor_user_id,entered_at,updated_at)
-         VALUES($1,'maintenance',1,$2,$3,now(),now())
+         VALUES($1,'maintenance',1,$2,$3,now(),statement_timestamp())
          ON CONFLICT (organization_id) DO UPDATE SET
            mode = CASE WHEN harness.cluster_control.mode = 'serving' THEN 'maintenance' ELSE harness.cluster_control.mode END,
            maintenance_epoch = CASE WHEN harness.cluster_control.mode = 'serving'
@@ -440,9 +608,10 @@ export class PostgresMaintenanceService {
            reason = CASE WHEN harness.cluster_control.mode = 'serving' THEN $2 ELSE harness.cluster_control.reason END,
            actor_user_id = CASE WHEN harness.cluster_control.mode = 'serving' THEN $3 ELSE harness.cluster_control.actor_user_id END,
            entered_at = CASE WHEN harness.cluster_control.mode = 'serving' THEN now() ELSE harness.cluster_control.entered_at END,
-           updated_at = now()`,
+           updated_at = EXCLUDED.updated_at`,
         [this.context.organizationId, reason ?? null, actorUserId],
       )
+      if (prior.mode !== 'restoring') await this.discardStartCredits(client)
       if (prior.mode === 'serving') {
         await this.insertOperation('enter-maintenance', 'completed', actorUserId, { reason: reason ?? null }, undefined, client)
       }
@@ -514,6 +683,7 @@ export class PostgresMaintenanceService {
         [this.context.organizationId],
       )
       if (updated.rowCount !== 1) throw new MaintenanceError(409, 'restore-complete-conflict')
+      await this.discardStartCredits(client)
       if (backupId !== undefined) {
         await client.query(
           `UPDATE harness.backup_records SET status='restored', restored_at=now()

@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-会话领域：骨架（标题栏／标签页／编辑器／空状态）、聊天视图（分组步骤摘要流、流式尾部隔离与轮次状态）、编辑器 dock（与输入区一同 sticky 的会话统计行）、输入区 dock（队列行加 todo 计划条）、详情壳层，以及按 scope 寻址的 ConversationController。工具展示属于 [`ui-tool`](../ui-tool/README.zh.md)。 每个输入框由会话作用域和对话插件共同持有。任一方卸载时会移除输入监听并释放草稿租约。视口会等待依赖插件清理完毕，再释放暂存窗格。
+会话领域：骨架（标题栏／标签页／编辑器／空状态）、聊天视图（分组步骤摘要流、流式尾部隔离与轮次状态）、编辑器 dock（与输入区一同 sticky 的会话统计行）、输入区 dock（队列行加 todo 计划条）、详情壳层，以及按 scope 寻址的 ConversationController。工具展示属于 [`ui-tool`](../ui-tool/README.zh.md)。 每个输入框由会话作用域和对话插件共同持有。任一方卸载时会移除输入监听并释放草稿租约。视口会等待依赖插件清理完毕，再释放暂存窗格。登记访客发送的消息显示记录中的发送者和「分享访客」标识。
 
 会话状态按钮在面板关闭时仍显示进行中和待处理的数量。面板初次使用时收起，展开后在宽窗口停靠于正文旁，在窄窗口临时覆盖正文。浏览器按已验证的账号保存停靠、分区排序和折叠偏好。插件通过 `ctx.sessionPanelActivities.register` 注册可订阅的活动，并用 `ctx.effect` 管理释放函数。最后一个视图卸载时会取消订阅。
 
@@ -29,7 +29,7 @@ kind: "package-reference"
 
 滚动区域在未被覆盖的两侧边槽中提供窄版内容宽度拖拽手柄：每条静置 hit 条是 10px、仅响应主按键的目标，停靠在内容列外侧 24px 处，并以 24px 安全区抵住窗口边缘为上限；其上有一条安静的 2px 指示条，仅在被捕获的拖拽期间跟随指针。只有 View 中具体绘制的元素可以提升到静置手柄之上；透明的全宽包裹层保持在下方，绝不认领空白边槽。Chat 将该规则应用到表格元素，而受列约束的工具卡片无需提升。手柄上的滚轮动作会转发到对话滚动容器，像素、行与页增量都换算为该容器自身的单位，Ctrl+滚轮保持浏览器缩放手势。sticky 编辑器在其整条底部带内位于静置条之上，已捕获的拖拽会将其指示条抬升到该带之上直至释放（[手柄样式](src/client/skeleton/ConversationRoot.module.css)）。填满时选择固定宽度会先保存宽度。任一写入失败时，控件显示已保存的值和可重试的错误提示。键盘调节与无障碍读数均按可见宽度计算。输入框边缘转交滚轮时保留 Ctrl 缩放，并按目标视口换算行或页单位。
 
-初始工作区选择尚未完成且没有当前 Session 时，页面只显示居中的加载指示，隐藏过早的工作区选择提示，并保留已挂载的编辑器；工作台导航仍可从页首操作。已有当前空白会话时，历史读取期间仍显示 Hero；确认没有工作区、取消或选择失败后，恢复普通操作入口。
+没有当前会话且初始工作区仍在加载时，页面保留编辑器并居中显示加载指示。桌面端仍可选择工作台。已有当前空白会话时，历史读取期间仍显示 Hero；确认没有工作区、取消或选择失败后，恢复普通操作入口。
 
 Hero 本身就是“新建对话”入口——它的编辑器即草稿——因此工作区行只保留 Workspace 选择器（使用作用域图标而非文件夹，避免与工作台的文件控件并置时被误读为文件操作）。选择 Workspace 仍然优先打开历史；明确的新建会话操作保留在侧边栏入口和每个真实 Workspace 行上，走既有的空白会话复用路径，因此选择历史会话后不会失去开始新聊天的入口。
 
@@ -37,7 +37,7 @@ Hero 本身就是“新建对话”入口——它的编辑器即草稿——因
 
 别的插件可以经 `ctx.conversation.blocks` 让某个会话的编辑器变为惰性：它设置一个携带自己本地化理由的 block，输入栏就渲染同一个禁用的 textarea，并把该理由作为 placeholder——复用无 Workspace 时的那套姿态。推送方向是约束而非偏好：知道某会话发不出消息的插件（ui-model-selection，在没有适配器服务其路由时）本就依赖本包，因此本包读不到它们。模型 seat 是 block 唯一保留可用的控件——这份约定里的每个 block 都靠选模型来解除，把它一起锁上会让编辑器索要它自己拦下的那件事。block 只是提示性设计；无论客户端禁用了什么，宿主都会拒绝一个它无法路由的提示词。两者同时成立时以无 Workspace 姿态为准，因为选 Workspace 是更靠前的前提。
 
-在 compact 视口下，AppFrame 顶栏拥有手机级 Session 标题；常驻 Session header 保留 action、utility seat 和视图 Tab，但不再重复完整的 breadcrumb 标题。Chat 流会在最后一行下方预留实际悬浮重叠的 composer 高度；compact 统计 dock 只显示轮次／步骤摘要与统计入口，完整耗时和 token 分组在手机 Sheet 中展开，从而不挤占阅读行。ContextMeter 明细也使用同一套 Sheet 几何。输入触发器、命令和模型选择菜单使用共享的手机 Sheet 几何，同时保留既有焦点和提交路径。
+手机顶栏显示对话标题。下一行可切换「对话」和「轨迹」。轻触 **…** 查看「对话状态与操作」。此菜单不显示工作台入口。Chat 流会在最后一行下方预留实际悬浮重叠的 composer 高度；compact 统计 dock 只显示轮次／步骤摘要与统计入口，完整耗时和 token 分组在手机 Sheet 中展开，从而不挤占阅读行。ContextMeter 明细也使用同一套 Sheet 几何。输入触发器、命令和模型选择菜单使用共享的手机 Sheet 几何，同时保留既有焦点和提交路径。
 
 回到底部按钮位于正文旁的行末留白区。紧凑布局保留轮次统计和顶栏辅助操作的无障碍名称与操作入口。统计浮层以可视视口限制高度，详情可滚动。已加载且展开的行始终可用于浏览器查找、跨行选择和轮次导航。导航摘要在 160 个 UTF-16 单元内保留完整字素。以触控为主或启用减少动态效果时，回到底部按钮跳过入场动画。触屏上每个可见的轮次标记独占 44px 高的一行。仅当侧边留白能容纳标记和可能出现的宽度调节柄时，导航栏才会显示。视口较矮时，可在输入区上方滚动阅读展开的上下文。
 
@@ -71,7 +71,15 @@ Chat 业务行是彼此独立的注册表贡献，不是封闭的内建联合。
 
 审批通过本包声明的链条接管编辑器：`ApprovalPanel` 注册为按选择器路由的 `'conversation.composer'` 配置项（ui-user-questions 模式），在审批等待未决期间取代 InputBar 占据编辑器（琥珀色条、工具名称、独立的理由——询问方提供 `displayReason` 时经本项注入的 locale 席位解析其本地化文案，否则用审计 `reason`——来自运行中调用的配对 shell 命令或格式化的非 shell 参数、一次性的拒绝／允许）。`contract/slots.ts` 中的 `PendingApproval` 领域面在运行时 `PendingWait` 载体之上拥有 wire 编码——带审计关联的 `ApprovalResponsePayload` 值；广播的 `approval/resolved` 帧使等待落定并恢复编辑器。运行时 manager 会将所有审批或问题等待通过 `SessionSummary.pendingInteraction` 投影出来，未实例化的会话也不例外；`ui-workspace` 负责其侧边栏呈现。未决等待完全离开消息流：问题（ui-user-questions）与审批（ApprovalPanel）都经编辑器接管作答，不再保留只读占位卡。编辑器底行的 Access 席位挂载 `PermissionSelect`，由 host 计算的 `permissions` 投影经标准工具包 `useProjection` 供数（key 缺席即隐藏 chip）；chip 打开 Menu 原语下拉，内置 preset id 通过当前 locale 解析，部署自定义名称保持原文；普通安全预设会立即经输入栏注入的 `command` 回调提交 `/permission <preset>`，而 `danger-full-access` 使用本地化的完全权限标签，选择后先打开页面内的 Modal 风险确认。用户勾选确认项前启用按钮始终不可用；取消、Escape、关闭按钮与点击遮罩都不会提交命令。审批提交失败时显示行内警告，原决策按钮恢复可用以供手动重试。审批详情不会超过会话滚动容器的高度；较矮面板中的整张卡片可滚动到操作区。作答后的审批正文保留完整对比度；状态色用于提示条背景与色点，状态和失败文案使用主题主文字色。手机会话设置使用共享弹窗焦点循环，紧凑输入区的扩展内容换行时避开模型和发送控件。
 
-会话页头会在标题旁渲染会话作用域的 `'conversation.session.header.actions'` 列表，并在最右侧渲染独立的 `'conversation.session.header.utilities'` 列表。会话上下文和谱系控件保留在 `actions` 中；可选的会话工具不会改变它们的顺序或位置。编辑器链的 currency 包含当前对话 `session`；ui-subagent 会选取 one-shot 或 parent 不可用的已寻址会话，并按原因显示只读文案，而普通 InputBar 会让所有已寻址 child 仅保留 Send，因为继续执行服务不公开逐 Activation 取消操作，`session.cancel` 也会绕过其所有权。
+插件用稳定的 `id` 向 `conversation.session.header.titleMeta` 注册状态。每次注册的内容整体收纳，包括纯文本和多个并列元素。各项按 `order` 从小到大排列，同值按注册顺序显示。负值留给实时活动和电脑标识。插件自行决定样式、尺寸、键盘与点击行为，并负责权限检查。独立操作注册到 `conversation.session.header.actions`，辅助工具注册到 `conversation.session.header.utilities`。
+
+需要上报状态时，在单个根元素上用 `data-header-status` 声明 `running`（运行中）、`approval`（待审批）、`waiting`（待回复）或 `failed`（执行失败）。例如同步时显示 `<button data-header-status="running">正在同步</button>`。完成后可返回 `null` 撤下该项，或清除属性并保留结果按钮。未声明的项照常显示和收纳。插件负责提供本地化的详情，缩写应支持键盘和触摸查看。
+
+桌面上，单个对话的标题栏始终保持一行。标题显示不全时，将鼠标停在标题上可滚动查看末尾，移开后回到开头。开启系统的减少动态效果选项后，悬停会直接显示末尾。
+
+**+N** 表示收起的状态项数。桌面上辅助工具挤占标题时，点 **…** 可一起查看状态和工具。手机上，状态、操作和辅助工具共用视图标签和导航旁的空位。只有放不下的项才会进入 **…**，全部放得下时隐藏入口。入口按执行失败、待审批、待回复、运行中的顺序提示优先级最高的一种状态。悬停在 **+N** 上或用键盘聚焦它，可查看各类数量。展开下拉列表可查看数量和原有控件，展开本身不会触发操作。即使刚用过的按钮已禁用或消失，按 Esc 也能收起列表，焦点会回到入口。如果工具另有面板，按 Esc 会先关闭内层面板。
+
+编辑器链的 currency 包含当前对话 `session`；ui-subagent 会选取 one-shot 或 parent 不可用的已寻址会话，并按原因显示只读文案，而普通 InputBar 会让所有已寻址 child 仅保留 Send，因为继续执行服务不公开逐 Activation 取消操作，`session.cancel` 也会绕过其所有权。
 ```ts type-equiv
 /**
  * Composer chain currency: what ConversationRoot dispatches at its
@@ -111,7 +119,9 @@ Chat 的事件定义通过持久的 inbox splice 链和当前领取集合识别 
 
 悬停或点按用时可查看本轮开始时间。缺少时间依据时仅显示运行状态。会话统计弹窗中的累计执行时长包含当前轮，排除轮次之间的空闲。紧凑模式的统计入口在有速度数据时显示速度。分页省略最近一轮的开始事件时，[Host 计时投影](../../core/agent-loop/README.zh.md)仍能提供该轮结束后的用时。
 
-每个 Turn 都会获得一个合成的 `turn-process` Conversation 节点，呈现在其开场输入与过程证据之间——即使日志中的 `turn/start` 先于该输入，控件仍位于开场人类输入之后——并且只在 Turn 关闭后才绘制标签：正常完成的 Turn 显示 `已完成` 或附带运行时长的 `已完成，用时 …`，已停止的 Turn 显示 `已停止`，失败的 Turn 显示 `处理失败`；消息、工具调用与 subagent 计数挂在 `data-turn-process-*` 属性上。进行中、已停止、失败以及含穿插输入的 Turn 保持证据挂载且不可折叠；没有证据的控件仅渲染为普通标签。Chat 构建器把 Turn 中助手回复之间的其余证据划分为过程分组：同时携带推理与回复的 Assistant 节点把推理部分归入分组、回复部分留在外面，分组标题取自主导活动类别并附带有界任务详情。工作详情模式的 `stepGrouping` 决定哪些 Turn 显示分组标题——compact 与 standard 下所有 Turn、detailed 下仅已关闭的 Turn（分组默认展开，启用延后折叠时最新完成的 Turn 在下一次输入前保持平铺）、verbose 下不分组；`liveProcessDetail` 只为展开中的分组标题附加正在运行的调用任务详情。折叠已完成的 Turn 会隐藏从第一条过程证据到定稿答案锚点之间的全部成员——答案步骤自身的行内推理随窗口折叠而回复保留在外——折叠的成员保持挂载以接收实时更新，同时其展开项重置为收起。输入级行（user、steering、`turn-trigger`）与 Turn 级行（system prompt、developer message、inbox next step、过程控件、turn tail、turn error、max-tokens）从不加入窗口；独立的 model-retry 行不加入分组，但仍随其 Turn 一起折叠。折叠轮次也会隐藏最终消息内的推理，保留回答正文，即使该轮没有单独的过程行。
+每个 Turn 都会获得一个合成的 `turn-process` Conversation 节点，呈现在其开场输入与过程证据之间——即使日志中的 `turn/start` 先于该输入，控件仍位于开场人类输入之后——并且只在 Turn 关闭后才绘制标签：正常完成的 Turn 显示 `已完成` 或附带运行时长的 `已完成，用时 …`，已停止的 Turn 显示 `已停止`，失败的 Turn 显示 `处理失败`；消息、工具调用与 subagent 计数挂在 `data-turn-process-*` 属性上。进行中、已停止、失败以及含穿插输入的 Turn 保持证据挂载且不可折叠；没有证据的控件仅渲染为普通标签。Chat 构建器把 Turn 中助手回复之间的其余证据划分为过程分组：同时携带推理与回复的 Assistant 节点把推理部分归入分组、回复部分留在外面，分组标题取自主导活动类别并附带有界任务详情。工作详情模式的 `stepGrouping` 决定哪些 Turn 显示分组标题——compact 与 standard 下所有 Turn、detailed 下仅已关闭的 Turn（分组默认展开，启用延后折叠时最新完成的 Turn 在下一次输入前保持平铺）、verbose 下不分组；`liveProcessDetail` 只为展开中的分组标题附加正在运行的调用任务详情。折叠已完成的 Turn 会隐藏从第一条过程证据到定稿答案锚点之间的全部成员——答案步骤自身的行内推理随窗口折叠而回复保留在外——折叠的成员保持挂载以接收实时更新，同时其展开项重置为收起。输入级行（user、steering、`turn-trigger`）与 Turn 级行（system prompt、developer message、inbox next step、项目问题、过程控件、turn tail、turn error、max-tokens）从不加入窗口；独立的 model-retry 行不加入分组，但仍随其 Turn 一起折叠。折叠轮次也会隐藏最终消息内的推理，保留回答正文，即使该轮没有单独的过程行。
+
+聊天使用工作台语言显示 Gateway 执行权限提示，会话记录保留原始停止原因。若提示排队中的消息已保留，请先检查权限和任务进度，再发送新消息继续。
 
 本地回显在提交期间显示「发送中…」。若[回执确认](../runtime/README.zh.md#pending-queue-projection)早于匹配的队列项或消息，回显显示「电脑已收到」。回合指示器独立反映实时回合状态。
 

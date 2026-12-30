@@ -107,7 +107,7 @@ describe('share creation', () => {
     })
     expect(screen.queryByRole('alert')).toBeNull()
 
-    fireEvent.click(screen.getByRole('radio', { name: /免登录访客链接/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /登记访问链接/ }))
     expect(screen.queryByLabelText('选择接收账号')).toBeNull()
   })
 
@@ -144,7 +144,7 @@ describe('share creation', () => {
 
   it.each([
     ['share-disabled', '管理员已关闭外部会话分享功能'],
-    ['share-guest-disabled', '管理员已禁用免登录访客链接，请选择指定系统用户'],
+    ['share-guest-disabled', '管理员已禁用登记访问链接，请选择指定系统用户'],
     ['share-personal-disabled', '管理员已禁止分享个人会话'],
     ['share-rw-disabled', '管理员当前仅允许只读分享'],
     ['share-steward-forbidden', '维护空间会话不支持对外分享'],
@@ -217,7 +217,7 @@ describe('organization policy', () => {
   it('preselects the permitted audience and mode and disables the forbidden ones', async () => {
     await openDialog(listing([], { allowGuestLinks: false, allowRwShares: false }))
     const radio = (name: RegExp) => screen.getByRole<HTMLButtonElement>('radio', { name })
-    expect(radio(/免登录访客链接/).disabled).toBe(true)
+    expect(radio(/登记访问链接/).disabled).toBe(true)
     expect(radio(/指定系统用户/).getAttribute('aria-checked')).toBe('true')
     expect(radio(/对话协作/).disabled).toBe(true)
     expect(radio(/只读查看/).getAttribute('aria-checked')).toBe('true')
@@ -268,13 +268,13 @@ describe('grant list', () => {
     ]))
     const active = screen.getByText('生效中的分享（3）').nextElementSibling
     expect([...active?.children ?? []].map(row => row.textContent)).toEqual([
-      '免登录访客链接对话协作已设口令剩余 45 分钟 · 已访问 2 次 · 访客 A · 联调 · dshs_test123…立即撤销',
+      '登记访问链接对话协作已设口令剩余 45 分钟 · 已访问 2 次 · 访客 A · 联调 · dshs_test123…立即撤销',
       '外部成员 (@peer)只读查看剩余 45 分钟 · 已访问 0 次 · dshs_test123…立即撤销',
       ' (@)对话协作剩余 45 分钟 · 已访问 2 次 · dshs_test123…立即撤销',
     ])
     const history = screen.getByText('已失效记录（3）').nextElementSibling
     expect([...history?.children ?? []].map(row => row.textContent)).toEqual([
-      '免登录访客链接已撤销访问 2 次 · 令牌 dshs_test123… · 旧联调',
+      '登记访问链接已撤销访问 2 次 · 令牌 dshs_test123… · 旧联调',
       '前成员 (@former)已过期访问 2 次 · 令牌 dshs_test123…',
       ' (@)已过期访问 2 次 · 令牌 dshs_test123…',
     ])
@@ -347,7 +347,7 @@ describe('grant list', () => {
     const { props } = await openDialog({ listUsers: async () => { throw new Error('offline') } })
     fireEvent.click(screen.getByRole('radio', { name: /指定系统用户/ }))
     expect(screen.getAllByRole('option')).toHaveLength(1)
-    fireEvent.click(screen.getByRole('radio', { name: /免登录访客/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /登记访问链接/ }))
     await press('生成协作分享')
     expect(props.createShare).toHaveBeenCalledWith(expect.objectContaining({ audience: 'guest' }))
   })

@@ -106,6 +106,26 @@ const api = (ctx: Context) => createApiProxy(ctx, {
 })
 
 describe('sessions.fork', () => {
+  it('refuses a consultation before the first turn closes and leaves the original inbox alone', async () => {
+    const ctx = await composed()
+    try {
+      const session = await liveAgent(ctx, 'developing', 0, 'open')
+      const before = session.seq
+      const id = 'a'.repeat(64)
+      const proxy = api(ctx)
+      const delivery = {
+        sessionId: sid('consult-' + id), consultFrom: session.id, durable: true as const, mode: 'queue' as const,
+        requestId: RpcId('thread-message-NEW_TASK-' + id),
+        content: [{ type: 'text' as const, text: '【来自其他对话】协作请求。' }, { type: 'text' as const, text: 'Ready?' }],
+      }
+      for (const payload of [delivery, { ...delivery, sessionId: session.id }, { ...delivery, mode: 'steer' as const }]) {
+        expect((await proxy.sessions.prompt(request(payload))).result).toMatchObject({ ok: false, error: { code: 'fork-unavailable' } })
+      }
+      expect(ctx.sessions.get(delivery.sessionId)).toBeUndefined()
+      expect(session.seq).toBe(before)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('holds the source identity during cold reads and refuses a concurrent removal', async () => {
     const ctx = await composed(), sessionId = sid('cold-fork-reservation')
     const entered = Promise.withResolvers<undefined>(), finish = Promise.withResolvers<never>()

@@ -7,6 +7,8 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
+File cards pass the originating Session, Runtime and file path to the document manager for fixed-version sharing. Admin policy controls downloads and sharing independently.
+
 ## Summary
 
 The Web turn tail shows recorded workspace changes and explicit file deliveries. Each changed-file row opens its historical comparison in the shared right sidebar; delivery cards open current files through the existing authorized Workspace preview. Turns without either event retain their successful-mutation file chips. Exact paths and unique basenames in closing prose link to produced or delivered files. The Host half contributes file-reference guidance. The file card uses the theme’s error label color for native-open failures.
@@ -27,6 +29,8 @@ The Web turn tail shows recorded workspace changes and explicit file deliveries.
 On touch screens, the file icon and name form a preview target separate from Open and the file menu. The review toolbar can wrap to keep its controls reachable.
 
 Desktop apps receive a verified private copy of the current file. To edit the Workspace original, choose the file manager from the same menu.
+
+In a browser, choose Download file from a delivery card or download the current file from review. A notice reports whether the request reached the browser. Check the browser’s downloads for completion.
 
 The [workspace recorder](../../deliverables/workspace-changes/README.md) announces summaries with `workspace/changes`; the [present tool](../../deliverables/tool-present/README.md) records `deliverables/presented`. `deliverablesDefinition` folds these events into turn data without scanning conversation history. Mutation-location fallback retains support for tools that declare diff or edit render intent. When code comparison is hidden, a change announcement leaves the ordinary produced-file links visible unless the turn presents an explicit deliverable.
 

@@ -301,6 +301,23 @@ async function verify(){
   assert.equal(adminResponse.headers.get('x-dsh-target-node'), b.nodeId)
   assert.ok(JSON.parse(adminBody).some(user => user.username === 'remote-owner'))
   transcript.push('The existing Admin user API runs on the explicitly selected computer.')
+  const permissionUrl = `${a.base}/admin/api/steward/permissions?dshNode=${b.nodeId}`
+  const owner = { kind: 'user', id: b.userId }
+  const setPermission = (enabled, revision) => fetch(permissionUrl, {
+    method: 'POST', headers: { cookie, origin: a.base, 'content-type': 'application/json' },
+    body: JSON.stringify({ ...owner, enabled, revision }),
+  })
+  for (const [enabled, revision, next] of [[true, '0', '1'], [false, '1', '2']]) {
+    const receipt = await setPermission(enabled, revision)
+    assert.equal(receipt.status, 200, await receipt.clone().text())
+    assert.deepEqual(await receipt.json(), { ...owner, enabled, revision: next })
+  }
+  const stalePermission = await setPermission(true, '0')
+  assert.equal(stalePermission.status, 409)
+  assert.match((await stalePermission.json()).error, /policy changed/)
+  const saved = await fetch(`${permissionUrl}&kind=user&id=${b.userId}`, { headers: { cookie } })
+  assert.deepEqual(await saved.json(), { ...owner, enabled: false, revision: '2' })
+  transcript.push('Remote self-grant and revocation return their committed revisions. A stale revision still conflicts.')
   const centralAdminCookie = await login(a.base, 'center-owner')
   const crossAdmin = await fetch(`${a.base}/admin/api/users?dshNode=${b.nodeId}`, { headers: { cookie: centralAdminCookie } })
   assert.equal(crossAdmin.status, 200, `${await crossAdmin.text()}\nNode: ${node.diagnostics()}`)

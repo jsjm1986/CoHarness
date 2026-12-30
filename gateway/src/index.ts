@@ -11,6 +11,7 @@ import { GatewayNodeServiceProxy } from './node-service-proxy.ts'
 import { createGatewayForwardAuthority } from './forwarded-principal.ts'
 import { NodeResourceBudget } from './node-resource-budget.ts'
 import { NodeResourcePressure } from './node-resource-pressure.ts'
+import { acquireGatewayControl } from './gateway-kernel-lease.ts'
 import { GatewayModelBudget } from './gateway-model-budget.ts'
 import { nodeControlPaths } from './node-control-paths.ts'
 import { loadManagedNodeEnvironment, NodeConfigurationStore } from './node-config-store.ts'
@@ -43,7 +44,7 @@ import { createAdminApiHandler } from './admin-api.ts'
 import { PostgresAccountPreferencesService } from './postgres/account-preferences-service.ts'
 import { closeModelGovernanceRefresh, scheduleModelGovernanceRefresh } from './apply-model-governance.ts'
 import { loadConfig } from './config.ts'
-import { InstanceManager, RuntimeLeaseUnavailableError, RuntimeStartBlockedError } from './instances.ts'
+import { InstanceManager, runtimeTargetOf, RuntimeLeaseUnavailableError, RuntimeStartBlockedError } from './instances.ts'
 import type { RuntimeSubject, RuntimeTarget } from './instances.ts'
 import { selectLauncher } from './launcher.ts'
 import { PostgresAuditService } from './postgres/audit-service.ts'
@@ -57,6 +58,9 @@ import { PostgresRuntimeManagement } from './runtime-management.ts'
 import { GatewayRuntimeRouter, LocalRuntimeAdapter } from './runtime-router.ts'
 import type { RuntimeNodeId } from './runtime-catalog.ts'
 import { PostgresCollaborationService } from './postgres/collaboration-service.ts'
+import { FileDownloads } from './file-downloads.ts'
+import { ExternalUsers } from './external-users.ts'
+import { ArtifactShares } from './artifact-shares.ts'
 import { PostgresSessionShareService } from './session-shares.ts'
 import { CollaborationReadCache } from './collaboration-read-cache.ts'
 import { PostgresProgressService } from './postgres/progress-service.ts'
@@ -87,7 +91,10 @@ import { StewardQueryService } from './postgres/steward-query.ts'
 import { resolvePostgresRuntimeContext } from './postgres/runtime-context.ts'
 import type { PostgresRuntimeContext } from './postgres/runtime-context.ts'
 import { PostgresSshTargetService } from './postgres/ssh-target-service.ts'
-import { PostgresMaintenanceService, type WriteGateVerdict } from './postgres/maintenance-service.ts'
+import {
+  GatewayWindowError, GatewayWriteEpochError, PostgresMaintenanceService, type WriteGateVerdict,
+} from './postgres/maintenance-service.ts'
+import { GatewayWriteGate } from './gateway-write-gate.ts'
 import { PostgresBackupService } from './postgres/backup-service.ts'
 import { RemoteDesktopService, RemoteDesktopServiceError } from './remote-desktop-service.ts'
 import { GatewayDesktopBroker } from './remote-desktop-broker.ts'
@@ -148,7 +155,7 @@ import {
   createGatewayDocumentTransferUploadHandler,
   createGatewayDocumentScopeHandler,
   createGatewayDocumentAdminHandler,
-  createDocumentTransferHandler,
+  createDocumentTransferHandler, parseDocumentScopeKey,
 } from './document-transfer.ts'
 import { createDocumentCatalogHandlers } from './document-catalog.ts'
 import { LocalDocumentBroker } from './documents-local.ts'
@@ -158,6 +165,8 @@ import { runtimeDirectoryGrants } from './runtime-directory-grants.ts'
 import { createGatewayServer, scopeCookie, type GatewayAccessInvalidation, type GatewayDeps } from './server.ts'
 import { randomUUID } from 'node:crypto'
 import { ReleaseAssets } from './release-assets.ts'
+import { installedRelease, managedRelease, requireMigrationDirectory } from './release-admission.ts'
+import { verifyFixedContent, verifyFixedGovernance } from './release-schema-check.ts'
 import { readCoHarnessRelease } from './coharness-release.ts'
 import { releaseComboReader } from './release-combos.ts'
 import { GatewayPerformanceObserver } from './performance-observer.ts'
@@ -169,6 +178,13 @@ import type { GatewayModelGovernanceService } from './services.ts'
 const effectiveEnvironment = await loadManagedNodeEnvironment(process.env)
 /** Consumed nonces of accepted forwarded assertions: nonce → expiresAt. */
 const cfg = loadConfig(effectiveEnvironment)
+const programRoot = join(import.meta.dirname, '../..')
+const fixedRelease = managedRelease(programRoot)
+if (fixedRelease) {
+  if (cfg.releaseRoot !== programRoot) throw new Error('Managed Gateway requires the verified installation root')
+  requireMigrationDirectory(programRoot, cfg.deployMigrationsDir)
+  installedRelease(programRoot, process.env.HGW_RELEASE_AUTHORITY)
+}
 const activeRelease = readCoHarnessRelease(cfg.releaseRoot, cfg.releaseId)
 const releaseObservation = activeRelease === undefined ? undefined : { bootId: randomUUID(), value: activeRelease }
 if (cfg.releaseId !== undefined) console.log(`[gateway] release ${cfg.releaseId}`)
@@ -247,6 +263,15 @@ process.once('SIGTERM', onStartupSignal)
 const context = await (async () => {
   try {
     return await withDatabaseStartupRetry(async () => {
+      if (fixedRelease) {
+        const approved = installedRelease(programRoot, process.env.HGW_RELEASE_AUTHORITY)
+        const business = await verifyFixedGovernance(pool, programRoot, approved, cfg.organizationSlug, cfg.computeNodeName)
+        for (const endpoint of new Set([controlPool, admissionPool])) {
+          if (endpoint !== pool) await verifyFixedGovernance(endpoint, programRoot, approved, cfg.organizationSlug, cfg.computeNodeName)
+        }
+        await verifyFixedContent(programRoot, approved, cfg.nodeContent)
+        return business
+      }
       await runMigrations(pool, join(import.meta.dirname, '../deploy/postgres/migrations'))
       const business = await resolvePostgresRuntimeContext(pool, cfg.organizationSlug, cfg.computeNodeName)
       if (admissionPool !== pool) {
@@ -308,6 +333,9 @@ const context = await (async () => {
   }
 })()
 const maintenance = new PostgresMaintenanceService(context, cfg.nodeStaleMs)
+const gatewayLockDirectory = join(nodeControlPaths(cfg.stateRoot).gatewayModels, context.nodeId)
+const gatewayControl = await acquireGatewayControl(gatewayLockDirectory)
+startupDatabaseConsumers.push(() => gatewayControl.release())
 const controlContext = { ...context, pool: controlPool }
 const controlMaintenance = new PostgresMaintenanceService(controlContext, cfg.nodeStaleMs)
 // Every cached dependency belongs to the data generation observed before loading it.
@@ -315,7 +343,7 @@ const baselineWriteEpoch = await controlMaintenance.currentWriteEpoch()
 const governanceRebuildAdmission = await GovernanceRebuildAdmission.open(context, baselineWriteEpoch)
 async function assertCurrentDataEpoch(): Promise<void> {
   if (await controlMaintenance.currentWriteEpoch() !== baselineWriteEpoch) {
-    throw new Error('PostgreSQL write epoch advanced past this process; restart onto the restored snapshot')
+    throw new GatewayWriteEpochError()
   }
 }
 const auth = new PostgresAuthService(context, cfg)
@@ -344,9 +372,7 @@ const documentCatalog = new PostgresDocumentCatalogService(context, cfg.archiveR
 const documentCatalogHandlers = createDocumentCatalogHandlers(documentCatalog, audit)
 const push = createPostgresPushService(context, cfg, contentVolume)
 const principalKeys = loadPrincipalKeys(cfg.principalKeyDir, cfg.organizationSlug, cfg.principalAssertionTtlMs)
-// Peer gateways verify forwarded-request assertions against this published key.
-await pool.query('UPDATE harness.compute_nodes SET principal_public_key=$3 WHERE organization_id=$1 AND id=$2',
-  [context.organizationId, context.nodeId, principalKeys.publicKeyPem])
+await maintenance.publishPrincipalKey(principalKeys.publicKeyPem, baselineWriteEpoch)
 const instanceRepository = new PostgresInstanceRepository(context, cfg.instancePortBase, nodeProjects, nodeFiles, cfg.runtimeTokenCacheMs)
 const authenticateRuntimeControlToken = (token: string) =>
   instanceRepository.authenticateRuntimeControlToken(token, controlPool, baselineWriteEpoch)
@@ -383,9 +409,10 @@ const launcher = selectLauncher(cfg, () => ({
     return (await runtimeDirectoryGrants(user, projects)).map(({ path, mode }) => ({ path, mode }))
   },
 }))
-const resourceBudget = new NodeResourceBudget(pool, context.organizationId, context.nodeId, cfg.resourceBudget)
+const resourceBudget = new NodeResourceBudget(pool, context.organizationId, context.nodeId, cfg.resourceBudget, baselineWriteEpoch)
 await resourceBudget.configure()
-const gatewayModelBudget = await GatewayModelBudget.open(resourceBudget, join(nodeControlPaths(cfg.stateRoot).gatewayModels, context.nodeId))
+const gatewayModelBudget = await GatewayModelBudget.open(resourceBudget, gatewayLockDirectory)
+startupDatabaseConsumers.push(() => gatewayModelBudget.abandonStartup())
 const accessMonitor = new PostgresAccessMonitor(context, cfg.accessInvalidationPollMs, accessListenerPool,
   Math.max(cfg.accessInvalidationPollMs, cfg.accessInvalidationHealthyPollMs), cfg.verificationPackage !== undefined)
 startupDatabaseConsumers.push(() => accessMonitor.close())
@@ -415,10 +442,9 @@ const instances = new InstanceManager(instanceRepository, cfg, launcher, {
   principalPublicKey: principalKeys.publicKeyPem,
   reconnectProbeKey: digest => principalKeys.signer.reconnectProbeKey(digest),
   nodeId: context.nodeId as RuntimeNodeId,
-}, resourceBudget, gatewayModelBudget)
+}, resourceBudget, gatewayModelBudget, 'existing')
 instances.prepareRecovery = async () => { throw new RuntimeStartBlockedError('unavailable') }
 const desktops = new DesktopCoordinator(new PostgresDesktopCoordinatorRepository(context), instances, cfg.desktop, audit)
-await desktops.initialize()
 const archives = new NodeArchiveRouter(context, cfg.archiveRetentionDays,contentVolume,new ArchiveFileStaging(cfg.stateRoot))
 archives.setRuntimeReader(createArchiveRuntimeReader({ cfg, users, projects, instances, principals: principalKeys.signer,
   authorizeAdministrator: id => instanceRepository.authorizeAdministrator(id) }))
@@ -429,28 +455,20 @@ const backups = new PostgresBackupService(context)
 const deploymentCommands = createDeploymentCommands(cfg.pgDumpCommand, cfg.pgRestoreCommand, cfg.psqlCommand,
   { command: cfg.pgConnectionCommand, timeoutMs: cfg.pgConnectionTimeoutMs })
 
-const MAINTENANCE_GATE_CACHE_MS = 300
+const writeGate = new GatewayWriteGate()
 let stoppingWriters = false
-let gateCache: { at: number; verdict: WriteGateVerdict } | undefined
-let observedMaintenanceEpoch = 0n
-const readWriteGate = async (authority: PostgresMaintenanceService): Promise<WriteGateVerdict> => {
-  if (stoppingWriters) return 'maintenance'
-  const gate = await authority.writeGate(baselineWriteEpoch)
-  observedMaintenanceEpoch = gate.maintenanceEpoch
-  gateCache = { at: Date.now(), verdict: gate.verdict }
-  return gate.verdict
-}
+const readWriteGate = (authority: PostgresMaintenanceService): Promise<WriteGateVerdict> =>
+  writeGate.refresh(() => authority.writeGate(baselineWriteEpoch), () => stoppingWriters)
 const refreshMaintenanceGate = (): Promise<WriteGateVerdict> => readWriteGate(maintenance)
 const refreshNodeControlGate = (): Promise<WriteGateVerdict> => readWriteGate(controlMaintenance)
 const maintenanceGate = async (): Promise<WriteGateVerdict> => {
   if (stoppingWriters) return 'maintenance'
-  if (gateCache !== undefined && Date.now() - gateCache.at < MAINTENANCE_GATE_CACHE_MS) return gateCache.verdict
-  return refreshMaintenanceGate()
+  return writeGate.cached(performance.now()) ?? refreshMaintenanceGate()
 }
 // Mutating HTTP requests count from gate admission until their handler settles;
 // periodic sweeps count for their whole run. Proxied /api requests are
-// exempt: they mutate runtime-owned state, not the control plane a backup
-// dumps, and client-held streams must never block quiesce. The heartbeat
+// exempt except for the individual download ledger writes. Client-held
+// streams must never block quiesce. The heartbeat
 // publishes the total so the applier's quiesce waits for work already past
 // the gate, not just for new admissions to stop.
 let writersInFlight = 0
@@ -487,21 +505,28 @@ const admitWriter = <T>(operation: () => Promise<T>): Promise<T> => trackWriter(
 governance.projectionWrite = admitWriter
 let heartbeatInFlight: Promise<void> | undefined
 let heartbeatVerdict: WriteGateVerdict | undefined
-let onWritesReopened = (): void => {}
-// The heartbeat acknowledges only the epoch the write gate has already
-// enforced, so the applier never reads a quiesce this node has not applied.
+let onOpenHeartbeat: (reopened: boolean) => void = () => {}
+// A never-reported node may count as stopped. Publish the enforced gate
+// before the first business admission, even when startup is in maintenance.
+async function reportGatewayHeartbeat(): Promise<void> {
+  const verdict = await refreshNodeControlGate()
+  const reportedEpoch = writeGate.epoch
+  if (verdict !== 'stale-epoch') {
+    await controlMaintenance.heartbeat(reportedEpoch, writersInFlight, baselineWriteEpoch,
+      startupComplete ? releaseObservation : undefined)
+  }
+  heartbeatVerdict = verdict
+  writeGate.reportedHeartbeat(verdict, reportedEpoch)
+  if (startupComplete && !stoppingWriters && verdict === 'open'
+    && writeGate.verdict === 'open' && reportedEpoch === writeGate.epoch) {
+    onOpenHeartbeat(writeGate.confirmReopen(reportedEpoch))
+  }
+}
+await reportGatewayHeartbeat()
+if (heartbeatVerdict === 'stale-epoch') throw new GatewayWriteEpochError()
 const heartbeatTimer = setInterval(() => {
   if (heartbeatInFlight !== undefined) return
-  heartbeatInFlight = (async () => {
-    const previous = heartbeatVerdict
-    const verdict = await refreshNodeControlGate()
-    if (verdict !== 'stale-epoch') {
-      await controlMaintenance.heartbeat(observedMaintenanceEpoch, writersInFlight, baselineWriteEpoch,
-        startupComplete ? releaseObservation : undefined)
-    }
-    heartbeatVerdict = verdict
-    if (previous !== 'open' && verdict === 'open') onWritesReopened()
-  })().catch((error: unknown) => {
+  heartbeatInFlight = reportGatewayHeartbeat().catch((error: unknown) => {
     console.error('[gateway] maintenance heartbeat failed:', error)
   }).finally(() => { heartbeatInFlight = undefined })
 }, cfg.nodeHeartbeatMs)
@@ -527,7 +552,7 @@ const tunnelAccess = new GatewayTunnelAccess({
   envBinaryPath: cfg.cloudflaredBin,
 })
 const pluginState = new PostgresPluginState(context, contentVolume, nodeFiles)
-const pluginInventory = new PostgresPluginInventory(context, contentVolume)
+const pluginInventory = new PostgresPluginInventory(context, contentVolume, instances)
 const stewardStatementPool = createPostgresPool(databaseUrl, {
   max: 4,
   maxCheckoutQueue: cfg.databaseMaxCheckoutQueue,
@@ -563,7 +588,7 @@ const performanceObserver = new GatewayPerformanceObserver({
   enabled: cfg.performanceEnabled,
   eventLoopResolutionMs: cfg.performanceEventLoopResolutionMs,
 })
-const runtimeCatalog = new PostgresRuntimeCatalog(context, cfg.runtimeCatalog, context.nodeId as import('./runtime-catalog.ts').RuntimeNodeId)
+const runtimeCatalog = new PostgresRuntimeCatalog(context, cfg.runtimeCatalog, context.nodeId as RuntimeNodeId)
 const nodeAccess = new PostgresNodeAccessService(context, cfg.nodeAccess, cfg.runtimeCatalog, controlPool, baselineWriteEpoch)
 const nodeChannels = new GatewayNodeChannels(nodeAccess, cfg.nodeChannel)
 const nodeServices = new GatewayNodeServices(nodeAccess, nodeChannels, cfg.nodeService)
@@ -618,6 +643,7 @@ const releaseAssets = ReleaseAssets.forConfig(cfg)
 const hostChromeVersion = detectChromeVersion(cfg.browserProfiles.chromeExecutablePath)
 const browserProfileService = new BrowserProfileService(context, {
   ...(hostChromeVersion === undefined ? {} : { hostChromeVersion }),
+  temporaryIdleSeconds: cfg.browserProfiles.temporaryIdleSeconds,
   hostMountAllowedRoots: cfg.browserProfiles.hostMountAllowedRoots,
   hostMountForbiddenRoots: [
     cfg.stateRoot,
@@ -664,6 +690,8 @@ const remoteDesktopBroker = managedRemoteDesktop === undefined ? undefined : new
     throw new RemoteDesktopServiceError(503, 'remote-desktop-node-credentials-unavailable')
   }
 })
+const externalUsers = new ExternalUsers(context, cfg)
+const artifactShares = new ArtifactShares(context, cfg.upstreamResponseLimitBytes)
 const deps: GatewayDeps = {
   ...(activeRelease === undefined ? {} : { activeRelease }),
   revalidateOnComputer:token=>auth.validateOnComputer(token),
@@ -704,6 +732,9 @@ const deps: GatewayDeps = {
   governance,
   collaboration,
   sessionShares: new PostgresSessionShareService(context),
+  externalUsers,
+  fileDownloads: new FileDownloads(context, admitWriter),
+  artifactShares,
   browserProfiles,
   browserProfileContext: context,
   projectDecisions: collaboration,
@@ -718,6 +749,7 @@ const deps: GatewayDeps = {
   terminalAccess: new TerminalAccess(context),
   sshAccess: new SshAccess(context),
   stewardAccess: new StewardAccess(context),
+  rescueApprovals: principalKeys.signer,
   memoryAccess: new MemoryAccess(context),
   sshTargets: new PostgresSshTargetService(context),
   verificationHosts: new VerificationHosts(context),
@@ -759,8 +791,34 @@ const deps: GatewayDeps = {
   },
 }
 
+const admitStartupWriter = async (operation: () => Promise<void>): Promise<void> => {
+  try {
+    await admitWriter(operation)
+  } catch (error) {
+    if (!(error instanceof RuntimeStartBlockedError) || error.reason !== 'maintenance') throw error
+  }
+}
+let assignmentsPending = true
+const initializeAssignments = writeGate.heartbeatTask(admitStartupWriter, {
+  due: () => assignmentsPending,
+  run: async maintenanceEpoch => {
+    const startedAt = performance.now()
+    try {
+      await instanceRepository.initialize({ writeEpoch: baselineWriteEpoch, maintenanceEpoch })
+    } catch (error) {
+      if (!(error instanceof GatewayWindowError)) throw error
+      writeGate.observe(error.verdict, error.maintenanceEpoch, startedAt)
+      return
+    }
+    assignmentsPending = false
+  },
+})
+
 await assertCurrentDataEpoch()
+await initializeAssignments()
 try {
+  if (assignmentsPending) throw new RuntimeStartBlockedError('maintenance')
+  await admitWriter(() => desktops.initialize())
   await admitWriter(async () => {
     if (await deps.users.count() === 0) {
       const password = randomBytes(12).toString('base64url')
@@ -1021,6 +1079,9 @@ const server = createGatewayServer(deps, {
       } else await peerBackups.verifyRuntimeSubject(subject)
     } },
     stewardQuery,
+    stewardDiagnostics: deps.pluginManagement && {
+      users, management: deps.pluginManagement, nodeSample: () => resourceBudget.queueDiagnostic(),
+    },
     push,
     documentTransfer: createDocumentTransferHandler({
       instances: deps.instances,
@@ -1166,11 +1227,12 @@ function singleFlightTask(label: string, operation: () => Promise<void>): Single
 // Periodic writers fence with HTTP writers: the gate keeps a sweep from
 // starting under maintenance, and the in-flight count keeps a running sweep
 // on the quiesce ledger until it drains.
+const admitPeriodicWriter = (operation: () => Promise<void>): Promise<void> => trackWriter(async () => {
+  if (await maintenanceGate() !== 'open' || stoppingWriters || writeGate.verdict !== 'open') return
+  await operation()
+})
 const fencedTask = (label: string, operation: () => Promise<void>): SingleFlightTask =>
-  singleFlightTask(label, () => trackWriter(async () => {
-    if (await maintenanceGate() !== 'open') return
-    await operation()
-  }))
+  singleFlightTask(label, () => admitPeriodicWriter(operation))
 
 const governanceRebuildLifetime = new AbortController()
 const governanceRebuildTask = governanceRebuild === undefined ? undefined : singleFlightTask('governance recovery inspection',
@@ -1186,42 +1248,35 @@ const governanceRebuildTimer = governanceRebuildTask === undefined ? undefined
 governanceRebuildTimer?.unref()
 governanceRebuildTask?.run()
 
-const canSampleResourcePressure = () => !stoppingWriters && (heartbeatVerdict === undefined || heartbeatVerdict === 'open')
+const samplingWindow = () => stoppingWriters ? undefined : writeGate.confirmedOpenEpoch
 const resourcePressure = new NodeResourcePressure(cfg.resourceBudget,
   sample => trackWriter(async () => {
-    if (canSampleResourcePressure()) await resourceBudget.observe(sample, baselineWriteEpoch)
+    if (sample.maintenanceEpoch === samplingWindow()) await resourceBudget.observe(sample)
   }),
   error => { console.error('[gateway] resource pressure sample failed:', error) },
-  canSampleResourcePressure)
+  samplingWindow)
 resourcePressure.start()
 
 /**
- * Seed the reserved steward space and ensure its resident runtime. A crash
- * is healed by the supervisor's restart policy (systemd `Restart=always`);
- * an explicit administrator stop stays stopped until a gateway boot or an
- * explicit start — no periodic revive fights a deliberate halt. The local
- * supervisor preserves a live Runtime across Gateway failure and does not
- * restart a crashed Runtime. The fenced run retries when a boot-time
- * maintenance window closes.
+ * Keep the project for qualification and audit references. The computer's
+ * supervisor owns the independent service, even during Gateway maintenance.
  */
 const stewardPreparation = new AbortController()
+// Reconstructed governance requires administrator review of the existing Runtime.
+// Check eligibility before borrowing a business connection and again after admission.
+const stewardReady = (): boolean => !assignmentsPending && governanceRebuildAdmission === undefined
+  && cfg.steward.enabled && projects.ensureSteward !== undefined
 const ensureStewardSpace = async (): Promise<void> => {
-  // Reconstructed governance cannot attest copied resident configuration;
-  // administrators must bind and review the existing Runtime before execution.
-  if (governanceRebuildAdmission !== undefined) return
-  if (!cfg.steward.enabled || projects.ensureSteward === undefined) return
   await prepareStewardWorktree(cfg.steward, stewardPreparation.signal)
   stewardPreparation.signal.throwIfAborted()
-  const steward = await projects.ensureSteward({ name: cfg.steward.projectName, path: cfg.steward.workspacePath })
-  stewardPreparation.signal.throwIfAborted()
-  await instances.ensureRunning({ kind: 'project', id: steward.id, name: steward.name, path: steward.path, steward: true }, 'explicit')
+  await projects.ensureSteward({ name: cfg.steward.projectName, path: cfg.steward.workspacePath })
 }
-const stewardEnsure = fencedTask('steward space', ensureStewardSpace)
-onWritesReopened = () => {
-  if (startupComplete && server.listening) scheduleModelGovernanceRefresh(deps)
-  stewardEnsure.run()
+const stewardEnsure = writeGate.heartbeatTask(admitStartupWriter,
+  writeGate.oncePerWindow(ensureStewardSpace, stewardReady))
+const scheduleSteward = (): void => {
+  void stewardEnsure().catch(error => { console.error('[gateway] steward space failed:', error) })
 }
-stewardEnsure.run()
+scheduleSteward()
 
 const reaperTask = fencedTask('idle reaper', async () => {
   await deps.instances.reapIdle()
@@ -1233,12 +1288,38 @@ const reconcileTask = fencedTask('runtime reconcile', async () => {
 const archiveRetentionTask = fencedTask('archive retention sweep', async () => {
   await archives.purgeDue()
 })
+const publicationLifetime = new AbortController()
+const publicationTask = fencedTask('published file sync', () => artifactShares.sync(async (account,source,path,method) => {
+  const user = await users.getById(account)
+  if (!user || user.status !== 'active' || user.mustChangePassword) return new Response(null,{ status:403 })
+  const signal = AbortSignal.any([publicationLifetime.signal,AbortSignal.timeout(cfg.upstreamTimeoutMs)])
+  if ('docId' in source.file) {
+    return localDocuments.publication(user,parseDocumentScopeKey(source.scope,undefined,context.nodeId),source.file.docId,method,signal)
+  }
+  const route = await runtimeRouter.resolve(user,{ runtimeId:source.runtimeId!,target:source.scope,scopeCookie:undefined })
+  const ready = await instances.liveEndpoint(runtimeTargetOf(route.context.runtime))
+  if (!ready) return new Response(null,{ status:503 })
+  const origin = 'http://127.0.0.1:' + ready.port
+  const principal = principalKeys.signer.issue({ now:Date.now(),user,scope:route.context.scope,
+    runtime:{ ...ready.target,generation:ready.generation } })
+  return fetch(origin + path,{ method,redirect:'error',headers:{ origin,[PRINCIPAL_HEADER]:principal },signal })
+},publicationLifetime.signal))
 const documentRetentionTask = fencedTask('document retention sweep', async () => {
   await documentCatalog.purgeDue?.()
+  await artifactShares.purgeExpired()
+  await externalUsers.purgeExpired()
 })
 const desktopSweepTask = fencedTask('desktop grant sweep', async () => {
   await desktops.sweep()
 })
+onOpenHeartbeat = reopened => {
+  if (assignmentsPending) {
+    void initializeAssignments().then(scheduleSteward).catch(error => { console.error('[gateway] startup assignments failed:', error) })
+  } else scheduleSteward()
+  if (!reopened) return
+  if (server.listening) scheduleModelGovernanceRefresh(deps)
+  desktopSweepTask.run()
+}
 const browserProfileSweepTask = fencedTask('browser profile idle sweep', async () => {
   await browserProfiles.sweepIdleLeases()
 })
@@ -1254,6 +1335,7 @@ if (cfg.reconcile.enabled) {
   reconcileSweep = setInterval(reconcileTask.run, 60_000)
 }
 const archiveRetentionSweep = setInterval(archiveRetentionTask.run, 60 * 60_000)
+const publicationSweep = setInterval(publicationTask.run,cfg.artifactRefreshMs).unref()
 const documentRetentionSweep = setInterval(documentRetentionTask.run, 60 * 60_000)
 const desktopSweep = setInterval(desktopSweepTask.run, Math.max(1_000, cfg.desktop.grantTtlMs / 2))
 const browserProfileSweep = setInterval(browserProfileSweepTask.run, 60_000)
@@ -1317,6 +1399,8 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   clearInterval(reaper)
   clearInterval(archiveRetentionSweep)
   clearInterval(documentRetentionSweep)
+  clearInterval(publicationSweep)
+  publicationLifetime.abort()
   clearInterval(desktopSweep)
   clearInterval(browserProfileSweep)
   clearInterval(progressSweep)
@@ -1339,6 +1423,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
     () => reaperTask.wait(),
     () => archiveRetentionTask.wait(),
     () => documentRetentionTask.wait(),
+    () => publicationTask.wait(),
     () => desktopSweepTask.wait(),
     () => browserProfileSweepTask.wait(),
     () => progressSweepTask.wait(),
@@ -1374,6 +1459,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   await settle([() => heartbeatInFlight])
   await settle([() => closeGatewayPools(), () => contentVolume.close()])
   await settle([() => performanceObserver.dispose()])
+  await settle([() => gatewayControl.release()])
   clearTimeout(forced)
   if (failures.length > 0) console.error('[gateway] shutdown failed:', new AggregateError(failures, 'Gateway shutdown failed'))
   process.exit(failures.length > 0 || deadlineExpired ? 1 : 0)

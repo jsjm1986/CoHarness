@@ -92,6 +92,7 @@ async function bench() {
         useSessions={(select: (snapshot: { current: SessionId | undefined }) => unknown) => select({ current })}
         useWorkspaces={() => undefined}
         usePanelInfo={() => undefined}
+        usePublication={(select: (snapshot: null) => unknown) => select(null)}
         useDeployment={(select: (snapshot: { phase: string; showComputer: boolean; aggregateComputers: boolean }) => unknown) =>
           select({ phase: 'ready', showComputer: false, aggregateComputers: false })}
       />

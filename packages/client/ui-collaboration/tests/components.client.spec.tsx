@@ -450,10 +450,13 @@ describe('ScopeControl', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     onTestFinished(() => { open.mockRestore() })
     const switchScope = vi.fn().mockResolvedValue(undefined)
-    const state = snapshot({ context: { ...projectContext, projects: [
-      ...projectContext.projects,
-      { projectId: 11, name: '维护中枢', path: '/srv/steward', mode: 'rw', kind: 'steward', rescueUrl: 'https://rescue.example.test/' },
-    ] } })
+    const state = snapshot({ context: { ...projectContext,
+      environment: { id: '10000000-0000-4000-8000-000000000013' as never,
+        nodeId: '20000000-0000-4000-8000-000000000013' as never, nodeName: 'Project computer' },
+      projects: [
+        ...projectContext.projects,
+        { projectId: 11, name: '维护中枢', path: '/srv/steward', mode: 'rw', kind: 'steward', rescueUrl: 'https://rescue.example.test/' },
+      ] } })
     render(<ScopeControl {...scopeProps(state, { wide, switchScope })} />)
     fireEvent.click(screen.getByRole('button', { name: t('scope.aria') }))
     const entry = screen.getByRole(wide ? 'button' : 'menuitem', { name: /维护中枢/ })
@@ -866,6 +869,24 @@ describe('StewardChip', () => {
       t,
     } as StewardChipProps
   }
+
+  it('shows local recovery without account context or online controls', () => {
+    const state = snapshot({ contextVerified: false })
+    delete state.context
+    render(<StewardChip {...chipProps(state)} maintenance={{ read: vi.fn() }} />)
+    fireEvent.click(screen.getByRole('button', { name: '独立运维' }))
+    expect(screen.getByRole('tooltip').textContent).toContain('主站离线')
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('requests a diagnostic draft only for the selected maintenance pane', () => {
+    const read = vi.fn()
+    render(<StewardChip {...chipProps(snapshot(), 'ops')} maintenance={{ read, managementUrl: 'https://gateway.example.test/' }} />)
+    expect(read).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '独立运维' }))
+    fireEvent.click(screen.getByText('将在线诊断添加到输入框'))
+    expect(read).toHaveBeenCalledExactlyOnceWith('ops')
+  })
 
   it('marks the audited maintenance channel inside steward scope', () => {
     render(<StewardChip {...chipProps(snapshot({ context: stewardContext }))} />)

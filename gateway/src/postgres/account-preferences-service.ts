@@ -27,7 +27,11 @@ import {
   normalizeAccountPreferenceMutation,
 } from '../account-preferences.ts'
 import type { GatewayConfig } from '../config.ts'
-import type { ThreadMessageSettings } from '../thread-messages.ts'
+import type { RuntimeId } from '../runtime-catalog.ts'
+import type { RuntimeTarget } from '../runtime-instance-types.ts'
+import { CollaborationDeniedError } from '../collaboration.ts'
+import { restrictMessaging, type ThreadConfiguration, type ThreadPolicy } from '../thread-message-policy.ts'
+import { lockProjectManagement } from './project-management-authority.ts'
 import { transaction } from './database.ts'
 import type { PostgresRuntimeContext } from './runtime-context.ts'
 import { lockActiveAccount, type ActiveAccount } from './account-authority.ts'
@@ -288,44 +292,105 @@ export class PostgresAccountPreferencesService implements GatewayAccountPreferen
   }
 
   /**
-   * Read permissions in one query without importing unrelated settings on a directory lookup.
-   * @param publicIds - authenticated actor or creators of already visible conversations.
-   * @returns current choices keyed by public id, omitting ineligible accounts.
+   * Resolve a batch of actors in one environment without starting its Host.
+   * @param publicIds - authenticated actor or creators of visible conversations.
+   * @param runtimeId - stable environment in this organization, or null for account defaults alone.
+   * @returns effective settings and their layers for each eligible account.
    */
-  async threadMessageSettings(publicIds: readonly number[]): Promise<Map<number, ThreadMessageSettings>> {
-    const result = await this.context.pool.query<ThreadMessageSettings & { id: string }>(`SELECT u.public_id::text id,
-      COALESCE(p.thread_messages_enabled,true) enabled,
-      COALESCE(p.thread_messages_cross_project,false) "crossProject",
-      COALESCE(p.thread_messages_collaborators,false) collaborators
+  async threadMessagePolicies(publicIds: readonly number[], runtimeId: RuntimeId | null): Promise<Map<number, ThreadPolicy>> {
+    const result = await this.context.pool.query<Omit<ThreadPolicy, 'settings' | 'project'> & {
+      id: string; project: ThreadPolicy['project'] | null
+    }>(`SELECT u.public_id::text id, jsonb_build_object(
+        'enabled',COALESCE(p.thread_messages_enabled,true),
+        'crossWorkspace',COALESCE(p.thread_messages_cross_workspace,false),
+        'crossProject',COALESCE(p.thread_messages_cross_project,false),
+        'collaborators',COALESCE(p.thread_messages_collaborators,false),
+        'maxRounds',COALESCE(p.thread_messages_max_rounds,3),
+        'allowExtension',COALESCE(p.thread_messages_allow_extension,true)) account,
+      jsonb_strip_nulls(jsonb_build_object('enabled',r.enabled,'crossWorkspace',r.cross_workspace,'crossProject',r.cross_project,
+        'collaborators',r.collaborators,'maxRounds',r.max_rounds,'allowExtension',r.allow_extension)) runtime,
+      CASE WHEN j.id IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object('enabled',l.enabled,
+        'crossWorkspace',l.cross_workspace,'crossProject',l.cross_project,'collaborators',l.collaborators,'maxRounds',l.max_rounds,
+        'allowExtension',l.allow_extension)) END project,
+      j.id IS NOT NULL AND (m.role='admin' OR (j.owner_user_id IS NOT DISTINCT FROM u.id AND EXISTS (
+        SELECT 1 FROM harness.project_members pm WHERE pm.organization_id=u.organization_id AND pm.project_id=j.id AND pm.user_id=u.id
+      ))) "canManage"
       FROM harness.users u JOIN harness.organizations o ON u.organization_id=o.id AND o.status='active'
       JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id AND m.status='active'
       LEFT JOIN harness.user_preferences p ON p.organization_id=u.organization_id AND p.user_id=u.id
-      WHERE u.organization_id=$1 AND u.public_id=ANY($2::bigint[]) AND u.status='active' AND u.deleted_at IS NULL`,
-    [this.context.organizationId, publicIds])
-    return new Map(result.rows.map(({ id, ...settings }) => [Number(id), settings]))
+      LEFT JOIN harness.runtime_environments e ON e.organization_id=u.organization_id AND e.id=$3 AND e.retired_at IS NULL
+      LEFT JOIN harness.projects j ON j.organization_id=e.organization_id AND e.owner_kind='project'
+        AND j.id=e.owner_id AND j.status='active' AND j.kind='standard'
+      LEFT JOIN harness.thread_message_runtime_preferences r ON r.organization_id=u.organization_id AND r.user_id=u.id AND r.runtime_id=e.id
+      LEFT JOIN harness.thread_message_project_limits l ON l.organization_id=j.organization_id AND l.project_id=j.id
+      WHERE u.organization_id=$1 AND u.public_id=ANY($2::bigint[]) AND u.status='active' AND u.deleted_at IS NULL
+        AND ($3::uuid IS NULL OR e.owner_kind='user' AND e.owner_id=u.id OR j.id IS NOT NULL)`,
+    [this.context.organizationId, publicIds, runtimeId])
+    return new Map(result.rows.map(({ id, account, runtime, project, canManage }) => [
+      Number(id), { account, runtime, canManage, ...(project && { project }),
+        settings: restrictMessaging({ ...account, ...runtime }, project ?? {}) },
+    ]))
   }
 
   /**
-   * Import existing account preferences before creating a row for a first explicit choice.
-   * @param user - account verified by a current browser principal.
-   * @param field - the one switch edited by the caller.
-   * @param value - its requested state. Other switches retain their latest committed values.
-   * @returns settings committed for that account.
+   * Change one field without replacing concurrent choices from other clients.
+   * @param user - account verified by the current browser principal.
+   * @param target - authenticated Runtime, never selected by the request body.
+   * @param change - validated field, scope and value. Null clears one override.
    */
-  async setThreadMessageSettings(user: UserRow, field: keyof ThreadMessageSettings, value: boolean): Promise<ThreadMessageSettings> {
-    return transaction(this.context.pool, async client => {
+  async setThreadMessageSettings(user: UserRow, target: RuntimeTarget, change: ThreadConfiguration): Promise<void> {
+    const column = { enabled: 'enabled', crossWorkspace: 'cross_workspace', crossProject: 'cross_project', collaborators: 'collaborators',
+      maxRounds: 'max_rounds', allowExtension: 'allow_extension' }[change.field]
+    await transaction(this.context.pool, async client => {
       const account = await lockActiveAccount(client, this.context, user.id)
-      await this.ensureRow(client, account)
-      const result = await client.query<ThreadMessageSettings>(`UPDATE harness.user_preferences SET
-        thread_messages_enabled=CASE WHEN $3='enabled' THEN $4 ELSE thread_messages_enabled END,
-        thread_messages_cross_project=CASE WHEN $3='crossProject' THEN $4 ELSE thread_messages_cross_project END,
-        thread_messages_collaborators=CASE WHEN $3='collaborators' THEN $4 ELSE thread_messages_collaborators END,
-        revision=revision+1,updated_at=now() WHERE organization_id=$1 AND user_id=$2
-        RETURNING thread_messages_enabled enabled,thread_messages_cross_project "crossProject",thread_messages_collaborators collaborators`,
-      [this.context.organizationId, account.id, field, value])
-      if (result.rows[0] === undefined) throw new Error('thread message settings update returned no row')
-      return result.rows[0]
+      const org = this.context.organizationId
+      if (!('scope' in change)) {
+        await this.ensureRow(client, account)
+        await client.query(`UPDATE harness.user_preferences SET thread_messages_${column}=$3,
+          revision=revision+1,updated_at=now() WHERE organization_id=$1 AND user_id=$2`, [org, account.id, change.value])
+        return
+      }
+      if (change.runtimeId !== target.runtimeId) throw new CollaborationDeniedError('forbidden')
+      const projectId = change.scope === 'project' && target.kind === 'project'
+        ? await lockProjectManagement(client, this.context, target.id, user.id) : undefined
+      const environment = await client.query(`SELECT 1 FROM harness.runtime_environments e
+        WHERE e.organization_id=$1 AND e.id=$2 AND e.retired_at IS NULL AND e.owner_kind=$3
+          AND (e.owner_kind='user' AND e.owner_id=$4 OR EXISTS (SELECT 1 FROM harness.projects j
+            WHERE e.owner_kind='project' AND j.id=e.owner_id AND j.organization_id=e.organization_id
+              AND j.public_id=$5 AND j.status='active' AND j.kind='standard')) FOR SHARE`,
+      [org, change.runtimeId, target.kind, account.id, target.id])
+      if (!environment.rowCount) throw new CollaborationDeniedError('forbidden')
+      if (change.scope === 'project') {
+        if (!projectId) throw new CollaborationDeniedError('forbidden')
+        await client.query(`INSERT INTO harness.thread_message_project_limits (organization_id,project_id,${column})
+          VALUES ($1,$2,$3) ON CONFLICT (organization_id,project_id) DO UPDATE SET ${column}=EXCLUDED.${column}`,
+        [org, projectId, change.value])
+      } else {
+        await client.query(`INSERT INTO harness.thread_message_runtime_preferences (organization_id,user_id,runtime_id,${column})
+          VALUES ($1,$2,$3,$4) ON CONFLICT (organization_id,user_id,runtime_id) DO UPDATE SET ${column}=EXCLUDED.${column}`,
+        [org, account.id, change.runtimeId, change.value])
+      }
     })
+  }
+
+  /**
+   * Reserve a single human question per signed final receipt, or verify its exact continuation.
+   * @param runtime - originating environment, independent of process restarts.
+   * @param generation - only the Host that asked can present the human decision.
+   * @param receipt - digest of actor, endpoints and the signed result address.
+   * @param proposal - digest of the proposed follow-up.
+   * @param action - reserve before asking, or match after a positive human decision.
+   * @returns whether this request may proceed. A reservation alone never approves a continuation.
+   */
+  async threadReview(runtime: RuntimeId, generation: number, receipt: string, proposal: string,
+    action: 'reserve' | 'match'): Promise<boolean> {
+    const result = await this.context.pool.query(action === 'reserve'
+      ? `INSERT INTO harness.thread_message_reviews (organization_id,runtime_id,receipt_hash,proposal_hash,generation)
+        VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`
+      : `SELECT 1 FROM harness.thread_message_reviews WHERE organization_id=$1 AND runtime_id=$2
+          AND receipt_hash=$3 AND proposal_hash=$4 AND generation=$5`,
+    [this.context.organizationId, runtime, receipt, proposal, generation])
+    return result.rowCount === 1
   }
 
   async mutate(user: UserRow, input: AccountPreferenceMutation): Promise<AccountPreferencesView> {

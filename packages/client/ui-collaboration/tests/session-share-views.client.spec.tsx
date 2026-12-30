@@ -272,6 +272,14 @@ describe('share overlay', () => {
     expect(document.documentElement.dataset.dshShareView).toBeUndefined()
   })
 
+  it.each([
+    ['viewer-disabled', '外部账号已停用'], ['revoked', '该会话分享已被撤销'], ['expired', '该会话分享已过期'],
+  ] as const)('explains why the open view ended for %s', (denial, name) => {
+    const props = overlayProps(shareSnapshot({ isShareView: true, shareViewStatus:'expired', denial, shareContext:context }))
+    render(<SessionShareOverlay {...props} />)
+    expect(screen.getByRole('dialog', { name })).toBeTruthy()
+  })
+
   it.each(['expired', 'error'] as const)('blocks the page in the %s state and leaves once', async (shareViewStatus) => {
     const request = deferred<undefined>()
     const leaveShare = vi.fn(() => request.promise)
