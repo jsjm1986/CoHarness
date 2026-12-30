@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -139,10 +139,13 @@ function cli(args: readonly string[], additions: NodeJS.ProcessEnv = {}) {
 
 describe('browser runner CLI', () => {
   it('fails CI when the selected handoff cannot start PostgreSQL and still runs the independent pool', { timeout: 30_000 }, () => {
-    const directory = mkdtempSync(join(tmpdir(), 'handoff-runner-'))
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), 'handoff-runner-')))
     try {
       const entry = join(directory, 'pnpm.cjs')
+      const temporary = join(directory, 'tmp')
+      mkdirSync(temporary)
       writeFileSync(entry, `
+        if (process.env.npm_execpath !== __filename) process.exit(1)
         if (!process.argv.includes('--fileParallelism') || process.argv.some(arg => arg.endsWith('/project-handoff-postgres.e2e.ts'))) process.exit(2)
         if (process.env.HGW_TEST_DATABASE_URL || process.env.DSH_WEB_HANDOFF_DATABASE_URL) process.exit(3)
         console.log('independent pool ran')
@@ -153,16 +156,21 @@ describe('browser runner CLI', () => {
       ], {
         cwd: root, encoding: 'utf8', timeout: 20_000,
         env: {
-          ...process.env, CI: 'true', npm_execpath: entry, HGW_TEST_PG_BINDIR: join(directory, 'absent'),
+          // A differently cased inherited npm_execpath can select the real package manager on Windows.
+          PATH: dirname(process.execPath), SystemRoot: process.env.SystemRoot,
+          RUNNER_TRACKING_ID: process.env.RUNNER_TRACKING_ID,
+          TEMP: temporary, TMP: temporary, TMPDIR: temporary,
+          CI: 'true', npm_execpath: entry, HGW_TEST_PG_BINDIR: join(directory, 'absent'),
           HGW_TEST_DATABASE_URL: 'unrelated', DSH_WEB_HANDOFF_DATABASE_URL: 'unrelated',
           DSH_WEB_GROUPS: '', DSH_WEB_SCENARIOS: '', DSH_WEB_SHARD: '', DSH_WEB_SNAPSHOT_WORKERS: '1',
         },
       })
-      expect(result.error).toBeUndefined()
+      expect(result.error, result.stderr).toBeUndefined()
       expect(result.signal).toBeNull()
       expect(result.status).toBe(1)
       expect(result.stderr).toMatch(/PostgreSQL handoff failed.*initdb/s)
       expect(result.stdout).toContain('independent pool ran')
+      expect(readdirSync(temporary).filter(name => name.startsWith('dsh-pg-'))).toEqual([])
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

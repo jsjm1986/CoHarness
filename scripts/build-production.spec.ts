@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { devNull, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { readMigrationSources } from './verify-release-migrations.ts'
@@ -51,7 +51,7 @@ it('requires a clean, complete Git index for tagged inputs even if disk contents
   onTestFinished(() => { rmSync(dir, { recursive: true, force: true }) })
   const git = (...args: string[]) => execFileSync('git', args, {
     cwd: dir, stdio: 'pipe',
-    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' },
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_GLOBAL: join(dir, 'global.gitconfig'), GIT_CONFIG_NOSYSTEM: '1' },
   })
   git('init', '-q')
   git('-c', 'core.autocrlf=false', 'add', 'gateway')

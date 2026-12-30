@@ -5,16 +5,18 @@ import { ends, prompts, results, texts, threadClient } from './project-thread-cl
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const task = 'Verify the deployment window'
-const report = 'Approved for Friday'
+const task = 'Update the deployment window'
+const report = 'Updated to Friday'
+const assignment = target => `Ask ${target} to update the deployment window`
 
 function completion({ messages, tools }) {
   // Ignore title generation and tool results. Only the new input can start a handoff.
   const text = tools?.some(tool => tool.function.name === 'send_thread_message') && messages.at(-1)?.role === 'user'
     ? JSON.stringify(messages.slice(messages.findLastIndex(row => row.role === 'assistant') + 1)) : ''
-  const target = /CHECK (session-[0-9a-f-]+)/u.exec(text)?.[1]
-  const args = text.includes('Ask “Release check”') ? { message: task }
-    : target ? { threadId: 'chat:' + target, message: task }
+  // Only an explicit assignment reaches the main chat. Consultations have their own history.
+  const target = /Ask (session-[0-9a-f-]+) to update the deployment window/u.exec(text)?.[1]
+  const args = text.includes(assignment('“Release check”')) ? { message: task, intent: 'change' }
+    : target ? { threadId: 'chat:' + target, message: task, intent: 'change' }
     : text.includes('NEW_TASK') && text.includes(task) ? { threadId: 'reply:', message: report } : undefined
   return args === undefined ? { content: 'Finished' } : { tool_calls: [{
     index: 0, id: randomUUID(), type: 'function', function: { name: 'send_thread_message', arguments: JSON.stringify(args) },
@@ -88,7 +90,7 @@ export async function verifyProjectThreads(fixture) {
     const received = texts(await history(cookie, target))
     const stopped = stop && await peerRuntime(stop)
     if (stopped) assert.equal(stopped.state, 'stopped')
-    const request = stop === 'idle-peer' ? 'Ask “Release check” to verify the deployment window' : 'CHECK ' + target
+    const request = assignment(stop === 'idle-peer' ? '“Release check”' : target)
     const prompt = input(source, request)
     await rpc(owner, 'session.prompt', prompt)
     if (allowed) await rpc(owner, 'session.prompt', prompt)
@@ -174,7 +176,7 @@ export async function verifyProjectThreads(fixture) {
   transcript.push('Sending to a manually stopped project leaves its Runtime stopped.')
   await makeReadOnly()
   const before = texts(await history(peer, shared))
-  const denied = await call(peer, 'session.prompt', input(shared, 'CHECK ' + source))
+  const denied = await call(peer, 'session.prompt', input(shared, assignment(source)))
   assert.equal(denied.error?.code, 'collaboration-forbidden')
   assert.deepEqual(texts(await history(peer, shared)), before)
   transcript.push('A read-only member can read the prior exchange and cannot initiate another one.')

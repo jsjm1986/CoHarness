@@ -1,5 +1,6 @@
 /** Real Gateway services and shipped Web profile, controlled through fixture-only IPC. */
 import { postgresTestDatabaseUrl } from '../postgres-test-database.mjs'
+import { normalPressureReporter } from './normal-pressure.mjs'
 import assert from 'node:assert/strict'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join } from 'node:path'
@@ -90,9 +91,8 @@ const threadModel = threads && !liveThreads
   ? await (await import('./project-thread-messages.mjs')).startThreadModel(governance, selectedProject.id,
     browserCase ? (await import('./managed-browser-profiles.mjs')).browserCompletion : undefined) : undefined
 const resources = new NodeResourceBudget(pool, context.organizationId, context.nodeId, { ...cfg.resourceBudget, sampleMs: 20, staleMs: 300000 })
-await resources.configure()
 // Each observation admits a finite amount of work. Keep the fixture node independent of sibling CI jobs.
-const observeCapacity = () => resources.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
+const observeCapacity = await normalPressureReporter(pool, context.organizationId, resources, 64)
 await observeCapacity()
 const repository = new PostgresInstanceRepository(context, cfg.instancePortBase)
 const manager = new InstanceManager(repository, cfg, new LocalLauncher(cfg), { principalPublicKey: keys.publicKeyPem }, resources)
