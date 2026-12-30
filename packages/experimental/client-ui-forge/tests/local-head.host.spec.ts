@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type {
   ForgeBaseBranch, ForgeLens, ForgeLensFrame, ForgeLensId, ForgeLensInput, ForgeLocalDiff, ForgeLocalScope,
 } from '../src/index.ts'
@@ -119,36 +119,57 @@ describe('forgePanel local changes of a branch no worktree has checked out', () 
       .toEqual([{ name: 'origin/main', worktree: false }, ['origin/main', 'origin/release'], ['topic']])
   })
 
-  it('compares a branch with the Session\'s own HEAD in a repository without a remote', async () => {
-    const { path, remove } = await scratch('dsh-forge-head-')
-    cleanups.push(remove)
-    const repo = await repository(path)
-    await git(repo, 'checkout', '--quiet', '-b', 'feature')
-    await writeFile(join(repo, 'feature.txt'), 'feature\n')
-    await git(repo, 'add', 'feature.txt')
-    await git(repo, 'commit', '--quiet', '-m', 'feature')
-    // `child` leaves `feature` after the Session's own commit there, as a delegated Session's worktree does.
-    await git(repo, 'checkout', '--quiet', '-b', 'child')
-    await writeFile(join(repo, 'child.txt'), 'child\n')
-    await git(repo, 'add', 'child.txt')
-    await git(repo, 'commit', '--quiet', '-m', 'child')
-    await git(repo, 'checkout', '--quiet', 'feature')
-    const opened = await open(repo)
-    const { forgePanel } = opened.ctx
+  describe('branch comparisons without a remote', () => {
     const child = 'refs/heads/child'
+    let repo: string
+    let remove: (() => Promise<void>) | undefined
 
-    // No remote names a default branch, so the Session's own checkout has no automatic fork point.
-    await expect(forgePanel.localDiff(opened.session, { kind: 'branch', base: null, commits: null }, signal))
-      .rejects.toMatchObject({ code: 'forgePanel/no-fork-point' })
-    // The other branch shows what it changed since it left the Session's branch, without the Session's own commit.
-    const diff = await forgePanel.localDiff(opened.session, whole(child), signal)
-    expect([diff.base, paths(diff)]).toEqual(['feature', ['child.txt']])
-    await expect(forgePanel.localCommits(opened.session, child, null, signal)).resolves.toMatchObject({ commits: [{ title: 'child' }] })
-    const bases = await forgePanel.diffBases(opened.session, child, '', signal)
-    expect([bases.automatic, names(bases.local)]).toEqual([{ name: 'feature', worktree: false }, ['main']])
-    // A chosen base still replaces the automatic one.
-    const chosen = await forgePanel.localDiff(opened.session, { kind: 'branch', head: child, base: 'refs/heads/main', commits: null }, signal)
-    expect([chosen.base, paths(chosen)]).toEqual(['main', ['child.txt', 'feature.txt']])
+    beforeAll(async () => {
+      const fixture = await scratch('dsh-forge-head-')
+      remove = fixture.remove
+      repo = await repository(fixture.path)
+      await git(repo, 'checkout', '--quiet', '-b', 'feature')
+      await writeFile(join(repo, 'feature.txt'), 'feature\n')
+      await git(repo, 'add', 'feature.txt')
+      await git(repo, 'commit', '--quiet', '-m', 'feature')
+      // `child` leaves `feature` after the Session's own commit there, as a delegated Session's worktree does.
+      await git(repo, 'checkout', '--quiet', '-b', 'child')
+      await writeFile(join(repo, 'child.txt'), 'child\n')
+      await git(repo, 'add', 'child.txt')
+      await git(repo, 'commit', '--quiet', '-m', 'child')
+      await git(repo, 'checkout', '--quiet', 'feature')
+    })
+
+    afterAll(async () => { await remove?.() })
+
+    it('finds no fork point for the Session checkout', async () => {
+      const opened = await open(repo)
+      const { forgePanel } = opened.ctx
+      await expect(forgePanel.localDiff(opened.session, { kind: 'branch', base: null, commits: null }, signal))
+        .rejects.toMatchObject({ code: 'forgePanel/no-fork-point' })
+    })
+
+    it('compares the child diff and commits with the Session HEAD', async () => {
+      const opened = await open(repo)
+      const { forgePanel } = opened.ctx
+      const diff = await forgePanel.localDiff(opened.session, whole(child), signal)
+      expect([diff.base, paths(diff)]).toEqual(['feature', ['child.txt']])
+      await expect(forgePanel.localCommits(opened.session, child, null, signal)).resolves.toMatchObject({ commits: [{ title: 'child' }] })
+    })
+
+    it('offers main as an alternative to the automatic feature base', async () => {
+      const opened = await open(repo)
+      const { forgePanel } = opened.ctx
+      const bases = await forgePanel.diffBases(opened.session, child, '', signal)
+      expect([bases.automatic, names(bases.local)]).toEqual([{ name: 'feature', worktree: false }, ['main']])
+    })
+
+    it('compares both commits when main is chosen', async () => {
+      const opened = await open(repo)
+      const { forgePanel } = opened.ctx
+      const chosen = await forgePanel.localDiff(opened.session, { kind: 'branch', head: child, base: 'refs/heads/main', commits: null }, signal)
+      expect([chosen.base, paths(chosen)]).toEqual(['main', ['child.txt', 'feature.txt']])
+    })
   })
 
   it('names the automatic base by its commit while the Session\'s HEAD is detached, and has none while its branch has no commit', async () => {

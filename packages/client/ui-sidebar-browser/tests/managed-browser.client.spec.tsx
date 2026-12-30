@@ -1151,7 +1151,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
       .mockResolvedValueOnce(Response.json({ ...acquired, wsPath: '/recovered' }))
     render(restoring(true))
     await screen.findByRole('button', { name: 'Release' })
-    expect(FakeWebSocket.instances).toHaveLength(1)
+    await waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(1) })
     act(() => { FakeWebSocket.instances[0]!.emitClose() })
     const reconnect = () => fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
     await act(async () => { reconnect() })
@@ -1177,7 +1177,7 @@ describe('Managed browser profiles client & sidebar UI', () => {
       { sessionId: 'shared', leaseId: acquired.lease.id },
       { sessionId: 'shared', controlOwner: 'human', leaseId: acquired.lease.id },
     ])
-    expect(FakeWebSocket.instances).toHaveLength(2)
+    await waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(2) })
     expect(FakeWebSocket.instances[1]!.url).toMatch(/\/recovered$/u)
   })
 

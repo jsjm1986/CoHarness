@@ -1,0 +1,114 @@
+diff --git a/lib/index.js b/lib/index.js
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -217,2 +217,4 @@
+     };
++    /** @type {Map<number, Array<Event>>} */
++    const items = new Map();
+     /** @type {Array<number>} */
+@@ -228,3 +230,3 @@
+           const tail = listStack.pop();
+-          index = prepareList(events, tail, index);
++          prepareList(events, tail, index, items);
+         }
+@@ -232,2 +234,15 @@
+     }
++    // Insert at original event offsets in one pass. A list item is inside its
++    // own list, so it cannot change the enclosing list's container balance.
++    if (items.size) {
++      /** @type {Array<Event>} */
++      const expanded = [];
++      for (let at = 0; at < events.length; at++) {
++        const before = items.get(at);
++        if (before) expanded.push(...before);
++        expanded.push(events[at]);
++      }
++      events = expanded;
++    }
++
+     index = -1;
+@@ -275,5 +290,5 @@
+    * @param {number} length
+-   * @returns {number}
+-   */
+-  function prepareList(events, start, length) {
++   * @param {Map<number, Array<Event>>} items
++   */
++  function prepareList(events, start, length, items) {
+     let index = start - 1;
+@@ -355,5 +370,3 @@
+           listItem.end = Object.assign({}, lineIndex ? events[lineIndex][1].start : event[1].end);
+-          events.splice(lineIndex || index, 0, ['exit', listItem, event[2]]);
+-          index++;
+-          length++;
++          items.set(lineIndex || index, [['exit', listItem, event[2]]]);
+         }
+@@ -371,5 +384,5 @@
+           listItem = item;
+-          events.splice(index, 0, ['enter', item, event[2]]);
+-          index++;
+-          length++;
++          const before = items.get(index) || [];
++          before.push(['enter', item, event[2]]);
++          items.set(index, before);
+           firstBlankLineIndex = undefined;
+@@ -380,3 +393,2 @@
+     events[start][1]._spread = listSpread;
+-    return length;
+   }
+diff --git a/dev/lib/index.js b/dev/lib/index.js
+--- a/dev/lib/index.js
++++ b/dev/lib/index.js
+@@ -226,2 +226,4 @@
+     }
++    /** @type {Map<number, Array<Event>>} */
++    const items = new Map()
+     /** @type {Array<number>} */
+@@ -242,5 +244,18 @@
+           assert(typeof tail === 'number', 'expected list to be open')
+-          index = prepareList(events, tail, index)
++          prepareList(events, tail, index, items)
+         }
+       }
++    }
++
++    // Insert at original event offsets in one pass. A list item is inside its
++    // own list, so it cannot change the enclosing list's container balance.
++    if (items.size) {
++      /** @type {Array<Event>} */
++      const expanded = []
++      for (let at = 0; at < events.length; at++) {
++        const before = items.get(at)
++        if (before) expanded.push(...before)
++        expanded.push(events[at])
++      }
++      events = expanded
+     }
+@@ -295,5 +310,5 @@
+    * @param {number} length
+-   * @returns {number}
+-   */
+-  function prepareList(events, start, length) {
++   * @param {Map<number, Array<Event>>} items
++   */
++  function prepareList(events, start, length, items) {
+     let index = start - 1
+@@ -416,4 +431,2 @@
+-          events.splice(lineIndex || index, 0, ['exit', listItem, event[2]])
+-          index++
+-          length++
++          items.set(lineIndex || index, [['exit', listItem, event[2]]])
+         }
+@@ -431,5 +444,5 @@
+           listItem = item
+-          events.splice(index, 0, ['enter', item, event[2]])
+-          index++
+-          length++
++          const before = items.get(index) || []
++          before.push(['enter', item, event[2]])
++          items.set(index, before)
+           firstBlankLineIndex = undefined
+@@ -441,3 +454,2 @@
+     events[start][1]._spread = listSpread
+-    return length
+   }

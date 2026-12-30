@@ -12,6 +12,8 @@ The browser driver polls for the workspace row at increasing intervals. A small 
 
 Closing each Markdown quote used to copy all previous parsing events twice. Long streams of short quotes made the total work quadratic. The pnpm patch for `micromark-util-edit-map@1.0.0` keeps the unchanged prefix in place in both the default and development exports. Retire the patch when the dependency handles repeated quotes within the parsing budget and preserves syntax trees and source offsets.
 
+In long Markdown lists, inserting each item’s start and end separately moves the remaining events twice per item. The [patch for both exports](../../../../patches/mdast-util-from-markdown@2.0.3.patch) of `mdast-util-from-markdown@2.0.3` records boundaries at the original offsets and emits them in order during one pass. Nested items stay inside their own list. Retire the patch when upstream preserves item order, spread and source positions within the existing CPU budget.
+
 The [touch layout check](../../../../apps/web/tests/markdown-wide-table.e2e.ts) uses the space available inside the message. Even three columns can need scrolling on a phone. Compare the overflow with the minimum column widths and padding, then check that the user can reach the last column. A zero-overflow requirement at every width would force narrower cells or hidden content.
 
 The persistence checks compile independent TypeScript inputs for new message sources and for unrelated fields with a similar type. Separate cases keep each comparison within its own test budget and identify which change requires compatibility review.
