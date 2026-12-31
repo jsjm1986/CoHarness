@@ -40,9 +40,9 @@ describe.skipIf(MODE === 'record')('web e2e: historical Cordis cards remain read
     expectedEvents = parseSessionLog(realizeSeedFixture(scaffold, source, SEED_ID))
     await seedSession(scaffold, source, SEED_ID, 'standard')
     browser = await responsiveBrowser.launch()
-    // The seeded fixture renders dated stamps in the viewer's zone; pin the
-    // zone the golden was recorded under so the literal "9/1 13:31" holds.
+    // The golden shows month and day for the September 1 trigger viewed later in the same year.
     page = await newWorkflowPage(browser, 1000, 'Asia/Shanghai')
+    await page.clock.setFixedTime(new Date('2026-09-02T12:00:00+08:00'))
     if (responsiveBrowserName === 'chromium') {
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(scaffold.baseUrl).origin })
     }
