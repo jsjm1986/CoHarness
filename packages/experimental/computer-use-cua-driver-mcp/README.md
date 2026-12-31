@@ -57,6 +57,8 @@ With `desktopMode: auto`, no detected graphical session produces an explicit una
 
 The provider registers as `cua-driver-mcp` before connecting. A second computer-use provider fails activation, including another instance of this package. Failed initialization or initial tool discovery rejects this entry and releases its registration after confirmed cleanup. Later disconnects retain the registration while the MCP client reconnects or exhausts its attempt budget. If unload reports incomplete cleanup, confirm that the driver and its descendants have exited before restarting the Host.
 
+On a Gateway-managed Mac, a default socket path of 104 UTF-8 bytes or more selects a shorter `HOME` for the driver child with the default `mcp` arguments. Discovery, serving and reconnection reuse one owner-only directory per Runtime. The Host and other Runtimes retain their own homes.
+
 The model sees tools under the fixed `mcp__cua-driver-mcp__` namespace. Tool names, descriptions, input schemas, canonical results, and image admission follow the existing [MCP bridge](../../mcp/mcp-client/README.md). There is no additional DSH action catalog or provider-selection tool.
 
 The fixed desktop namespace passes through the [computer-use execution policy](../../computer-use/computer-use/README.md) before MCP transport dispatch. Denied calls never reach the child; policy cancellation cancels an admitted request. Other MCP server namespaces retain their own policies.

@@ -54,10 +54,11 @@ export function spaceDestinations(state: CollaborationSnapshot, entryNodeId?: st
     add(environment === undefined ? { kind: 'personal' } : { kind: 'personal', runtimeId: environment.id, nodeId: environment.nodeId }, '', environment?.nodeName)
   } else if (context.environment === undefined) add({ kind: 'personal' }, '')
   else add({ kind: 'project', projectId: context.scope.projectId, runtimeId: context.environment.id, nodeId: context.environment.nodeId }, context.scope.projectName, context.environment.nodeName)
-  if (context.environment === undefined) {
-    for (const project of context.projects) {
-      if (!projectIds.has(project.projectId)) add({ kind: 'project', projectId: project.projectId }, project.name)
-    }
+  for (const project of context.projects) {
+    if (projectIds.has(project.projectId)) continue
+    // Independent maintenance has a directory entry but no selectable managed Runtime.
+    if (project.rescueUrl) add({ kind: 'project', projectId: project.projectId, ...project.nodeId && { nodeId: project.nodeId } }, project.name, project.nodeName)
+    else if (!context.environment) add({ kind: 'project', projectId: project.projectId }, project.name)
   }
   const personal = destinations.filter(item => item.target.kind === 'personal')
   const available = personal.filter(item => item.state?.nodeStatus !== 'offline' && item.state?.nodeStatus !== 'draining'

@@ -45,7 +45,7 @@ import LlmRuntime from '@deepseek-ai/dsh-llm'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentProvider } from '@deepseek-ai/dsh-subagent'
 import { registerListSubagentModels } from '../packages/subagent/tool-subagent/src/list-models.ts'
-import { ThreadWaits } from '../packages/session/thread-messaging/src/wait.ts'
+import { chatRoute } from '../packages/session/thread-messaging/src/tool.ts'
 import * as ToolSubagentControl from '@deepseek-ai/dsh-tool-subagent-control'
 import * as ToolSubagentListAgents from '@deepseek-ai/dsh-tool-subagent-control/list-agents'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
@@ -517,8 +517,8 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolBrowserProfile)
     },
     note:
-      'Exposes browser_profile_list, browser_profile_use, and browser_profile_handoff over ctx.browserProfiles. '
-      + 'Returns lease and queue status for the root session. Connection URLs and credentials stay out of tool results.',
+      'Exposes browser_profile_list, browser_profile_use, browser_action and browser_profile_handoff over ctx.browserProfiles. '
+      + 'Only the sidebar can return control after a human takeover. The Gateway keeps the driver connection private.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-lsp',
@@ -666,14 +666,17 @@ const TOOL_PACKAGES: ToolPackage[] = [
   {
     pkg: '@deepseek-ai/dsh-thread-messaging',
     dir: 'thread-messaging',
-    source: 'packages/session/thread-messaging/src/wait.ts',
-    requires: ['ctx.tools', 'ctx.apiProxy', 'send_message in the same preset'],
+    source: {
+      send_thread_message: 'packages/session/thread-messaging/src/tool.ts',
+      wait_threads: 'packages/session/thread-messaging/src/wait.ts',
+    },
+    requires: ['ctx.tools', 'ctx.apiProxy', 'ctx.threadMessages'],
     writes: ['tool/call', 'tool/result'],
     mount(ctx) {
-      new ThreadWaits(ctx, () => { throw new Error('schema only') }, 10000).install(ctx)
+      chatRoute(ctx, () => { throw new Error('schema only') }, 3, 10000, new AbortController().signal).install(ctx)
       return Promise.resolve()
     },
-    note: 'The Web bundle mounts this tool alongside send_message. Only root Agents can wait on their own admitted chat tasks.',
+    note: 'Root Agents use send_thread_message for independent conversations and wait_threads for their own admitted requests. Subagents and Agent Team members use send_message within their tree.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-jobs',

@@ -3,6 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import { clientSessionKey, runtimeTargetKey } from '@deepseek-ai/dsh-host-apiproxy/api'
+import type { SessionCreateOptions } from '../contract/session-create.ts'
 import type { SessionRuntimeTarget } from '../contract/sessions.ts'
 import type { PersonalRuntimeDirectory } from '../personal-directory.ts'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
@@ -297,16 +298,19 @@ export class WorkspaceRuntime implements IWorkspaces {
    * @param workspaceId - projected Workspace chosen on that Runtime; omission uses its Host default directory.
    * @param signal - owning navigation cancellation, checked before publishing a result.
    * @param intent - one click’s stable reservation for explicit retry.
+   * @param options - preset and visibility for this conversation only.
    * @returns a runtime-qualified Session identity for navigation.
    */
   async createRuntimeSession(target: SessionRuntimeTarget, workspaceId?: WorkspaceId, signal?: AbortSignal,
-    intent?: { sessionId: SessionId; draftId: SessionDraftId }): Promise<SessionId> {
+    intent?: { sessionId: SessionId; draftId: SessionDraftId },
+    options?: Pick<SessionCreateOptions, 'agentPreset' | 'visibility'>): Promise<SessionId> {
     signal?.throwIfAborted()
     const base = (this.rootCtx.get('connection') as ConnectionHandle | undefined)?.hostDescription.getSnapshot()?.runtimeTarget
+    const baseId = base?.runtimeId ?? (this.baseRuntimeId || undefined)
     const owner = workspaceId === undefined ? undefined : this.externalOwners.get(workspaceId)
     if (workspaceId !== undefined) {
       this.requireWorkspace(workspaceId)
-      if ((owner?.runtime.runtimeId ?? base?.runtimeId ?? this.baseRuntimeId) !== target.runtimeId) throw new Error('Workspace belongs to another Runtime')
+      if ((owner?.runtime.runtimeId ?? baseId) !== target.runtimeId) throw new Error('Workspace belongs to another Runtime')
     }
     const prepared = this.sessions.preparedOperationsAvailable?.(target) === true
     if (intent !== undefined && !prepared) throw new Error('The original managed Runtime is unavailable')
@@ -314,10 +318,10 @@ export class WorkspaceRuntime implements IWorkspaces {
       if (this.sessions.createPreparedSession === undefined) throw new Error('Runtime preparation is unavailable')
       const reservation = intent ?? { sessionId: newDraftSessionId(), draftId: newDraftId() }
       const { sessionId, workspace } = await this.sessions.createPreparedSession(target, {
-        ...reservation, ...(workspaceId === undefined ? {} : { workspaceId: owner?.workspaceId ?? workspaceId }),
+        ...options, ...reservation, ...(workspaceId === undefined ? {} : { workspaceId: owner?.workspaceId ?? workspaceId }),
       }, signal ?? new AbortController().signal)
       signal?.throwIfAborted()
-      if (target.runtimeId === (base?.runtimeId ?? this.baseRuntimeId)) this.manager.acceptLocation(workspace)
+      if (target.runtimeId === baseId) this.manager.acceptLocation(workspace)
       else this.presentRuntimeWorkspace(target, workspace, true)
       return sessionId
     }
@@ -325,7 +329,7 @@ export class WorkspaceRuntime implements IWorkspaces {
     if (create === undefined) throw new Error('Runtime conversation creation is unavailable')
     let originalId: WorkspaceId
     if (workspaceId === undefined) {
-      const api = await this.preparedApi(target, signal)
+      const api = target.runtimeId === baseId ? this.api : await this.preparedApi(target, signal)
       const description = await api.host.describe({}, signal)
       if (!description.result.ok) throw new WorkspaceCreateError(description.result.error)
       signal?.throwIfAborted()
@@ -334,13 +338,13 @@ export class WorkspaceRuntime implements IWorkspaces {
       signal?.throwIfAborted()
       const view = registration.result.value.workspace
       originalId = view.workspaceId
-      if (target.runtimeId === this.baseRuntimeId) await this.manager.refresh()
+      if (target.runtimeId === baseId) await this.manager.refresh()
       else this.presentRuntimeWorkspace(target, view)
     } else {
       originalId = owner?.workspaceId ?? workspaceId
     }
     signal?.throwIfAborted()
-    const id = await create(target, signal, { workspaceId: originalId })
+    const id = await create(target, signal, { ...options, workspaceId: originalId })
     signal?.throwIfAborted()
     return id
   }

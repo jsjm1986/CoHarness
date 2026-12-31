@@ -214,6 +214,7 @@
     "verify-skill-invocation-metadata": "tsx scripts/verify-skill-invocation-metadata.ts",
     "verify-subsystem-pages": "tsx scripts/verify-subsystem-pages.ts",
     "verify-test-honesty": "tsx scripts/verify-test-honesty.ts",
+    "verify-release-migrations": "tsx scripts/verify-release-migrations.ts",
     "verify-third-party-notices": "tsx scripts/gen-third-party-notices.ts --check",
     "verify-tool-catalog": "tsx scripts/gen-tool-catalog.ts --check",
     "verify-translation-pairing": "tsx scripts/verify-translation-pairing.ts",

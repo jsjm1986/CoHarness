@@ -1,4 +1,7 @@
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { projectConfigs } from './ts-project.ts'
+import { exactScenarioFiles, loadWebTestPolicy, WEB_TESTS_ROOT } from './web-test-policy.ts'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import {
   cliGateOptions,
@@ -18,6 +21,9 @@ import {
 // Graph fixtures select their own browser pool instead of inheriting the CI host's pool.
 beforeEach(() => {
   vi.stubEnv('DSH_WEB_SNAPSHOT_WORKERS', undefined)
+  vi.stubEnv('DSH_WEB_SCENARIOS', undefined)
+  vi.stubEnv('DSH_WEB_GROUPS', undefined)
+  vi.stubEnv('DSH_WEB_SHARD', undefined)
   vi.stubEnv('DSH_GATE_VERBOSE', undefined)
 })
 afterEach(() => vi.unstubAllEnvs())
@@ -905,6 +911,44 @@ describe('web verification lanes', () => {
       expect(subject.some(item => item.id === 'build:web')).toBe(false)
     },
   )
+
+  it('checks each registered Gateway browser project scenario exactly once before replay', () => {
+    const root = resolve(import.meta.dirname, '..')
+    const policy = loadWebTestPolicy(root)
+    const config = projectConfigs(resolve(root, 'gateway/tsconfig.browser.json'))
+    const inputs = new Set(config.root.fileNames.map(file => resolve(file)))
+    const scenarios = Object.keys(policy.scenarios).filter(file => inputs.has(resolve(root, WEB_TESTS_ROOT, file)))
+    expect(scenarios.length).toBeGreaterThan(0)
+    for (const scenario of scenarios) {
+      vi.stubEnv('DSH_WEB_SCENARIOS', JSON.stringify(exactScenarioFiles(policy, [scenario])))
+      const gates = withPnpmEntrypoint(() => gatesForMode('ci-web-focused'))
+      const compilers = gates.filter(gate => gate.id === 'admin-build' || gate.id === 'gateway-browser-typecheck')
+      expect(compilers, scenario).toHaveLength(1)
+      expect(compilers[0]?.needs).toEqual(['build'])
+      expect(gates.at(-1)?.needs).toEqual(['build', compilers[0]?.id])
+    }
+  })
+
+  it.each([
+    ['shell,workbench', 'gateway-browser-typecheck', ['exec', 'npm', '--prefix', 'gateway', 'run', 'typecheck:browser']],
+    ['lifecycle', 'admin-build', ['run', 'build:admin']],
+    ['shell,lifecycle,settings', 'admin-build', ['run', 'build:admin']],
+  ] as const)('blocks focused %s replay on prerequisite failure', async (groups, prerequisite, args) => {
+    vi.stubEnv('DSH_WEB_GROUPS', groups)
+    const gates = withPnpmEntrypoint(() => gatesForMode('ci-web-focused'))
+    expect(gates.map(gate => gate.id)).toEqual(['web-fixtures', 'build', prerequisite, 'web-snapshot-focused'])
+    expect(gates[2]).toMatchObject({
+      command: process.execPath, args: ['/private/pnpm.cjs', ...args], needs: ['build'],
+    })
+    expect(gates[2]?.allowFailure).not.toBe(true)
+    const started: string[] = []
+    const results = await runGates(gates, 3, async (gate) => {
+      started.push(gate.id)
+      return resultFor(gate, gate.id === prerequisite ? 'failed' : 'passed')
+    })
+    expect(started).toEqual(['web-fixtures', 'build', prerequisite])
+    expect(results.at(-1)).toMatchObject({ gate: { id: 'web-snapshot-focused' }, status: 'skipped' })
+  })
 
   it('does not build or start a browser after recorded input admission fails', async () => {
     const subject = withPnpmEntrypoint(() => gatesForMode('ci-web-full'))

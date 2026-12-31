@@ -124,6 +124,22 @@ function received(decisionId: ProjectDecisionId) {
   return { decisionId, sessionId, rootSessionId: sessionId, callId, scopeId, version: 2, state: 'received', continuation: 'pending', reply }
 }
 
+it('persists the catalog supplied for the original question with the confirmed opening event', async () => {
+  const f = await fixture()
+  const choices = { kind: 'browser-profile', questionId: 'profile', options: [
+    { label: 'East', name: 'East', id: inputId, scope: 'system', description: { en: 'Available', zh: '空闲' } },
+  ] }
+  const batch = [{ id: choices.questionId, question: 'Which browser?', options: [{ label: 'East' }] }]
+  f.ctx.on('project-questions/choices', ({ agent, questions }) => {
+    expect(agent).toBe(f.agent)
+    expect(questions).toEqual(batch)
+    return choices
+  })
+  const decisionId = await f.gateway.open(f.agent, callId, batch, activeSignal)
+  expect(f.confirm.mock.calls[0]?.[1]).toMatchObject({ type: 'project-question/opened', data: { decisionId, choices } })
+  expect(f.work().get(decisionId)?.choices).toEqual(choices)
+})
+
 it('registers a verified root question, adopts the exact retried write, and enters the execution scope only once', async () => {
   const f = await fixture()
   const decision = await f.open()

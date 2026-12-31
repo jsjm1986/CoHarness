@@ -1,0 +1,48 @@
+.dialog {
+  width: min(480px, calc(100vw - 32px));
+}
+.filename {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.hint, .more {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--dsw-space-2);
+  font-size: 0.875rem;
+}
+.select {
+  max-width: 100%;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  padding: var(--dsw-space-2);
+  font: inherit;
+}
+.more summary {
+  cursor: pointer;
+}
+.more[open] summary {
+  margin-bottom: var(--dsw-space-4);
+}
+.receipt {
+  display: grid;
+  gap: var(--dsw-space-2);
+  padding: var(--dsw-space-3);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.open {
+  color: var(--dsw-alias-brand-primary);
+  font-size: 0.875rem;
+}

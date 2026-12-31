@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import type { GatewayPrincipalClaims, PrincipalScope } from './principal.ts'
-import type { RuntimeTarget } from './instances.ts'
+import { RuntimeAssignmentMissingError, type RuntimeTarget } from './instances.ts'
 
 /**
  * Gateway-side coordination for interactive-desktop drivers. One durable grant
@@ -141,6 +141,13 @@ export function desktopSnapshotPage(
 
 /** Transactional view over one coordination operation. */
 export interface DesktopCoordinatorTx {
+  /**
+   * Shared catalogs resolve queued assignments inside the resource transaction.
+   * @param resource - Stored desktop identity, independent of the clearing Gateway.
+   * @param target - Owner and Runtime recorded on the waiting request.
+   * @returns The locked generation or undefined once Runtime shutdown begins. A missing exact assignment rejects.
+   */
+  queuedGeneration?(resource: DesktopResourceRow, target: RuntimeTarget): Promise<number | undefined>
   resource(resourceKey: string): Promise<DesktopResourceRow | undefined>
   upsertResource(row: DesktopResourceRow): Promise<void>
   grantById(grantId: string): Promise<DesktopGrantRow | undefined>
@@ -209,7 +216,12 @@ export const DEFAULT_DESKTOP_COORDINATOR_CONFIG: DesktopCoordinatorConfig = {
 }
 
 export interface DesktopGenerationSource {
-  generationOf(target: RuntimeTarget): Promise<number>
+  /**
+   * @param target - Verified owner and Runtime.
+   * @param node - Desktop node for a queued lookup in an embedded catalog. Direct requests use the local node.
+   * @returns The current generation on the requested node.
+   */
+  generationOf(target: RuntimeTarget, node?: string): Promise<number>
 }
 
 export interface DesktopAuditSink {
@@ -531,6 +543,8 @@ export class DesktopCoordinator {
     return this.repository.snapshot(desktopResourceKey(resource), cursor)
   }
 
+  private queueCutoff(now: number): number { return now - this.config.queueTtlMs }
+
   /** Timeout pass: heartbeat loss → stopping, confirm deadline → pending-confirm, queue expiry. */
   async sweep(now = this.now()): Promise<void> {
     await this.repository.transactAll(async (tx) => {
@@ -540,7 +554,7 @@ export class DesktopCoordinator {
       for (const grant of await tx.staleStopping(now - this.config.stoppingTtlMs)) {
         await this.markPendingConfirm(tx, grant, 'confirmation deadline elapsed')
       }
-      for (const entry of await tx.staleQueue(now - this.config.queueTtlMs)) {
+      for (const entry of await tx.staleQueue(this.queueCutoff(now))) {
         await tx.updateQueueEntry(entry.queueId, { state: 'expired', settledAt: now })
       }
     })
@@ -562,20 +576,19 @@ export class DesktopCoordinator {
     }
   }
 
-  /** Promote the FIFO head into a fresh grant; stale-generation entries expire first. */
+  /** Promote the FIFO head into a fresh grant; expired, revoked or stale requests yield to the next waiter. */
   private async promoteNext(tx: DesktopCoordinatorTx, resourceKey: string): Promise<void> {
     const row = await tx.resource(resourceKey)
     if (row === undefined || row.state === 'unavailable') return
     if (await tx.activeGrant(resourceKey) !== undefined) return
     for (const entry of await tx.liveQueue(resourceKey)) {
-      const holder = JSON.parse(entry.holderJson) as DesktopHolder
-      const current = await this.generations.generationOf(this.runtimeTargetOf(holder))
-      if (current !== holder.runtime.generation) {
-        await tx.updateQueueEntry(entry.queueId, { state: 'expired', settledAt: this.now() })
+      const fencing = await this.promotionFence(tx, row, entry)
+      const now = this.now()
+      // The generation check and fence allocation can outlast the remaining wait.
+      if (fencing === undefined || entry.queuedAt < this.queueCutoff(now)) {
+        await tx.updateQueueEntry(entry.queueId, { state: 'expired', settledAt: now })
         continue
       }
-      const fencing = await tx.nextFencing(resourceKey)
-      const now = this.now()
       const grant: DesktopGrantRow = {
         grantId: randomUUID(),
         resourceKey,
@@ -594,6 +607,25 @@ export class DesktopCoordinator {
       await tx.updateQueueEntry(entry.queueId, { state: 'promoted', settledAt: now, grantId: grant.grantId })
       return
     }
+  }
+
+  private async promotionFence(
+    tx: DesktopCoordinatorTx, resource: DesktopResourceRow, entry: DesktopQueueRow,
+  ): Promise<number | undefined> {
+    if (entry.queuedAt < this.queueCutoff(this.now())) return undefined
+    const holder = JSON.parse(entry.holderJson) as DesktopHolder
+    const target = this.runtimeTargetOf(holder)
+    let current: number | undefined
+    try {
+      current = tx.queuedGeneration
+        ? await tx.queuedGeneration(resource, target)
+        : await this.generations.generationOf(target, resource.node)
+    } catch (error) {
+      if (target.runtimeId !== undefined && error instanceof RuntimeAssignmentMissingError) return undefined
+      throw error
+    }
+    if (current !== holder.runtime.generation) return undefined
+    return tx.nextFencing(entry.resourceKey)
   }
 
   private async grantForCaller(grantId: string, _holderKey?: string): Promise<DesktopGrantRow | undefined> {

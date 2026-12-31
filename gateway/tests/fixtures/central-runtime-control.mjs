@@ -1,4 +1,4 @@
-/** Steward Runtime residency, incompatible-generation replacement and retained project data. */
+/** Independent maintenance, ordinary project control and retained data. */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { postgresTestDatabaseUrl } from '../postgres-test-database.mjs'
+import { normalPressureReporter } from './normal-pressure.mjs'
 const [mode, artifactRoot = '-'] = process.argv.slice(2)
 assert.ok(['src', 'lib'].includes(mode)); assert.ok(artifactRoot === '-' || mode === 'lib')
 const base = artifactRoot === '-' ? new URL(`../../${mode}/`, import.meta.url) : pathToFileURL(resolve(artifactRoot) + '/')
@@ -88,7 +89,8 @@ try {
   const initial = await openCarrier(1, initialToken)
   await pool.query('UPDATE harness.instances SET port=$3 WHERE organization_id=$1 AND runtime_id=$2', [organizationId, target.runtimeId, initial.server.address().port])
   budget = new NodeResourceBudget(pool, organizationId, context.nodeId, cfg.resourceBudget)
-  const projectInternalId = (await pool.query('SELECT id FROM harness.projects WHERE organization_id=$1 AND public_id=$2', [organizationId, project.id])).rows[0].id
+  let projectInternalId = (await pool.query('SELECT id FROM harness.projects WHERE organization_id=$1 AND public_id=$2', [organizationId, project.id])).rows[0].id
+  const observeNormalPressure = await normalPressureReporter(pool, organizationId, budget, 4)
   const register = generation => budget.register({ organizationId, target, generation, projectInternalId })
   await register(1)
   processOwner = await GatewayModelBudget.open(budget, join(root, 'gateway-owners'))
@@ -100,7 +102,7 @@ try {
   manager = new InstanceManager(repository, cfg, { instancesOutliveGateway: false,
     attach: runtime => { const state = carriers.get(runtime.generation); assert.ok(state); return handle(state) },
     start: async runtime => {
-      await budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 4 })
+      await observeNormalPressure()
       await runtime.beforeAllocation?.(); starts++
       const state = await openCarrier(runtime.generation, JSON.parse(runtime.gatewayCredential).token, runtime.port)
       await register(runtime.generation); return handle(state)
@@ -123,7 +125,7 @@ try {
   }
   const exact = action => `/admin/api/runtimes/${target.runtimeId}/${action}`
   const show = async (label, path, body, status) => {
-    if (/\/(?:start|restart)$/.test(path)) await budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 4 })
+    if (/\/(?:start|restart)$/.test(path)) await observeNormalPressure()
     const reply = await call(path, body); assert.equal(reply.status, status, label + ': ' + JSON.stringify(reply))
     const snapshot = await repository.snapshotOf(target)
     transcript.push({ label, status, state: snapshot.state, generation: snapshot.generation, stops, starts,
@@ -135,17 +137,17 @@ try {
   assert.equal(exactStop.body.error, 'steward-reserved')
   const legacyStop = await show('legacy central stop retains the Steward Runtime', `/admin/api/projects/${project.id}/instance/stop`, {}, 409)
   assert.equal(legacyStop.body.error, 'steward-reserved')
-  const staleRestart = await show('stale exact restart', exact('restart'), { generation: 2 }, 409)
-  assert.equal(staleRestart.body.code, 'INSTANCE_GENERATION_CHANGED')
-  await show('exact central restart replaces an incompatible Runtime', exact('restart'), { generation: 1 }, 200)
   const reviewedProject = action => `/admin/api/projects/${project.id}/instance/${action}?dshNode=${context.nodeId}&dshRuntime=${target.runtimeId}`
   assert.equal((await call(reviewedProject('stop'), { generation: 0 })).status, 400)
   assert.equal((await call(`/admin/api/projects/${project.id}/instance/stop`, { generation: 2 })).status, 400)
-  const staleProjectRestart = await show('project confirmation cannot restart a newer generation', reviewedProject('restart'), { generation: 1 }, 409)
-  assert.equal(staleProjectRestart.body.code, 'INSTANCE_GENERATION_CHANGED')
-  const compatibleRestart = await show('exact central restart retains a compatible Runtime', exact('restart'), { generation: 2 }, 409)
-  assert.equal(compatibleRestart.body.error, 'steward-reserved')
-  await show('project cannot retire', exact('retire'), { generation: 2 }, 400)
+  for (const [label, route] of [['exact', exact], ['legacy', reviewedProject]]) {
+    const restart = await show(label + ' restart leaves maintenance running', route('restart'), { generation: 1 }, 409)
+    assert.equal(restart.body.error, 'steward-reserved')
+    const start = await show(label + ' start cannot adopt maintenance', route('start'), {}, 409)
+    assert.equal(start.body.error, 'steward-reserved')
+  }
+  assert.equal(initial.closed, false)
+  await show('project cannot retire', exact('retire'), { generation: 1 }, 400)
   await pool.query(`INSERT INTO harness.steward_access_policies(organization_id,node_id,user_id,enabled,revision)
     SELECT $1,$2,id,true,1 FROM harness.users WHERE organization_id=$1 AND public_id=$3`, [organizationId, context.nodeId, admin.id])
   const destructive = await fetch(`${endpoint}/admin/api/projects/${project.id}`, { method: 'DELETE', headers: { cookie, origin: endpoint } })
@@ -153,13 +155,21 @@ try {
   transcript.push({ label: 'central deletion remains protected', status: destructive.status, state: (await repository.snapshotOf(target)).state,
     stops, starts, dataRetained: await readFile(marker, 'utf8') === 'reserved data retained' })
   await users.setRole(admin.id, 'user')
-  await show('revoked administrator stop', exact('stop'), { generation: 2 }, 403)
+  await show('revoked administrator stop', exact('stop'), { generation: 1 }, 403)
   await users.setRole(admin.id, 'admin')
+  const ordinary = await projects.create({ name: 'Ordinary project', createdBy: admin.id })
+  target = await repository.resolveTarget({ kind: 'project', id: ordinary.id })
+  projectInternalId = (await pool.query('SELECT id FROM harness.projects WHERE organization_id=$1 AND public_id=$2', [organizationId, ordinary.id])).rows[0].id
+  await show('exact central start launches an ordinary Runtime', exact('start'), {}, 200)
+  const stale = await show('project confirmation cannot restart a newer generation', exact('restart'), { generation: 1 }, 409)
+  assert.equal(stale.body.code, 'INSTANCE_GENERATION_CHANGED')
   await show('exact central start reuses the compatible Runtime', exact('start'), {}, 200)
-  await pool.query('UPDATE harness.instances SET launch_stamp=NULL WHERE organization_id=$1 AND runtime_id=$2 AND generation=2',
+  await show('exact central restart replaces the ordinary Runtime', exact('restart'), { generation: 2 }, 200)
+  assert.equal(initial.closed, false)
+  await pool.query('UPDATE harness.instances SET launch_stamp=NULL WHERE organization_id=$1 AND runtime_id=$2 AND generation=3',
     [organizationId, target.runtimeId])
   revokeOnStop = true
-  await show('restart withdrawal after approved stop', exact('restart'), { generation: 2 }, 403)
+  await show('restart withdrawal after approved stop', exact('restart'), { generation: 3 }, 403)
   await users.setRole(admin.id, 'admin')
   const personal = (await users.list()).find(row => row.id === keeper.id)
   const keeperRuntime = (await repository.resolveTarget({ kind: 'user', id: keeper.id })).runtimeId

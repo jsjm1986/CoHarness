@@ -80,6 +80,18 @@ describe('observeDecisionTurn', () => {
     expect(updates).toEqual([{ ids: ['dec-1'], status: 'needs-review' }])
   })
 
+  it('stops issuing an adopted answer after execution policy cancels its turn', async () => {
+    const { tx, updates } = makeTx(
+      [{ decision_id: 'dec-1', call_id: 'ask-1', opening_turn: 1, opening_step: 1, continuation_turn: 2 }],
+      [],
+    )
+    await observeDecisionTurn(tx, 'harness', scope, 'sess-1', {
+      seq: 10, time: 1000, type: 'turn/end',
+      data: { turn: 2, reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'Authority withdrawn' } } },
+    })
+    expect(updates).toEqual([{ ids: ['dec-1'], status: 'needs-review' }])
+  })
+
   it('marks completed on a terminal answer and needs-review on completed without terminal evidence', async () => {
     const completeCase = makeTx(
       [{ decision_id: 'dec-1', call_id: 'ask-1', opening_turn: 1, opening_step: 1, continuation_turn: 2 }],

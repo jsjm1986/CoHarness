@@ -34,8 +34,38 @@ export type GenericToolCardProps = ToolCallOwnerProps & {
   t: ToolTreeProps['t']
 }
 
+function chatReceipt(meta: unknown, t: ToolTreeProps['t']): string | undefined {
+  if (!meta || typeof meta !== 'object' || !('round' in meta) || typeof meta.round !== 'number'
+    || !('limit' in meta)) return
+  const { round, limit } = meta
+  if (limit === 'unlimited') return t('thread.unlimited', { round })
+  if (typeof limit !== 'number') return
+  const status = t('thread.receipt', { round, limit, remaining: limit - round })
+  return 'stopAtLimit' in meta && meta.stopAtLimit === true ? status + '\n' + t('thread.stopAtLimit') : status
+}
+
+function chatSummary(meta: unknown, summary: string, t: ToolTreeProps['t']) {
+  if (meta && typeof meta === 'object') {
+    if ('selected' in meta && meta.selected === true) return t('thread.selected')
+    if ('namedTitle' in meta && typeof meta.namedTitle === 'string') return meta.namedTitle
+  }
+  if (!summary) return t('thread.namedChat')
+  if (summary.startsWith('reply:ask:')) return t('thread.followUp')
+  if (summary.startsWith('reply:')) return t('thread.reply')
+  return summary.replace(/^(?:chat|queue):/u, '')
+}
+
 export function GenericToolCard({ useDisclosure, toolName, block, cwd, home, openFile, openDetails, inspect, t }: GenericToolCardProps) {
   const model = toolRowModel(toolName, block, cwd, home)
+  const chat = toolName === 'send_thread_message'
+  const stopped = 'kind' in block && block.isError && block.error?.code === 'ABORTED'
+    ? t('row.stopped') : undefined
+  const invalid = chat && 'kind' in block && block.isError && block.error?.code === 'INVALID_ARGS'
+    ? t('thread.checkRequest') : undefined
+  const meta = chat && 'kind' in block && !block.isError ? block.meta : undefined
+  const finding = meta && typeof meta === 'object' && 'finding' in meta && meta.finding === true
+  const summary = finding ? '' : chat ? chatSummary(meta, model.summary, t) : model.summary
+  const receipt = finding ? t('thread.review') : chatReceipt(meta, t)
   const terminal = terminalCardModel(block, cwd)
   const read = readCardModel(block, cwd, home)
   const diff = diffCardModel(block)
@@ -57,19 +87,19 @@ export function GenericToolCard({ useDisclosure, toolName, block, cwd, home, ope
       variant={model.variant}
       toolName={toolName}
       icon={VARIANT_ICONS[model.variant]}
-      title={t(model.titleKey)}
+      title={finding ? t('thread.find') : t(model.titleKey)}
       // A terminal presenter's description is the contract's above-card text, so
       // it outranks the args-derived summary here exactly as it does in BashRow;
       // a search result view's replacement title outranks it the same way.
-      summary={terminal?.description ?? search?.title ?? model.summary}
+      summary={terminal?.description ?? search?.title ?? summary}
       // Single-file tools never expose an args body — the path link is the only
       // args interaction. A card is not an args body: a read/write/edit row is
       // single-file AND carries a card, so the card expands under the path link.
       // An Auto denial suppresses the args body the same way: the call never
       // executed, so its input is not evidence of anything the agent did.
       bodyRaw={singleFile || autoReview !== null ? null : model.bodyRaw}
-      output={autoReview?.output ?? model.output}
-      errorSummary={autoReview?.summary ?? model.errorSummary}
+      output={autoReview?.output ?? stopped ?? invalid ?? receipt ?? model.output}
+      errorSummary={autoReview?.summary ?? stopped ?? invalid ?? model.errorSummary}
       terminal={terminal}
       diff={diff}
       read={read}

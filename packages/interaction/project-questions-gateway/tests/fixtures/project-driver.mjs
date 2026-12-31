@@ -40,13 +40,22 @@ let decision, entered = false, header
 const events = [], requests = [], batches = new Map(), attempts = []
 const submitting = Promise.withResolvers(), acknowledge = Promise.withResolvers(), finished = Promise.withResolvers()
 let queries = 0, runningQueries = 0, maximumQueries = 0
+const firstQuery = Promise.withResolvers(), releaseQuery = Promise.withResolvers()
 const controller = { async resolveAgent(id) { assert.equal(id, sessionId); return { agent: ctx.agents.get(id) } } }
 const gateway = { identity: { kind: 'project', id: 41, generation: 1 }, organization: 'fixture', current() {}, sessionCreation() {},
   async request(path, init = {}) {
     const url = new URL(path, 'http://fixture')
     if (url.pathname === '/internal/runtime/project-questions/pending') {
       queries++; runningQueries++; maximumQueries = Math.max(maximumQueries, runningQueries)
-      try { return Response.json({ decisions: decision === undefined ? [] : [decision] }) } finally { runningQueries-- }
+      try {
+        // Freeze the first response before the answer arrives. Only a later read can see it.
+        const response = Response.json({ decisions: decision === undefined ? [] : [decision] })
+        if (queries === 1) {
+          firstQuery.resolve()
+          await releaseQuery.promise
+        }
+        return response
+      } finally { runningQueries-- }
     }
     if (url.pathname === '/internal/runtime/session/meta') return header === undefined ? new Response(null, { status: 404 }) : Response.json({ header, revision: String(events.length), snapshotVersion: 1, content: null })
     if (url.pathname === '/internal/runtime/session/revision') return Response.json({ revision: header === undefined ? null : String(events.length) })
@@ -158,9 +167,18 @@ try {
   const reply = { id: witness, role: 'user', source, content: [{ type: 'text', text: JSON.stringify({ kind: 'answer_to_pending_question',
     tool: 'ask_user_question', callId, questions, answers: [{ id: 'deadline', selected: [], custom: 'Monday' }],
     answeredBy: { userId: 27, displayName: 'Ada' } }) }] }
+  await firstQuery.promise
   decision = { decisionId, callId, sessionId, rootSessionId: sessionId, scopeId: scope, state: 'received', version: 2, continuation: 'pending', reply, questions }
   for (let i = 0; i < 10; i++) ctx.emit('project-questions/changed')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(queries, 1)
+  assert.equal(runningQueries, 1)
+  assert.equal(attempts.length, 0)
+  releaseQuery.resolve()
   await submitting.promise
+  assert.equal(queries, 2)
+  assert.equal(maximumQueries, 1)
+  assert.equal(runningQueries, 0)
   const visible = () => agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.projectDecision)
   assert.equal(visible().length, 0)
   assert.equal(entered, false)
@@ -186,8 +204,6 @@ try {
   assert.equal(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'project-question-notice').length, 0)
   if (nested) await writeFile(resolve('ptc-opening.json'), JSON.stringify({ header, events, decision }))
   if (process.argv[3] === 'record') await writeFile(resolve('opening.json'), JSON.stringify({ header, events, decision }))
-  assert.equal(maximumQueries, 1)
-  assert.ok(queries <= 4)
   process.stdout.write(JSON.stringify({ answer: 'Monday', answeredBy: 'Ada', committedMessages: 1, repeatedIdenticalBatch: true,
     continuation: 'The team chose Monday.', queuedRequest: 'separate turn' }) + '\n')
   if (nested) {
@@ -195,4 +211,13 @@ try {
     process.stdout.write(JSON.stringify({ tool: 'run_code', completedBindings: phases, queuedBindingRan: false, resumedOriginalProgram: false }) + '\n')
   }
   }
-} finally { clearTimeout(deadline); acknowledge.resolve(); await handle?.dispose(); await ctx.fiber.dispose() }
+} finally {
+  clearTimeout(deadline)
+  releaseQuery.resolve()
+  acknowledge.resolve()
+  try { await handle?.dispose() } finally { await ctx.fiber.dispose() }
+}
+// A queued duplicate could start only after the writer accepted or refused the reply.
+assert.equal(queries, 2)
+assert.equal(maximumQueries, 1)
+assert.equal(runningQueries, 0)

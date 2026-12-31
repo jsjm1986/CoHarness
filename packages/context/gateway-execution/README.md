@@ -29,7 +29,7 @@ The managed webhook route uses the same Session-creation service dependencies as
 
 Project delivery requires the collaboration provider and creates the root under the configured project or private visibility. The Gateway rechecks current write membership and binds persistence to the execution account; other restricted-purpose assertions cannot create roots.
 
-Human message and continued-question admission also replace project participant metadata with the authenticated caller snapshot. The immutable input reference controls execution authority; the participant snapshot supplies durable display and model attribution. Personal inputs receive no new project attribution.
+Human message and continued-question admission also replace project participant metadata with the authenticated caller snapshot. The immutable input reference controls execution authority; the participant snapshot supplies durable display and model attribution. Personal inputs receive no new project attribution. For a shared project conversation, the verified grant identifies the sender. Execution still uses the sharer’s authorized scope.
 
 The Gateway database requires execution identity migrations 030, 031, and [immutable scopes migration 047](../../../gateway/deploy/postgres/migrations/047_execution_scopes.sql). Startup migration handling belongs to the [Gateway](../../../gateway/README.md).
 
@@ -52,6 +52,8 @@ A project decision continuation verifies its exact adopted Session event and ope
 
 <a id="execution-authorization"></a>
 ## Execution authorization
+
+At background entry the provider clears the waking tool’s execution context. Each Session derives participants from admitted input or durable execution references. Tasks sharing a timer cannot inherit the last caller’s identity.
 
 Only a live, unrestricted HTTP principal can attest a human message or question answer. Attestation binds the exact input to the Gateway's immutable record. Entering that input checks its original content digest even when trusted context plugins subsequently render references. Queue edits preserve earlier editors; a claimed question answer adds its responder. Display participants and ordinary approval responses do not create authority.
 

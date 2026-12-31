@@ -21,6 +21,8 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
+      inputs: ${{ steps.tag.outputs.inputs }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,7 +54,11 @@ jobs:
           fi
           gh run view "$verified" --repo "$GITHUB_REPOSITORY" --json headSha,headBranch,event,status,conclusion,jobs \
             | node scripts/verify-coharness-ci.ts "$head"
-          printf 'tag=%s\nversion=%s\n' "$tag" "$version" >> "$GITHUB_OUTPUT"
+          inputs=$(node --input-type=module -e '
+            import { readReleaseInputs, verifyReleaseMigrations } from "./gateway/src/release-migrations.ts"
+            console.log(verifyReleaseMigrations(readReleaseInputs(process.cwd())).inputsSha256)
+          ')
+          printf 'tag=%s\nversion=%s\ncommit=%s\ninputs=%s\n' "$tag" "$version" "$head" "$inputs" >> "$GITHUB_OUTPUT"
 
   pack:
     name: Pack and stage ${{ matrix.target }}
@@ -75,6 +81,8 @@ jobs:
       DSH_TELEMETRY_DISABLED: '1'
       NODE_OPTIONS: '--max-old-space-size=8192'
       COHARNESS_TAG: ${{ needs.verify-tag.outputs.tag }}
+      COHARNESS_COMMIT: ${{ needs.verify-tag.outputs.commit }}
+      COHARNESS_INPUTS: ${{ needs.verify-tag.outputs.inputs }}
       COHARNESS_TARGET: ${{ matrix.target }}
     defaults:
       run:
@@ -94,6 +102,9 @@ jobs:
         run: |
           $actual = node -p "process.platform + '-' + process.arch"
           if ($actual -ne $env:COHARNESS_TARGET) { throw "Expected $env:COHARNESS_TARGET, got $actual" }
+          if ((git rev-parse HEAD) -ne $env:COHARNESS_COMMIT) { throw 'Unexpected release commit' }
+          $identity = node --input-type=module -e 'import { readReleaseInputs, verifyReleaseMigrations } from "./gateway/src/release-migrations.ts"; console.log(verifyReleaseMigrations(readReleaseInputs(process.cwd())).inputsSha256)'
+          if ($LASTEXITCODE -or $identity -cne $env:COHARNESS_INPUTS) { throw 'Unexpected release SQL inputs' }
           pnpm install --frozen-lockfile
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pnpm --dir gateway install --frozen-lockfile
@@ -112,7 +123,7 @@ jobs:
           $manifest = Join-Path $env:RUNNER_TEMP 'coharness-platform.json'
           @{ packages = @($payload) } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
           $releases = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'coharness-stage')
-          pnpm exec tsx scripts/coharness-release.ts stage $manifest (Join-Path $output $payload.archive.file) $releases.FullName
+          pnpm exec tsx scripts/coharness-release.ts stage-ci $manifest (Join-Path $output $payload.archive.file) $releases.FullName
       - uses: actions/upload-artifact@v7
         with:
           name: coharness-${{ matrix.target }}
@@ -144,16 +155,30 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           pattern: coharness-*
-          merge-multiple: true
+          merge-multiple: false
           path: ${{ runner.temp }}/coharness-packages
       - name: Verify the archives and attach the release manifest
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.verify-tag.outputs.tag }}
           RELEASE_VERSION: ${{ needs.verify-tag.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.verify-tag.outputs.commit }}
+          COHARNESS_INPUTS: ${{ needs.verify-tag.outputs.inputs }}
         run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
           packages="$RUNNER_TEMP/coharness-packages"
-          pnpm exec tsx scripts/coharness-release.ts assemble "$packages" "$packages/release-manifest.json"
+          manifest="$RUNNER_TEMP/release-manifest.json"
+          pnpm exec tsx scripts/coharness-release.ts assemble "$packages" "$manifest" \
+            "$RELEASE_TAG" "$RELEASE_COMMIT" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          files=("$manifest")
+          while IFS=$'\t' read -r platform filename expected; do
+            path="$packages/coharness-$platform/$filename"
+            test "$(sha256sum "$path" | cut -d ' ' -f 1)" = "$expected"
+            files+=("$path")
+          done < <(jq -r '.packages[] | [.build.platform+"-"+.build.arch, .archive.file, .archive.sha256] | @tsv' "$manifest")
+          test "${#files[@]}" -eq 4
+          names=$(printf '%s\n' "${files[@]##*/}" | jq -Rsc 'split("\n") | map(select(length > 0)) | sort')
           channel=()
           if [[ "$RELEASE_VERSION" == *-rc.* ]]; then channel+=(--prerelease); fi
           read_release() {
@@ -166,7 +191,8 @@ jobs:
             draft=$(read_release)
           fi
           jq -e --arg tag "$RELEASE_TAG" '.draft and .tag_name == $tag' <<< "$draft" >/dev/null
-          for file in "$packages"/*.tar.gz "$packages/release-manifest.json"; do
+          jq -e --argjson names "$names" '([.assets[].name] - $names) == []' <<< "$draft" >/dev/null
+          for file in "${files[@]}"; do
             digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
             uploaded=$(jq -r --arg name "$(basename "$file")" '.assets[] | select(.name == $name) | .digest // "missing-digest"' <<< "$draft")
             if [[ -z "$uploaded" ]]; then
@@ -175,4 +201,11 @@ jobs:
               printf 'Draft asset differs from verified archive %s\n' "$(basename "$file")" >&2
               exit 1
             fi
+          done
+          draft=$(read_release)
+          jq -e --argjson names "$names" '.draft and ([.assets[].name] | sort) == $names' <<< "$draft" >/dev/null
+          for file in "${files[@]}"; do
+            digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+            jq -e --arg name "$(basename "$file")" --arg digest "$digest" \
+              'any(.assets[]; .name == $name and .digest == $digest)' <<< "$draft" >/dev/null
           done

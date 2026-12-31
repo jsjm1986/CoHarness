@@ -4,6 +4,8 @@
 
 浏览器操作让模型通过配置的后端检查与操作网页。DSH 拥有任务循环；提供方提供浏览器操作，并在一个实时 Session 的多个轮次之间保留浏览器状态。
 
+Gateway 默认在个人与协作 Runtime 启用[浏览器操作](../../packages/browser-use/tool-browser-profile/README.zh.md)。访问公开网页时，`agent-browser` 按根会话使用独立的临时 Chromium 浏览器。使用同一已保存身份的授权对话按顺序排队。人工接管后，只有用户能交还控制权。下列独立提供方各自管理浏览器的生命周期。在[侧栏浏览器](../../packages/client/ui-sidebar-browser/README.zh.md)点击“让智能体操作”，沿用当前对话，从所选标签页开始。默认的“整个浏览器”包括这个已授权浏览器的其他标签页、窗口和弹窗。选择“仅当前页面”可将本次指令限制在一个标签页。排到后，原请求自动继续。交还后，智能体先核对页面，跳过已完成的操作。本轮如果还需点击、按回车或空格，系统会询问你。每次只允许一个操作。已提交或不确定时，选择拒绝即可结束本轮。
+
 ## 选择提供方
 
 在同一组合中挂载 [`dsh-browser-use`](../../packages/browser-use/browser-use/README.zh.md) 和一个提供方。这些提供方是实验性公共 npm 包，需要显式激活。它们最初支持的浏览器引擎是 Chromium。
@@ -62,26 +64,37 @@ Capability seam for managed persistent browser profiles and exclusive human-agen
 abstract list(sessionId: SessionId, signal?: AbortSignal): Promise<readonly AuthorizedBrowserProfile[]>
 
 /**
- * Acquire or reuse the exclusive lease for one profile and obtain its lease-gated Filtered CDP endpoint.
- * When another session holds the profile, enqueues the caller strictly without exposing the holder's screen.
+ * Acquire or reuse the exclusive lease for one profile.
+ * Agent tickets wait for FIFO promotion without exposing the holder's screen. A manual wait retains its place.
+ * Interrupting a call can withdraw only a ticket that the Gateway reports as new to that call.
  * @param profileId - target managed browser profile identifier.
  * @param sessionId - root conversation session identifier.
  * @param reason - optional human-readable purpose for audit attribution.
  * @param signal - optional cancellation signal.
- * @returns either the acquired lease with Filtered CDP endpoints or the FIFO queue position.
+ * @returns the acquired lease or the selected identity and its FIFO queue position.
  */
 abstract acquire( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileAcquireResult>
 
 /**
- * Transition active control between `'human'` and `'agent'` on an already-held lease.
+ * Operate an authorized browser. A human takeover pauses the call until explicit return. A lost lease fails the call.
+ * @param profileId - authorized browser identity.
+ * @param sessionId - root conversation holding the lease.
+ * @param operation - single navigation, observation or interaction.
+ * @param signal - optional cancellation signal.
+ * @param readerId - session receiving the page when an agent shares its parent’s lease. Defaults to the lease holder.
+ * @returns untrusted page text, or a skipped action after takeover (returned control or missing approval).
+ */
+abstract act(profileId: BrowserProfileId, sessionId: SessionId, operation: BrowserOperation, signal?: AbortSignal, readerId?: SessionId): Promise<string | { readonly kind: 'returned' | 'stopped' }>
+
+/**
+ * Hand control to a human. Only the authenticated sidebar can return it.
  * @param profileId - target managed browser profile identifier.
  * @param sessionId - root conversation session identifier.
- * @param controlOwner - next active controller (`'human'` or `'agent'`).
  * @param reason - optional handoff explanation (e.g. login/2FA/CAPTCHA needed).
  * @param signal - optional cancellation signal.
- * @returns updated lease state.
+ * @returns the original lease after explicit return. Cancellation leaves the human in control.
  */
-abstract handoff( profileId: BrowserProfileId, sessionId: SessionId, controlOwner: BrowserControlOwner, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileLease>
+abstract handoff( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileLease>
 
 /**
  * Release the caller's active lease on a profile so queued sessions can proceed.

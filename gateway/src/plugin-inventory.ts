@@ -1,8 +1,10 @@
 /** Durable observed plugin inventory: each Runtime reports its loaded composition and administrators read one row per space. */
 import { NodeContentUnavailable, type NodeContentBinding, type NodeContentStore } from './node-content-store.ts'
 import type { PostgresRuntimeContext } from './postgres/runtime-context.ts'
+import type { PluginDiagnosis } from './plugin-diagnostics.ts'
 import type { RuntimeId } from './runtime-catalog.ts'
-import type { RuntimeTarget } from './instances.ts'
+import type { InstanceManager, RuntimeTarget } from './instances.ts'
+import type { RuntimeLaunchFailure } from './runtime-launch-timing.ts'
 import {
   PluginStateError, parseDesiredState, resolvePluginRuntimeOwner, type PluginDesiredState,
 } from './plugin-state.ts'
@@ -61,11 +63,14 @@ export interface InventoryPlugin {
 export interface PluginInventoryReport {
   bundles: InventoryBundle[]
   plugins: InventoryPlugin[]
+  /** Last explicit request in the reporting generation. Does not authorize a restart. */
+  restartNotice?: { target: string; reason?: string }
 }
 
 /** One space's inventory row as the administrator's cross-space list returns it. */
 export interface PluginInventorySpaceRow {
   target: RuntimeTarget & { label: string; steward: boolean }
+  diagnosis: PluginDiagnosis & { launchFailure?: RuntimeLaunchFailure }
   live: boolean
   generation: number | null
   /** Last report time; null while the runtime has never reported. */
@@ -74,6 +79,52 @@ export interface PluginInventorySpaceRow {
   inventory: PluginInventoryReport | null
   /** The saved desired composition, when a `plugin_states` override exists. */
   desired: PluginDesiredState | null
+}
+
+const priorities = { runtime: 0, plugin: 1, unconfirmed: 2, pending: 3, none: 4 }
+
+interface InstanceObservation {
+  observed_state: PluginDiagnosis['observed']
+  observed_generation: string
+  allocation_state: PluginDiagnosis['allocation']
+  desired_state: 'running' | 'stopped'
+  stop_reason: PluginDiagnosis['stopReason']
+  generation: string
+  applied_revision: string
+}
+
+interface InventorySnapshot {
+  payload: unknown
+  reported_at: string | null
+  report_generation: string | null
+  state_entries: unknown
+  state_bundles: unknown
+  saved_revision: string | null
+}
+
+function spaceRow(target: PluginInventorySpaceRow['target'], instance: InstanceObservation, snapshot: InventorySnapshot): PluginInventorySpaceRow {
+  const inventory = storedReport(snapshot.payload)
+  const desired = storedDesired(snapshot.state_entries, snapshot.state_bundles)
+  const live = instance.observed_state === 'ready' && instance.desired_state === 'running'
+  const report = snapshot.report_generation === null ? 'missing' : inventory === null ? 'unreadable'
+    : live && instance.generation === snapshot.report_generation ? 'current' : 'historical'
+  const failedEntries = inventory?.plugins.filter(entry => entry.fiberPhase === 'failed').length ?? 0
+  const bundleErrors = inventory?.bundles.filter(bundle => bundle.error !== undefined).length ?? 0
+  const savedRevision = snapshot.saved_revision ?? '0'
+  const issue = instance.stop_reason === 'failed' || instance.observed_state === 'failed' ? 'runtime'
+    : report === 'current' && (failedEntries || bundleErrors) ? 'plugin'
+    : (live && report !== 'current') || report === 'unreadable' || (savedRevision !== '0' && desired === null) ? 'unconfirmed'
+    : BigInt(savedRevision) > BigInt(instance.applied_revision) ? 'pending' : null
+  return {
+    target, live, generation: Number(instance.generation), reportedAt: snapshot.reported_at, inventory, desired,
+    diagnosis: {
+      readyRecorded: instance.observed_generation === instance.generation && instance.generation !== '0',
+      allocation: instance.allocation_state,
+      observed: instance.observed_state, stopReason: instance.stop_reason, savedRevision, appliedRevision: instance.applied_revision,
+      reportGeneration: snapshot.report_generation === null ? null : Number(snapshot.report_generation),
+      report, failedEntries, bundleErrors, issue,
+    },
+  }
 }
 
 const MAX_INVENTORY_STRING = 8192
@@ -207,9 +258,14 @@ function plugin(value: unknown, index: number): InventoryPlugin {
  */
 export function parseInventoryReport(value: unknown): PluginInventoryReport {
   const object = asRecord(value, 'report')
+  const notice = object.restartNotice === undefined ? undefined : asRecord(object.restartNotice, 'restartNotice')
   return {
     bundles: array(object.bundles, 'bundles', MAX_INVENTORY_BUNDLES).map(bundle),
     plugins: array(object.plugins, 'plugins', MAX_INVENTORY_PLUGINS).map(plugin),
+    ...notice && { restartNotice: {
+      target: requiredString(notice.target, 'restartNotice target'),
+      reason: optionalBounded(notice.reason, 'restartNotice reason', 64),
+    } },
   }
 }
 
@@ -240,6 +296,7 @@ export class PostgresPluginInventory {
   constructor(
     private readonly context: PostgresRuntimeContext,
     private readonly nodeContent?: Pick<NodeContentStore, 'read' | 'write' | 'readVolume'>,
+    private readonly launches?: Pick<InstanceManager, 'launchFailure'>,
   ) {}
 
   private nodeStore(binding: NodeContentBinding): Pick<NodeContentStore, 'read' | 'write' | 'readVolume'> {
@@ -287,18 +344,16 @@ export class PostgresPluginInventory {
    * @returns one row per instance, labeled by its account or project owner.
    */
   async list(): Promise<PluginInventorySpaceRow[]> {
-    const result = await this.context.pool.query<{
+    const result = await this.context.pool.query<InstanceObservation & InventorySnapshot & {
       runtime_id: RuntimeId; user_public: string | null; project_public: string | null
       username: string | null; project_name: string | null; project_kind: string | null
-      payload: unknown; reported_at: string | null
-      state_entries: unknown; state_bundles: unknown
-      desired_state: string | null; observed_state: string | null; generation: string
     }>(
       `SELECT i.runtime_id,u.public_id::text user_public,p.public_id::text project_public,
         u.username,p.name project_name,p.kind project_kind,
-        inv.payload,inv.updated_at::text reported_at,
-        s.entries state_entries,s.bundles state_bundles,
-        i.desired_state,i.observed_state,i.generation::text generation
+        inv.payload,inv.updated_at::text reported_at,inv.generation::text report_generation,
+        s.entries state_entries,s.bundles state_bundles,s.revision::text saved_revision,
+        i.stop_reason,i.desired_state,i.observed_state,i.generation::text,
+        i.observed_generation::text,i.allocation_state,i.applied_policy_revision::text applied_revision
        FROM harness.instances i
        LEFT JOIN harness.users u ON u.organization_id=i.organization_id AND u.id=i.user_id AND u.deleted_at IS NULL
        LEFT JOIN harness.projects p ON p.organization_id=i.organization_id AND p.id=i.project_id
@@ -316,28 +371,25 @@ export class PostgresPluginInventory {
           ? { kind: 'project' as const, id: Number(row.project_public), runtimeId: row.runtime_id, label: row.project_name ?? `project ${row.project_public}`, steward: row.project_kind === 'steward' }
           : undefined
       if (target === undefined) continue
-      rows.push({ target, live: row.observed_state === 'ready', generation: Number(row.generation),
-        reportedAt: row.reported_at, inventory: storedReport(row.payload),
-        desired: storedDesired(row.state_entries, row.state_bundles) })
+      rows.push(spaceRow(target, row, row))
     }
-    const placed = await this.context.pool.query<{
+    const placed = await this.context.pool.query<InstanceObservation & {
       binding: NodeContentBinding & { nameVersion: string }; pid: string; kind: string
-      desired_state: string; observed_state: string; generation: string
     }>(
       `SELECT harness.project_content_key(p.organization_id,p.id) binding,p.public_id::text pid,p.kind,
-        i.desired_state,i.observed_state,i.generation::text
+        i.stop_reason,i.desired_state,i.observed_state,i.generation::text,
+        i.observed_generation::text,i.allocation_state,i.applied_policy_revision::text applied_revision
        FROM harness.project_content_placement b JOIN harness.projects p ON (p.organization_id,p.id)=(b.organization_id,b.project_id) AND p.status='active'
        JOIN harness.instances i ON (i.organization_id,i.runtime_id)=(b.organization_id,b.runtime_id)
        WHERE b.organization_id=$1 AND b.node_id=$2`,
       [this.context.organizationId, this.context.nodeId])
     if (placed.rows.length) {
       const store = this.nodeStore(placed.rows[0]!.binding)
-      const snapshots = await store.readVolume(async local => (await local.query<{
-        runtime_id: RuntimeId; payload: unknown; reported_at: string | null
-        state_entries: unknown; state_bundles: unknown; name: string
+      const snapshots = await store.readVolume(async local => (await local.query<InventorySnapshot & {
+        runtime_id: RuntimeId; name: string
       }>(
-        `SELECT s.runtime_id,inv.payload,inv.updated_at::text reported_at,
-          st.entries state_entries,st.bundles state_bundles,
+        `SELECT s.runtime_id,inv.payload,inv.updated_at::text reported_at,inv.generation::text report_generation,
+          st.entries state_entries,st.bundles state_bundles,st.revision::text saved_revision,
           node_content.project_name_at(s.organization_id,s.project_id,s.runtime_id,k."nameVersion") name
          FROM jsonb_to_recordset($1::jsonb) k("organizationId" uuid,"projectId" uuid,"nodeId" uuid,"runtimeId" uuid,"volumeId" uuid,"writerEpoch" bigint,"nameVersion" uuid)
          JOIN node_content.spaces s ON (s.organization_id,s.project_id,s.node_id,s.runtime_id,s.volume_id,s.writer_epoch)=
@@ -349,14 +401,18 @@ export class PostgresPluginInventory {
       const targets = new Map(placed.rows.map(r => [r.binding.runtimeId, r]))
       for (const snapshot of snapshots) {
         const target = targets.get(snapshot.runtime_id)!
-        rows.push({
-          target: { kind: 'project', id: Number(target.pid), runtimeId: snapshot.runtime_id, label: snapshot.name, steward: target.kind === 'steward' },
-          live: target.desired_state === 'running' && target.observed_state === 'ready', generation: Number(target.generation),
-          reportedAt: snapshot.reported_at, inventory: storedReport(snapshot.payload),
-          desired: storedDesired(snapshot.state_entries, snapshot.state_bundles),
-        })
+        rows.push(spaceRow({ kind: 'project', id: Number(target.pid), runtimeId: snapshot.runtime_id, label: snapshot.name, steward: target.kind === 'steward' }, target, snapshot))
       }
     }
-    return rows
+    for (const { target, diagnosis, generation } of rows) {
+      if (generation === null || diagnosis.observed === 'ready' || diagnosis.observed === 'stopping') continue
+      const failure = this.launches?.launchFailure(target, generation)
+      if (failure && (!failure.claimed || diagnosis.stopReason === 'failed' || diagnosis.observed !== 'stopped')) {
+        diagnosis.launchFailure = failure
+        diagnosis.issue = 'runtime'
+      }
+    }
+    return rows.sort((a, b) => priorities[a.diagnosis.issue ?? 'none'] - priorities[b.diagnosis.issue ?? 'none']
+      || a.target.label.localeCompare(b.target.label) || String(a.target.runtimeId).localeCompare(String(b.target.runtimeId)))
   }
 }

@@ -116,12 +116,11 @@ describePg('personal Runtime management across computers', () => {
     expect(await f.repositoryA.snapshotOf(target)).toMatchObject({ state: 'ready', generation: 1 })
     expect((await pool.query('SELECT 1 FROM harness.runtime_destructive_operations WHERE organization_id=$1', [f.organizationId])).rowCount).toBe(0)
     expect((await pool.query('SELECT 1 FROM harness.projects WHERE organization_id=$1 AND public_id=$2', [f.organizationId, project.id])).rowCount).toBe(1)
-    await expect(manager.withStopped(target, async () => {}, f.user.id, 1, 'restart')).rejects.toMatchObject({ code: 'forbidden' })
-    await expect(manager.withStopped(target, async () => {}, f.admin.id, 2, 'restart')).rejects.toMatchObject({ code: 'INSTANCE_GENERATION_CHANGED' })
-    expect(stopCalls).toBe(0)
-    await expect(manager.withStopped(target, async (_lease, receipt) => receipt, f.admin.id, 1, 'restart')).resolves.toMatchObject({ generation: 1 })
-    expect({ closed, stopCalls }).toEqual({ closed: true, stopCalls: 1 })
-    expect(await f.repositoryA.snapshotOf(target)).toMatchObject({ state: 'stopped', generation: 1 })
+    for (const [actor, generation] of [[f.user.id, 1], [f.admin.id, 2], [f.admin.id, 1]] as const) {
+      await expect(manager.withStopped(target, async () => {}, actor, generation, 'restart')).rejects.toMatchObject({ code: 'steward-reserved' })
+    }
+    expect({ closed, stopCalls }).toEqual({ closed: false, stopCalls: 0 })
+    expect(await f.repositoryA.snapshotOf(target)).toMatchObject({ state: 'ready', generation: 1 })
   })
 
   it('seeds a separate resident steward project per node, each bound to its home node', async () => {

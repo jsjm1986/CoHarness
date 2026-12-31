@@ -64,10 +64,13 @@ async function setup(
   archives?: GatewayDeps['archives'],
   governance?: GatewayDeps['governance'],
   withDesktops = false,
+  environment?: (root: string) => NodeJS.ProcessEnv,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'hgw-'))
   const db = openDb(join(root, 'g.sqlite'))
-  const cfg = testConfig(root, { HGW_USERS_ROOT: join(root, 'users'), HGW_PROJECTS_ROOT: join(root, 'projects') })
+  const cfg = testConfig(root, {
+    HGW_USERS_ROOT: join(root, 'users'), HGW_PROJECTS_ROOT: join(root, 'projects'), ...environment?.(root),
+  })
   const instances = new InstanceManager(db, cfg)
   const stoppedTargets: RuntimeTargetInput[] = []
   const stop = instances.stop.bind(instances)
@@ -770,6 +773,68 @@ describe('admin JSON API', () => {
     const forbidden = await fetch(`${base}/admin/api/project-directories`, { headers: { cookie: workerCookie } })
     expect(forbidden.status).toBe(403)
     expect(await forbidden.json()).toEqual({ error: 'forbidden' })
+  })
+
+  it('hides the Steward source and workspace and rejects direct imports of both', async () => {
+    const { base, cookie, root, deps } = await setup(undefined, undefined, false, dir => ({
+      HGW_STEWARD: 'on', HGW_STEWARD_ROOT: join(dir, 'steward'), HGW_STEWARD_SOURCE: join(dir, 'source'),
+    }))
+    const source = join(root, 'source')
+    const workspace = join(root, 'steward', 'workspace')
+    const sibling = join(root, 'source-copy')
+    for (const path of [source, workspace, sibling]) mkdirSync(path, { recursive: true })
+    const browse = (path: string) => fetch(`${base}/admin/api/project-directories?path=${encodeURIComponent(path)}`, {
+      headers: { cookie },
+    })
+    const listing = await browse(root)
+    expect(listing.status).toBe(200)
+    const { entries } = await listing.json() as { entries: Array<{ path: string }> }
+    const visible = entries.map(entry => entry.path)
+    expect(visible).toContain(realpathSync(sibling))
+    expect(visible).not.toContain(realpathSync(source))
+    expect(visible).not.toContain(realpathSync(join(root, 'steward')))
+    for (const path of [source, workspace]) {
+      const direct = await browse(path)
+      expect(direct.status).toBe(400)
+      expect(await direct.json()).toEqual({ error: 'project-directory-path-reserved' })
+      const imported = await fetch(`${base}/admin/api/projects`, {
+        method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Reserved', path }),
+      })
+      expect(imported.status).toBe(400)
+      expect(await imported.json()).toEqual({ error: 'project-path-reserved' })
+    }
+    expect(await deps.projects.list()).toEqual([])
+  })
+
+  it('enforces explicit project reservations over HTTP without a Steward checkout', async () => {
+    const { base, cookie, root } = await setup(undefined, undefined, false, dir => {
+      const source = join(dir, 'team', 'source')
+      mkdirSync(source, { recursive: true })
+      return { HGW_STEWARD_SOURCE: '', HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([source]) }
+    })
+    const team = join(root, 'team')
+    const sibling = join(team, 'source-copy')
+    mkdirSync(sibling)
+    const listing = await fetch(`${base}/admin/api/project-directories?path=${encodeURIComponent(team)}`, { headers: { cookie } })
+    expect(listing.status).toBe(200)
+    const { selectable, entries } = await listing.json() as { selectable: boolean; entries: Array<{ name: string }> }
+    const create = (path: string) => fetch(`${base}/admin/api/projects`, {
+      method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Team project', path }),
+    })
+    const denied = await create(join(team, 'source'))
+    expect(denied.status).toBe(400)
+    const body = await denied.json()
+    const allowed = await create(sibling)
+    await allowed.arrayBuffer()
+    expect(allowed.status).toBe(200)
+    const transcript = [
+      { selectable, entries: entries.map(entry => entry.name) },
+      { status: denied.status, body }, { status: allowed.status },
+    ]
+    await expect(transcript.map(row => JSON.stringify(row)).join('\n') + '\n')
+      .toMatchFileSnapshot(join(import.meta.dirname, 'expected/projects/reserved-directories.jsonl'))
   })
 
   it('returns stable policy errors for invalid, reserved, and overlapping project paths', async () => {

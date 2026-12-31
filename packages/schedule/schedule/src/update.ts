@@ -4,7 +4,7 @@ import {
   canonicalizeCronExpression, canonicalizeTimeZone, createAtScheduleRecord, createCronScheduleRecord,
   createDailyScheduleRecord, createEveryScheduleRecord, createWeeklyScheduleRecord, decodeScheduleRecord,
   decodeStoredTitle, parseAtInput, parseCronInput, parseDailyInput, parseWeeklyInput,
-  ScheduleInputError, ScheduleLogError, scheduleTitle,
+  ScheduleInputError, ScheduleLogError, scheduleTitle, withResources,
 } from './domain.ts'
 import type { ScheduleRecord, ScheduleTimingChange, ScheduleUpdateContent, ScheduleUpdateResult } from './types.ts'
 
@@ -136,17 +136,17 @@ function changedRecord(
 }
 
 /**
- * Compare the complete observed record and resolve one name, instruction, and timing update
+ * Compare the complete observed record and resolve one name, instruction, resource and timing update
  * using a single queue-time sample.
  *
- * An omitted change, name, or instruction keeps the stored value. A supplied name or
- * instruction never re-anchors the schedule on its own; an equivalent normalized timing
+ * Omitted fields keep their stored values. Changing content or resources alone
+ * preserves the timing anchor. An equivalent normalized timing
  * change keeps the committed target too.
  * @param current - Current active Host record.
  * @param expected - Untrusted complete record observed by the caller.
  * @param change - Strict timing selector, whose kind may differ from the current record's kind, or undefined to keep timing.
  * @param now - Single wall-clock sample from the accepted FIFO slot.
- * @param content - Untrusted replacement name and instruction; each omitted field keeps its stored value.
+ * @param content - Untrusted replacement name, instruction and resource list. Omitted fields keep their stored values.
  * @returns Current/new record or a bounded input/conflict result; unrelated failures throw.
  */
 export function resolveScheduleUpdate(
@@ -170,7 +170,8 @@ export function resolveScheduleUpdate(
     const retained = retainedTitle(current)
     const title = content.title === undefined ? retained : scheduleTitle(content.title)
     const prompt = content.prompt === undefined ? current.prompt : schedulePrompt(content.prompt)
-    const record = changedRecord(current, title, prompt, change, now)
+    const record = withResources(changedRecord(current, title, prompt, change, now),
+      content.resources === undefined ? current.resources : content.resources)
     return { id: current.id, updated: record !== current, record }
   } catch (error) {
     if (!(error instanceof ScheduleInputError)) throw error

@@ -11,6 +11,7 @@ import { SCOPED_BASE_ENV, SCOPED_PACKAGES_ENV } from './coverage-scoped.ts'
 import { coverageInputs, resolveCiPrScopePlans, type CiPrScope, type CiPrScopePlans } from './ci-pr-scope.ts'
 import { classifyCiPrProofs, type CiPrProofs } from './ci-pr-proofs.ts'
 import { affectsTestHonesty } from './test-suite-inputs.ts'
+import { affectsReleaseMigrations } from './verify-release-migrations.ts'
 import { isUnroutedKeylessSuite } from './keyless-e2e-suites.ts'
 import { verifyConsumerReferences } from './ci-consumer-relations.ts'
 import { loadWebTestPolicy, WEB_TESTS_ROOT } from './web-test-policy.ts'
@@ -259,7 +260,7 @@ function plannedCommands(
   } else if (selection.coverageMode === 'full') {
     add('coverage', 'check:ci:coverage', 'Coverage scope comes from the CI classifier.')
   }
-  if (selection.snapshotMode !== 'skip') add('consumers', 'check:ci:consumers:scoped', 'Built consumers and keyless snapshots selected by CI.')
+  if (selection.runExpensive) add('consumers', 'check:ci:consumers:scoped', 'Built consumers and keyless snapshots selected by CI.')
   if (selection.snapshotMode === 'focused' || selection.snapshotMode === 'full') {
     const scenarios = 'webScenarios' in selection && Array.isArray(selection.webScenarios) ? selection.webScenarios as string[] : []
     add('web', `check:ci:web:${selection.snapshotMode}`, 'Browser scenario selection is shared with CI.', selection.snapshotMode === 'focused'
@@ -394,6 +395,9 @@ function mechanicalChecks(report: PrPreflightReport): MechanicalCheck[] {
   }
   if (report.paths.some(affectsTestHonesty)) {
     checks.push({ id: 'test-honesty', script: 'scripts/verify-test-honesty.ts', args: [] })
+  }
+  if (report.paths.some(affectsReleaseMigrations)) {
+    checks.push({ id: 'release-migrations', script: 'scripts/verify-release-migrations.ts', args: [] })
   }
   if (report.paths.some(isActiveAgentNote)) {
     checks.push(

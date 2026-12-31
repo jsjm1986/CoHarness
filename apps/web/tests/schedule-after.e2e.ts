@@ -151,11 +151,13 @@ async function expectNoReminderEntry(page: Page): Promise<void> {
 
 /** Deterministic model seam that turns one due reminder into ordinary assistant prose. */
 class ReminderAdapter extends LlmAdapter {
+  hold: Promise<void> | undefined
   override async listModels(provider: string) { return [{ provider, id: MODEL, name: `${provider}/${MODEL}` }] }
   readonly requests: GenerateOptions[] = []
 
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     this.requests.push(options)
+    if (this.hold) await this.hold
     yield * textResponse(AFTER_REPLY)
   }
 }
@@ -754,11 +756,69 @@ describe.skipIf(MODE === 'record')('web e2e: conversational reminders', () => {
     expect(tripwire.warnings).toEqual([])
   }, 60_000)
 
+  it('queues two scheduled conversations for one device and hands it off without a waiting model call', async () => {
+    const { ctx } = scaffold
+    const a = afterHandle.agent, b = everyHandle.agent
+    await Promise.all([a.whenIdle(), b.whenIdle()])
+    const release = Promise.withResolvers<undefined>()
+    afterAdapter.hold = release.promise
+    const before = everyAdapter.requests.length
+    const previous = afterAdapter.requests.length
+    const resources = ['phone:01']
+    const prompt = 'Inspect the device'
+    const activity = async (id: ScheduleRecord['id']) =>
+      (await ctx.schedule.catalog()).find(task => task.id === id)?.resourceActivity?.state
+    try {
+      const first = await ctx.schedule.create(a.id, { title: 'Device inspection', prompt, resources, after_seconds: 1 })
+      await expect.poll(() => afterAdapter.requests.length).toBe(previous + 1)
+      await expect.poll(() => activity(first.id)).toBe('held')
+      const second = await ctx.schedule.create(b.id, { title: 'Device follow-up', prompt, resources, after_seconds: 1 })
+      await expect.poll(() => activity(second.id)).toBe('waiting')
+      await page.getByRole('button', { name: 'Automation tasks', exact: true }).click()
+      const manager = page.getByTestId('task-manager-page')
+      await manager.getByRole('button', { name: 'Inactive', exact: true }).click()
+      const catalog = manager.getByRole('list', { name: 'Task catalog' })
+      await catalog.getByRole('button', { name: second.title, exact: true }).click()
+      const detail = manager.getByRole('complementary', { name: 'Task details' })
+      const status = detail.getByText('Waiting for shared resources · phone:01', { exact: true })
+      await status.waitFor()
+      expect(everyAdapter.requests).toHaveLength(before)
+      release.resolve(undefined)
+      await Promise.all([a.whenIdle(), b.whenIdle()])
+      await status.waitFor({ state: 'hidden' })
+      expect(everyAdapter.requests).toHaveLength(before + 1)
+      expect(await activity(first.id)).toBeUndefined()
+      expect(await activity(second.id)).toBeUndefined()
+      const notices = (request: GenerateOptions) => request.messages.flatMap(message =>
+        message.role === 'user' && message.source?.kind === 'shared-resources'
+          ? message.content.flatMap(block => block.type === 'text' ? [block.text] : []) : [])
+      const messages = ['## First conversation', ...notices(afterAdapter.requests.at(-1)!),
+        '## Waiting conversation', ...notices(everyAdapter.requests.at(-1)!)]
+      await compareWorkflowGolden(join(SNAPSHOT_DIR, 'shared-resources.expected.md'), messages.join('\n\n'), MODE)
+      await manager.getByRole('button', { name: 'All', exact: true }).click()
+      await catalog.getByRole('button', { name: everyRecords[1].title, exact: true }).click()
+      const names = detail.getByRole('textbox', { name: /Shared resources/ })
+      await names.fill('Phone:01，camera:02')
+      await detail.getByRole('button', { name: 'Save changes', exact: true }).click()
+      await expect.poll(() => names.inputValue()).toBe('camera:02, phone:01')
+      const originalViewport = page.viewportSize()!
+      try {
+        await page.setViewportSize({ width: 390, height: 844 })
+        await names.scrollIntoViewIfNeeded()
+        await expectViewportFit(page, names)
+      } finally { await page.setViewportSize(originalViewport) }
+    } finally {
+      release.resolve(undefined)
+      afterAdapter.hold = undefined
+    }
+  }, 90_000)
+
   it('keeps the fixture inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'at-conversation.expected.md',
       'conversation.expected.md',
       'every-conversation.expected.md',
+      'shared-resources.expected.md',
     ])
   })
 })

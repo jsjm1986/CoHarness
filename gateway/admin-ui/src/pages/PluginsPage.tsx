@@ -148,6 +148,7 @@ export function PluginsPage() {
   const [selected, setSelected] = useState('')
   const navigation = useProtectedNavigation()
   const [runtime, setRuntime] = useState<RuntimeCatalogEntry>()
+  const [pickedId, setPickedId] = useState<RuntimeCatalogEntry['id']>()
   const [runtimeAvailable, setRuntimeAvailable] = useState(false)
   const [binding, setBinding] = useState<PluginManagementTarget | null>(null)
   const [error, setError] = useState('')
@@ -195,20 +196,24 @@ export function PluginsPage() {
   }, [ownerId, ownerKind, runtime, reload, t])
   return <div className="page">
     <PageHeader title={t('title')} description={t('pageDescription')} />
-    <SpacesInventory t={t} onPick={key => { if (!navigation.canReplace()) return; generation.current++; setBinding(null); setRuntime(undefined); setSelected(key) }} />
+    <SpacesInventory t={t} onPick={(key, runtimeId) => {
+      if ((runtimeId !== undefined && runtimeId === runtime?.id) || !navigation.canReplace()) return
+      if (key.startsWith('project:')) readNames([Number(key.slice(8))])
+      generation.current++; setBinding(null); setRuntime(undefined); setPickedId(runtimeId); setSelected(key)
+    }} />
     <Section title={t('targetSection')}>
       <ErrorBanner message={error} />
       <div className="targetPicker">
         <Field label={t('targetField')}><select className="select" aria-label={t('targetAria')} value={selected} onFocus={() => readNames()} onChange={event => {
           if (!navigation.canReplace()) return
           if (event.target.value.startsWith('project:')) readNames([Number(event.target.value.slice(8))])
-          generation.current++; setBinding(null); setRuntime(undefined); setSelected(event.target.value)
+          generation.current++; setBinding(null); setRuntime(undefined); setPickedId(undefined); setSelected(event.target.value)
         }}><option value="">{t('targetPlaceholder')}</option>{targets.map(target => <option key={target.key} value={target.key}>{target.label}</option>)}</select></Field>
         {moreNames()}
         <Button onClick={() => { if (!navigation.canReplace()) return; setBinding(null); setReload(value => value + 1) }}>{t('pageReload')}</Button>
       </div>
-      {targets.find(item => item.key === selected) === undefined ? null : <RuntimePicker key={selected} owner={targets.find(item => item.key === selected)!} value={runtime} onAvailabilityChange={setRuntimeAvailable}
-        onSelect={value => { generation.current++; setBinding(null); setRuntime(value) }} />}
+      {targets.find(item => item.key === selected) === undefined ? null : <RuntimePicker key={selected + (pickedId ?? '')} selectedId={pickedId} owner={targets.find(item => item.key === selected)!} value={runtime} onAvailabilityChange={setRuntimeAvailable}
+        onSelect={value => { generation.current++; setBinding(null); setRuntime(value); if (!value) setPickedId(undefined) }} />}
       {loading ? <LoadingState label={t('targetLoading')} /> : null}
       {binding === null ? null : <p className="muted">
         {binding.generation === null ? t('instanceStopped') : t('instanceRunning', { generation: `${binding.generation}` })}

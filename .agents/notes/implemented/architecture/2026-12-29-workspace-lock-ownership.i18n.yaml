@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-29-workspace-lock-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-29-workspace-lock-ownership.md
+document:
+  en: 998d69734b2f3ae17d5e66d883ebbe505d10f100
+  zh: 55d98fa087d9a2279d08fd86acbf11238bba34df
+/agent-note-local-dependencies-across-independent-locks:
+  en: 0217cd7d0f289ad4
+  zh: 1e99e19b1a8e43de
+/agent-note-local-dependencies-across-independent-locks/problem:
+  en: 25b27ede1c9e7193
+  zh: a1a4d66bc30acb79
+/agent-note-local-dependencies-across-independent-locks/decision:
+  en: 120f1abb3d80a5d8
+  zh: e4c53e57de277080
+/agent-note-local-dependencies-across-independent-locks/alternatives-considered:
+  en: 77a5fb3ab2377f3e
+  zh: ad631373f6a2f98f
+/agent-note-local-dependencies-across-independent-locks/consequences:
+  en: 5652e7564070d094
+  zh: 519317994905fcd6

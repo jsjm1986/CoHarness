@@ -1,4 +1,5 @@
 /** Browser document copies reuse the resumable, bounded transfer protocol through node-addressed routes. */
+import { privateFileRead } from './file-downloads.ts'
 import { once } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { GatewayAccessMonitor } from './access-invalidation.ts'
@@ -179,7 +180,11 @@ export function createBrowserDocumentHandler(deps: Dependencies) {
         const location = await deps.locations.resolve(actor.id, scope, action)
         return { kind: scope.kind, id: scope.kind === 'personal' ? actor.id : scope.projectId,
           label: location.name, mode: location.mode, nodeId: location.scope.nodeId }
-      }, url, headers,
+      }, url, headers: async signal => {
+        const result = await headers(signal)
+        for (const [name,value] of Object.entries(privateFileRead)) result.set(name,value)
+        return result
+      },
     } }
     const input = { request: req, subject: { organizationId: deps.organizationId, target: { kind: 'user' as const, id: actor.id } },
       principal: { organization: deps.organizationId, user: actor, scope: { kind: 'personal' as const } }, payload, signal }

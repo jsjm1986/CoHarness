@@ -1,3 +1,4 @@
+import { bindBrowserExport } from './workspace-file-transfer.ts'
 import { DeploymentContextRuntime } from './deployment-context.ts'
 import { GatewayEntryRequests } from './entry-requests.ts'
 import { ConversationIntents } from './conversation-intents.ts'
@@ -40,13 +41,16 @@ import type { UserDocSaveService } from './userdoc-save.ts'
 export { isAppendSurfaceEvent, isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
 
 export { canShareSession } from './sessions/transfer.ts'
-export { threadMessageKind, clientSessionKey, parseClientSessionKey, runtimeTargetKey, addressRuntimeUrl, supportsDesktopDocument } from '@deepseek-ai/dsh-host-apiproxy/api'
+export { isConsultation, threadMessageKind, clientSessionKey, parseClientSessionKey, runtimeTargetKey, addressRuntimeUrl, supportsDesktopDocument } from '@deepseek-ai/dsh-host-apiproxy/api'
 export type { ClientSessionAddress, ClientSessionKey, WorkspaceFileUploadResult } from '@deepseek-ai/dsh-host-apiproxy/api'
 export {
+  browserDownloadNotice,
   canOpenNativeWorkspacePath,
   downloadBlob,
+  downloadBrowserFile,
   downloadTextFile,
   downloadWorkspaceFile,
+  isAttachmentResponse,
   safeDownloadFilename,
   triggerBrowserDownload,
   uploadWorkspaceFile,
@@ -407,6 +411,15 @@ declare module '@deepseek-ai/cordis' {
     workspaceResources: WorkspaceResourceRegistry
     /** Optional global "Save to My Documents" dialog service provided by `ui-documents`. */
     userDocSave: UserDocSaveService
+    /** File-only sharing, available at a signed-in Gateway entry. */
+    artifactShare: {
+      /** @returns Whether this client is an ordinary managed workspace. */
+      available(): boolean
+      /** Open the share dialog for a single workspace file.
+       * @param file - The owning session, path and optional runtime.
+       */
+      open(file: Extract<import('./userdoc-save.ts').SaveToDocumentsSource, { kind: 'workspace-file' }>): void
+    }
     /** Optional provider for the multi-session conversation viewport. */
     conversationViewport?: import('./contract/conversation-viewport.ts').ConversationViewport
   }
@@ -429,6 +442,25 @@ export function apply(ctx: Context): void {
   ctx.provide('deploymentContext', deploymentContext)
   ctx.effect(() => deploymentContext.start(connection, ctx.projectUiPolicy), 'runtime: entry deployment context')
   const principal = () => ctx.projectUiPolicy.getSnapshot().verifiedAccountId
+  ctx.effect(() => {
+    const share = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('dshShare')
+    return bindBrowserExport(async (name) => {
+      if (!share && !deploymentContext.getSnapshot().context && principal() === undefined
+        && connection.hostDescription.getSnapshot()?.executionAuthorityRequired !== true) return true
+      const path = '/account/api/file-export'
+      const endpoint = share ? path + '?dshShare=' + encodeURIComponent(share) : connection.privateResourceUrl?.(path) ?? path
+      try {
+        const response = await fetch(endpoint, { method: 'POST', credentials: 'same-origin', redirect: 'error',
+          headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) })
+        if (response.ok && (await response.json() as { authorized?: unknown }).authorized === true) return true
+      } catch {
+        // A missing acknowledgement cannot authorize a local file.
+      }
+      globalThis.alert(document.documentElement.lang.startsWith('zh') ? '下载未获允许，请检查组织策略和登录状态。'
+        : 'Download unavailable. Check your organization policy and sign-in status.')
+      return false
+    })
+  }, 'runtime: authorize browser exports')
   const intents = new ConversationIntents()
   ctx.provide('conversationIntents', intents)
   ctx.effect(() => {

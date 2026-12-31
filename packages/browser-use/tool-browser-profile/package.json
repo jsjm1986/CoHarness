@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-tool-browser-profile",
-  "description": "Model-facing browser_profile_list, browser_profile_use, and browser_profile_handoff tools for authenticated shared browser sessions",
+  "description": "Model-facing browser_profile_list, browser_profile_use, browser_action, and browser_profile_handoff tools for authenticated shared browser sessions",
   "version": "0.3.0-rc.4",
   "publishConfig": {
     "access": "public"
@@ -32,13 +32,16 @@
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-browser-profile": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
+    "@deepseek-ai/dsh-system-prompt": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-browser-profile": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-system-prompt": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*"

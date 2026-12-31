@@ -33,6 +33,8 @@ A consumer awaits admission, observes the lease cancellation `signal`, and await
 <a id="remote-coordination"></a>
 ## Remote coordination
 
+Schedule calls `reserveShared` once per declared set. The consumer waits before calling the model, watches for contention and releases only after the turn and its jobs end. A managed Host cannot switch to a private queue if the provider disappears.
+
 The `./wire` entry validates operation references, origins, resource states, completion reports, and the committed node policy. UUIDs are canonicalized before comparison. Requests contain a Session/scope reference, a signed principal, or an explicit Runtime infrastructure origin; actor and project numbers are forbidden. Polls contain at most 512 exact operation references, and HTTP messages fit 64 KiB.
 
 `RESOURCE_ACTIVE_MODEL_CHECK_HEADER` names the optional exact-model status hint. `RESOURCE_QUALIFIED_GRANT_HEADER` marks an immediate personal grant checked inside its reservation transaction. `RESOURCE_CHANGE_CURSOR_HEADER` carries the coordinator’s opaque change revision between queued exchanges. The stored operation and current authority determine the grant. `RESOURCE_GRANT_AGE_HEADER` reports queue age at grant.

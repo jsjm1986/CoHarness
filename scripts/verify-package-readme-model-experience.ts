@@ -66,7 +66,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/experimental/worktree': { kind: 'indirect', reason: 'The worktree tool renders creation results; the working-directory service owns model-visible directory context.' },
   'packages/deliverables/workspace-changes': { kind: 'indirect', reason: 'Recording failures stop execution through agent-loop and the tool pipeline; historical comparison content remains client-only.' },
   'packages/client/ui-dockkit': { kind: 'none', reason: 'Browser docking and layout primitives register no model-visible content.' },
-  'packages/client/ui-sidebar-browser': { kind: 'none', reason: 'Browser tabs register no model-visible content.' },
+  'packages/client/ui-sidebar-browser': { kind: 'indirect', reason: 'Explicit browser instructions enter through the existing session prompt and browser tools.' },
   'packages/client/ui-sidebar-right': { kind: 'none', reason: 'Auxiliary tab navigation and resource presentation register no model-visible content.' },
   'packages/client/ui-open-in-app': { kind: 'none', reason: 'Desktop application launch controls do not register model-visible prompts or results.' },
   'packages/host/open-in-app': { kind: 'none', reason: 'Host application launch routes do not register model-visible prompts or results.' },

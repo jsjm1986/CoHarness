@@ -17,6 +17,7 @@ const schema = z.object({
   toolPath: text,
   publicUrl: text,
   fallbackUrl: text.optional(),
+  managementUrl: text.optional(),
   listenHost: text.default('127.0.0.1'),
   tls: z.object({ certFile: text, keyFile: text }).strict().optional(),
   port: z.number().int().min(1024).max(65535),
@@ -86,6 +87,12 @@ export function renderStewardRescueDeployment(input: unknown): StewardRescueDepl
   const loopback = bindHost === '[::1]' || family === 4 && bindHost.startsWith('127.')
   if (!loopback && config.tls === undefined) throw new Error('Non-loopback rescue listeners require native TLS; otherwise use an independent HTTPS proxy or tunnel')
   const urls = [config.publicUrl, ...config.fallbackUrl === undefined ? [] : [config.fallbackUrl]]
+  if (config.managementUrl !== undefined) {
+    config.managementUrl = stewardRescueUrl(config.managementUrl)
+    if (urls.some(url => new URL(url).hostname === new URL(config.managementUrl!).hostname)) {
+      throw new Error('Online management and independent maintenance require separate cookie hosts')
+    }
+  }
   const serviceName = `coharness-rescue-${config.nodeKey}`
   const home = path.join(config.stateRoot, 'home'), cwd = path.join(config.stateRoot, 'work'), logs = path.join(config.stateRoot, 'logs')
   const service = path.join(config.stateRoot, 'service'), temporary = path.join(config.stateRoot, 'tmp')
@@ -103,6 +110,7 @@ export function renderStewardRescueDeployment(input: unknown): StewardRescueDepl
   }
   const args = [path.join(config.installationRoot, 'apps', 'cli', 'lib', 'bin.js'), '--profile', 'web', '--patch',
     path.join(config.installationRoot, 'apps', 'cli', 'config', 'examples', 'steward-rescue', 'cordis.patch.yml'),
+    ...config.managementUrl ? ['--patch', path.join(service, 'management.patch.yml')] : [],
     '--host', config.listenHost, '--port', String(config.port), '--public-url', config.publicUrl,
     ...urls.flatMap(value => ['--trusted-host', new URL(value).host]), '--no-open',
     ...config.tls === undefined ? [] : ['--tls-cert', config.tls.certFile, '--tls-key', config.tls.keyFile]]
@@ -111,6 +119,9 @@ export function renderStewardRescueDeployment(input: unknown): StewardRescueDepl
   const cleanLaunch = ['/usr/bin/env', '-i', ...Object.entries(env).map(([key, value]) => `${key}=${value}`),
     '/bin/sh', '-c', redirectRescueLogs, serviceName, output, errors, config.nodeBinary, ...args]
   const files: StewardRescueDeployment['files'] = [{ name: 'launch.json', content: `${JSON.stringify(command, null, 2)}\n` }]
+  if (config.managementUrl) files.push({ name: 'management.patch.yml', content: JSON.stringify([
+    { id: 'ui-collaboration', config: { independentSteward: true, managementUrl: config.managementUrl } },
+  ]) + '\n' })
   if (config.platform === 'darwin') {
     files.push({ name: `${serviceName}.plist`, content: `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

@@ -68,7 +68,7 @@
     - id: thread-messaging
       name: '@deepseek-ai/dsh-thread-messaging'
       config:
-        maxRounds: 8
+        maxRounds: 3
         waitCheckMs: 10000
 
     - id: workspace

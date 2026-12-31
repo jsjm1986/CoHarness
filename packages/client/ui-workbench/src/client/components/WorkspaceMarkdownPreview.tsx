@@ -35,13 +35,14 @@ interface MarkdownResult { readonly text: string; readonly version: string }
  * @param props - preview metadata/callbacks, authorized reader, lifecycle, and localized chrome.
  * @returns rendered Markdown, access failures, and change notices inside its resource tab.
  */
-export function WorkspaceMarkdownPreview({ request, read, resource, markdownT, close, onDownload, onSaveToDocuments, labels }: {
+export function WorkspaceMarkdownPreview({ request, read, resource, markdownT, close, onDownload, onShare, onSaveToDocuments, labels }: {
   request: WorkspaceResourceOpenRequest
   read: ReadWorkspacePreview
   resource: WorkspacePreviewResource
   markdownT: PropsLocale<'sidebarMarkdown'>['t']
   close: () => void
   onDownload?: (() => Promise<boolean>) | undefined
+  onShare?: (() => void) | undefined
   onSaveToDocuments?: (() => void) | undefined
   labels: WorkspacePreviewActionLabels & { loading: string; changed: string; copyMarkdown?: string; copied?: string }
 }) {
@@ -91,7 +92,8 @@ export function WorkspaceMarkdownPreview({ request, read, resource, markdownT, c
   ) : undefined
   return <WorkspacePreviewChrome request={request} resource={resource} state={state}
     className={css.filePreview} message={failure?.message} hasContent={result !== undefined}
-    close={close} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments} toolbarActions={copyButton} labels={labels}>
+    close={close} onDownload={onDownload}
+    onShare={onShare} onSaveToDocuments={onSaveToDocuments} toolbarActions={copyButton} labels={labels}>
     {!denied && result !== undefined && (
       <div className={css.markdownDocument} data-workspace-markdown>
         {split === undefined ? null : <FrontmatterBox source={split.source} />}

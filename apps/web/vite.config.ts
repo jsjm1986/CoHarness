@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { micromark } from 'micromark'
 import sharp from 'sharp'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
@@ -193,10 +194,69 @@ function preloadCriticalBootChunks(): Plugin {
   }
 }
 
+/** Ship the same illustrated guide as the docs site, without a runtime or a separate site deployment. */
+function crossChatGuide(): Plugin {
+  const guide = src('../../docs/user/guide/')
+  return {
+    name: 'dsh-cross-chat-guide',
+    apply: 'build',
+    async generateBundle() {
+      const screenshot = async (name: string) => {
+        const path = join(guide, name)
+        this.addWatchFile(path)
+        const source = readFileSync(path)
+        const { width, height } = await sharp(source).metadata()
+        this.emitFile({ type: 'asset', fileName: 'assets/help/' + name, source })
+        return `width="${width}" height="${height}"`
+      }
+      for (const [lang, stem] of [['zh-CN', 'cross-chat.zh'], ['en', 'cross-chat']] as const) {
+        const markdown = join(guide, stem + '.md')
+        this.addWatchFile(markdown)
+        const contents: string[] = []
+        let body = micromark(readFileSync(markdown, 'utf8'))
+          .replace(/href="(cross-chat(?:\.zh)?)\.md"/gu, 'href="$1.html"')
+          .replace(/<h2>([^<]+)<\/h2>/gu, (_, heading: string) => {
+            const id = 'section-' + (contents.length + 1)
+            contents.push(`<a href="#${id}">${heading}</a>`)
+            return `<h2 id="${id}">${heading}</h2>`
+          })
+        const title = /<h1>([^<]+)<\/h1>/u.exec(body)?.[1]
+        if (!title) throw new Error('Missing guide title in ' + markdown)
+        for (const match of body.matchAll(/<img src="(cross-chat-[\w-]+(?:\.zh)?\.png)"[^>]*>/gu)) {
+          const name = match[1]!
+          const mobile = name.replace('.', '-mobile.')
+          const narrow = existsSync(join(guide, mobile))
+            ? `<source media="(max-width: 600px)" srcset="${mobile}" ${await screenshot(mobile)}>` : ''
+          const image = match[0].replace('<img ', `<img ${await screenshot(name)} `)
+          body = body.replace(match[0], () => `<a href="${name}"><picture>${narrow}${image}</picture></a>`)
+        }
+        const label = lang === 'en' ? 'User guide' : '使用说明'
+        const links = contents.join('')
+        const source = `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title} · ${label}</title>
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<nav aria-label="${label}"><strong>${label}</strong>${links}</nav>
+<details><summary>${lang === 'en' ? 'On this page' : '本页目录'}</summary><nav aria-label="${label}">${links}</nav></details>
+<main>${body}</main>
+</body>
+</html>\n`
+        this.emitFile({ type: 'asset', fileName: `assets/help/${stem}.html`, source })
+      }
+    },
+  }
+}
+
 export default defineConfig({
   plugins: [
     rejectStandaloneServe(),
     clientDocumentTitle(),
+    crossChatGuide(),
     preloadCriticalBootChunks(),
     react(),
     productWebBundleIsolation(src('../..'), src('.')),

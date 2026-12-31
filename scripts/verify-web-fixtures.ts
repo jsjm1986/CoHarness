@@ -1,12 +1,13 @@
 /** Validate selected recorded Sessions before building or starting browser scenarios. */
 import { existsSync, globSync, readFileSync, readdirSync } from 'node:fs'
-import { basename, dirname, relative, resolve } from 'node:path'
+import { basename, dirname, posix, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import ts from 'typescript'
-import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
+import { ACP_ROOT, webRecordingInputs, type WebRecordingInput } from './web-recording-inputs.ts'
+import { parseSessionLog, resolveReplayScript } from '@deepseek-ai/dsh-llm-replay'
 import { assertSessionFixtureVersion, parseSessionFixtureName, sessionFixtureFiles } from '../packages/test-support/session-snapshot/src/session-files.ts'
-import { createWebSnapshotPlan } from './run-web-snapshots.ts'
-import { scanGoldenOwners, WEB_TESTS_ROOT } from './web-test-policy.ts'
+import { createWebSnapshotPlan } from './web-snapshot-plan.ts'
+import { assertProviderEvents } from './web-replay-providers.ts'
+import { webGoldenReferences, WEB_TESTS_ROOT } from './web-test-policy.ts'
 
 /** A malformed recorded Session and its parser diagnostic. */
 export interface WebFixtureProblem {
@@ -22,61 +23,95 @@ export interface WebFixtureInspection {
 
 /**
  * Decode every recorded Session owned by the selected browser scenarios.
+ * Direct reads pin a file. Role readers select only their newest generation.
+ * Each Session is decoded once, including when several scripts share it.
+ * Repository-relative local recordings are required even when their golden directory is empty.
+ * The replay loader validates explicit script overrides and requires a base for patches.
+ * Provider-only readers check those same events even if another scenario reads the recording first.
+ * A failed recording suppresses its script checks. A script error cannot invalidate another recording.
+ * Personal computer fixture callers require the local seed even with a remote replay.
  * Non-Session JSONL, such as wire-output goldens, remains owned by its scenario.
  * @param root - repository containing the scenario inventory.
  * @param scenarios - validated scenario keys relative to apps/web/tests.
  * @returns inspected Session files and all admission failures, without writes.
+ * @throws If a selected helper's local seed cannot be determined from its source.
  */
 export function inspectWebFixtures(root: string, scenarios: readonly string[]): WebFixtureInspection {
-  const selected = new Set(scenarios)
-  const directories = [...scanGoldenOwners(root)]
-    .filter(([, owners]) => owners.some(owner => selected.has(owner)))
-    .map(([directory]) => directory)
+  const directories = new Set<string>()
+  const exact = new Set<string>()
+  const providers = new Set<string>()
+  const overrides = new Map<string, Set<string>>()
   const paths = new Set<string>()
-  for (const directory of directories) {
-    for (const path of globSync('**/*.jsonl', { cwd: resolve(root, 'apps/web/tests/snapshots', directory) })) {
-      paths.add(resolve(root, 'apps/web/tests/snapshots', directory, path))
-    }
-  }
+  const roleFiles = new Set<string>()
   const files: string[] = []
   const problems: WebFixtureProblem[] = []
-  for (const scenario of scenarios) {
-    const entry = resolve(root, WEB_TESTS_ROOT, scenario)
-    const source = ts.createSourceFile(entry, readFileSync(entry, 'utf8'), ts.ScriptTarget.Latest, true)
-    const visit = (node: ts.Node): void => {
-      if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
-        && /^(?:\.\.?\/)*snapshots\/[^\n]+\.jsonl$/.test(node.text)) {
-        const target = resolve(dirname(entry), node.text)
-        if (!existsSync(target)) {
-          problems.push({
-            path: relative(root, target).replaceAll('\\', '/'),
-            message: `missing recorded input referenced by ${scenario}`,
-          })
-        } else {
-          const corpusPath = relative(root, target).replaceAll('\\', '/').startsWith('snapshots/')
-          try {
-            if (corpusPath && parseSessionFixtureName(basename(target)) !== undefined) {
-              for (const role of sessionFixtureFiles(readdirSync(dirname(target)))) {
-                paths.add(resolve(dirname(target), role.name))
-              }
-            } else {
-              paths.add(target)
-            }
-          } catch (error: unknown) {
-            problems.push({ path: relative(root, target).replaceAll('\\', '/'),
-              message: error instanceof Error ? error.message : String(error) })
-          }
-        }
+  const problem = (path: string, error: unknown, target = problems) => target.push({
+    path, message: error instanceof Error ? error.message : String(error),
+  })
+  for (const { scenario, text, directories: direct, seed } of webGoldenReferences(root, scenarios)) {
+    for (const directory of direct) directories.add(directory)
+    const include = ({ file: input, mode, override, providersOnly }: WebRecordingInput): void => {
+      const target = resolve(root, input)
+      if (providersOnly) providers.add(target)
+      if (override) {
+        const scripts = overrides.get(input) ?? new Set<string>()
+        scripts.add(override)
+        overrides.set(input, scripts)
+        if (!existsSync(target)) return // The replay loader decides whether this script needs a base.
       }
-      ts.forEachChild(node, visit)
+      if (mode === 'fixed' || input.startsWith(WEB_TESTS_ROOT) && mode === 'literal') {
+        if (exact.has(input)) return
+        exact.add(input)
+      }
+      try {
+        if (mode !== 'role' && !existsSync(target)) {
+          problems.push({ path: input, message: `missing recorded input referenced by ${scenario}` })
+          return
+        }
+        const folder = posix.dirname(input)
+        const requested = mode === 'role' || input.startsWith(ACP_ROOT + '/') || input.startsWith('snapshots/')
+          ? parseSessionFixtureName(posix.basename(input)) : undefined
+        if (input.startsWith(ACP_ROOT + '/') && (!requested || posix.dirname(folder) !== ACP_ROOT || !/^[\w-]+$/u.test(posix.basename(folder)))) {
+          throw new Error('Invalid ACP Session path')
+        }
+        if (mode === 'role' && requested) {
+          const selected = sessionFixtureFiles(readdirSync(dirname(target))).find(file => file.index === requested.index)
+          if (!selected) throw new Error(`missing Session fixture role ${requested.index}`)
+          roleFiles.add(resolve(dirname(target), selected.name))
+        } else if (mode === 'literal' && input.startsWith('snapshots/') && requested) {
+          for (const role of sessionFixtureFiles(readdirSync(dirname(target)))) paths.add(resolve(dirname(target), role.name))
+        } else {
+          paths.add(target)
+        }
+      } catch (error: unknown) {
+        problem(input, error)
+      }
     }
-    visit(source)
+    if (seed) include({ file: seed, mode: 'fixed' })
+    try {
+      for (const recording of webRecordingInputs(scenario, text)) include(recording)
+    } catch (error: unknown) {
+      problem(WEB_TESTS_ROOT + scenario, error)
+    }
   }
+  for (const directory of directories) {
+    const folder = resolve(root, WEB_TESTS_ROOT, 'snapshots', directory)
+    for (const path of globSync('**/*.jsonl', { cwd: folder })) paths.add(resolve(folder, path))
+  }
+  for (const file of roleFiles) paths.add(file)
+  const providerProblems: WebFixtureProblem[] = []
+  const bases = new Map<string, ReturnType<typeof parseSessionLog>>()
   for (const path of [...paths].sort()) {
     const name = relative(root, path).replaceAll('\\', '/')
-    const source = readFileSync(path, 'utf8')
+    let source: string
+    try {
+      source = readFileSync(path, 'utf8')
+    } catch (error: unknown) {
+      problem(name, error)
+      continue
+    }
     const first = source.split(/\r?\n/).find(line => line.trim().length > 0)
-    const requiresSession = /^(?:session(?:\.\d+)?|seed)(?:\.v\d+)?\.jsonl$/.test(basename(path))
+    const requiresSession = providers.has(path) || /^(?:session(?:\.\d+)?|seed)(?:\.v\d+)?\.jsonl$/.test(basename(path))
     if (first === undefined) {
       if (requiresSession) problems.push({ path: name, message: 'recorded Session is empty' })
       continue
@@ -95,10 +130,33 @@ export function inspectWebFixtures(root: string, scenarios: readonly string[]): 
     }
     files.push(name)
     try {
-      if (name.startsWith('snapshots/')) assertSessionFixtureVersion(basename(path), source)
-      parseSessionLog(source)
+      if (roleFiles.has(path) || name.startsWith('snapshots/') || name.startsWith(ACP_ROOT + '/')
+        || requiresSession && /\.v\d+\.jsonl$/u.test(name)) {
+        assertSessionFixtureVersion(basename(path), source)
+      }
+      const events = parseSessionLog(source)
+      if (overrides.has(name)) bases.set(name, events)
+      if (providers.has(path)) {
+        try {
+          assertProviderEvents(events)
+        } catch (error: unknown) {
+          problem(name, error, providerProblems)
+        }
+      }
     } catch (error: unknown) {
-      problems.push({ path: name, message: error instanceof Error ? error.message : String(error) })
+      problem(name, error)
+    }
+  }
+  const invalidRecordings = new Set(problems.map(problem => problem.path))
+  problems.push(...providerProblems)
+  for (const [file, scripts] of overrides) {
+    if (invalidRecordings.has(file)) continue
+    for (const script of scripts) {
+      try {
+        resolveReplayScript({ file: resolve(root, file), overrideFile: resolve(root, script) }, bases.get(file))
+      } catch (error: unknown) {
+        problem(script, error)
+      }
     }
   }
   return { files, problems }

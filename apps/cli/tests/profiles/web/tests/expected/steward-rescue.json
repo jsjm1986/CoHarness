@@ -3,6 +3,17 @@
   "disabledServicesActive": [],
   "terminalClosed": true,
   "modelReply": "rescue-ready",
+  "credentialManagement": {
+    "view": 200,
+    "replay": 403,
+    "rotate": 200,
+    "oldLogin": 401,
+    "previousCookiesRejected": true
+  },
+  "login": {
+    "titles": ["进入运维中心", "Sign in to maintenance"],
+    "status": "coharness-rescue"
+  },
   "rescueModels": {
     "discovered": ["fixture-alpha", "fixture-beta"],
     "selected": "fixture-beta",
@@ -25,5 +36,6 @@
     "unknownHostRejected": true
   },
   "localHistoryRestored": true,
-  "directUpstreamUsed": true
+  "directUpstreamUsed": true,
+  "continuedWithoutGateway": true
 }

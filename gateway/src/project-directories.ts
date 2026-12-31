@@ -1,9 +1,11 @@
 import { GatewayInputError } from './input-error.ts'
-import { readdirSync, realpathSync, statSync } from 'node:fs'
+import { accessSync, constants, readdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import type { GatewayConfig } from './config.ts'
 
 const MAX_DIRECTORY_ENTRIES = 1_000
+// On macOS only native realpath returns the stored spelling for a case-insensitive alias.
+const directoryRealpath = process.platform === 'darwin' ? realpathSync.native : realpathSync
 const OMITTED_DIRECTORY_ENTRY_ERRORS = new Set([
   'EACCES',
   'ELOOP',
@@ -56,11 +58,88 @@ function pathsOverlap(left: string, right: string): boolean {
 function canonicalIfPresent(path: string): string {
   const absolute = resolve(path)
   try {
-    return realpathSync(absolute)
+    return directoryRealpath(absolute)
   } catch (error) {
     if (isCodedError(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return absolute
     throw error
   }
+}
+
+// Managed directories may not exist at startup. Resolve aliases in the existing prefix.
+function allocationLocation(path: string): string {
+  const absolute = resolve(path)
+  let prefix = absolute
+  for (;;) {
+    try {
+      return resolve(directoryRealpath(prefix), relative(prefix, absolute))
+    } catch (error) {
+      if (!isCodedError(error) || error.code !== 'ENOENT' || prefix === dirname(prefix)) throw error
+      prefix = dirname(prefix)
+    }
+  }
+}
+
+function reservationTarget(path: string): string {
+  const target = directoryRealpath(path)
+  if (target === parse(target).root || !statSync(target).isDirectory()) throw new Error('Invalid reservation target')
+  accessSync(target, constants.R_OK | constants.X_OK)
+  return target
+}
+
+/**
+ * Keep each declared alias so that changing one cannot silently remove a reservation.
+ * @param paths - absolute paths from HGW_PROJECT_RESERVED_ROOTS, in declaration order.
+ * @param source - implicit Git checkout exclusion, or empty to omit it.
+ * @param allocatedRoots - Steward and managed project locations that must remain usable.
+ * @param browseRoots - systemd navigation roots, each of which must remain browsable.
+ * @returns declarations and their pinned targets, with lazy resolution for a Git-only source.
+ */
+export function resolveProjectReservations(
+  paths: readonly string[], source: string, allocatedRoots: readonly string[], browseRoots: readonly string[],
+): ReadonlyMap<string, string | undefined> {
+  const reservations = new Map<string, string | undefined>()
+  if (source !== '') reservations.set(source, undefined)
+  if (paths.length === 0) return reservations
+  const allocated = allocatedRoots.map(allocationLocation)
+  const browsable = browseRoots.map(allocationLocation)
+  for (const [index, path] of paths.entries()) {
+    const key = `HGW_PROJECT_RESERVED_ROOTS[${index}]`
+    let target: string
+    try {
+      target = reservationTarget(path)
+    } catch (error) {
+      throw new Error(`${key} must resolve to an accessible directory below the filesystem root`, { cause: error })
+    }
+    if (allocated.some(root => pathsOverlap(root, target)) || allocatedRoots.some(root => pathsOverlap(root, path))) {
+      throw new Error(`${key} overlaps a Steward or managed project root`)
+    }
+    if (browsable.some(root => containedBy(target, root)) || browseRoots.some(root => containedBy(path, root))) {
+      throw new Error(`${key} covers an entire HGW_PROJECT_PATH_ROOTS directory`)
+    }
+    reservations.set(path, target)
+  }
+  return reservations
+}
+
+function reservedPaths(cfg: GatewayConfig, operation: 'import' | 'browse' | 'virtual-root'): string[] {
+  const unavailable = operation === 'import' ? 'project-path-inaccessible' : 'project-directory-path-inaccessible'
+  const roots = new Set<string>()
+  for (const [path, expected] of cfg.projectReservedRoots) {
+    if (expected === undefined) {
+      // The navigation-only systemd root list does not require the optional Git checkout.
+      if (operation !== 'virtual-root') roots.add(canonicalIfPresent(path))
+      continue
+    }
+    let current: string
+    try {
+      current = reservationTarget(path)
+    } catch (error) {
+      throw new GatewayInputError(unavailable, { cause: error })
+    }
+    if (current !== expected) throw new GatewayInputError(unavailable)
+    roots.add(current)
+  }
+  return [...roots]
 }
 
 function rethrowDirectoryFailure(error: unknown): never {
@@ -77,7 +156,7 @@ function resolveBrowsableDirectory(path: string): string {
   if (!isAbsolute(path)) throw new GatewayInputError('project-directory-path-not-absolute')
   let canonical: string
   try {
-    canonical = realpathSync(path)
+    canonical = directoryRealpath(path)
   } catch (error) {
     rethrowDirectoryFailure(error)
   }
@@ -94,7 +173,7 @@ function configuredRoots(cfg: GatewayConfig): string[] {
   return cfg.projectPathRoots.map(canonicalIfPresent)
 }
 
-function blockedDirectoryRoots(cfg: GatewayConfig, allowances?: {
+function blockedDirectoryRoots(cfg: GatewayConfig, reservations: readonly string[], allowances?: {
   userProjects?: boolean; stateParent?: string | undefined; steward?: boolean
 }): string[] {
   const stateRoots = [cfg.stateRoot, dirname(cfg.organizationModelCredentialKeyFile), dirname(cfg.webhookSecretKeyFile)]
@@ -122,7 +201,6 @@ function blockedDirectoryRoots(cfg: GatewayConfig, allowances?: {
     cfg.dshRepoRoot,
     allowances?.steward === true ? undefined : cfg.steward.root,
     cfg.steward.readerDatabaseUrlFile,
-    cfg.steward.sourcePath || undefined,
     cfg.steward.toolsPackage,
     cfg.desktopId === undefined ? undefined : cfg.desktopDriverPackage,
     cfg.verificationPackage,
@@ -130,7 +208,7 @@ function blockedDirectoryRoots(cfg: GatewayConfig, allowances?: {
     cfg.guardPatch === '' ? undefined : dirname(cfg.guardPatch),
     cfg.defaultEnvFile === '' ? undefined : dirname(cfg.defaultEnvFile),
   ].filter((path): path is string => path !== undefined)
-  return [...new Set([...stateRoots, ...roots.map(canonicalIfPresent)])]
+  return [...new Set([...stateRoots, ...roots.map(canonicalIfPresent), ...reservations])]
 }
 
 function blockedForBrowsing(canonical: string, blockedRoots: readonly string[]): boolean {
@@ -141,9 +219,10 @@ function selectableImportPath(
   cfg: GatewayConfig,
   canonical: string,
   blockedPaths: readonly string[],
+  reservations: readonly string[],
 ): boolean {
   try {
-    assertProjectImportPathAllowed(cfg, canonical)
+    checkImportPath(cfg, canonical, {}, reservations)
   } catch (error) {
     if (error instanceof Error && PROJECT_PATH_POLICY_ERRORS.has(error.message)) return false
     throw error
@@ -203,7 +282,7 @@ function readEntries(
     const candidate = join(current, name)
     let canonical: string
     try {
-      canonical = realpathSync(candidate)
+      canonical = directoryRealpath(candidate)
       if (!statSync(canonical).isDirectory()) continue
     } catch (error) {
       if (omittedDirectoryEntryFailure(error)) continue
@@ -222,8 +301,13 @@ function readEntries(
   return { entries, truncated }
 }
 
+interface ImportOptions {
+  allowUserProjectsRoot?: boolean
+  assignedSteward?: boolean
+}
+
 /**
- * Reject an administrator-imported project path that can expose Gateway-owned data.
+ * Reject project paths overlapping Gateway data or configured project reservations.
  * @param cfg - Gateway filesystem and launcher configuration
  * @param canonical - existing canonical directory selected for the project
  * @param options - allow an assigned managed user project or the exact provisioned Steward workspace.
@@ -231,7 +315,14 @@ function readEntries(
 export function assertProjectImportPathAllowed(
   cfg: GatewayConfig,
   canonical: string,
-  options: { allowUserProjectsRoot?: boolean; assignedSteward?: boolean } = {},
+  options: ImportOptions = {},
+): void {
+  // Import callers can supply a path canonicalized by Node's JavaScript realpath.
+  checkImportPath(cfg, process.platform === 'darwin' ? canonicalIfPresent(canonical) : canonical, options)
+}
+
+function checkImportPath(
+  cfg: GatewayConfig, canonical: string, options: ImportOptions, reservations?: readonly string[],
 ): void {
   if (cfg.launcher === 'systemd' && !configuredRoots(cfg).some(root => {
     return canonical !== root && containedBy(root, canonical)
@@ -253,7 +344,7 @@ export function assertProjectImportPathAllowed(
   const stateRoot = canonicalIfPresent(cfg.stateRoot)
   const assignedSteward = options.assignedSteward === true
     && canonical === canonicalIfPresent(cfg.steward.workspacePath)
-  const blocked = blockedDirectoryRoots(cfg, {
+  const blocked = blockedDirectoryRoots(cfg, reservations ?? reservedPaths(cfg, 'import'), {
     userProjects: userRootAllowed,
     stateParent: userRootAllowed && containedBy(stateRoot, userProjectsRoot) ? stateRoot : undefined,
     steward: assignedSteward,
@@ -277,8 +368,10 @@ export function listProjectDirectories(
 ): ProjectDirectoryListing {
   const scope = cfg.launcher === 'systemd' ? 'configured-roots' : 'filesystem'
   const roots = [...new Set(configuredRoots(cfg))]
-  if (scope === 'configured-roots' && requestedPath === undefined) {
-    const entries = roots.map(root => ({
+  const virtualRoot = scope === 'configured-roots' && requestedPath === undefined
+  const reservations = reservedPaths(cfg, virtualRoot ? 'virtual-root' : 'browse')
+  if (virtualRoot) {
+    const entries = roots.filter(root => !blockedForBrowsing(root, reservations)).map(root => ({
       name: basename(root) || root,
       path: resolveBrowsableDirectory(root),
       hidden: basename(root).startsWith('.'),
@@ -295,7 +388,7 @@ export function listProjectDirectories(
 
   const canonicalBlockedPaths = [...new Set(blockedPaths.map(canonicalIfPresent))]
   const browsingBlockedRoots = [
-    ...new Set([...blockedDirectoryRoots(cfg), ...canonicalBlockedPaths]),
+    ...new Set([...blockedDirectoryRoots(cfg, reservations), ...canonicalBlockedPaths]),
   ]
   const current = resolveBrowsableDirectory(requestedPath ?? parse(resolve('/')).root)
   const configuredRoot = scope === 'configured-roots'
@@ -313,7 +406,7 @@ export function listProjectDirectories(
     scope,
     crumbs: configuredRoot === undefined ? localCrumbs(current) : configuredCrumbs(current, configuredRoot),
     entries,
-    selectable: current !== configuredRoot && selectableImportPath(cfg, current, canonicalBlockedPaths),
+    selectable: current !== configuredRoot && selectableImportPath(cfg, current, canonicalBlockedPaths, reservations),
     truncated,
   }
 }

@@ -2,8 +2,12 @@ import { generateKeyPairSync } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { connect } from 'node:net'
-import type { Duplex } from 'node:stream'
-import { describe, expect, it, vi } from 'vitest'
+import { once } from 'node:events'
+import { Duplex } from 'node:stream'
+import { Pool } from 'pg'
+import { FileDownloads, type ArtifactReceipt } from '../src/file-downloads.ts'
+import { RuntimeStartBlockedError } from '../src/instances.ts'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createAdminApiHandler } from '../src/admin-api.ts'
 import type { UserRow } from '../src/auth.ts'
 import { GatewayPrincipalSigner } from '../src/principal.ts'
@@ -296,11 +300,12 @@ describe('StreamPrincipalLeases share renewal and revocation', () => {
 })
 
 describe('Gateway server and admin-api session sharing routes', () => {
-  async function startFixture(options: {
+  function createFixture(options: {
     authenticatedShare?: AuthenticatedShareSession | null
     currentUser?: UserRow | null
     personal?: boolean
     policy?: typeof DEFAULT_SESSION_SHARE_POLICY
+    downloads?: Required<Pick<GatewayDeps, 'fileDownloads'>> & Pick<GatewayDeps, 'artifactShares'>
   } = {}) {
     const cfg = testConfig('/tmp/dsh-share-test', { HGW_PUBLIC_ORIGINS: 'http://127.0.0.1' })
     const auditEntries: Array<{ action: string; detail?: string }> = []
@@ -400,6 +405,7 @@ describe('Gateway server and admin-api session sharing routes', () => {
       authenticateShare: vi.fn(async () => options.authenticatedShare === undefined
         ? sampleAuthenticatedShare()
         : options.authenticatedShare),
+      denialReason: async () => 'revoked',
       authenticateGuestCookie: vi.fn(async (cookie) => cookie === 'guest_cookie_token_123'
         ? sampleAuthenticatedShare()
         : null),
@@ -463,6 +469,13 @@ describe('Gateway server and admin-api session sharing routes', () => {
         })),
       } as never,
       sessionShares,
+      ...options.downloads,
+      externalUsers: {
+        resolve: async (_internal,external) => external === 'registered'
+          ? { kind: 'external', username: 'Alice', sessionId: 'v', userId: 'a', account: null, expiresAt: new Date(Date.now()+60_000) } : undefined,
+        signIn: async () => 'denied', logout: async () => {}, directory: async () => ({users:[],visits:[],more:false}),
+        setEnabled: async () => false,
+      },
     }
 
     const invalidateAccess = vi.fn((subject: unknown) => { invalidations.push(subject) })
@@ -482,16 +495,17 @@ describe('Gateway server and admin-api session sharing routes', () => {
     }
 
     const server = createGatewayServer(deps, handlers)
+    return { server, sessionShares, auditEntries, invalidations, proxiedContexts, upgradedContexts }
+  }
+
+  async function startFixture(options: Parameters<typeof createFixture>[0] = {}) {
+    const { server, ...fixture } = createFixture(options)
     await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve) })
     const port = (server.address() as AddressInfo).port
     return {
       baseUrl: `http://127.0.0.1:${String(port)}`,
       port,
-      sessionShares,
-      auditEntries,
-      invalidations,
-      proxiedContexts,
-      upgradedContexts,
+      ...fixture,
       close: () => new Promise<void>(resolve => { server.close(() => { resolve() }) }),
     }
   }
@@ -512,14 +526,116 @@ describe('Gateway server and admin-api session sharing routes', () => {
     }
   })
 
+  function detachedFixture(options: Parameters<typeof createFixture>[0]) {
+    const fixture = createFixture(options)
+    onTestFinished(async () => {
+      const closed = once(fixture.server, 'close')
+      fixture.server.close()
+      await closed
+    })
+    return fixture
+  }
+
+  it.each([
+    ['GET', 'maintenance'], ['GET', 'stale-epoch'], ['GET', 'unavailable'],
+    ['HEAD', 'maintenance'], ['HEAD', 'stale-epoch'],
+  ] as const)('reports the download admission verdict for %s %s before forwarding', async (method, reason) => {
+    const pool = new Pool()
+    await pool.end()
+    const sql = vi.spyOn(pool,'query')
+    const denial = new RuntimeStartBlockedError(reason)
+    const fileDownloads = new FileDownloads({
+      pool, organizationId:'org-1', nodeId:NODE_ID, organizationSlug:'test', nodeName:'node-1',
+    }, async () => { throw denial })
+    const { server, proxiedContexts } = detachedFixture({ downloads:{ fileDownloads } })
+    const chunks: Buffer[] = []
+    const socket = new Duplex({
+      read() { /* The request is supplied below. */ },
+      write(data,_encoding,next) { chunks.push(Buffer.from(data)); next() },
+    })
+    const finished = once(socket,'finish')
+    server.emit('connection',socket)
+    // HTTP/1.0 with connection close frames the JSON body without chunk markers.
+    socket.push([method + ' /api/documents/content?id=report.pdf HTTP/1.0','Host: 127.0.0.1','Cookie: hgw_session=user-tok',
+      'Connection: close','',''].join('\r\n'))
+    await finished
+    const response = Buffer.concat(chunks).toString()
+    expect(response).toMatch(/^HTTP\/1\.1 503 /u)
+    expect(proxiedContexts).toEqual([])
+    expect(sql).not.toHaveBeenCalled()
+    const payload = response.split('\r\n\r\n')[1]!
+    if (method === 'HEAD') expect(payload).toBe('')
+    else expect(JSON.parse(payload)).toEqual({ error:reason === 'unavailable'
+      ? { code:denial.code,message:denial.message } : reason })
+  })
+
+  it('associates the attachment with its admission and refuses combined watch and download requests', async () => {
+    const receipts: (ArtifactReceipt | undefined)[] = []
+    const open = vi.fn(async () => ({
+      revision: 7, scope: 'personal', filename: 'report.csv', content: Buffer.from('sent'),
+      downloadable: true, expires_at: new Date(), issue: null, following: false, watch: 'current',
+    }))
+    const { server } = detachedFixture({ downloads: {
+      fileDownloads: {
+        async admit(_req,_res,_url,_viewer,_ip,options) { receipts.push(options?.receipt); return true },
+        list: vi.fn(),
+      },
+      artifactShares: { open, audience: async () => 'guest', list: vi.fn(), account: vi.fn(), revoke: vi.fn() },
+    } })
+    async function post(form: string) {
+      const chunks: Buffer[] = []
+      const socket = new Duplex({
+        read() { /* The request is supplied below. */ },
+        write(data,_encoding,next) { chunks.push(Buffer.from(data)); next() },
+      })
+      const finished = once(socket,'finish')
+      server.emit('connection',socket)
+      socket.push([`POST /a/dsha_${'x'.repeat(43)} HTTP/1.1`, 'Host: 127.0.0.1', 'Origin: http://127.0.0.1',
+        'Cookie: hgw_external=registered', 'Content-Type: application/x-www-form-urlencoded',
+        `Content-Length: ${form.length}`, 'Connection: close', '', form].join('\r\n'))
+      await finished
+      return Buffer.concat(chunks).toString()
+    }
+    expect(await post('download=1')).toMatch(/\r\n\r\nsent$/u)
+    expect(await post('watch=current&download=1')).toMatch(/^HTTP\/1\.1 400 /u)
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(receipts).toEqual([{ delivered: { filename: 'report.csv', scope: 'personal', revision: 7 } }, {}])
+  })
+
+  it('records an authenticated attempt to download a revoked file without counting the link preview', async () => {
+    const admit = vi.fn(async () => true)
+    const open = vi.fn()
+    const fx = await startFixture({ downloads: {
+      fileDownloads: { admit, list: vi.fn() },
+      artifactShares: { open, audience: async () => undefined, list: vi.fn(), account: vi.fn(), revoke: vi.fn() },
+    } })
+    try {
+      const url = fx.baseUrl + '/a/dsha_' + 'x'.repeat(43)
+      const headers = { cookie: 'hgw_external=registered', origin: 'http://127.0.0.1', 'content-type': 'application/x-www-form-urlencoded' }
+      expect((await fetch(url, { headers })).status).toBe(404)
+      expect(admit).not.toHaveBeenCalled()
+      expect((await fetch(url, { method: 'POST', headers, body: 'download=1' })).status).toBe(404)
+      expect(admit).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), expect.any(URL),
+        { kind: 'external', id: 'a', username: 'Alice' }, expect.any(String), expect.objectContaining({ artifact: expect.any(String) }))
+      expect(open).not.toHaveBeenCalled()
+    } finally {
+      await fx.close()
+    }
+  })
+
   it('handles /s/:token landing, guest redemption, /share/api/context, allowlisted proxy, and /share/api/leave', async () => {
     const fx = await startFixture()
     try {
       const landing = await fetch(`${fx.baseUrl}/s/dshs_guest_token_1234567890123456789012`, {
         headers: { accept: 'text/html' },
       })
-      expect(landing.status).toBe(200)
-      expect(await landing.text()).toContain('passcode')
+      expect(landing.status).toBe(401)
+      expect(await landing.text()).toContain('/external/session')
+      const identified = await fetch(fx.baseUrl + '/s/dshs_guest_token_1234567890123456789012', {
+        headers: { accept: 'text/html', cookie: 'hgw_external=registered' },
+      })
+      expect(identified.status).toBe(200)
+      expect(await identified.text()).toContain('passcode')
 
       const expired = await fetch(`${fx.baseUrl}/s/dshs_expired_token_12345678901234567890`, {
         headers: { accept: 'text/html' },
@@ -528,7 +644,7 @@ describe('Gateway server and admin-api session sharing routes', () => {
 
       const badPass = await fetch(`${fx.baseUrl}/s/dshs_guest_token_1234567890123456789012/redeem`, {
         method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://127.0.0.1' },
+        headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://127.0.0.1', cookie: 'hgw_external=registered' },
         body: 'passcode=wrong',
         redirect: 'manual',
       })
@@ -536,7 +652,7 @@ describe('Gateway server and admin-api session sharing routes', () => {
 
       const redeemed = await fetch(`${fx.baseUrl}/s/dshs_guest_token_1234567890123456789012/redeem`, {
         method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://127.0.0.1' },
+        headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://127.0.0.1', cookie: 'hgw_external=registered' },
         body: 'passcode=goodpass&guestName=Alice',
         redirect: 'manual',
       })
@@ -544,15 +660,13 @@ describe('Gateway server and admin-api session sharing routes', () => {
       const location = redeemed.headers.get('location') ?? ''
       expect(location).toContain(`dshShare=${SHARE_ID}`)
       expect(location).not.toContain('dshs_')
-      for (const [language, name] of [['zh', '外部访客'], ['en', 'External Guest']] as const) {
-        await fetch(`${fx.baseUrl}/s/dshs_guest_token_1234567890123456789012/redeem`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://127.0.0.1', cookie: `hgw_lang=${language}` },
-          body: 'passcode=goodpass&guestName=+',
-          redirect: 'manual',
-        })
-        expect(fx.sessionShares.redeemGuest).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ guestName: name }))
-      }
+      expect(fx.sessionShares.redeemGuest).toHaveBeenLastCalledWith(expect.any(String),
+        expect.objectContaining({ visitor: expect.objectContaining({ username: 'Alice' }) }))
+      const forged = await fetch(fx.baseUrl + '/s/dshs_guest_token_1234567890123456789012/redeem', {
+        method: 'POST', headers: { origin: 'http://127.0.0.1' }, body: 'passcode=goodpass&guestName=Alice',
+      })
+      expect(forged.status).toBe(401)
+      expect(fx.sessionShares.redeemGuest).toHaveBeenCalledTimes(2)
       const cookie = redeemed.headers.get('set-cookie') ?? ''
       expect(cookie).toContain(`${SHARE_COOKIE}=guest_cookie_token_123`)
       expect(cookie).toContain('HttpOnly')

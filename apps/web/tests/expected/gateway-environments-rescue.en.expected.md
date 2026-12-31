@@ -3,7 +3,7 @@
   - paragraph: Each tab keeps its own environment. Open another environment in a new tab to work in parallel.
   - region "Independent maintenance":
     - heading "Independent maintenance" [level=2]
-    - paragraph: Sign in independently, without starting or switching a managed workbench. Bookmark node addresses for main-system outages.
+    - paragraph: Use the same conversation for daily operations and recovery. Sign in with your rescue credential and bookmark the computer’s address for outages.
     - heading "Mac mini" [level=3]
     - paragraph:
       - link "Enter maintenance (new tab)":

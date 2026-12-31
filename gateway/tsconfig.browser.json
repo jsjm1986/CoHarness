@@ -1,8 +1,9 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "lib": ["ES2024", "DOM", "DOM.Iterable"]
+    "lib": ["ES2024", "DOM", "DOM.Iterable", "DOM.AsyncIterable"]
   },
+  "files": ["../packages/compaction/compaction/lib/types/types.d.ts"],
   "include": [
     "../apps/web/tests/plugin-administration.e2e.ts",
     "../apps/web/tests/admin-computer-fixture.ts",

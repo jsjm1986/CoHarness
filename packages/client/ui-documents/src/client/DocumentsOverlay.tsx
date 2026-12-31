@@ -32,6 +32,7 @@ export interface DocumentsOverlayInjected extends DocumentsButtonInjected {
     saveState?: HostObservable<SaveToDocumentsState>
     saveToast?: HostObservable<SaveToDocumentsToast | null>
   }
+  share?: (url?: string, name?: string) => void
   saveActions?: SaveToDocumentsActions
 }
 
@@ -87,7 +88,7 @@ function SaveToDocumentsOverlaySlot({
  */
 export function DocumentsOverlay({
   t, attachDocument, canAttachDocument, useSessions, useDeployment, privateResourceUrl, documentScopeFor,
-  renderFactorySlot, useSaveState, useSaveToast, saveActions,
+  renderFactorySlot, useSaveState, useSaveToast, saveActions, share,
 }: DocumentsOverlayProps) {
   const deployment = useDeployment(state => state)
   const currentSessionId = useSessions(snapshot => snapshot.current)
@@ -133,11 +134,15 @@ export function DocumentsOverlay({
           renderFactorySlot={renderFactorySlot}
           open={open}
           showComputer={deployment.showComputer}
+          allowDownloads={deployment.context?.allowDownloads !== false}
+          permissionRefreshMs={deployment.context?.refreshAfterMs}
           allowedNodeId={deployment.aggregateComputers ? undefined : deployment.context?.entry.nodeId}
           onClose={handleClose}
           t={t}
           mode={mode}
           privateResourceUrl={privateResourceUrl}
+          {...(share !== undefined && deployment.context && deployment.context.allowSharing !== false && !new URLSearchParams(typeof location === 'undefined' ? '' : location.search).has('dshShare')
+            ? { onShare: share } : {})}
           attachmentScope={attachmentScope}
           attachmentTargetId={targetSessionId}
           {...(attachDocument === undefined || targetSessionId === undefined && mode !== 'select' ? {} : {

@@ -7,6 +7,7 @@
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import {
   createSnapshotStore,
+  isAttachmentResponse,
   workspaceFileDownloadUrl,
   type DeploymentContextSnapshot,
   type SaveToDocumentsSource,
@@ -19,11 +20,13 @@ import {
   readDocumentLocations,
   readDocumentProjectNames,
   readDocumentsScopeResult,
+  uploadErrorKey,
   type DocumentsWorkspaceScope,
   type UserDocDirectoryIdType,
   type UserDocScope,
   type UserDocUploadPhase,
 } from './documents-client.ts'
+import type { DocumentsKey } from './locales.ts'
 import type { UserDocClient } from './userdoc-client.ts'
 
 const ROOT_DIRECTORY_ID = '' as UserDocDirectoryIdType
@@ -72,7 +75,7 @@ export interface SaveToDocumentsState {
   readonly creatingFolder: boolean
   readonly saving: boolean
   readonly progress: SaveToDocumentsProgress | null
-  readonly error: string | null
+  readonly error: string | { readonly key: DocumentsKey } | null
 }
 
 /** Transient app-wide toast published after a save completes. */
@@ -99,6 +102,7 @@ export interface SaveToDocumentsDeps {
     readonly personalScope: () => string
     readonly projectPending: (id: number) => string
     readonly rootFolder: () => string
+    readonly sourceUnavailable: () => string
   }
 }
 
@@ -405,10 +409,11 @@ export class SaveToDocumentsStore implements UserDocSaveService {
     } catch (error: unknown) {
       if (this.saveAbort !== controller) return
       this.saveAbort = undefined
+      const key = uploadErrorKey(error)
       this.patchState({
         saving: false,
         progress: null,
-        error: messageOf(error),
+        error: key === undefined ? messageOf(error) : { key },
       })
     }
   }
@@ -630,25 +635,22 @@ export class SaveToDocumentsStore implements UserDocSaveService {
       const bytes = await source.loadBytes(signal)
       return new File([bytes as BlobPart], fileName, { type: source.mediaType })
     }
-    const targetUrl = source.kind === 'workspace-file'
-      ? workspaceFileDownloadUrl(this.deps.connection, source.sessionId, source.path, source.runtimeTarget)
-      : (/^(?:blob:|data:|https?:)/iu.test(source.url)
-        ? source.url
-        : (this.deps.connection.privateResourceUrl?.(source.url) ?? source.url))
-    const response = await runFetch(targetUrl, {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: { accept: 'application/octet-stream, */*' },
-      signal,
-    })
-    if (!response.ok) {
-      throw new Error(`HTTP ${String(response.status)}`)
-    }
+    const request = { method: 'GET', credentials: 'same-origin', headers: { accept: 'application/octet-stream, */*' }, signal } as const
+    let response: Response
     if (source.kind === 'workspace-file') {
-      const disposition = response.headers.get('content-disposition') ?? ''
-      if (!disposition.toLowerCase().includes('attachment')) {
-        throw new Error('Workspace file source is temporarily unavailable')
+      try {
+        const url = workspaceFileDownloadUrl(this.deps.connection, source.sessionId, source.path, source.runtimeTarget)
+        response = await runFetch(url, { ...request, mode: 'same-origin', redirect: 'error' })
+      } catch (cause) {
+        signal.throwIfAborted()
+        throw new Error(this.deps.labels.sourceUnavailable(), { cause })
       }
+      if (!isAttachmentResponse(response)) throw new Error(this.deps.labels.sourceUnavailable())
+    } else {
+      const url = /^(?:blob:|data:|https?:)/iu.test(source.url)
+        ? source.url : (this.deps.connection.privateResourceUrl?.(source.url) ?? source.url)
+      response = await runFetch(url, request)
+      if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
     }
     const blob = await response.blob()
     const mediaType = source.kind === 'url' && source.mediaType !== undefined

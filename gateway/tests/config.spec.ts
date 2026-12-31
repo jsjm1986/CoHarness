@@ -1,5 +1,10 @@
+import { execFile } from 'node:child_process'
 import { realpathSync } from 'node:fs'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, isAbsolute, join, parse, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_DATABASE_STARTUP_RETRY_INITIAL_MS,
@@ -560,6 +565,81 @@ describe('loadConfig', () => {
   it.each(['0', '-1', 'invalid', '1.5', '2147483648'])('rejects an invalid steward preparation timer: %s', value => {
     expect(() => loadConfig({ HGW_STEWARD_PREPARE_TIMEOUT_MS: value })).toThrow(/HGW_STEWARD_PREPARE_TIMEOUT_MS/)
     expect(() => loadConfig({ HGW_STEWARD_PREPARE_KILL_GRACE_MS: value })).toThrow(/HGW_STEWARD_PREPARE_KILL_GRACE_MS/)
+  })
+
+  it('keeps the Steward Git source independent of the release, workspace and read grants', () => {
+    const release = realpathSync(resolve(import.meta.dirname, '../..'))
+    const root = resolve('/srv/steward')
+    const source = resolve('/srv/development checkout')
+    const logs = resolve('/srv/steward-logs')
+    const env = {
+      HGW_RELEASE_ROOT: release, HGW_STEWARD: 'on', HGW_STEWARD_ROOT: root,
+      HGW_STEWARD_READ_ROOTS: JSON.stringify([logs]),
+    }
+    const plain = loadConfig(env)
+    const checkout = loadConfig({ ...env, HGW_STEWARD_SOURCE: source })
+    expect(plain.steward.sourcePath).toBe('')
+    expect(checkout.steward.sourcePath).toBe(source)
+    for (const cfg of [plain, checkout]) {
+      expect(cfg.dshRepoRoot).toBe(release)
+      expect(cfg.steward.workspacePath).toBe(join(root, 'workspace'))
+      expect(cfg.steward.toolsPackage).toBe(join(release, 'plugins/dsh-steward-tools'))
+      expect(cfg.steward.readRoots).toEqual([logs])
+    }
+  })
+
+  it('resolves the same Steward source settings from the checkout and deployed Gateway directories', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'hgw-steward-config-'))
+    try {
+      const source = join(root, 'development checkout')
+      const release = join(root, 'release')
+      const gateway = join(release, 'gateway')
+      await mkdir(source)
+      await mkdir(gateway, { recursive: true })
+      const config = pathToFileURL(resolve(import.meta.dirname, '../src/config.ts')).href
+      // Each child owns its cwd. Keep the worker's directory unchanged for other fixtures.
+      const probe = `
+        const { loadConfig } = await import(process.argv[1])
+        const { HGW_STEWARD_SOURCE, ...withoutSource } = process.env
+        const empty = loadConfig({ ...withoutSource, HGW_STEWARD_SOURCE: '' })
+        console.log(JSON.stringify([loadConfig(withoutSource).steward.sourcePath, loadConfig().steward.sourcePath, empty.steward.sourcePath]))
+      `
+      for (const cwd of [source, gateway]) {
+        const { stdout } = await promisify(execFile)(process.execPath, [
+          '--import', import.meta.resolve('tsx/esm'), '--input-type=module', '--eval', probe, config,
+        ], {
+          cwd, timeout: 10000, env: {
+            HOME: root, USERPROFILE: root, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+            TSX_TSCONFIG_PATH: resolve(import.meta.dirname, '../tsconfig.run.json'),
+            HGW_DSH_REPO_ROOT: release, HGW_GATEWAY_DIR: gateway,
+            HGW_STEWARD: 'on', HGW_STEWARD_ROOT: join(root, 'steward'), HGW_STEWARD_SOURCE: source,
+          },
+        })
+        expect(JSON.parse(stdout)).toEqual(['', source, ''])
+      }
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
+
+  it('treats an empty Steward source as omitted and rejects ambiguous source locations', () => {
+    const root = resolve('/srv/steward')
+    const env = { HGW_STEWARD: 'on', HGW_STEWARD_ROOT: root }
+    expect(loadConfig({ ...env, HGW_STEWARD_SOURCE: '' }).steward).toEqual(loadConfig(env).steward)
+    for (const source of ['   ', '.', '../checkout', 'relative', parse(root).root, join(root, '..', '..'), root + '\n']) {
+      expect(() => loadConfig({ ...env, HGW_STEWARD_SOURCE: source })).toThrow('HGW_STEWARD_SOURCE')
+    }
+  })
+
+  it('rejects invalid project reservations even with Steward disabled', () => {
+    const valid = realpathSync(import.meta.dirname)
+    const file = join(valid, 'config.spec.ts')
+    const load = (value: string) => loadConfig({ HGW_PROJECT_RESERVED_ROOTS: value })
+    for (const value of ['', '{', 'false', '{}', '[]', JSON.stringify(Array(65).fill(valid))]) {
+      expect(() => load(value)).toThrow('HGW_PROJECT_RESERVED_ROOTS')
+    }
+    for (const entry of [null, 1, '', 'relative', parse(valid).root, valid + '\n', file, join(file, 'absent')]) {
+      expect(() => load(JSON.stringify([valid, entry]))).toThrow('HGW_PROJECT_RESERVED_ROOTS[1]')
+    }
+    expect(() => load(JSON.stringify(Array(64).fill(valid)))).not.toThrow()
   })
 
   it('keeps the Steward reader credential file outside Runtime grants', () => {

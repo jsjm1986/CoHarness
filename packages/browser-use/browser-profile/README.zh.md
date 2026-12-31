@@ -35,7 +35,9 @@ kind: "package-reference"
 <details>
 <summary>实现细节 — 点击展开</summary>
 
-`BrowserProfiles` 是注册在 `browserProfiles` 键上的抽象 Cordis `Service`，提供 `list`、`acquire`、`handoff`、`release` 与 `cancelQueue` 五项操作，均按根 `SessionId` 绑定独占租约，使同一会话中的人工、主 Agent 与子 Agent 共用租约，而其他会话严格排队。
+`BrowserProfiles` 是注册在 `browserProfiles` 键上的抽象 Cordis `Service`，提供 `list`、`acquire`、`act`、`handoff`、`release` 与 `cancelQueue` 六项操作，均按 Runtime 与根 `SessionId` 绑定独占租约，使同一会话中的人工、主 Agent 与子 Agent 共用租约，而其他会话严格排队。
+
+Runtime 与根会话共同确定临时浏览器。`temporary` 表示明确选择临时浏览器。省略目标时，`default` 沿用本轮侧栏选择。若没有侧栏选择且会话持有或正在等待已保存的身份，调用会被拒绝。 同一份租约覆盖这个浏览器中的所有窗口和标签页。标签页编号仅在本次浏览器运行期间有效，关闭标签页或释放占用后失效。
 
 </details>
 
@@ -45,7 +47,7 @@ kind: "package-reference"
 ## 进一步了解
 
 - [Gateway 提供方](../browser-profile-gateway/README.zh.md) — 通过本地回环 Gateway 实现的能力提供方。
-- [模型工具](../tool-browser-profile/README.zh.md) — `browser_profile_list`、`browser_profile_use` 与 `browser_profile_handoff`。
+- [模型工具](../tool-browser-profile/README.zh.md) — `browser_profile_list`、`browser_profile_use`、`browser_action` 与 `browser_profile_handoff`。
 
 -----
 
@@ -56,7 +58,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-工具通过 `ctx.browserProfiles` 查询当前会话可以使用的身份、控制方和排队位置。其他根会话只能排队。
+智能体通过 `ctx.browserProfiles.acquire` 申请身份时按先后顺序等待。人工排队会返回所选身份编号和排位。首次申请决定控制方式，后续申请沿用原排位。用户交还原租约后，因接管而暂停的 `act` 返回 `{ kind: "returned" }`，表示这项操作未执行。未获单次确认时，`{ kind: "stopped" }` 表示本轮应停止，操作未执行。普通页面内容始终是字符串。释放占用或授权失效会结束等待。
 
 #### Token 影响
 

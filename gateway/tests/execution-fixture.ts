@@ -30,40 +30,29 @@ interface Runtime { kind: 'user' | 'project'; id: number; uuid: string; generati
 export interface Receipt { inputId: string; actors: Array<{ userId: number }>; primaryActorUserId: number }
 
 /**
- * Start an organization-owned Gateway fixture on an ephemeral loopback port.
- * @param pool - a migrated disposable PostgreSQL database, owned by the caller
- * @param options - liveness timing, resource admission and a same-database catalog observation lane
- * @returns real accounts, runtime credentials, HTTP helpers, and their awaited disposer
+ * Create the organization, actors and four running instances without opening a network listener.
+ * @param pool - Pool for a disposable database. The caller owns its rows and the pool.
+ * @param nodeConnection - Optional managed connection for the test node.
+ * @param nodeIdentity - Whether the compute node shares the organization UUID.
+ * @returns The organization, its actors and instances, and their Runtime identities.
  */
-export async function createExecutionFixture(pool: Pool, options: {
-  executionWatchHeartbeatMs?: number
-  executionWatchAuthorizationTimeoutMs?: number
-  resourceStatusWaitMs?: number
-  resourceCheckout?: import('node:async_hooks').AsyncLocalStorage<number>
-  executionWriteEpoch?: bigint
-  performanceEnabled?: boolean
-  /** Use a credential resolver backed by the fixture's organization. */
-  governance?: (context: PostgresRuntimeContext) => Parameters<typeof createRuntimeApiHandler>[0]['governance']
-  /** Enable multi-computer topology and establish a control lease before starting managed fixture Runtimes. */
-  nodeConnection?: { id: string; epoch: number }
-  resourceBudget?: NodeResourceBudgetConfig
-  /** Same disposable database, with a named connection lane for catalog lock observations. */
-  documentCatalogPool?: Pool
-} = {}) {
-  const cleanup: Array<() => Promise<unknown> | void> = []
+export async function createExecutionRows(
+  pool: Pool, nodeConnection?: { id: string; epoch: number }, nodeIdentity: 'distinct' | 'organization' = 'distinct',
+) {
   const slug = randomUUID()
   const organizationId = (await pool.query<{ id: string }>(
     "INSERT INTO harness.organizations(slug,display_name) VALUES($1,'Execution tests') RETURNING id", [slug],
   )).rows[0]!.id
   const nodeName = randomUUID()
-  await pool.query('INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,$2)', [organizationId, nodeName])
+  await pool.query('INSERT INTO harness.compute_nodes(organization_id,name,id) VALUES($1,$2,$3)',
+    [organizationId, nodeName, nodeIdentity === 'organization' ? organizationId : randomUUID()])
   const context = await resolvePostgresRuntimeContext(pool, slug, nodeName)
-  if (options.nodeConnection !== undefined) {
+  if (nodeConnection !== undefined) {
     await enableFixtureTopology(context)
     await pool.query(`INSERT INTO harness.node_agents
       (organization_id,node_id,credential_hash,connection_id,connection_epoch,lease_expires_at)
       VALUES($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour')`,
-    [organizationId, context.nodeId, createHash('sha256').update(randomUUID()).digest(), options.nodeConnection.id, options.nodeConnection.epoch])
+    [organizationId, context.nodeId, createHash('sha256').update(randomUUID()).digest(), nodeConnection.id, nodeConnection.epoch])
   }
   const actor = async (name: string, role: 'admin' | 'user', auto = false): Promise<Actor> => {
     const row = (await pool.query<{ id: string; public_id: string }>(`INSERT INTO harness.users(
@@ -105,6 +94,34 @@ export async function createExecutionFixture(pool: Pool, options: {
   const other = await start('project', Number(projectRows[1]!.public_id), projectRows[1]!.id)
   const personal = await start('user', admin.id, admin.uuid)
   const peerPersonal = await start('user', peer.id, peer.uuid)
+  return { slug, organizationId, context, admin, member, peer, instances, project, other, personal, peerPersonal }
+}
+
+/**
+ * Start an organization-owned Gateway fixture on an ephemeral loopback port.
+ * @param pool - a migrated disposable PostgreSQL database, owned by the caller
+ * @param options - liveness timing, resource admission and a same-database catalog observation lane
+ * @returns real accounts, runtime credentials, HTTP helpers, and their awaited disposer
+ */
+export async function createExecutionFixture(pool: Pool, options: {
+  executionWatchHeartbeatMs?: number
+  executionWatchAuthorizationTimeoutMs?: number
+  resourceStatusWaitMs?: number
+  resourceCheckout?: import('node:async_hooks').AsyncLocalStorage<number>
+  executionWriteEpoch?: bigint
+  performanceEnabled?: boolean
+  /** Use a credential resolver backed by the fixture's organization. */
+  governance?: (context: PostgresRuntimeContext) => Parameters<typeof createRuntimeApiHandler>[0]['governance']
+  steward?: (context: PostgresRuntimeContext) => Pick<Parameters<typeof createRuntimeApiHandler>[0], 'stewardQuery' | 'stewardDiagnostics' | 'pluginState'>
+  /** Enable multi-computer topology and establish a control lease before starting managed fixture Runtimes. */
+  nodeConnection?: { id: string; epoch: number }
+  resourceBudget?: NodeResourceBudgetConfig
+  /** Same disposable database, with a named connection lane for catalog lock observations. */
+  documentCatalogPool?: Pool
+} = {}) {
+  const cleanup: Array<() => Promise<unknown> | void> = []
+  const { slug, organizationId, context, admin, member, peer, instances, project, other, personal, peerPersonal } =
+    await createExecutionRows(pool, options.nodeConnection)
   const key = generateKeyPairSync('ed25519')
   const principals = new GatewayPrincipalSigner(key.privateKey, slug, 60_000)
   const conversationStore = new PostgresConversationStore(pool, undefined, context.nodeId)
@@ -118,6 +135,7 @@ export async function createExecutionFixture(pool: Pool, options: {
   await resourceBudget?.configure()
   const documents = createDocumentCatalogHandlers(new PostgresDocumentCatalogService({ ...context, pool: options.documentCatalogPool ?? pool }))
   const handler = createRuntimeApiHandler({ context, instances, conversations: conversationStore, principals,
+    ...options.steward?.(context),
     accessMonitor: scopeAccessMonitor(accessMonitor, context.nodeId as RuntimeNodeId), desktops,
     executionWriteEpoch: options.executionWriteEpoch,
     performanceEnabled: options.performanceEnabled,

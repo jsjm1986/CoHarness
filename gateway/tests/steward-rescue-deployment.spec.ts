@@ -30,7 +30,20 @@ it('uses only a pinned standalone Web installation, independent state and an exp
   expect(service).not.toMatch(/harness-gateway|postgres|DSH_GATEWAY|HGW_/u)
 })
 
+it('keeps online management optional and outside the process supervision and authentication settings', () => {
+  const plan = renderStewardRescueDeployment({ ...config, managementUrl: 'https://gateway.example.test' })
+  expect(plan.command.args).toContain('/rescue/state/service/management.patch.yml')
+  expect(JSON.parse(plan.files.find(file => file.name === 'management.patch.yml')!.content)).toEqual([
+    { id: 'ui-collaboration', config: { independentSteward: true, managementUrl: 'https://gateway.example.test/' } },
+  ])
+  expect(JSON.stringify(plan.command)).not.toContain('gateway.example.test')
+})
+
 it.each([
+  { managementUrl: 'https://rescue.example.test:8443' },
+  { managementUrl: 'https://operator:password@gateway.example.test/' },
+  { managementUrl: 'https://gateway.example.test/?token=untrusted' },
+  { managementUrl: 'http://gateway.example.test/' },
   { installationRoot: '/normal/releases/pinned-version' },
   { installationRoot: '/rescue/releases/current' },
   { stateRoot: '/normal/state/rescue' },

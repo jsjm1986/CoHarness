@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { exactEditState, isRescopeExcluded } from './rescope-vendor.ts'
+import { exactEditState, isRescopeExcluded, rewriteVendorNames } from './rescope-vendor.ts'
 
 const ANCHOR = '\n## Sync procedure'
 const INSERTED = `\n15. **rescope**: one log entry.\n${ANCHOR}`
@@ -23,6 +23,32 @@ describe('rescope file selection', () => {
     'packages/example/package.json',
   ])('keeps %s subject to upstream package-name checks', (file) => {
     expect(isRescopeExcluded(file)).toBe(false)
+  })
+})
+
+describe('vendor names beside preset IDs and executable names', () => {
+  const scoped = '@deepseek-ai/cordis'
+  const upstream = scoped.slice(scoped.indexOf('/') + 1)
+
+  it.each([
+    ['packages/client/runtime/tests/personal-directory.client.spec.ts', `{ agentPreset: '${upstream}' }`],
+    ['packages/client/ui-collaboration/tests/plugin.client.spec.ts', `{ agentPreset: '${upstream}' }`],
+    ['apps/web/tests/plugin-from-chat.e2e.ts', `expect(header.agentPreset).toBe('${upstream}')`],
+  ] as const)('keeps the preset while rescoping imports in %s', (file, preset) => {
+    const source = `${preset}\nimport '${upstream}'\nimport '${upstream}/types'`
+    const expected = `${preset}\nimport '${scoped}'\nimport '${scoped}/types'`
+    expect(rewriteVendorNames(source, file)).toEqual({ text: expected, lines: 2 })
+    expect(rewriteVendorNames(expected, file).lines).toBe(0)
+  })
+
+  it.each(['dsh-directory-guard', 'dsh-steward-tools'])('keeps only the bin key in the %s lockfile', (plugin) => {
+    const file = `plugins/${plugin}/package-lock.json`
+    const lock = (dependency: string) => JSON.stringify({
+      bin: { [upstream]: 'bin.js' },
+      dependencies: { [dependency]: 'bin.js' },
+    }, null, 2)
+    expect(rewriteVendorNames(lock(upstream), file)).toEqual({ text: lock(scoped), lines: 1 })
+    expect(rewriteVendorNames(lock(scoped), file).lines).toBe(0)
   })
 })
 

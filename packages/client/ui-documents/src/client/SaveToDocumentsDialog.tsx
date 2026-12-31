@@ -135,7 +135,9 @@ export function SaveToDocumentsDialog({
           )}
 
           {state.error !== null && (
-            <p className={css.errorBanner} role="alert">{t('save.failed', { message: state.error })}</p>
+            <p className={css.errorBanner} role="alert">
+              {t('save.failed', { message: typeof state.error === 'string' ? state.error : t(state.error.key) })}
+            </p>
           )}
 
           {state.moreScopes && (

@@ -3,6 +3,15 @@
     "kind": "chunks",
     "chunks": [
       { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_steward_diagnostics", "name": "steward_diagnostics", "argumentsDelta": "{}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_steward_diagnostics", "name": "steward_diagnostics", "arguments": "{}" } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
       { "type": "tool-call-delta", "index": 0, "id": "call_steward_plan", "name": "steward_query", "argumentsDelta": "{\"sql\":\"UPDATE harness.projects SET status = 'active' WHERE false\",\"dry_run\":true,\"row_limit\":1}" },
       { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_steward_plan", "name": "steward_query", "arguments": "{\"sql\":\"UPDATE harness.projects SET status = 'active' WHERE false\",\"dry_run\":true,\"row_limit\":1}" } },
       { "type": "finish", "reason": { "kind": "tool-calls" } }
@@ -21,8 +30,8 @@
     "kind": "chunks",
     "chunks": [
       { "type": "block-start", "index": 0, "blockType": "text" },
-      { "type": "text-delta", "index": 0, "text": "The dry-run plan is truncated. Applying a change requires approval." },
-      { "type": "block-end", "index": 0, "block": { "type": "text", "text": "The dry-run plan is truncated. Applying a change requires approval." } },
+      { "type": "text-delta", "index": 0, "text": "Alice’s Runtime exited before readiness at 02:03 UTC. Startup is on hold for administrator review. The previous report cannot establish the cause. Reports is running with a failed export plugin. Charts also requires a restart. The dry-run plan is truncated. Applying a change requires approval." },
+      { "type": "block-end", "index": 0, "block": { "type": "text", "text": "Alice’s Runtime exited before readiness at 02:03 UTC. Startup is on hold for administrator review. The previous report cannot establish the cause. Reports is running with a failed export plugin. Charts also requires a restart. The dry-run plan is truncated. Applying a change requires approval." } },
       { "type": "finish", "reason": { "kind": "stop" } }
     ]
   }

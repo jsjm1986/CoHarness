@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { postgresTestDatabaseUrl } from '../postgres-test-database.mjs'
+import { normalPressureReporter } from './normal-pressure.mjs'
 
 const [mode, backend, artifactRoot] = process.argv.slice(2)
 assert.ok(mode === 'src' || mode === 'lib'); assert.ok(backend === 'sqlite' || backend === 'postgres')
@@ -66,7 +67,7 @@ try {
   for (const scenario of scenarios) {
     const root = await mkdtemp(join(tmpdir(), 'personal-policy-replay-'))
     const cleanups = []
-    let db, context, manager, gateway, proxies, pending, resources, releaseLookup, limited, heldConnection, queuedConnection, primaryError, previousUmask
+    let db, context, manager, gateway, proxies, pending, resources, observeNormalPressure, releaseLookup, limited, heldConnection, queuedConnection, primaryError, previousUmask
     const releaseDatabaseLane = async () => {
       heldConnection?.release(); heldConnection = undefined
       const queued = queuedConnection; queuedConnection = undefined
@@ -112,8 +113,8 @@ try {
         await pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'local')", [organizationId])
         context = await resolvePostgresRuntimeContext(pool, slug, 'local')
         resources = new NodeResourceBudget(pool, organizationId, context.nodeId, cfg.resourceBudget)
-        await resources.configure()
-        await resources.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
+        observeNormalPressure = await normalPressureReporter(pool, organizationId, resources, 64)
+        await observeNormalPressure()
       } else db = openDb(join(root, 'gateway.sqlite'))
       const users = context === undefined ? new UserService(db, cfg) : new PostgresUserService(context, cfg)
       const projects = context === undefined ? new ProjectService(db, cfg) : new PostgresProjectService(context, cfg)
@@ -280,7 +281,7 @@ try {
       if (scenario.endsWith('-membership')) await pool.query(`UPDATE harness.memberships m SET status='disabled' FROM harness.users u
         WHERE u.id=m.user_id AND m.organization_id=$1 AND u.public_id=$2`, [context.organizationId, target.id])
       if (scenario.startsWith('capacity-')) await manager.stop(actor.id)
-      if (scenario.startsWith('pressure-')) await resources.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
+      if (scenario.startsWith('pressure-')) await observeNormalPressure()
       const { status, code } = await pending, allowed = scenario === 'capacity-demotion' || scenario === 'current'
       assert.equal(status, allowed ? 204 : 503)
       assert.equal(code, allowed ? null : 'INSTANCE_UNAVAILABLE')

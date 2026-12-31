@@ -141,7 +141,7 @@ export class GatewayBrowserStreamBroker {
     if (!ticket.releaseOnFailure || this.viewers.get(ticket.profileId)?.size || this.vncViewers.get(ticket.profileId)?.size) return
     await this.service.releaseLease(ticket.profileId, {
       holderKey: ticket.holderKey, actorUserId: ticket.actorUserId, expectedId: ticket.leaseId,
-      expectedFencing: ticket.fencing, reason: 'viewer-startup-failed',
+      expectedFencing: ticket.fencing, startupFailed: true, reason: 'viewer-startup-failed',
     })
     this.onLeaseStateChanged?.(ticket.profileId)
   }
@@ -217,7 +217,9 @@ export class GatewayBrowserStreamBroker {
       return false
     }
 
-    if (!await this.service.authorizeViewer(pending, publicId).catch(() => false) || !this.daemon.ownsLease(pending)) {
+    const authorized = await this.service.authorizeViewer(pending, publicId).catch(() => false)
+    const control = authorized && this.daemon.viewerControl(pending)
+    if (!control) {
       attachment.detach()
       return this.deny(socket)
     }
@@ -251,8 +253,8 @@ export class GatewayBrowserStreamBroker {
         leaseId: pending.leaseId,
         fencing: pending.fencing,
         holderKind: pending.holderKind,
-        controlOwner: profile.activeLease!.controlOwner,
-        handoffReason: profile.activeLease!.handoffReason,
+        controlOwner: control.controlOwner,
+        handoffReason: control.handoffReason,
         fingerprint: profile.fingerprint,
         policy: profile.policy,
       })

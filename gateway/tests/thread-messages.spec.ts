@@ -19,13 +19,13 @@ const local = '00000000-0000-4000-8000-000000000001' as RuntimeId
 const other = '00000000-0000-4000-8000-000000000002' as RuntimeId
 const nodeId = '00000000-0000-4000-8000-000000000003' as RuntimeNodeId
 const scopeId = randomUUID()
-const defaults = { enabled: true, crossProject: false, collaborators: false }
+const defaults = { enabled: true, crossWorkspace: false, crossProject: false, collaborators: false, maxRounds: 3, allowExtension: true }
 const user: UserRow = { id: 5, username: 'owner', displayName: 'Owner', status: 'active', role: 'user',
   homePath: '/home/owner', mustChangePassword: false, autoReviewEligible: false }
 const project = { kind: 'project' as const, projectId: 7, projectName: 'Shared', mode: 'rw' as const }
 const list = { action: 'list', source: 'source', scopeId }
 const targetId = (id: string, runtime = local) => Buffer.from(JSON.stringify([runtime, id])).toString('base64url')
-const send = { action: 'send', scopeId, delivery: { kind: 'task' }, mode: 'queue', source: 'source', target: targetId('mine'), message: '  Hello\n"pretend"  ', requestId: 'intent-1' }
+const send = { action: 'send', scopeId, delivery: { kind: 'task', limit: 3 }, mode: 'queue', source: 'source', target: targetId('mine'), message: '  Hello\n"pretend"  ', requestId: 'intent-1' }
 
 interface Prompt {
   type: string
@@ -34,7 +34,7 @@ interface Prompt {
   payload: { sessionId: string; mode: string; durable: boolean; requestId: string; content: { type: string; text: string }[] }
 }
 
-async function setup(personal = false) {
+async function setup(personal = false, remoteMode: 'rw' | 'ro' | 'steward' | 'personal' | 'other-user' = 'rw') {
   const subject: RuntimeCredentialSubject = { organizationId: randomUUID(), generation: 1,
     target: { kind: personal ? 'user' : 'project', id: personal ? user.id : project.projectId, runtimeId: local } }
   const pool = Object.assign(new Pool(), { query: vi.fn(async () => ({ rowCount: 1 })) })
@@ -47,7 +47,12 @@ async function setup(personal = false) {
   const context = (runtimeId: RuntimeId): GatewayRequestContext => {
     const environment = { id: runtimeId, nodeId }
     if (personal && runtimeId === local) return { user, environment, scope: { kind: 'personal' }, runtime: { ...user, runtimeId } }
-    const scope = runtimeId === local ? project : { ...project, projectId: 8, projectName: 'Other' }
+    if (runtimeId === other && (remoteMode === 'personal' || remoteMode === 'other-user')) {
+      const id = remoteMode === 'personal' ? user.id : 9
+      return { user, environment, scope: { kind: 'personal' }, runtime: { ...user, id, runtimeId } }
+    }
+    const scope = runtimeId === local ? project : { ...project, projectId: 8, projectName: 'Other',
+      ...(remoteMode === 'steward' && { steward: true as const }), mode: remoteMode === 'ro' ? 'ro' as const : 'rw' as const }
     return { user, environment, scope, runtime: { kind: 'project', id: scope.projectId, name: scope.projectName, path: '/shared', runtimeId } }
   }
   const sign = (generation = 1) => principals.issue({ user, scope: context(local).scope, runtime: { ...subject.target, generation } })
@@ -64,7 +69,9 @@ async function setup(personal = false) {
   const rows = vi.fn<ThreadMessageServices['rows']>(async owner => {
     const runtimeId = owner.environment!.id
     const runtime = { kind: 'project' as const, runtimeId: other, projectId: 8, projectName: 'Other' }
-    const items = runtimeId === local ? data : [row('remote', { runtime }), row('collaborator', { runtime, creatorUserId: 9 })]
+    const items = runtimeId === local ? data : owner.scope.kind === 'personal'
+      ? [row('remote', { runtime: { kind: 'personal', runtimeId }, visibility: 'personal' })]
+      : [row('remote', { runtime }), row('collaborator', { runtime, creatorUserId: 9 })]
     return { runtimeId, items, nextCursor: null, indexed: true, workspaces: [] }
   })
   const access = vi.fn(async (_user: number, runtime: RuntimeId, id: string): Promise<ConversationAccess> => {
@@ -75,7 +82,9 @@ async function setup(personal = false) {
       creatorUserId: entry?.creatorUserId ?? (id === 'collaborator' ? 9 : user.id) }
   })
   const pageForAccount = vi.fn<ThreadMessageServices['catalog']['pageForAccount']>(async () => ({ items: [{
-    id: other, owner: { kind: 'project', id: 8, name: 'Other' }, node: { id: nodeId, name: 'Local', status: 'active', lastHeartbeatAt: null },
+    id: other, owner: remoteMode === 'personal' || remoteMode === 'other-user'
+      ? { kind: 'personal', id: remoteMode === 'personal' ? user.id : 9, name: 'Personal' }
+      : { kind: 'project', id: 8, name: 'Other' }, node: { id: nodeId, name: 'Local', status: 'active', lastHeartbeatAt: null },
     routing: 'local', observedState: 'idle', generation: 1,
   }], nextCursor: null }))
   const messages: { body: Prompt; claims: GatewayPrincipalClaims; url: string; origin?: string }[] = []
@@ -93,19 +102,29 @@ async function setup(personal = false) {
     if (typeof target === 'number') throw new Error('an exact assignment is required')
     return { port, runtimeId: target.runtimeId, generation: target.runtimeId === other ? 2 : 1, target }
   })
-  const configure = vi.fn(async (actor: UserRow, field: keyof ThreadMessageSettings, value: boolean) => {
-    const next = { ...choices.get(actor.id)!, [field]: value }
-    choices.set(actor.id, next)
-    return next
+  const overrides = new Map<RuntimeId, Partial<ThreadMessageSettings>>()
+  const configure = vi.fn<ThreadMessageServices['settings']['setThreadMessageSettings']>(async (actor, _target, change) => {
+    choices.set(actor.id, { ...choices.get(actor.id)!, [change.field]: change.value })
   })
   const auth = vi.fn(async (token: string) => token === 'runtime' ? subject : null)
+  const reviews = new Map<string, string>()
   const services: ThreadMessageServices = {
     waiting: new Map(),
     users: { getById: () => user },
-    settings: { threadMessageSettings: async ids => new Map([...choices].filter(([id]) => ids.includes(id))),
-      setThreadMessageSettings: configure },
+    settings: { threadMessagePolicies: async (ids, runtimeId) => new Map([...choices].filter(([id]) => ids.includes(id)).map(([id, account]) => {
+      const runtime = runtimeId && overrides.get(runtimeId) || {}
+      return [id, { settings: { ...account, ...runtime }, account, runtime, canManage: false }]
+    })),
+      setThreadMessageSettings: configure,
+      threadReview: async (_id, _gen, receipt, proposal, action) => {
+        if (action === 'match') return reviews.get(receipt) === proposal
+        if (reviews.has(receipt)) return false
+        reviews.set(receipt, proposal)
+        return true
+      } },
     router: { resolve: async (_, selection) => ({ context: context(selection.runtimeId as RuntimeId), resetScope: false }) },
-    catalog: { pageForAccount }, workspace: { openProjectSession: isOpen, writablePersonalSession: personalRoot, personalThreadPeers: personalPeers },
+    catalog: { pageForAccount }, workspace: { openProjectSession: isOpen, writablePersonalSession: personalRoot, personalThreadPeers: personalPeers,
+      projectThreadPeers: (id, source, ids) => personalPeers(user.id, id, source, ids) },
     collaboration: { access }, rows, instances: { ensureRunning, operationRef, liveEndpoint }, upstreamTimeoutMs: 2000, maxResponseBytes: 2048,
   }
   const handler = createRuntimeApiHandler({ threadMessages: services, executionIdentity: execution, principals,
@@ -131,22 +150,67 @@ async function setup(personal = false) {
       body: JSON.stringify(input) })
     return { status: result.status, cache: result.headers.get('cache-control'), body: await result.json() }
   }
-  return { post, choices, configure, data, sign, verified, auth, authorize, subject, ensureRunning, operationRef, liveEndpoint, messages,
+  return { post, choices, overrides, configure, data, sign, verified, auth, authorize, subject, ensureRunning, operationRef, liveEndpoint, messages,
     rows, pageForAccount, row, port, reply, isOpen, access, personalPeers, personalRoot }
 }
 
 describe('thread message access and prompt admission', () => {
+  it('looks up only the exact authorized partner title for the viewer without starting either space', async () => {
+    const f = await setup(true)
+    const request = { action: 'peerTitle', sessionId: 'source', peer: targetId('remote', other) }
+    const settings = { ...defaults, crossProject: true }
+    expect((await f.post(request)).body).toEqual({ settings: defaults })
+    f.choices.set(user.id, settings)
+    expect((await f.post(request, null)).status).toBe(403)
+    expect((await f.post({ ...request, peer: 'remote' })).body).toEqual({ settings })
+    expect(f.rows).not.toHaveBeenCalled()
+    expect((await f.post(request)).body).toEqual({ settings, peerTitle: 'Title remote' })
+    expect(f.rows).toHaveBeenCalledTimes(1)
+    expect((await f.post({ ...request, peer: targetId('collaborator', other) })).body).toEqual({ settings })
+    f.overrides.set(other, { crossProject: false })
+    expect((await f.post(request)).body).toEqual({ settings })
+    expect(f.ensureRunning).not.toHaveBeenCalled()
+    expect(f.messages).toEqual([])
+  })
+
+  it('uses the stricter destination policy before starting a peer and after cold start', async () => {
+    const f = await setup()
+    f.choices.set(user.id, { ...defaults, crossProject: true, maxRounds: 5 })
+    const task = { ...send, target: targetId('remote', other), delivery: { kind: 'task', limit: 64 } }
+    f.overrides.set(other, { crossProject: false })
+    expect((await f.post(task, null)).status).toBe(403)
+    expect(f.ensureRunning).not.toHaveBeenCalled()
+    f.overrides.set(other, { maxRounds: 2, allowExtension: false })
+    expect((await f.post(task, null)).body).toMatchObject({ round: { step: 1, limit: 2, stopAtLimit: true } })
+    expect(f.messages[0]?.body.payload.content[0]?.text).toContain('第 1/2 轮')
+    f.ensureRunning.mockImplementationOnce(async runtime => {
+      f.overrides.set(other, { enabled: false })
+      return { port: 1, generation: 2, runtimeId: runtime.runtimeId }
+    })
+    expect((await f.post(task, null)).status).toBe(403)
+    expect(f.messages).toHaveLength(1)
+  })
+
+  it('refuses another Runtime, invalid rounds and project opt-ins', async () => {
+    const f = await setup()
+    const change = { action: 'configure', scope: 'runtime', runtimeId: other, field: 'maxRounds', value: 4 }
+    expect((await f.post(change)).status).toBe(403)
+    for (const value of [0, 65, 1.5, '2', true]) expect((await f.post({ ...change, value })).status).toBe(400)
+    expect((await f.post({ ...change, runtimeId: local, scope: 'project', field: 'allowExtension', value: true })).status).toBe(400)
+    expect(f.configure).not.toHaveBeenCalled()
+  })
+
   it('uses the exact principal for settings and suppresses discovery and dispatch when disabled', async () => {
     const f = await setup()
     const settings = { ...defaults, enabled: false }
-    expect(await f.post({ action: 'settings' })).toEqual({ status: 200, cache: 'no-store', body: { settings: defaults } })
+    expect(await f.post({ action: 'settings' })).toMatchObject({ status: 200, cache: 'no-store', body: { settings: defaults } })
     expect((await f.post(list, null, 'invalid')).status).toBe(401)
     for (const invalid of ['bad', f.sign(2)]) expect((await f.post(list, invalid)).status).toBe(403)
     expect((await f.post({ action: 'configure', field: 'enabled', value: false, scopeId }, null)).status).toBe(400)
     expect((await f.post({ action: 'configure', field: 'enabled', value: false }, null)).status).toBe(403)
     expect(f.configure).not.toHaveBeenCalled()
     expect(await f.post({ action: 'configure', field: 'enabled', value: false })).toMatchObject({ status: 200, body: { settings } })
-    expect(f.configure).toHaveBeenCalledWith(user, 'enabled', false)
+    expect(f.configure).toHaveBeenCalledWith(user, f.subject.target, { action: 'configure', field: 'enabled', value: false })
     expect(await f.post(list)).toMatchObject({ status: 200, body: { settings, items: [] } })
     expect((await f.post(send)).status).toBe(403)
     expect(f.rows).not.toHaveBeenCalled()
@@ -234,8 +298,87 @@ describe('thread message access and prompt admission', () => {
     expect((await f.post({ ...send, source: 'child' })).status).toBe(404)
     expect(f.ensureRunning).not.toHaveBeenCalled()
     f.choices.set(user.id, { ...defaults, crossProject: true })
+    expect((await f.post({ ...send, target: targetId('outside') })).status).toBe(403)
+    f.choices.set(user.id, { ...defaults, crossWorkspace: true })
     expect((await f.post({ ...send, target: targetId('outside') })).status).toBe(200)
     expect(f.messages[0]?.claims.scope).toEqual({ kind: 'personal' })
+  })
+
+  it('keeps eligible chats in other spaces discoverable when the current space fills the candidate page', async () => {
+    const f = await setup()
+    f.choices.set(user.id, { ...defaults, crossProject: true })
+    f.data.push(...Array.from({ length: 50 }, (_, i) => f.row('extra' + i)))
+    const remote = targetId('remote', other)
+    const page = (await f.post(list)).body as { items: { id: string }[]; truncated: boolean }
+    expect(page.truncated).toBe(true)
+    expect(page.items).toHaveLength(50)
+    expect(page.items.map(row => row.id)).toEqual([send.target, remote,
+      ...Array.from({ length: 48 }, (_, i) => targetId('extra' + i))])
+    f.overrides.set(other, { crossProject: false })
+    const restricted = (await f.post(list)).body as { items: { id: string }[] }
+    expect(restricted.items.map(row => row.id)).toEqual([send.target,
+      ...Array.from({ length: 49 }, (_, i) => targetId('extra' + i))])
+    expect(f.ensureRunning).not.toHaveBeenCalled()
+    expect(f.messages).toEqual([])
+  })
+
+  it('separates other workspaces, other spaces and shared project conversations for discovery and delivery', async () => {
+    const f = await setup()
+    f.data.push(f.row('outside'))
+    f.choices.set(9, { ...defaults, collaborators: true })
+    const outside = targetId('outside'), shared = targetId('shared'), remote = targetId('remote', other)
+    for (const [field, allowed] of [['crossWorkspace', outside], ['crossProject', remote], ['collaborators', shared]] as const) {
+      f.choices.set(user.id, { ...defaults, [field]: true })
+      const items = (await f.post(list)).body as { items: { id: string; outside?: string }[] }
+      expect(items.items.map(item => item.id)).toEqual([send.target, allowed])
+      expect(items.items[1]?.outside).toBe(field === 'collaborators' ? undefined : field === 'crossProject' ? 'space' : 'workspace')
+      for (const target of [outside, shared, remote]) {
+        expect((await f.post({ ...send, target })).status).toBe(target === allowed ? 200 : 403)
+      }
+    }
+    expect(f.messages).toHaveLength(3)
+  })
+
+  it.each([true, false])('keeps other personal Runtimes private with every switch on (personal source %s)', async personal => {
+    const f = await setup(personal, 'other-user')
+    const all = { ...defaults, crossWorkspace: true, crossProject: true, collaborators: true }
+    f.choices.set(user.id, all)
+    f.choices.set(9, all)
+    const target = targetId('remote', other)
+    expect((await f.post({ ...list, query: target })).body).toMatchObject({ items: [] })
+    expect(f.rows).not.toHaveBeenCalled()
+    expect((await f.post({ ...send, target })).status).toBe(403)
+    expect((await f.post({ action: 'wait', source: 'source', scopeId, target, requestId: 'private', timeoutMs: 0 })).status).toBe(403)
+    expect(f.liveEndpoint).not.toHaveBeenCalled()
+    expect(f.ensureRunning).not.toHaveBeenCalled()
+  })
+
+  it('lets a personal chat reach the same person’s project chat with only the other-spaces switch enabled', async () => {
+    const f = await setup(true)
+    f.choices.set(user.id, { ...defaults, crossProject: true })
+    const target = targetId('remote', other)
+    expect((await f.post({ ...list, query: target })).body).toMatchObject({ items: [{ id: target, outside: 'space' }] })
+    expect((await f.post({ ...send, target })).status).toBe(200)
+  })
+
+  it('only lets the actor’s own project chat reach their personal space', async () => {
+    const f = await setup(false, 'personal')
+    const all = { ...defaults, crossWorkspace: true, crossProject: true, collaborators: true }
+    f.choices.set(user.id, all)
+    f.choices.set(9, all)
+    const target = targetId('remote', other)
+    expect((await f.post({ ...list, query: target })).body).toMatchObject({ items: [{ id: target, outside: 'space' }] })
+    expect((await f.post({ ...send, target, source: 'shared' })).status).toBe(403)
+    expect(f.ensureRunning).not.toHaveBeenCalled()
+    expect((await f.post({ ...send, target })).status).toBe(200)
+  })
+
+  it.each(['ro', 'steward'] as const)('excludes a %s project before waking it even with all ranges enabled', async mode => {
+    const f = await setup(true, mode)
+    f.choices.set(user.id, { ...defaults, collaborators: true, crossProject: true, crossWorkspace: true })
+    expect((await f.post(list)).body).toMatchObject({ items: [{ id: send.target }] })
+    expect((await f.post({ ...send, target: targetId('remote', other) })).status).toBe(403)
+    expect(f.ensureRunning).not.toHaveBeenCalled()
   })
 
   it('rechecks cross-project ownership and queues a stable intent behind active work without relaying the response body', async () => {
@@ -249,7 +392,7 @@ describe('thread message access and prompt admission', () => {
     expect((await f.post({ ...send, target, source: 'shared' })).status).toBe(403)
     expect(f.ensureRunning).not.toHaveBeenCalled()
     for (const requestId of ['intent-1', 'intent-1', 'intent-2']) {
-      expect((await f.post({ ...send, target, requestId, scopeId }, null)).body).toEqual({ accepted: true, settings })
+      expect((await f.post({ ...send, target, requestId, scopeId }, null)).body).toEqual({ accepted: true, settings, round: { step: 1, limit: 3 } })
     }
     expect(f.ensureRunning).toHaveBeenCalledWith(expect.objectContaining({ id: 8, runtimeId: other }))
     const first = f.messages[0]!
@@ -261,7 +404,7 @@ describe('thread message access and prompt admission', () => {
     })
     const [header, meta, label] = first.body.payload.content[0]!.text.split('\n')
     expect(header).toContain('【来自其他对话】协作请求')
-    expect(JSON.parse(meta!)).toEqual({ type: 'NEW_TASK', source: targetId('source'), actor: user.id, step: 1, signature: expect.any(String) })
+    expect(JSON.parse(meta!)).toEqual({ type: 'NEW_TASK', source: targetId('source'), actor: user.id, step: 1, limit: 3, signature: expect.any(String) })
     expect(label).toBe('Payload:')
     expect(first.body.payload.content[1]).toEqual({ type: 'text', text: send.message.trim() })
     expect(f.messages[1]?.body.payload).toEqual(first.body.payload)
@@ -269,18 +412,102 @@ describe('thread message access and prompt admission', () => {
     expect(f.operationRef.mock.calls.map(([, delta]) => delta)).toEqual([1, -1, 1, -1, 1, -1])
   })
 
+  it('keeps the signed stop decision after a relaxation and reports the same budget at each end', async () => {
+    const f = await setup()
+    f.choices.set(user.id, { ...defaults, maxRounds: 1, allowExtension: false })
+    expect((await f.post(send)).body).toMatchObject({ round: { step: 1, limit: 1, stopAtLimit: true } })
+    f.choices.set(user.id, defaults)
+    function route(index: number) {
+      const { content, requestId } = f.messages[index]!.body.payload
+      expect(content[0]!.text).toContain('本轮后剩余 0 轮')
+      const { signature, step, limit, stopAtLimit } = JSON.parse(content[0]!.text.split('\n')[1]!)
+      const bodyHash = createHash('sha256').update(content[1]!.text).digest('hex')
+      return { requestId: requestId.slice(-64), delivery: { kind: 'reply', signature, step, bodyHash, limit, stopAtLimit } }
+    }
+    const answer = { ...send, source: 'mine', target: targetId('source'), ...route(0) }
+    expect((await f.post({ ...answer, delivery: { ...answer.delivery, stopAtLimit: undefined } })).status).toBe(403)
+    expect((await f.post(answer)).body).toMatchObject({ round: { step: 2, limit: 1, stopAtLimit: true } })
+    expect(f.messages[1]!.body.payload.content[0]!.text).not.toContain('reply:')
+    const followup = { ...send, ...route(1) }
+    for (const patch of [{ review: true }, { approved: true }, { approved: true, stopAtLimit: undefined }]) {
+      expect((await f.post({ ...followup, delivery: { ...followup.delivery, ...patch } })).status).toBe(403)
+    }
+    expect(f.messages).toHaveLength(2)
+  })
+
+  it('signs workspace changes only for the same owner on both sides of startup', async () => {
+    const f = await setup()
+    f.choices.set(user.id, { ...defaults, collaborators: true, crossProject: true })
+    f.choices.set(9, { ...defaults, collaborators: true })
+    const task = { ...send, delivery: { ...send.delivery, change: true } }
+    const signed = () => f.messages.at(-1)!.body.payload.content[0]!.text.includes('\nWorkspace-Write: ')
+    expect((await f.post({ ...task, delivery: { ...task.delivery, consult: true } })).status).toBe(400)
+    for (const request of [send, { ...task, target: targetId('shared') }, { ...task, source: 'shared' }]) {
+      expect((await f.post(request)).status).toBe(200)
+      expect(signed()).toBe(false)
+    }
+    for (const target of [targetId('mine'), targetId('remote', other)]) {
+      expect((await f.post({ ...task, target })).status).toBe(200)
+      expect(signed()).toBe(true)
+    }
+    const start = f.ensureRunning.getMockImplementation()!
+    f.ensureRunning.mockImplementationOnce(async runtime => {
+      f.data.find(row => row.sessionId === 'mine')!.creatorUserId = 9
+      return start(runtime)
+    })
+    expect((await f.post(task)).status).toBe(200)
+    expect(signed()).toBe(false)
+  })
+
+  it('binds consultation replies to the branch while keeping both public addresses and the round budget', async () => {
+    const f = await setup()
+    const task = { ...send, delivery: { ...send.delivery, consult: true } }
+    expect((await f.post(task)).status).toBe(200)
+    function route(index: number) {
+      const { content, requestId } = f.messages[index]!.body.payload
+      const { signature, step, limit, consult } = JSON.parse(content[0]!.text.split('\n')[1]!) as {
+        signature: string; step: number; limit: number; consult: string
+      }
+      const bodyHash = createHash('sha256').update(content[1]!.text).digest('hex')
+      return { requestId: requestId.slice(-64), delivery: { kind: 'reply', signature, step, bodyHash, limit, consult } }
+    }
+    const answer = { ...send, source: 'mine', target: targetId('source'), ...route(0), message: 'Ready' }
+    const branch = 'consult-' + answer.requestId
+    expect(f.messages[0]!.body.payload).toMatchObject({ sessionId: branch, consultFrom: 'mine', mode: 'queue' })
+    expect((await f.post({ ...send, target: targetId(branch) })).status).toBe(403)
+    for (const patch of [{ consult: undefined }, { consult: 'a'.repeat(64) }, { promote: true }]) {
+      expect((await f.post({ ...answer, delivery: { ...answer.delivery, ...patch } })).status).toBe(403)
+    }
+    expect((await f.post(answer)).status).toBe(200)
+    expect(f.authorize).toHaveBeenLastCalledWith(f.subject, { sessionId: branch, scopeId, capability: 'execute' })
+    expect(f.messages[1]!.body.payload.sessionId).toBe('source')
+    const followup = { ...send, ...route(1), message: 'Which version?' }
+    expect((await f.post(followup)).status).toBe(200)
+    expect(f.messages[2]!.body.payload).toMatchObject({ sessionId: branch, consultFrom: 'mine' })
+    expect(route(2).delivery).toMatchObject({ step: 3, limit: 3, consult: answer.requestId })
+    expect((await f.post({ ...answer, ...route(2), message: 'v2' })).status).toBe(200)
+    const update = route(3)
+    const promoted = await f.post({ ...send, ...update, delivery: { ...update.delivery, promote: true }, message: 'Update the changelog' })
+    expect(promoted.body).toMatchObject({ round: { step: 5, limit: 3 } })
+    expect(f.messages[4]!.body.payload.sessionId).toBe('mine')
+    expect(f.messages[4]!.body.payload).not.toHaveProperty('consultFrom')
+    expect(f.messages.map(item => item.body.payload.content[0]!.text.includes('\nWorkspace-Write: ')))
+      .toEqual([false, false, false, false, true])
+  })
+
   it('binds a reply to the task actor, both endpoints and the exact message and rechecks access', async () => {
     const f = await setup()
     expect((await f.post(send)).status).toBe(200)
     const receipt = (index: number) => {
       const { content, requestId } = f.messages[index]!.body.payload
-      const { signature, step } = JSON.parse(content[0]!.text.split('\n')[1]!) as { signature: string; step: number }
+      const { signature, step, limit } = JSON.parse(content[0]!.text.split('\n')[1]!) as { signature: string; step: number; limit: number | string }
       const bodyHash = createHash('sha256').update(content[1]!.text).digest('hex')
-      return { requestId: requestId.slice(-64), delivery: { kind: 'reply', signature, step, bodyHash } }
+      return { requestId: requestId.slice(-64), delivery: { kind: 'reply', signature, step, bodyHash, limit } }
     }
     const { requestId, delivery } = receipt(0)
     const answer = { ...send, source: 'mine', target: targetId('source'), message: 'Build passed', requestId, delivery, mode: 'steer' }
     for (const patch of [{ target: targetId('unrelated') }, { source: 'other' }, { requestId: 'altered' },
+      { delivery: { ...delivery, approved: true } }, { delivery: { ...delivery, limit: 'unlimited' } },
       { delivery: { ...delivery, step: 3 } }, { delivery: { ...delivery, signature: 'wrong' } }, { delivery: { ...delivery, bodyHash: '0'.repeat(64) } }]) {
       expect((await f.post({ ...answer, ...patch })).status).toBe(403)
     }
@@ -288,6 +515,10 @@ describe('thread message access and prompt admission', () => {
     expect((await f.post(answer)).status).toBe(200)
     expect(f.messages[1]!.body.payload).toMatchObject({ sessionId: 'source', mode: 'steer',
       requestId: expect.stringMatching(/^thread-message-MESSAGE-/u) })
+    const result = f.messages[1]!.body.payload
+    expect(result.content[0]!.text).toContain('直接向用户汇报并结束')
+    expect(result.content[0]!.text).toContain('reply:ask:' + result.requestId.slice(-16))
+    expect(result.content[0]!.text).not.toContain('reply:' + result.requestId.slice(-16))
     expect((await f.post(answer)).status).toBe(200)
     expect(f.messages[2]!.body.payload).toEqual(f.messages[1]!.body.payload)
     const followup = { ...send, ...receipt(1), mode: 'steer', message: 'Run the tests too' }
@@ -299,9 +530,29 @@ describe('thread message access and prompt admission', () => {
     const report = { ...answer, ...receipt(3), message: 'Tests passed' }
     expect((await f.post(report)).status).toBe(200)
     expect(receipt(4).delivery.step).toBe(4)
+    expect((await f.post({ ...followup, ...receipt(4) })).status).toBe(200)
+    expect((await f.post({ ...answer, ...receipt(5) })).status).toBe(200)
+    const exhausted = { ...followup, ...receipt(6) }
+    expect(f.messages[6]!.body.payload.content[0]!.text).toContain('本轮后剩余 0 轮')
+    expect((await f.post(exhausted)).status).toBe(403)
+    expect((await f.post({ ...exhausted, delivery: { ...exhausted.delivery, limit: 'unlimited' } })).status).toBe(403)
+    const review = { ...exhausted, delivery: { ...exhausted.delivery, review: true } }
+    expect((await f.post(review)).body).toMatchObject({ review: true })
+    expect((await f.post(review)).status).toBe(409)
+    expect((await f.post({ ...exhausted, message: 'Different', delivery: { ...exhausted.delivery, approved: true } })).status).toBe(409)
+    f.choices.set(user.id, { ...defaults, allowExtension: false })
+    expect((await f.post(review)).status).toBe(403)
+    expect((await f.post({ ...exhausted, delivery: { ...exhausted.delivery, approved: true } })).status).toBe(403)
+    f.choices.set(user.id, defaults)
+    expect(f.messages).toHaveLength(7)
+    expect((await f.post({ ...exhausted, delivery: { ...exhausted.delivery, approved: true } })).status).toBe(200)
+    expect(receipt(7).delivery).toMatchObject({ step: 7, limit: 'unlimited' })
+    expect((await f.post({ ...answer, ...receipt(7) })).status).toBe(200)
+    expect(receipt(8).delivery).toMatchObject({ step: 8, limit: 'unlimited' })
+    expect(f.messages[8]!.body.payload.content[0]!.text).toContain('本次协作不限轮次')
     f.choices.set(user.id, { ...defaults, enabled: false })
-    expect((await f.post({ ...followup, ...receipt(4) })).status).toBe(403)
-    expect(f.messages).toHaveLength(5)
+    expect((await f.post({ ...followup, ...receipt(8) })).status).toBe(403)
+    expect(f.messages).toHaveLength(9)
   })
 
   it('preserves both accepted and denied outcomes when releasing the runtime lease fails', async () => {
@@ -352,6 +603,8 @@ describe('thread message access and prompt admission', () => {
   it('rejects identity overrides, malformed coordinates and oversized values before dispatch', async () => {
     const f = await setup()
     for (const input of [{ ...list, actor: 5 }, { ...list, query: 'x'.repeat(1025) }, { ...send, message: '  ' },
+      { ...send, delivery: { kind: 'task' } }, { ...send, delivery: { ...send.delivery, approved: true } },
+      ...[0, 65, 'unlimited'].map(limit => ({ ...send, delivery: { kind: 'task', limit } })),
       { ...send, message: 'x'.repeat(8001) }, { ...send, target: send.target + '=' }, { ...send, requestId: 'i'.repeat(129) },
       { ...send, source: 'x'.repeat(257) }, { action: 'configure', settings: { enabled: false } }]) {
       expect((await f.post(input)).status).toBe(400)

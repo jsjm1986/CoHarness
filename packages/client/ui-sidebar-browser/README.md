@@ -11,9 +11,9 @@ The address field precedes the navigation controls in reading and focus order. C
 
 ## Summary
 
-Open HTTP(S) pages and local services in independent sidebar tabs. The default preview uses a sandboxed iframe without Electron or Node access. On Gateway deployments, choose a persistent personal or organization browser, inspect its fingerprint, and hand control between yourself and the agent.
+Open HTTP(S) pages in sidebar tabs. Local preview uses a sandboxed iframe. On Gateway, choose **Temporary browser** for public pages. Releasing clears site data. Personal and organization profiles retain their logins.
 
-Authorized members of the same root session can view the browser together. Other sessions wait in order. Switching identities cancels a pending wait. Use **Release** to end a shared lease. If release fails, the window stays open and reports the error. VNC supports human control only. Personal VNC profiles require explicit consent to allow developer tools.
+When the agent queues for one saved profile, the sidebar shows the profile and your position automatically. You cannot see the other conversation’s page. A local preview or a browser under your control stays in place. If several profiles are waiting, select one to inspect it.
 
 ## Table of Contents
 
@@ -30,6 +30,10 @@ Authorized members of the same root session can view the browser together. Other
 ## Use this package
 
 The shipped Web composition includes Browser among its required entries so it can handle the first conversation link when the link-opening preference is set to the sidebar. Open **Browser** from the right-Sidebar guide, enter an HTTP(S) URL, or select an HTTP(S) link in assistant Markdown. A host name without a scheme becomes HTTPS. Public and loopback targets use the same default sandbox. Each guide action or sidebar message-link activation creates another Browser tab.
+
+In **Browser**, choose **Ask agent** on the starting tab. Check the chat and browser identity. **Entire browser** lets the agent open, switch and close tabs and windows in this browser. Try “Copy the order number into a new shipping form, check delivery settings in another window and return to the draft. Don’t submit.” Choose **Current page only** for a task such as checking one form. The agent cannot switch to a popup in that mode. A busy chat queues the instruction. Local preview reopens the URL in a temporary browser without copying the login or form. Reconnecting can restore the unsent text and scope for the same account, chat and tab. The sidebar shows connection progress until the first stream state arrives. You can release a granted lease while waiting. Handoff and instructions become available when the stream confirms this lease. The sidebar keeps your draft if it detects a page change, disconnection or takeover before sending. Returning to the original page does not send it. Check the page and who has control before trying again. A takeover pauses browser actions but cannot recall a message already submitted to chat.
+
+Switching identities cancels only a manual wait confirmed as new to this viewer. A late release cannot close the next identity. If copying the fingerprint fails, allow clipboard access and retry. An agent’s queue entry survives closing the viewer. Once the current holder releases the identity, the next authorized agent task continues automatically. After **Take over**, use **Hand back control** to resume or **Return control and send** to add instructions. **Release** ends your lease. A failed release keeps the window open. After a screencast disconnects, **Reconnect** checks the displayed lease. If the lease or queue ticket has changed, select the identity again. A stream can close before the Gateway confirms release. A temporary connection failure leaves **Release** available. When the engine is unavailable, you can still leave a queue with a known ticket. If your turn arrived first, choose **Release** to give up that lease without opening the stream. You can also release it while the viewer reconnects. If that fails, choose **Reconnect** or retry **Release** for the same lease. If the browser engine restarts during release, a successful release still closes the viewer. VNC supports human control only. Personal VNC profiles require explicit consent to allow developer tools.
 
 ### When to choose it
 
@@ -92,11 +96,11 @@ The controller interface does not depend on iframe APIs. A future `ElectronWebVi
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as Browser tabs are user-facing presentation state and register no tool, prompt section, or Session event.
+Indirectly, through **Ask agent**, which submits a user message with the instruction and any supplied address to the current session.
 
 #### KV Cache effect
 
-None; browsing does not enter a model request.
+Browser instructions and tool results append to the existing conversation.
 
 ## Known Limitations and Deferred Work
 

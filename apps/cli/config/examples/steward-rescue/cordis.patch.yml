@@ -31,3 +31,7 @@
 - id: ui-settings-models
   config:
     rescueModels: true
+
+- id: ui-collaboration
+  config:
+    independentSteward: true

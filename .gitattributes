@@ -6,6 +6,9 @@
 # in-repo form stays LF; CRLF becomes checkout-time presentation only.
 * text=auto eol=lf
 
+# The applied 175 checksum includes its final blank line. The release gate verifies every byte.
+gateway/deploy/postgres/migrations/175_download_controls.sql whitespace=-blank-at-eof
+
 *.pdf binary
 
 # Pairing records are generated from the three confirmed owner-blob pairs.

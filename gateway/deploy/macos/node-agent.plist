@@ -5,8 +5,8 @@
   <key>Label</key><string>com.maycran.harness-node-agent</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/opt/homebrew/bin/node</string>
-    <string>/Users/ACCOUNT/harness-gateway-releases/current/gateway/lib/node-agent-main.js</string>
+    <string>/Users/ACCOUNT/.local/libexec/harness-gateway/release-control.sh</string>
+    <string>agent</string>
   </array>
   <key>WorkingDirectory</key><string>/Users/ACCOUNT/harness-gateway-releases/current/gateway</string>
   <key>EnvironmentVariables</key>

@@ -70,7 +70,8 @@ function fixture(failing: readonly string[]) {
     nodeServiceProxy: undefined, nodeChannels: { close: asynchronous('channels') }, nodeServices: { close: asynchronous('services') },
     shuttingDown: false, stoppingWriters: false, console: { error: report },
     heartbeatTimer: 1, reaper: 2, archiveRetentionSweep: 3, documentRetentionSweep: 4, desktopSweep: 5, progressSweep: 6,
-    SHUTDOWN_TIMEOUT_MS: 10000, setTimeout: () => timer, clearTimeout, clearInterval: () => {}, process: { exit, stdout: { write } },
+    publicationSweep: 7, browserProfileSweep: 8,
+    SHUTDOWN_TIMEOUT_MS: 10000, setTimeout: () => timer, clearTimeout, clearInterval: vi.fn(), process: { exit, stdout: { write } },
     instances: { beginShutdown: () => {}, stopAll: asynchronous('instances') }, stewardPreparation: { abort: () => {} },
     governanceRebuildLifetime: { abort: () => {} }, governanceRebuildTimer: undefined, governanceRebuildTask: undefined,
     closeModelGovernanceRefresh: async () => {}, runtimeAssets: { close: async () => {} },
@@ -80,6 +81,9 @@ function fixture(failing: readonly string[]) {
     resourcePressure: { dispose: asynchronous('pressure') }, tunnelAccess: { shutdown: asynchronous('tunnel') },
     reaperTask: { wait: asynchronous('reaper') }, archiveRetentionTask: { wait: asynchronous('archives') },
     documentRetentionTask: { wait: asynchronous('retention') }, desktopSweepTask: { wait: asynchronous('desktop') },
+    publicationLifetime: { abort: operation('abort-publication') }, publicationTask: { wait: asynchronous('publication') },
+    browserProfileSweepTask: { wait: asynchronous('browser-sweep') }, browserProfiles: { dispose: asynchronous('browser-profiles') },
+    gatewayControl: { release: asynchronous('control-release') },
     progressSweepTask: { wait: asynchronous('progress-sweep') }, unsubscribeReadCache: operation('read-cache'), proxyHandlers: { close: operation('proxy') },
     remoteDesktopBroker: { dispose: asynchronous('desktop-broker') }, desktopCredentialFiber: { dispose: asynchronous('desktop-credentials') },
     localDocuments: { dispose: asynchronous('documents') }, topology: { dispose: asynchronous('topology') }, accessMonitor: { close: asynchronous('access') },
@@ -94,12 +98,13 @@ function fixture(failing: readonly string[]) {
   return { sandbox, shutdown: loadShutdown(sandbox), calls, causes, exit, report, write, clearTimeout, timer }
 }
 
-const CLEANUP_ORDER = ['peer-backups', 'relay', 'release-assets', 'progress', 'model-budget', 'pressure', 'tunnel', 'reaper', 'archives',
-  'retention', 'desktop', 'progress-sweep', 'read-cache', 'proxy', 'desktop-broker', 'desktop-credentials', 'instances', 'channels', 'services',
-  'documents', 'topology', 'access', 'server', 'intake', 'writers', 'drafts', 'index', ...POOL_CLEANUP_ORDER, 'volume', 'performance']
+const CLEANUP_ORDER = ['abort-publication', 'peer-backups', 'relay', 'release-assets', 'progress', 'model-budget', 'pressure', 'tunnel', 'reaper', 'archives',
+  'retention', 'publication', 'desktop', 'browser-sweep', 'progress-sweep', 'read-cache', 'proxy', 'desktop-broker', 'browser-profiles', 'desktop-credentials', 'instances', 'channels', 'services',
+  'documents', 'topology', 'access', 'server', 'intake', 'writers', 'drafts', 'index', ...POOL_CLEANUP_ORDER, 'volume', 'performance', 'control-release']
 
 it.each(['peer-backups', 'relay', 'release-assets', 'progress', 'reaper', 'channels', 'services', 'proxy', 'documents', 'topology', 'access', 'server',
-  'drafts', 'index', 'desktop-broker', 'desktop-credentials', 'instances', 'volume', 'performance'])(
+  'drafts', 'index', 'desktop-broker', 'desktop-credentials', 'instances', 'volume', 'performance',
+  'publication', 'browser-sweep', 'browser-profiles', 'control-release'])(
   'continues later shutdown stages after %s fails', async (failing) => {
     const f = fixture([failing])
     await f.shutdown('SIGTERM')
@@ -107,6 +112,8 @@ it.each(['peer-backups', 'relay', 'release-assets', 'progress', 'reaper', 'chann
     expect(f.exit).toHaveBeenCalledExactlyOnceWith(1)
     expect(f.report).toHaveBeenCalledOnce()
     expect(f.report.mock.calls[0]?.[1]).toMatchObject({ errors: [f.causes.get(failing)] })
+    expect(f.sandbox.clearInterval).toHaveBeenCalledWith(f.sandbox.publicationSweep)
+    expect(f.sandbox.clearInterval).toHaveBeenCalledWith(f.sandbox.browserProfileSweep)
     expect(f.clearTimeout).toHaveBeenCalledExactlyOnceWith(f.timer)
   },
 )
@@ -136,7 +143,7 @@ it.each(['confirmed', 'failed', 'forced', 'timeout', 'unconfirmed'] as const)('u
   expect(drainForShutdown).toHaveBeenCalledOnce()
   expect(f.write).toHaveBeenCalledExactlyOnceWith(`[gateway] Runtime drain ${JSON.stringify(result)}\n`, expect.any(Function))
   expect(f.exit).toHaveBeenCalledExactlyOnceWith(result.succeeded ? 0 : 1)
-  expect(f.calls.at(-1)).toBe('performance')
+  expect(f.calls.slice(-2)).toEqual(['performance', 'control-release'])
 })
 
 it('keeps its forced-shutdown deadline alive while a cleanup owner remains pending', async () => {
@@ -149,6 +156,9 @@ const closeModelGovernanceRefresh = close, runtimeAssets = { close };
 const cfg = { drainRuntimesOnShutdown: false };
 const heartbeatTimer = undefined, reaper = undefined, archiveRetentionSweep = undefined;
 const documentRetentionSweep = undefined, desktopSweep = undefined, progressSweep = undefined;
+const publicationSweep = undefined, browserProfileSweep = undefined, publicationLifetime = new AbortController();
+const publicationTask = { wait: close }, browserProfileSweepTask = { wait: close }, browserProfiles = { dispose: close };
+const gatewayControl = { release: close }, unsubscribeReadCache = () => {};
 const SHUTDOWN_TIMEOUT_MS = 20;
 const peerBackups = { close }, peerBackupRelay = { close }, nodeServiceProxy = undefined, releaseAssets = { close };
 const nodeChannels = { close }, nodeServices = { close };
@@ -255,9 +265,12 @@ it('cancels accepted tunnel startup before waiting for its HTTP writer to drain'
     instances: { beginShutdown: () => {}, stopAll: close }, stewardPreparation: { abort: () => {} },
     peerBackups: { close }, peerBackupRelay: { close },
     heartbeatTimer: 1, reaper: 2, archiveRetentionSweep: 3, documentRetentionSweep: 4, desktopSweep: 5, progressSweep: 6,
+    publicationSweep: 7, browserProfileSweep: 8,
     SHUTDOWN_TIMEOUT_MS: 10000, setTimeout: () => timer, clearTimeout: () => {}, clearInterval: () => {},
     process: { exit }, progress: { close }, gatewayModelBudget: { close }, resourcePressure: { dispose: close },
     reaperTask: { wait: close }, archiveRetentionTask: { wait: close }, documentRetentionTask: { wait: close },
+    publicationLifetime: new AbortController(), publicationTask: { wait: close }, browserProfileSweepTask: { wait: close },
+    browserProfiles: { dispose: close }, gatewayControl: { release: close },
     desktopSweepTask: { wait: close }, progressSweepTask: { wait: close }, unsubscribeReadCache: close, proxyHandlers: { close }, localDocuments: { dispose: close }, topology: { dispose: close },
     remoteDesktopBroker: undefined, desktopCredentialFiber: undefined,
     accessMonitor: { close }, server: {}, intake: {}, closeListeningServer: close,

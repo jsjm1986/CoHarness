@@ -37,7 +37,7 @@ export interface BuildArtifactManifest {
 }
 
 function git(root: string, args: string[]): string {
-  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).trim()
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).replace(/\r?\n$/u, '')
 }
 
 function digest(contents: string | Buffer): string {
@@ -187,21 +187,41 @@ function sameCheckoutRoot(declared: string, given: string): boolean {
   return realpathSync.native(declared).toLowerCase() === realpathSync.native(given).toLowerCase()
 }
 
+/** Read the index of the exact source checkout, including a linked worktree.
+ * @param root - source checkout root.
+ * @returns its nonempty set of tracked repository paths.
+ */
+export function checkoutTrackedFiles(root: string): ReadonlySet<string> {
+  root = realpathSync(root)
+  if (['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'].some(key => process.env[key] !== undefined)) {
+    throw new Error('build artifacts: explicit Git directory or index overrides are not allowed')
+  }
+  const declaredRoot = realpathSync(git(root, ['rev-parse', '--show-toplevel']))
+  if (!sameCheckoutRoot(declaredRoot, root)) throw new Error(`build artifacts: root must be the Git checkout root (declared ${declaredRoot}, got ${root})`)
+  const tracked = new Set(git(root, ['ls-files', '-z', '--cached']).split('\0').filter(Boolean))
+  if (!tracked.size) throw new Error('build artifacts: empty source index')
+  return tracked
+}
+
 /** Assert the compiler graph's declared outputs are exactly the emitted files on disk.
  * Incremental TypeScript builders trust their buildinfo and never re-emit an output deleted
  * behind their back, so a workspace can silently lose emitted files; a release staged from
  * that workspace passes byte-for-byte verification of the same defective inventory. This
  * check derives expected outputs from the project references alone and fails closed.
- * @param root - checkout whose completed build inventory is under test.
+ * @param root - source checkout or unpacked release with a complete compiler graph.
+ * @param tracked - source paths from the checkout index or the verified platform archive.
+ * @returns the graph and its ordinary generated files, including bundles sharing the output roots.
  * @throws If any declared compiler output is missing or a stale output survives in an output directory.
  */
-export function assertCompleteCompilerOutputs(root: string): void {
+export function assertCompleteCompilerOutputs(root: string, tracked: ReadonlySet<string>) {
   root = realpathSync(root)
   const outputs = compilerOutputs(root)
-  const tracked = new Set(git(root, ['ls-files', '-z']).split('\0'))
   const inventory = new Set<string>()
+  const emptyRoots: string[] = []
   for (const output of outputs.roots) {
-    for (const file of generatedFiles(root, output, tracked)) inventory.add(file)
+    const files = generatedFiles(root, output, tracked)
+    if (!files.length) emptyRoots.push(output)
+    for (const file of files) inventory.add(file)
   }
   for (const [directory, expected] of outputs.emitted) {
     const actual = [...inventory].filter(path => path.startsWith(directory + '/') && !outputs.buildInfo.has(path))
@@ -212,6 +232,8 @@ export function assertCompleteCompilerOutputs(root: string): void {
       throw new Error(`build artifacts: missing or stale compiler outputs in ${directory}; clean and rebuild\n${offenders.join('\n')}`)
     }
   }
+  if (emptyRoots.length) throw new Error(`build artifacts: empty output root: ${emptyRoots.join(', ')}`)
+  return { ...outputs, inventory }
 }
 
 /** Capture a complete build's identities and bytes; this does not assert that tests passed.
@@ -221,8 +243,7 @@ export function assertCompleteCompilerOutputs(root: string): void {
  */
 export function createBuildArtifactManifest(root: string, profile: ClientBuildProfile = 'coharness'): BuildArtifactManifest {
   root = realpathSync(root)
-  const declaredRoot = realpathSync(git(root, ['rev-parse', '--show-toplevel']))
-  if (!sameCheckoutRoot(declaredRoot, root)) throw new Error(`build artifacts: root must be the Git checkout root (declared ${declaredRoot}, got ${root})`)
+  const tracked = checkoutTrackedFiles(root)
   if (git(root, ['status', '--porcelain', '--untracked-files=all']) !== '') throw new Error('build artifacts: source tree must be clean and committed')
   const commit = git(root, ['rev-parse', 'HEAD'])
   const tree = git(root, ['rev-parse', 'HEAD^{tree}'])
@@ -240,19 +261,15 @@ export function createBuildArtifactManifest(root: string, profile: ClientBuildPr
   // The complete committed tree conservatively includes every source/configuration
   // input, including ones dynamically discovered by a bundler or generator.
   const buildInputsSha256 = digest(JSON.stringify({ tree, lockSha256, publicClientEnvironment, node: process.version, pnpm }))
-  const tracked = new Set(git(root, ['ls-files', '-z']).split('\0'))
-  const outputs = compilerOutputs(root)
-  const inventory = new Set<string>()
-  for (const output of [...outputs.roots, 'apps/web/dist']) {
-    const files = generatedFiles(root, output, tracked)
-    if (files.length === 0) throw new Error(`build artifacts: empty output root: ${output}`)
-    for (const file of files) inventory.add(file)
-  }
+  const outputs = assertCompleteCompilerOutputs(root, tracked)
+  const inventory = outputs.inventory
   for (const output of outputs.roots) assertDeclaredEntries(root, output)
+  const web = generatedFiles(root, 'apps/web/dist', tracked)
+  if (web.length === 0) throw new Error('build artifacts: empty output root: apps/web/dist')
+  for (const file of web) inventory.add(file)
   for (const output of outputs.buildInfo) {
     for (const file of generatedFiles(root, output, tracked)) inventory.add(file)
   }
-  assertCompleteCompilerOutputs(root)
   if (!inventory.has('apps/web/dist/index.html')) throw new Error('build artifacts: Web entry index.html is missing')
   for (const output of nativeOutputs(root, libc, tracked)) inventory.add(output)
   for (const output of generatedFiles(root, CLIENT_BUILD_RECORD_PATH, tracked)) inventory.add(output)

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-27-cross-chat-rounds.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-27-cross-chat-rounds.md
+document:
+  en: 0cd76744510721b14cb7c30e4468f8ed02f0afa5
+  zh: d002baee690716ac305cd92efd59f5415b96664c
+/agent-note-require-a-human-decision-to-extend-a-cross-chat-task:
+  en: 014e67d2d4c20902
+  zh: cc1bca6e6b55f7cd
+/agent-note-require-a-human-decision-to-extend-a-cross-chat-task/problem:
+  en: 3af61ff33a535ce5
+  zh: a61f6ca5f8eba9fc
+/agent-note-require-a-human-decision-to-extend-a-cross-chat-task/decision:
+  en: 503aa4720aa79550
+  zh: 3e10583af5de7621
+/agent-note-require-a-human-decision-to-extend-a-cross-chat-task/alternatives-considered:
+  en: e42138c265a5ddc9
+  zh: 141b7adda214b6ba
+/agent-note-require-a-human-decision-to-extend-a-cross-chat-task/consequences:
+  en: 8d045d70a1b350b3
+  zh: 4077d6a4b8152275

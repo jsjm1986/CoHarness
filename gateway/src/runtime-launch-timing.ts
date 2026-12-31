@@ -36,8 +36,29 @@ export function observeLaunchSql(): ((elapsedMs: number) => void) | undefined {
   return elapsedMs => { active.recordSql(elapsedMs) }
 }
 
+/** Last confirmed milestone only. This requires no timers, SQL instrumentation or logging. */
+export class RuntimeLaunchProgress {
+  lastCompleted?: LaunchStage
+  generation?: number
+  readinessProbes = 0
+  readinessFailure?: 'process-exited' | 'readiness-timeout'
+
+  /** @param stage - milestone the launch completed. */
+  mark(stage: LaunchStage): void { this.lastCompleted = stage }
+}
+
+/** Latest failed attempt on one Gateway. A pre-claim failure retains the preceding generation as its lookup key. */
+export interface RuntimeLaunchFailure {
+  generation: number
+  claimed: boolean
+  failedAt: string
+  lastCompleted?: LaunchStage
+  readinessProbes: number
+  reason: string
+}
+
 /** Monotonic offsets and per-stage SQL spans from the first start request. */
-export class RuntimeLaunchTiming {
+export class RuntimeLaunchTiming extends RuntimeLaunchProgress {
   private readonly stages: Partial<Record<LaunchStage, number>> = {}
   private readonly stageSql: Partial<Record<LaunchStage, LaunchSqlSpan>> = {}
   private sqlTotalCount = 0
@@ -47,16 +68,12 @@ export class RuntimeLaunchTiming {
   private closed = false
   /** Supervisor-relative offsets, available only from a valid local ready diagnostic. */
   localSupervisorStagesMs?: LocalSupervisorStages
-  /** The assigned generation is available after the durable startup claim. */
-  generation?: number
-  /** Number of signed readiness requests issued to the child process. */
-  readinessProbes = 0
 
   /**
    * @param startedAt - Gateway epoch milliseconds before resolving the target.
    * @param start - corresponding monotonic time in milliseconds.
    */
-  constructor(private readonly startedAt: number, private readonly start: number) {}
+  constructor(private readonly startedAt: number, private readonly start: number) { super() }
 
   /** @returns Whether this launch observation has already ended and ignores late async work. */
   isClosed(): boolean {
@@ -96,7 +113,8 @@ export class RuntimeLaunchTiming {
    * @param stage - first completion of this stage for the observed launch.
    * @param at - monotonic time for a milestone observed before cold startup was confirmed.
    */
-  mark(stage: LaunchStage, at = performance.now()): void {
+  override mark(stage: LaunchStage, at = performance.now()): void {
+    if (!this.closed) super.mark(stage)
     if (this.closed || this.stages[stage] !== undefined) return
     this.stages[stage] = rounded(at - this.start)
     if (this.pendingSqlCount > 0) {

@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/runtime/README.md
 document:
-  en: e85fc55572ad3d48683bda16d35e16393f3340e5
-  zh: 0e5b814427cefd47ba2a58b0eb9d6ec0db75a483
+  en: 5daa818eeeb898af92b2d1448fb76b92312f217f
+  zh: 9cf136d8f4017042c8b4e1601452ccddbee63fc9
 /:
   en: d263c68503f0be45
   zh: 30efb3c4272dfe51
 /deepseek-ai-dsh-client-runtime:
-  en: ae11a94ffa099362
-  zh: 174c890e51d6ef1b
+  en: b7c74e189b834e2f
+  zh: 0297c3593b7b0817
 /deepseek-ai-dsh-client-runtime/summary:
   en: 153df193e733af10
   zh: a65fe81e387c717d
@@ -21,8 +21,8 @@ document:
   en: b97d5db5069cb63d
   zh: de13327130c7a78d
 /deepseek-ai-dsh-client-runtime/workspace-file-resources:
-  en: 3fd9016c200a634d
-  zh: b0976bb9f4a5591c
+  en: fc669b37b4ac446c
+  zh: 6027feeb022998b5
 /deepseek-ai-dsh-client-runtime/slot-declaration-injection:
   en: ade934918edeb8b7
   zh: a59eb3485356bc55
@@ -33,11 +33,11 @@ document:
   en: 45f1506aeed5f80f
   zh: 80610743162ae068
 /deepseek-ai-dsh-client-runtime/new-session-and-the-blank-mirror:
-  en: 65a4d7d5cd70355b
-  zh: 89563b6d40c5e539
+  en: c0ff02ffb10db69e
+  zh: b89163afb986d6bd
 /deepseek-ai-dsh-client-runtime/pending-queue-projection:
-  en: 6bc50879171062e9
-  zh: 516c1c57dce36b3c
+  en: 56ba29892f2490ff
+  zh: 60f87c1d5d968ef1
 /deepseek-ai-dsh-client-runtime/conversation-assembly:
   en: 2b01a74d20138d11
   zh: 775244f263f2167c

@@ -105,3 +105,19 @@ export type ResourceWireRequest = z.infer<typeof resourceRequestSchema>
 export type ResourcePolicy = z.infer<typeof resourcePolicySchema>
 /** Accounting state of one exact operation; execution authorization is separate. */
 export type ResourceStatus = z.infer<typeof resourceStatusSchema>
+
+const sharedId = z.uuid().transform(value => value as Branded<'SharedReservationId'>)
+const sharedScope = { sessionId, scopeId: z.uuid() }
+
+/** A single position covers all execution-target and resource-name digests. */
+export const sharedReservationSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('queue'), ...sharedScope, keys: z.array(z.string().regex(/^[0-9a-f]{64}$/u)).min(1) }),
+  z.strictObject({ action: z.literal('observe'), ...sharedScope, id: sharedId,
+    phase: z.enum(['confirm', 'waiting', 'held']), waitMs: z.number().int().min(0).max(2_147_483_647) }),
+])
+/** Private queue receipt, also the complete release request. */
+export const sharedReceiptSchema = z.strictObject({ id: sharedId })
+/** Queue feedback contains no peer, project or resource identifiers. */
+export const sharedObservationSchema = z.strictObject({ held: z.boolean(), contended: z.boolean() })
+/** Completion acknowledges removal or an already absent reservation. */
+export const sharedFinishAckSchema = z.strictObject({ released: z.literal(true) })

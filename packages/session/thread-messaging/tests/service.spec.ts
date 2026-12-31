@@ -3,9 +3,10 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { GatewayRuntimeRequestInit } from '@deepseek-ai/dsh-gateway-runtime'
 import type { SessionSummary } from '@deepseek-ai/dsh-host-apiproxy/api'
-import { SessionId } from '@deepseek-ai/dsh-session/types'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import { SettingsProvider } from '@deepseek-ai/dsh-settings'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { readDelivery } from '../src/activity.ts'
 import ThreadMessaging from '../src/index.ts'
 import { COLLABORATION_PREFIX, type AgentRequest, type AgentResult, type ThreadMessageRequest } from '../src/protocol.ts'
 import { chatRoute } from '../src/tool.ts'
@@ -18,7 +19,7 @@ class LocalSettings extends SettingsProvider {
   protected async persist() {}
 }
 
-const defaults = { enabled: true, collaborators: false, crossProject: false }
+const defaults = { enabled: true, collaborators: false, crossWorkspace: false, crossProject: false, maxRounds: 3, allowExtension: true }
 const source = SessionId('source')
 const destination = SessionId('target')
 const discover = { action: 'list' as const, source, query: '' }
@@ -33,7 +34,7 @@ async function setup(mode: 'managed' | 'local' | 'unavailable' = 'local') {
   const archived: string[] = []
   const workspaces: Array<{ id: string; title: string; sessionIds: string[] }> = []
   const list = vi.fn(async () => ({ result: { ok: true, value: { items: rows } } }))
-  type Prompt = { payload: { requestId: string; content: { text: string }[] } }
+  type Prompt = { payload: { requestId: string; content: { type: 'text'; text: string }[] } }
   const prompt = vi.fn(async (_input: Prompt) => ({ result: { ok: true, value: { accepted: true } } }))
   const principal = { signal: new AbortController().signal }
   const gateway = vi.fn(async (_path: string, _options: GatewayRuntimeRequestInit) => Response.json({ settings: defaults }))
@@ -46,7 +47,7 @@ async function setup(mode: 'managed' | 'local' | 'unavailable' = 'local') {
     .slice(0, limit))
   ctx.provide('sessionReferenceResolver', { listCandidates } as object as Context['sessionReferenceResolver'])
   const metadata = vi.fn<() => { blank: boolean } | undefined>(() => ({ blank: false }))
-  ctx.provide('sessionProjections', { stateOf: metadata } as object as Context['sessionProjections'])
+  ctx.provide('sessionProjections', { stateOf: metadata, register: vi.fn() } as object as Context['sessionProjections'])
   ctx.provide('apiProxy', { sessions: { list, prompt } } as object as Context['apiProxy'])
   ctx.provide('workspaceRegistry', {
     list: () => workspaces,
@@ -58,26 +59,28 @@ async function setup(mode: 'managed' | 'local' | 'unavailable' = 'local') {
     ctx.provide('executionAuthority', { capture } as object as Context['executionAuthority'])
   }
   if (mode === 'unavailable') ctx.provide('collaborationRequired', true)
-  const fiber = ctx.plugin(ThreadMessaging, { maxRounds: 8, waitCheckMs: 10000 })
+  const fiber = ctx.plugin(ThreadMessaging, { maxRounds: 3, waitCheckMs: 10000 })
   await fiber
   const agent = { ctx, session: { id: source, header: {} } } as Agent
   const execute = vi.mocked(chatRoute).mock.calls.at(-1)![1]
   const run = (signal = new AbortController().signal) => execute(discover, agent, signal)
   const request = async (input: ThreadMessageRequest | AgentRequest): Promise<AgentResult> => 'source' in input
-    ? await execute(input, agent, new AbortController().signal, input.action === 'send' ? { kind: 'task' } : undefined)
+    ? await execute(input, agent, new AbortController().signal, input.action === 'send' ? { kind: 'task', limit: 3 } : undefined)
     : await ctx.threadMessages.request(input)
-  const configure = (field: keyof typeof defaults, value: boolean) => request({ action: 'configure', field, value })
+  const configure = (field: Exclude<keyof typeof defaults, 'maxRounds'>, value: boolean) => request({ action: 'configure', field, value })
   return { ctx, rows, archived, workspaces, request, configure, list, listCandidates, metadata,
     prompt, gateway, capture, scope, principal, run, execute, agent }
 }
 
 describe('local thread delivery', () => {
   it('refuses browser discovery and sender impersonation', async () => {
-    const { ctx, list } = await setup()
+    const { ctx, list, listCandidates, request } = await setup()
     ctx.bail('subagent/chat-route')
     const wire = ctx.threadMessages.request.bind(ctx.threadMessages) as (request: unknown) => Promise<unknown>
-    await expect(wire(discover)).rejects.toThrow('refused')
-    await expect(wire(queued)).rejects.toThrow('refused')
+    await expect(wire(discover)).rejects.toThrow('refused (calling agent mismatch)')
+    await expect(wire(queued)).rejects.toThrow('refused (calling agent mismatch)')
+    await expect(request({ ...discover, source: destination })).rejects.toThrow('refused (calling agent mismatch)')
+    expect(listCandidates).not.toHaveBeenCalled()
     expect(list).not.toHaveBeenCalled()
   })
 
@@ -92,10 +95,12 @@ describe('local thread delivery', () => {
     const { items } = await request(discover)
     const target = items![0]!.id
     expect(target).toBeTypeOf('string')
-    expect(items).toEqual([{ id: target, title: 'Build', project: '/work' }])
+    expect(items).toEqual([{ id: target, title: 'Build', project: 'Local' }])
     expect(listCandidates).toHaveBeenCalledWith(agent, '', 51, expect.any(AbortSignal))
     for (const query of ['BUILD', target]) expect((await request({ ...discover, query })).items).toEqual(items)
-    expect((await request({ ...discover, query: 'missing' })).items).toEqual([])
+    for (const query of ['missing', 'child']) expect((await request({ ...discover, query })).items).toEqual([])
+    await expect(request({ ...queued, target: 'child' })).rejects.toThrow('refused')
+    expect(prompt).not.toHaveBeenCalled()
     for (const requestId of ['first', 'first', 'second']) expect(await request({ ...queued, target, requestId })).toMatchObject({ accepted: true })
     const payloads = prompt.mock.calls.map(([input]) => input.payload)
     expect(payloads[0]!.requestId).toMatch(/^thread-message-/)
@@ -169,7 +174,7 @@ describe('local thread delivery', () => {
       controller.abort()
       return { id: destination, cwd: '/work', isSeeded: false }
     })
-    await expect(execute(input, agent, controller.signal, { kind: 'task' })).rejects.toThrow()
+    await expect(execute(input, agent, controller.signal, { kind: 'task', limit: 3 })).rejects.toThrow()
     expect(list).toHaveBeenCalledTimes(2)
   })
 
@@ -184,9 +189,9 @@ describe('local thread delivery', () => {
     const { signature } = JSON.parse(payload.content[0]!.text.split('\n')[1]!) as { signature: string }
     const bodyHash = createHash('sha256').update('Test').digest('hex')
     const reply = { ...queued, source: destination, target: source, requestId, message: 'Done' }
-    const route = { kind: 'reply' as const, signature, bodyHash, step: 1 }
+    const route = { kind: 'reply' as const, signature, bodyHash, step: 1, limit: 3 }
     const peer = { session: { id: destination } } as Agent
-    for (const patch of [{ step: 2 }, { signature: 'wrong' }, { bodyHash: '0'.repeat(64) }]) {
+    for (const patch of [{ limit: 4 }, { limit: 'unlimited' as const }, { step: 2 }, { signature: 'wrong' }, { bodyHash: '0'.repeat(64) }]) {
       await expect(execute(reply, peer, signal, { ...route, ...patch })).rejects.toThrow('refused')
     }
     await execute(reply, peer, signal, route)
@@ -198,13 +203,104 @@ describe('local thread delivery', () => {
     expect(sent[1]).toMatchObject({ durable: true })
   })
 
+  it('routes a consultation and its wait to the private branch and accepts only its bound reply before promotion', async () => {
+    const { ctx, execute, agent, prompt, request } = await setup()
+    await ctx.plugin(SessionStore)
+    const signal = new AbortController().signal
+    const task = { ...queued, target: destination }
+    const sent = await execute(task, agent, signal, { kind: 'task', limit: 5, consult: true })
+    const first = prompt.mock.calls[0]![0].payload
+    const consult = first.requestId.slice(-64)
+    const branchId = SessionId('consult-' + consult)
+    expect(sent.round).toEqual({ step: 1, limit: 3, consult })
+    expect(first).toMatchObject({ sessionId: branchId, consultFrom: destination, mode: 'queue', durable: true })
+    expect(first.content[0]?.text).toContain('只读咨询。仅根据分支中的已有信息回答')
+    const promptStatus = vi.fn(async () => ({ result: { ok: true, value: {} } }))
+    Object.assign(ctx.apiProxy.sessions, { promptStatus })
+    await request({ action: 'wait', source, target: destination, requestId: task.requestId, timeoutMs: 0, consult })
+    expect(promptStatus).toHaveBeenCalledWith(expect.objectContaining({
+      payload: { sessionId: branchId, requestId: first.requestId, watch: { timeoutMs: 0 } },
+    }), expect.any(AbortSignal))
+
+    const branch = { ...agent, id: branchId, session: ctx.sessions.create(branchId, { meta: { parentSession: destination } }) }
+    const peer = { ...agent, id: destination, session: ctx.sessions.create(destination) }
+    const replyTo = (actor: Agent) => {
+      const { payload } = prompt.mock.lastCall![0]
+      const delivery = readDelivery(payload.requestId, payload.content)
+      if (typeof delivery === 'string') throw new Error(delivery)
+      const { step, limit, signature, body, source: target } = delivery
+      return {
+        input: { ...queued, source: actor.session.id, target, requestId: payload.requestId.slice(-64) },
+        route: { kind: 'reply' as const, step, limit, signature, bodyHash: createHash('sha256').update(body).digest('hex'), consult },
+      }
+    }
+    const { input, route } = replyTo(branch)
+    await expect(execute({ ...discover, source: branchId }, branch, signal)).rejects.toThrow('invalid consultation reply')
+    await expect(execute(input, branch, signal, { ...route, consult: 'f'.repeat(64) })).rejects.toThrow('invalid consultation reply')
+    await expect(execute(replyTo(peer).input, peer, signal, route)).rejects.toThrow('consultation branch required')
+    expect(prompt).toHaveBeenCalledOnce()
+    expect((await execute(input, branch, signal, route)).round).toEqual({ step: 2, limit: 3, consult })
+    const report = prompt.mock.lastCall![0].payload
+    expect(report).toMatchObject({ sessionId: source, mode: 'queue' })
+    expect(readDelivery(report.requestId, report.content)).toMatchObject({ source: destination, type: 'MESSAGE', consult })
+    const followup = replyTo(agent)
+    expect((await execute(followup.input, agent, signal, { ...followup.route, promote: true })).round).toEqual({ step: 3, limit: 3 })
+    const main = prompt.mock.lastCall![0].payload
+    expect(main).toMatchObject({ sessionId: destination })
+    expect(main).not.toHaveProperty('consultFrom')
+    expect(main.content[0]?.text).not.toContain('只读咨询')
+  })
+
+  it('rechecks the active limits on signed requests, replies and approved follow-ups', async () => {
+    const { request, configure, execute, agent, prompt } = await setup()
+    const signal = new AbortController().signal
+    const peer = { session: { id: destination } } as Agent
+    const follow = (decision: { approved?: true; review?: true } = {}) => {
+      const { payload } = prompt.mock.lastCall![0]
+      const data = JSON.parse(payload.content[0]!.text.split('\n')[1]!) as {
+        signature: string
+        step: number
+        limit: number | 'unlimited'
+        stopAtLimit?: true
+      }
+      const { step, limit, signature, stopAtLimit } = data
+      const actor = step % 2 === 1 ? peer : agent
+      const target = actor === peer ? source : destination
+      const bodyHash = createHash('sha256').update(payload.content[1]!.text).digest('hex')
+      const requestId = payload.requestId.slice(-64)
+      return execute({ ...queued, source: actor.session.id, target, requestId }, actor, signal,
+        { kind: 'reply', signature, bodyHash, step, limit, ...stopAtLimit && { stopAtLimit }, ...decision })
+    }
+    const rounds = (value: number) => request({ action: 'configure', field: 'maxRounds', value })
+    await request({ ...queued, target: destination })
+    await expect(follow({ review: true })).rejects.toThrow('extension not allowed')
+    await follow()
+    await rounds(1)
+    await expect(follow()).rejects.toThrow('round limit reached')
+    await expect(follow({ review: true })).rejects.toThrow('extension not allowed')
+    await request({ ...queued, target: destination, requestId: 'limited' })
+    await follow()
+    expect(await follow({ review: true })).toMatchObject({ review: true })
+    expect((await follow({ approved: true })).round).toEqual({ step: 3, limit: 'unlimited' })
+    await expect(follow({ review: true })).rejects.toThrow('extension not allowed')
+    await configure('allowExtension', false)
+    await expect(follow()).rejects.toThrow('round limit reached')
+    await request({ ...queued, target: destination, requestId: 'stop' })
+    await configure('allowExtension', true)
+    expect((await follow()).round).toEqual({ step: 2, limit: 1, stopAtLimit: true })
+    await expect(follow({ review: true })).rejects.toThrow('extension not allowed')
+  })
+
   it('checks workspace identity and the latest saved switches after resolving the directory', async () => {
     const { request, configure, rows, workspaces, list, prompt } = await setup()
     workspaces.push({ id: 'release', title: 'Release', sessionIds: [source] }, { id: 'tests', title: 'Tests', sessionIds: [destination] })
     expect((await request(discover)).items).toEqual([])
-    await configure('crossProject', true)
+    await expect(configure('crossProject', true)).rejects.toThrow('managed environment required')
+    await expect(configure('collaborators', true)).rejects.toThrow('managed environment required')
+    await configure('crossWorkspace', true)
     const item = (await request(discover)).items![0]!
     expect(item.project).toBe('Tests')
+    expect(item.outside).toBe('workspace')
     list.mockImplementationOnce(async () => {
       await configure('enabled', false)
       return { result: { ok: true, value: { items: rows } } }
@@ -213,7 +309,7 @@ describe('local thread delivery', () => {
     expect((await request(discover)).items).toEqual([])
     await expect(request(queued)).rejects.toThrow('refused')
     expect(prompt).not.toHaveBeenCalled()
-    expect(await configure('crossProject', true)).toEqual({ settings: { ...defaults, enabled: false, crossProject: true } })
+    expect(await configure('crossWorkspace', true)).toEqual({ settings: { ...defaults, enabled: false, crossWorkspace: true } })
     await configure('enabled', true)
     rows.push(...Array.from({ length: 60 }, (_, i) => row(String(i), { cwd: '' })))
     expect((await request(discover)).truncated).toBe(true)
@@ -225,7 +321,7 @@ describe('local thread delivery', () => {
   it('refuses malformed or cancelled requests before lookup and never falls back from managed authority', async () => {
     const { request, list, run } = await setup()
     for (const patch of [{ message: ' ' }, { message: 'a'.repeat(8001) }, { requestId: ' bad' }, { scopeId: 'forged' },
-      { message: '\0' }, { source: 'a'.repeat(257) }, { requestId: '\0' }]) {
+      { message: '\0' }, { source: 'a'.repeat(257) }, { requestId: '\0' }, { approved: true }, { delivery: { kind: 'task', limit: 'unlimited' } }]) {
       await expect(request({ ...queued, ...patch } as typeof queued)).rejects.toThrow()
     }
     await expect(request({ ...discover, query: '\0' })).rejects.toThrow()
@@ -238,6 +334,29 @@ describe('local thread delivery', () => {
 })
 
 describe('managed thread delivery', () => {
+  it('asks for an exact partner label as the viewer and rejects extra reply fields', async () => {
+    const { request, gateway, capture, principal } = await setup('managed')
+    const read = { action: 'peerTitle' as const, sessionId: SessionId('mine'), peer: 'selector' }
+    const reply = { settings: defaults, peerTitle: 'Build' }
+    gateway.mockResolvedValueOnce(Response.json(reply))
+    expect(await request(read)).toEqual(reply)
+    expect(gateway).toHaveBeenCalledWith('/internal/runtime/thread-messages', expect.objectContaining({ principal, body: JSON.stringify(read) }))
+    expect(capture).not.toHaveBeenCalled()
+    gateway.mockResolvedValueOnce(Response.json({ ...reply, text: 'extra' }))
+    await expect(request(read)).rejects.toThrow()
+  })
+
+  it('sends a workspace choice on the authenticated Runtime without changing the other spaces grant', async () => {
+    const { request, gateway } = await setup('managed')
+    const runtimeId = '00000000-0000-4000-8000-000000000001'
+    const edit = { action: 'configure', field: 'crossWorkspace', value: true, scope: 'runtime', runtimeId } as ThreadMessageRequest
+    const reply = { settings: { ...defaults, crossWorkspace: true },
+      layers: { account: defaults, runtime: { crossWorkspace: true }, runtimeId, canManage: false } }
+    gateway.mockResolvedValueOnce(Response.json(reply))
+    expect(await request(edit)).toEqual(reply)
+    expect(JSON.parse(gateway.mock.lastCall![1].body as string)).toEqual(edit)
+  })
+
   it('binds browser requests to the signed caller and model calls only to the verified execution', async () => {
     const { request, gateway, scope, capture, principal, run, list } = await setup('managed')
     expect(await request({ action: 'settings' })).toEqual({ settings: defaults })

@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { agentCarrier, type Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-remotes/session-controller'
 import type {} from '@deepseek-ai/dsh-execution-authority'
 import { readGatewayResponseJson } from '@deepseek-ai/dsh-gateway-runtime'
@@ -103,7 +103,10 @@ export class GatewayProjectQuestions extends Service implements ProjectQuestions
       throw new Error('business question requires the original verified execution scope')
     }
     const decisionId = randomUUID() as ProjectDecisionId
-    await this.publish(agent, ['project-question/opened', { decisionId, callId, questions, scopeId: execution.scopeId }], signal)
+    const choices = this.owner.bail(agentCarrier(agent), 'project-questions/choices', { agent, questions })
+    await this.publish(agent, ['project-question/opened', {
+      decisionId, callId, questions, scopeId: execution.scopeId, ...(choices && { choices }),
+    }], signal)
     return decisionId
   }
 

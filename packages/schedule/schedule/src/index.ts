@@ -3,22 +3,24 @@ import { randomUUID } from 'node:crypto'
 import z from '@deepseek-ai/schemastery'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
+import { executionAuthorityOf, sameExecutionAuthority, type ExecutionInheritance } from '@deepseek-ai/dsh-execution-authority'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-api-remotes/session-controller'
 import { delegationDepthOf } from '@deepseek-ai/dsh-subagent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
+import { sharedResources } from './shared-resources.ts'
 import { ScheduleRuntime } from './runtime.ts'
 import { SourceError } from './source-error.ts'
 import type { AutomationCandidate } from './source-types.ts'
-import { scheduleDomain } from './storage.ts'
+import { scheduleDomain, type ScheduleTask } from './storage.ts'
 import { deliveryHistoryPage } from './delivery-history.ts'
 import { resolveScheduleUpdate } from './update.ts'
 import {
   foldScheduleEvents, ScheduleInputError, ScheduleLogError, ScheduleId, createAfterScheduleRecord, createAtScheduleRecord,
   createEveryScheduleRecord, createDailyScheduleRecord, createWeeklyScheduleRecord, createCronScheduleRecord,
-  scheduleTitle,
+  scheduleTitle, withResources,
 } from './domain.ts'
 import type {
   DeliveryRetentionBounds, ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteRequest, ScheduleDeleteResult,
@@ -27,6 +29,7 @@ import type {
 } from './types.ts'
 
 export type * from './types.ts'
+export type {} from './shared-resources.ts'
 export { SourceError } from './source-error.ts'
 export type * from './source-types.ts'
 export { scheduleDomain } from './storage.ts'
@@ -66,7 +69,6 @@ export {
   weeklyTime,
 } from './domain.ts'
 
-
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Durable Host-wide reminder management. */
@@ -94,8 +96,18 @@ const DEFAULT_DELIVERY_HISTORY_DAYS = 30
 /** Retained delivery-history record cap applied when the deployment states none. */
 const DEFAULT_DELIVERY_HISTORY_RECORDS = 200
 
+const RECREATE = 'This reminder has no verified execution reference. Recreate it in the original conversation.'
+
+function reference(sessionId: SessionId, execution: ExecutionInheritance | undefined): NonNullable<ScheduleTask['execution']> {
+  if (execution?.parentSessionId !== sessionId || !execution.scopeId || !execution.inputs.length || !execution.primaryActorUserId) {
+    throw new ScheduleInputError('invalid_rule', 'Creating or editing a managed reminder requires a verified request in this conversation.')
+  }
+  const { scopeId, inputs, primaryActorUserId, unverifiedHistory } = execution
+  return { scopeId, inputs: [...inputs], primaryActorUserId, unverifiedHistory }
+}
+
 /**
- * Shared management service; reads, deletion, and timing edits never activate a Session.
+ * Reads and deletion never activate a Session. Managed Web edits may resume it to attest the editor.
  *
  * `sessionPersistence` is a load-order requirement rather than a directly called
  * service: a delivery commits only when `ctx.sessions.flush()` reports that a
@@ -112,6 +124,7 @@ export class ScheduleService extends TypertRemoteService {
 
   /** Resolved retention bounds shared with the runtime that appends acknowledgments. */
   private readonly retention: DeliveryRetentionBounds
+  private readonly coordination = sharedResources(() => { this.emitChanged() })
   private readonly ready: Promise<Domain<typeof scheduleDomain>>
   private readonly initialized: PromiseLike<unknown>
   private readonly reads = new Set<Promise<unknown>>()
@@ -126,6 +139,16 @@ export class ScheduleService extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'schedule')
+    ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
+      for (const { source } of messages) {
+        if (source.kind !== 'schedule' || !executionAuthorityOf(ctx)) continue
+        if (source.gatewayExecutionScope?.parentSessionId !== agent.id || !source.gatewayExecutionScope.scopeId) {
+          throw new ScheduleInputError('invalid_rule', RECREATE)
+        }
+      }
+      return next()
+    }, { prepend: true })
+    const coordinator = ctx.plugin(this.coordination.plugin)
     this.retention = {
       days: config.deliveryHistoryDays ?? DEFAULT_DELIVERY_HISTORY_DAYS,
       records: config.deliveryHistoryRecords ?? DEFAULT_DELIVERY_HISTORY_RECORDS,
@@ -148,10 +171,11 @@ export class ScheduleService extends TypertRemoteService {
     })
     this.initialized = ctx.effect(async () => {
       const releaseIdle = ctx[Context.root].on('runtime/idle-release-check', () =>
-        this.stopping || this.pendingOperations > 0 || hasActiveTasks === undefined || hasActiveTasks()
+        this.stopping || this.pendingOperations > 0 || this.coordination.busy() || hasActiveTasks === undefined || hasActiveTasks()
           ? 'busy' : undefined, { global: true })
       let domain: Domain<typeof scheduleDomain>
       try {
+        await coordinator
         domain = await this.ready
         if (this.stopping) throw new Error('Schedule service is stopping')
       }
@@ -257,9 +281,10 @@ export class ScheduleService extends TypertRemoteService {
    * serialized queue, so a create that waits behind a longer operation keeps its
    * request-time anchor and may already be due when the queue reaches it.
    * @param sessionId - Original Session receiving the reminder.
-   * @param request - Validated tool selector, required title, and reminder content.
+   * @param request - Validated tool selector, required title, reminder content, and optional resource names.
    * @param signal - Optional cancellation checked before persistence begins, including after FIFO waits.
    * @returns The durably stored schedule. Cancellation does not roll back an in-flight write.
+   * @throws ScheduleInputError when a managed caller lacks a verified scope for the original Session.
    */
   async create(sessionId: SessionId, request: ScheduleCreateRequest, signal?: AbortSignal): Promise<ScheduleRecord> {
     if (Number(request.at !== undefined) + Number(request.after_seconds !== undefined)
@@ -290,13 +315,18 @@ export class ScheduleService extends TypertRemoteService {
       record = createCronScheduleRecord(id, request.prompt, request.cron, now, title)
     }
     else throw new ScheduleInputError('invalid_selector', 'Exactly one reminder selector is required.')
+    record = withResources(record, request.resources)
+    const authority = executionAuthorityOf(this.ctx)
+    const execution = authority && reference(sessionId, authority.current())
     return this.serialize(async () => {
       const refusal = await this.reminderTargetRefusal(sessionId, signal)
       if (refusal !== undefined) throw new ScheduleInputError('subagent_session', refusal.message)
       const domain = await this.getDomain()
       signal?.throwIfAborted()
+      if (!sameExecutionAuthority(executionAuthorityOf(this.ctx), authority)) throw new Error('Reminder execution provider changed')
       await domain.table('tasks').put(id, {
         sessionId, record, status: 'active', deliveryHistory: { records: [], earlierRecordsUnavailable: false },
+        ...(execution && { execution }),
       })
       this.emitChanged()
       this.runtime?.requestDrive()
@@ -327,6 +357,7 @@ export class ScheduleService extends TypertRemoteService {
     return this.readDomain(domain => [...domain.table('tasks').entries()]
       .map(([, task]) => ({
         ...task.record, sessionId: task.sessionId, status: task.status,
+        ...this.coordination.activity(task.sessionId, task.lastDelivery?.messageId),
         ...(task.lastDelivery === undefined ? {} : { lastDelivery: task.lastDelivery }),
       }))
       .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || a.id.localeCompare(b.id)))
@@ -381,15 +412,16 @@ export class ScheduleService extends TypertRemoteService {
   }
 
   /**
-   * Update the name, instruction, and timing of an active task within the original Session
-   * binding without activating the Session or changing saved deliveries.
+   * Update the name, instruction, resources and timing of an active task within the original Session
+   * binding without changing saved deliveries. Managed Web edits resume the Session if needed
+   * to attest the editor. An unbound legacy task must be recreated.
    *
    * Each supplied field replaces its stored value; an omitted field keeps it. A name or
    * instruction change alone does not reset the committed target. A Session a delegated
    * child owns returns the non-mutating `subagent_session` result, so an edit cannot
    * re-arm a task bound to a Session delivery can never reach, and the Web editor can
    * explain the refusal through the ordinary result it already renders.
-   * @param request - Task binding, complete observed record, and any combination of timing, name, and instruction.
+   * @param request - Task binding, complete observed record, and any combination of timing, resources, name and instruction.
    * @param signal - Cancellation checked after domain readiness and FIFO waits, before persistence begins.
    * @returns The committed record, unchanged record for a no-op, or a non-mutating input/lookup/conflict/refusal result.
    * Storage and lifecycle failures reject; cancellation after a write starts does not roll it back.
@@ -413,8 +445,22 @@ export class ScheduleService extends TypertRemoteService {
       if (current.status === 'inactive') return { id: request.id, updated: false, code: 'schedule_ended' }
       const result = resolveScheduleUpdate(current.record, request.expected, request.change, Date.now(), request)
       if (!('record' in result) || !result.updated) return result
+      const authority = executionAuthorityOf(this.ctx)
+      if (authority && !current.execution) return { code: 'invalid_rule', message: RECREATE }
+      let execution: ScheduleTask['execution']
+      if (authority) {
+        const scope = authority.current()
+        if (scope) execution = reference(request.sessionId, scope)
+        else {
+          const resolved = await this.ctx.sessionController.resolveAgent(request.sessionId)
+          if ('error' in resolved) throw new Error(resolved.error.message)
+          execution = await authority.runRequest(resolved.agent, { action: 'schedule.update', record: result.record },
+            () => reference(request.sessionId, authority.current()))
+        }
+      }
       signal?.throwIfAborted()
-      await tasks.put(request.id, { ...current, record: result.record })
+      if (!sameExecutionAuthority(executionAuthorityOf(this.ctx), authority)) throw new Error('Reminder execution provider changed')
+      await tasks.put(request.id, { ...current, execution, record: result.record })
       this.emitChanged()
       this.runtime?.requestDrive()
       return result
@@ -449,10 +495,8 @@ export class ScheduleService extends TypertRemoteService {
   }
 
   /**
-   * Dispatch one post-commit `schedule/changed` notification, containing
-   * synchronous listener failures: every call site emits only after its durable
-   * task write landed, so a throwing listener must not reject the caller or
-   * skip the following `requestDrive()`.
+   * Publish task writes and live reservation changes. A listener failure must
+   * never interrupt delivery or handoff after the state change took effect.
    */
   private emitChanged(): void {
     try {

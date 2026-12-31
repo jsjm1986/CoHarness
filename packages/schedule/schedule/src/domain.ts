@@ -3,9 +3,11 @@
  * @module @deepseek-ai/dsh-schedule
  */
 
+import { isDeepStrictEqual } from 'node:util'
 import { Temporal } from '@js-temporal/polyfill'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionLogOffset as SessionLogOffsetType } from '@deepseek-ai/dsh-session'
+import { normalizeResources } from './resource-names.ts'
 import type {
   AfterScheduleRecord,
   AtInput,
@@ -692,6 +694,24 @@ function decodeCronRecord(value: Record<string, unknown>): CronScheduleRecord {
 }
 
 /**
+ * Apply a replacement to a new or edited rule without changing its timing or identity.
+ * @param record - Rule with the accepted timing and content.
+ * @param names - Requested or retained names. Omission and empty lists represent independent work.
+ * @returns The rule with canonical names or the same object for an unchanged set.
+ * @throws ScheduleInputError if the request contains an invalid name or list.
+ */
+export function withResources(record: ScheduleRecord, names: readonly string[] | undefined): ScheduleRecord {
+  const resources = names === undefined ? [] : normalizeResources(names)
+  if (resources === undefined) {
+    throw new ScheduleInputError('invalid_rule', 'Use up to 16 resource names of 1–128 letters, digits or . _ : / - with a letter or digit first.')
+  }
+  if (resources.length === (record.resources?.length ?? 0) && resources.every((name, i) => record.resources?.[i] === name)) return record
+  const { resources: _old, ...base } = record
+  Object.freeze(resources)
+  return Object.freeze(resources.length ? { ...base, resources } : base)
+}
+
+/**
  * Decode a current Host task record, preserving its committed target and stored zone spelling.
  *
  * Every variant of a stored Host task carries its title, so the historical
@@ -700,6 +720,15 @@ function decodeCronRecord(value: Record<string, unknown>): CronScheduleRecord {
  * @returns Detached frozen record; malformed fields throw ScheduleLogError.
  */
 export function decodeScheduleRecord(value: unknown): ScheduleRecord {
+  if (!isRecord(value) || !Object.hasOwn(value, 'resources')) return decodeRule(value)
+  const { resources: stored, ...rule } = value
+  const resources = normalizeResources(stored)
+  if (!resources?.length || !isDeepStrictEqual(resources, stored)) throw new ScheduleLogError('Invalid stored resource names')
+  Object.freeze(resources)
+  return Object.freeze({ ...decodeRule(rule), resources })
+}
+
+function decodeRule(value: unknown): ScheduleRecord {
   if (isRecord(value) && value['kind'] === 'daily') return decodeDailyRecord(value)
   if (isRecord(value) && value['kind'] === 'weekly') return decodeWeeklyRecord(value)
   if (isRecord(value) && value['kind'] === 'cron') return decodeCronRecord(value)

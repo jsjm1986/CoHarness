@@ -7,7 +7,7 @@ import ExecutionAuthority from '@deepseek-ai/dsh-execution-authority'
 import Schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, freezeMessage, MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { materializesSession, type Session, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
+import { materializesSession, type Session, type SessionEvent, type SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-hmr'
@@ -174,7 +174,9 @@ export class GatewayExecution extends ExecutionAuthority {
         }),
       })
     }
-    ctx.on('agent/background', (_payload, next) => this.webhookAdmission.exit(next), { prepend: true })
+    // A timer can wake several Sessions. Its creator's tool scope must never
+    // override the execution references admitted from each Session's inbox.
+    ctx.on('agent/background', (_payload, next) => this.webhookAdmission.exit(() => this.execution.exit(next)), { prepend: true })
     registerWebhookDispatch(ctx, this.lifetime.signal, (principal, operation) => {
       const admission = { principal, active: true }
       return this.webhookAdmission.run(admission, async () => {
@@ -751,7 +753,8 @@ export class GatewayExecution extends ExecutionAuthority {
     const participant = claims.scope.kind === 'project' && ['user', 'user-question-reply'].includes(message.source.kind)
       ? { userId: claims.user.id, username: claims.user.username, displayName: claims.user.displayName,
         role: claims.user.role, scope: { kind: 'project' as const, projectId: claims.scope.projectId,
-          projectName: claims.scope.projectName, mode: claims.scope.mode } }
+          projectName: claims.scope.projectName, mode: claims.scope.mode },
+        ...(claims.share === undefined ? {} : { share: { ...claims.share, sessionId: SessionId(claims.share.sessionId) } }) }
       : undefined
     const stamped = freezeMessage({ ...message, source: { ...message.source, gatewayExecutionInput: value.inputId,
       ...(participant === undefined ? {} : { participant }) } })

@@ -4,6 +4,8 @@ English | [中文](browser-use.zh.md)
 
 Browser use lets a model inspect and operate web pages through a configured backend. DSH owns the task loop; the provider supplies browser operations and keeps browser state across turns of one live Session.
 
+Gateway enables [Browser Use](../../packages/browser-use/tool-browser-profile/README.md) by default in personal and project Runtimes. For public pages, `agent-browser` opens a temporary Chromium browser for one root session. For saved logins, eligible conversations queue for the same profile. Only the user can return control after a takeover. The standalone providers below manage their own browser lifetimes. Choose **Ask agent** in the [sidebar browser](../../packages/client/ui-sidebar-browser/README.md) to start from the selected tab in this chat. **Entire browser** includes the other tabs, windows and popups of that authorized browser. Choose **Current page only** to keep the instruction on one tab. Queued requests continue in order. When you return control, the agent checks the page and skips completed actions. If the agent needs to click or press Enter or Space later in this turn, you can allow that action once. If you already submitted or are unsure, decline to end the turn.
+
 ## Choose a provider
 
 Mount [`dsh-browser-use`](../../packages/browser-use/browser-use/README.md) and one provider in the same composition. The providers are experimental public npm packages and require explicit activation. Their initial browser engine is Chromium.
@@ -62,26 +64,37 @@ Capability seam for managed persistent browser profiles and exclusive human-agen
 abstract list(sessionId: SessionId, signal?: AbortSignal): Promise<readonly AuthorizedBrowserProfile[]>
 
 /**
- * Acquire or reuse the exclusive lease for one profile and obtain its lease-gated Filtered CDP endpoint.
- * When another session holds the profile, enqueues the caller strictly without exposing the holder's screen.
+ * Acquire or reuse the exclusive lease for one profile.
+ * Agent tickets wait for FIFO promotion without exposing the holder's screen. A manual wait retains its place.
+ * Interrupting a call can withdraw only a ticket that the Gateway reports as new to that call.
  * @param profileId - target managed browser profile identifier.
  * @param sessionId - root conversation session identifier.
  * @param reason - optional human-readable purpose for audit attribution.
  * @param signal - optional cancellation signal.
- * @returns either the acquired lease with Filtered CDP endpoints or the FIFO queue position.
+ * @returns the acquired lease or the selected identity and its FIFO queue position.
  */
 abstract acquire( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileAcquireResult>
 
 /**
- * Transition active control between `'human'` and `'agent'` on an already-held lease.
+ * Operate an authorized browser. A human takeover pauses the call until explicit return. A lost lease fails the call.
+ * @param profileId - authorized browser identity.
+ * @param sessionId - root conversation holding the lease.
+ * @param operation - single navigation, observation or interaction.
+ * @param signal - optional cancellation signal.
+ * @param readerId - session receiving the page when an agent shares its parent’s lease. Defaults to the lease holder.
+ * @returns untrusted page text, or a skipped action after takeover (returned control or missing approval).
+ */
+abstract act(profileId: BrowserProfileId, sessionId: SessionId, operation: BrowserOperation, signal?: AbortSignal, readerId?: SessionId): Promise<string | { readonly kind: 'returned' | 'stopped' }>
+
+/**
+ * Hand control to a human. Only the authenticated sidebar can return it.
  * @param profileId - target managed browser profile identifier.
  * @param sessionId - root conversation session identifier.
- * @param controlOwner - next active controller (`'human'` or `'agent'`).
  * @param reason - optional handoff explanation (e.g. login/2FA/CAPTCHA needed).
  * @param signal - optional cancellation signal.
- * @returns updated lease state.
+ * @returns the original lease after explicit return. Cancellation leaves the human in control.
  */
-abstract handoff( profileId: BrowserProfileId, sessionId: SessionId, controlOwner: BrowserControlOwner, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileLease>
+abstract handoff( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileLease>
 
 /**
  * Release the caller's active lease on a profile so queued sessions can proceed.

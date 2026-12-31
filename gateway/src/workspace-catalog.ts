@@ -291,6 +291,32 @@ export class PostgresWorkspaceCatalog {
     }))
   }
 
+  /**
+   * Compare authorized project conversations without returning the workspace catalog to the caller.
+   * @param runtimeId - local project allocation.
+   * @param source - writable project root.
+   * @param candidates - the actor's other writable roots in the same project.
+   * @returns Roots in the same unique group, including the project's ungrouped conversations.
+   */
+  async projectThreadPeers(runtimeId: RuntimeId, source: string, candidates: string[]): Promise<Set<string>> {
+    const { pool, organizationId, nodeId } = this.context
+    const binding = await getProjectContentBinding(pool, organizationId, runtimeId)
+    const table = binding ? 'node_content.workspace_catalog' : 'harness.runtime_workspace_catalog'
+    const sql = `SELECT s.id, CASE WHEN count(DISTINCT w->>'workspaceId')=1 THEN min(w->>'workspaceId') END workspace FROM ${table} c
+      CROSS JOIN LATERAL jsonb_array_elements(c.items) w
+      CROSS JOIN LATERAL jsonb_array_elements_text(w->'sessionIds') s(id)
+      WHERE c.organization_id=$1 AND c.runtime_id=$2 AND s.id=ANY($3::text[])
+      GROUP BY s.id`
+    const values = [organizationId, runtimeId, [source, ...candidates]]
+    if (binding && (!this.projectStore || binding.nodeId !== nodeId)) throw new NodeContentUnavailable()
+    type Membership = { id: string; workspace: string | null }
+    const result = binding ? await this.projectStore!.read(binding, tx => tx.query<Membership>(sql, values))
+      : await pool.query<Membership>(sql, values)
+    const groups = new Map(result.rows.map(row => [row.id, row.workspace]))
+    const origin = groups.get(source)
+    return new Set(candidates.filter(id => origin !== null && groups.get(id) === origin))
+  }
+
   /** A collaborative composer needs a live, unarchived inherited root at its exact published storage location. */
   async openProjectSession(runtimeId: RuntimeId, sessionId: string): Promise<boolean> {
     const b = await getProjectContentBinding(this.context.pool,this.context.organizationId,runtimeId)

@@ -471,7 +471,7 @@ describe('web e2e: resident question composer round trip', () => {
     expect(agent).toBeDefined()
     const asked = scaffold.ctx.userQuestions.ask({
       agent: agent as NonNullable<typeof agent>,
-      questions: [{ id: 'free', header: 'More', question: 'Anything else?' }],
+      questions: [{ id: 'free', header: 'More', question: 'Anything else?', detail: 'Add any remaining details.' }],
     })
 
     try {
@@ -483,6 +483,12 @@ describe('web e2e: resident question composer round trip', () => {
         await Promise.all(element.getAnimations({ subtree: true })
           .map(animation => animation.finished.catch(() => undefined)))
       })
+      expect(await composer.evaluate((element) => {
+        const card = element.querySelector('section')!.getBoundingClientRect()
+        const title = element.querySelector('h2')!.getBoundingClientRect()
+        const detail = element.querySelector('[data-question-scroll] > :first-child')!.getBoundingClientRect()
+        return Math.abs(title.left - detail.left) < 1 && Math.abs((detail.left - card.left) - (card.right - detail.right)) < 1
+      })).toBe(true)
       const field = composer.getByRole('textbox')
       // The empty field reserves its two lines AND the textarea fills that frame:
       // a reserved box the control does not fill leaves a strip that looks like

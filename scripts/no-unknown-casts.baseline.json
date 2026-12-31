@@ -754,9 +754,6 @@
     "c9da2bbd63d402c70f1ef8ac2bc892a22ad9fda0222c548916ee3399b2642ba4": 1,
     "fbab583dbb2e85d49dd21c84f7c52dbd78d804348546b7da034514d415ccefbe": 1
   },
-  "packages/client/ui-documents/tests/plugin.client.spec.ts": {
-    "87e754e809041484872e0c4b507938269b58ed740556a85bb8c8b364e79a7f99": 1
-  },
   "packages/client/ui-goal/tests/browser-plugin.client.spec.tsx": {
     "04984a2ce1486250236e638e0197da0a1a840855ed3975c59130a85358c7e5fe": 1,
     "5f1a0867b42cf35dac7fdf5839e3a39c2384c5b3b03142e799a36733ad96b9da": 1,

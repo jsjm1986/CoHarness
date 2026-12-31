@@ -80,7 +80,7 @@ describePg('Runtime resource HTTP admission', () => {
       send('request', { ...ref, kind, origin: { kind: 'session', sessionId, scopeId: sessionId === child ? inherited.body.scopeId : state.scopeId } })
     const watch = () => pool.query(`SELECT uncertain_since::text FROM harness.node_resource_requests
       WHERE organization_id=$1 AND sequence=1`, [f.organizationId])
-    const sample = { cpu: 0.1, memory: 'normal' as const, eventLoopMs: 1, parallelism: 4 }
+    const sample = { maintenanceEpoch: 0n, cpu: 0.1, memory: 'normal' as const, eventLoopMs: 1, parallelism: 4 }
     const first = operation(1), other = operation(3)
     const body = { state: 'refused', reason: 'nested-capacity' }
     await f.grant(1)
@@ -423,7 +423,7 @@ describePg('Runtime resource HTTP admission', () => {
     const cursor = submission.headers.get(RESOURCE_CHANGE_CURSOR_HEADER)
     expect(submission.headers.get(RESOURCE_QUALIFIED_GRANT_HEADER)).toBeNull()
     expect(cursor).toBe(f.resourceBudget!.changeCursor)
-    await f.resourceBudget!.observe({ capturedAt: performance.now() - config.sampleMs - 10, cpu: 0.95, memory: 'normal', eventLoopMs: 2, parallelism: 4 })
+    await f.resourceBudget!.observe({ maintenanceEpoch: 0n, capturedAt: performance.now() - config.sampleMs - 10, cpu: 0.95, memory: 'normal', eventLoopMs: 2, parallelism: 4 })
     expect(await call('statuses', { operations: [queued] }, f.personal, hint)).toEqual({
       status: 200, body: [{ state: 'queued' }],
     })
@@ -453,7 +453,7 @@ describePg('Runtime resource HTTP admission', () => {
       await expect.poll(() => waitForChange.mock.calls.length).toBe(1)
       expect(writers).toBe(0)
       expect(await reservations()).toEqual(['1', '2'])
-      await f.resourceBudget!.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+      await f.resourceBudget!.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
       const dispatch = await awaiting
       expect(dispatch.status).toBe(200)
       expect(await dispatch.json()).toEqual([{ state: 'active' }])
@@ -492,7 +492,9 @@ describePg('Runtime resource HTTP admission', () => {
     await pool.query('UPDATE harness.node_agents SET lease_expires_at=clock_timestamp() WHERE organization_id=$1', [f.organizationId])
     expect(await call('statuses', check, f.personal, hint)).toMatchObject({ status: 401 })
     await pool.query("UPDATE harness.node_agents SET lease_expires_at=clock_timestamp()+interval '1 hour' WHERE organization_id=$1", [f.organizationId])
-    await pool.query("INSERT INTO harness.cluster_control(organization_id,mode,write_epoch) VALUES($1,'serving',2)", [f.organizationId])
+    const fenced = await pool.query(`UPDATE harness.cluster_control SET write_epoch=2
+      WHERE organization_id=$1 AND mode='serving' AND write_epoch=1`, [f.organizationId])
+    expect(fenced.rowCount).toBe(1)
     expect(await call('statuses', check, f.personal, hint)).toMatchObject({ status: 503 })
     expect(await call('request', { ...request, ...operation(3) })).toMatchObject({ status: 503, body: { error: 'execution-writes-unavailable' } })
     expect(await reservations()).toEqual(['1'])

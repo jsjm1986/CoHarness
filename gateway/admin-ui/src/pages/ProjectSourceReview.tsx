@@ -1,4 +1,5 @@
 /** On-demand evidence for the historical copies of one migrated collaborative project. */
+import { useDeploymentContext } from '../deployment-context.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { nodeRetirementSummarySchema, type NodeMigrationPreflight, type NodeRetirementSummary } from '../../../src/node-content-migration-protocol.ts'
 import { adminComputerRequestUrl } from '../computer-target.ts'
@@ -17,6 +18,7 @@ const labels={
  */
 export function ProjectSourceReview({project}:{project:NodeMigrationPreflight}){
   const zh=adminLanguage()==='zh',t=(cn:string,en:string)=>zh?cn:en
+  const downloads = useDeploymentContext().value?.allowDownloads !== false
   const [report,setReport]=useState<NodeRetirementSummary|null>(null),[policy,setPolicy]=useState('')
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
   const active=useRef<AbortController|null>(null)
@@ -65,9 +67,9 @@ export function ProjectSourceReview({project}:{project:NodeMigrationPreflight}){
         {report.originalClusterStillServing && <p>{t('组织仍在使用原数据库集群。','The organization still uses the original database cluster.')}</p>}
         {report.retainedRelations.length>0 && <p>{t('仍有历史数据的数据表','Tables containing historical data')} · {report.retainedRelations.length}</p>}
         {report.outstanding.length>0 && <p>{t('待核验','Awaiting evidence')} · {report.outstanding.map(d=>labels[d][zh?0:1]).join(zh?'、':', ')}</p>}
-        {report.reviewId && <p><a download={'project-'+project.projectId+'-retirement.json'}
+        {downloads && report.reviewId && <p><a download={'project-'+project.projectId+'-retirement.json'}
           href={adminComputerRequestUrl('/admin/api/deployment/project-content-migrations/'+project.projectId+'/retirement?'+new URLSearchParams({
-            dshNode:project.nodeId,review:report.reviewId}),undefined,'computer')}>
+            dshNode:project.nodeId,review:report.reviewId,download:'1'}),undefined,'computer')}>
           {t('下载独立核验所需的核验单','Download evidence request')}
         </a></p>}
         {report.knownOrigin && !report.reviewId && <>

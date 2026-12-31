@@ -8,7 +8,7 @@ Source: [`packages/interaction/user-questions/src/index.ts`](../../packages/inte
 
 ## Question options
 
-`AskUserQuestionOption` contains one selectable choice. `label` is the user-facing option text and also the model-facing selected value; `description` is optional UI help text.
+`AskUserQuestionOption.label` identifies the selected answer. The UI can show `description` beside it. A localized `displayDescription` takes precedence for a literal label. Switching languages preserves the value sent to the caller.
 
 ```ts type-equiv
 /** One selectable answer offered to the user. */
@@ -17,6 +17,8 @@ interface AskUserQuestionOption {
   label: string
   /** Optional extra context rendered by capable UIs. */
   description?: string
+  /** Localized supporting text for a literal choice. It never forms part of the submitted label. */
+  displayDescription?: { en: string; [locale: string]: string }
 }
 ```
 
@@ -74,6 +76,8 @@ interface AskUserQuestionItem {
   id: string
   /** The question to display. */
   question: string
+  /** Localized heading for a blocking choice with a verbatim preview. Answer labels stay unchanged. */
+  displayQuestion?: { en: string; [locale: string]: string }
   /** Optional supporting detail rendered with the question but kept out of option labels. */
   detail?: string
   /** Optional short heading/group label. */
@@ -209,7 +213,7 @@ After a Host restart, the Remote layer resumes the root agent when the Session r
 
 ## Shared project questions
 
-A standard project root records a business question as `project-question/opened`. Its `ProjectDecisionId` identifies the same question across restarts. `ProjectQuestionWork` links the declaration to the adopted user message and its continuation turn. The question service consults this projection before the loop claims ordinary inbox messages. See the [project question plugin](../../packages/interaction/project-questions-gateway/README.md) for publication and recovery.
+A standard project root records a business question as `project-question/opened`. Its `ProjectDecisionId` identifies the same question across restarts. `ProjectQuestionWork` links the declaration to the adopted user message and its continuation turn. The question service consults this projection before the loop claims ordinary inbox messages. See the [project question plugin](../../packages/interaction/project-questions-gateway/README.md) for publication and recovery. An optional `ProjectQuestionChoices` list pairs original answer labels with catalog names, identifiers and translated descriptions. Providers recheck current access before using the selection.
 
 ## Errors
 
@@ -374,6 +378,25 @@ The current project's authenticated execution watch connected or reported a chan
  */
 'project-questions/changed'(): void
 ```
+
+Source: [`packages/interaction/user-questions/src/types.ts`](../../packages/interaction/user-questions/src/types.ts)
+
+<a id="project-questionschoices--bail"></a>
+
+#### `project-questions/choices` — bail
+
+Bind displayed choices to a catalog already authorized for this instruction.
+
+```ts cordis-catalog
+/**
+ * Bind displayed choices to a catalog already authorized for this instruction.
+ * @param request - owning Agent and original logged questions, which remain unchanged.
+ * @mode bail
+ */
+'project-questions/choices'( this: Scoped<Agent>, request: { agent: Agent; questions: readonly AskUserQuestionItem[] }, ): ProjectQuestionChoices | undefined
+```
+
+Types: [Agent](core.md) · [Scoped](scope.md)
 
 Source: [`packages/interaction/user-questions/src/types.ts`](../../packages/interaction/user-questions/src/types.ts)
 

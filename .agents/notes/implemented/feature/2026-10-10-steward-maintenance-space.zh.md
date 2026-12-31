@@ -12,6 +12,8 @@ Status: implemented
 
 保留的 steward 空间复用现有项目空间机制，而不是新增第三种运行时目标类别。`projects.kind`（`standard`/`steward`，迁移 051）标记保留项目，[每个节点拥有一个项目](../architecture/2026-11-07-per-node-steward-projects.zh.md)；准入、生命周期、工具面和审计叠加其上。[独立救援服务](../architecture/2026-12-09-node-owned-rescue-deployment.zh.md)补充此受管空间，不共享其 Gateway 或数据库依赖。
 
+项目导入和 Git 工作区准备分别管理。[Gateway 配置](../../../../gateway/src/config.ts)合并显式保留目录和可选的 Git 来源。[目录策略](../../../../gateway/src/project-directories.ts)先复核每个显式别名是否仍指向启动时的目标，再使用去重后的排除列表。只配置 Git 来源的部署保留按需解析路径的行为。撤掉来源后，显式保留的目录仍受保护，管家也不会因此获得访问权。复用读取授权会给 Runtime 增加不必要的权限。
+
 工作区在项目播种或 Runtime 启动前通过[有期限的 Git 辅助程序](../../../../gateway/src/steward-worktree.ts)准备。配置期限与 Gateway 退出信号会取消并等待本地子进程提供者管理的 Git 进程组结束，包括普通仓库钩子和终止升级。每次准备持有独立提供者，在已接收工作结束后销毁；经工具环境过滤后，钩子不会收到 Gateway 秘密。检出等待期间 Gateway 仍可响应。已有供给分支会选择分离检出，不重置其提交。其他 Git 失败保留原始原因及部分文件，不授予第二次检出的资格。
 
 - **准入是叠加在管理员身份上的授权。** `steward_access_policies`（按用户、启用标记、版本栅栏的管理写入）持有第二道闸：持启用行的活跃组织管理员以 `rw` 进入，无授权的管理员和持有授权行的普通成员同样被拒。对非管理员的启用写入在授权事务内失败；每条准入路径都在读时复核角色，因此降级立即终止准入（授权行可以留在原地），迁移 052 删除历史死授权行。成员/邀请行按契约保持为空——对 steward 行的项目变更直接拒绝。叠加依据见[管理员叠加准入 note](2026-10-10-steward-admin-layered-admission.zh.md)。

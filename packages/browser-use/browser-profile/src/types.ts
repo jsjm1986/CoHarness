@@ -6,7 +6,7 @@
 import type { BrowserLeaseId, BrowserProfileId } from './brand.ts'
 
 /** Ownership scope of a managed browser profile. */
-export type BrowserProfileScope = 'system' | 'user'
+export type BrowserProfileScope = 'system' | 'user' | 'temporary'
 
 /** Active input/automation owner holding control of an acquired profile lease. */
 export type BrowserControlOwner = 'human' | 'agent'
@@ -62,20 +62,37 @@ export interface BrowserProfileLease {
   readonly handoffReason: string | null
 }
 
+/** Deliberately narrow page operations. The Gateway validates operation-specific fields on receipt. */
+export interface BrowserOperation {
+  readonly action: 'open' | 'snapshot' | 'click' | 'fill' | 'press' | 'select'
+    | 'tabs' | 'new_tab' | 'new_window' | 'switch_tab' | 'close_tab'
+  /** Browser-local handle from the latest tab list, required for switch and close. */
+  readonly tabId?: string
+  readonly url?: string
+  readonly ref?: string
+  readonly text?: string
+}
+
 /** Outcome of acquiring or reusing exclusive access to a managed browser profile. */
 export type BrowserProfileAcquireResult =
   | {
     readonly status: 'acquired'
+    /** Saved identity resolved by the sidebar when the tool omitted it. */
+    readonly profileId?: BrowserProfileId
     readonly lease: BrowserProfileLease
     readonly reused: boolean
     readonly engineKind?: BrowserEngineKind
     readonly agentMode?: 'cdp' | 'vnc_headed'
     readonly vncBackend?: string
-    readonly cdpHttpEndpoint: string | null
-    readonly cdpWsEndpoint: string | null
   }
   | {
     readonly status: 'queued'
+    /** Effective identity, including a named selection made without a tool ID. */
+    readonly profileId: BrowserProfileId
+    /** Control requested by the first waiter. Older Gateways can omit this field. */
+    readonly requestedControl?: BrowserControlOwner
+    /** Only an explicit false attributes ticket creation to this request. */
+    readonly reused?: boolean
     readonly queueId: string
     readonly position: number
     readonly aheadCount: number

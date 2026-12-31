@@ -12,11 +12,31 @@ const resumeSource = z.object({
   kind: z.literal('user'), gatewayExecutionInput: z.uuid(),
   participant: z.object({ scope: z.object({ kind: z.literal('project'), mode: z.literal('rw') }) }),
 })
+const choices = z.object({
+  kind: z.string(), questionId: z.string(),
+  options: z.array(z.object({ label: z.string(), name: z.string(), id: z.string(), scope: z.string() })).readonly(),
+})
+const singleAnswer = z.object({
+  kind: z.literal('answer_to_pending_question'),
+  answers: z.tuple([z.object({ id: z.string(), selected: z.tuple([z.string()]), custom: z.never().optional() })]),
+})
+function confirmedChoice(catalog: z.infer<typeof choices>, message: SessionEvent<'user/message'>['data']) {
+  const [part] = message.content
+  if (part?.type !== 'text' || message.content.length !== 1) return
+  let value: unknown
+  try { value = JSON.parse(part.text) } catch { return } // A legacy free-text answer cannot select a catalog entry.
+  const reply = singleAnswer.safeParse(value)
+  if (!reply.success || reply.data.answers[0].id !== catalog.questionId) return
+  const [label] = reply.data.answers[0].selected
+  return catalog.options.find(item => item.label === label)
+}
+
 const work = z.object({
   id: z.string().transform(value => value as ProjectDecisionId),
   callId: z.string().transform(ToolCallId),
   scopeId: z.string().transform(value => value as ExecutionScopeId),
   openingTurn: position.nullable(), openingStep: position.nullable(),
+  choices: choices.optional(),
   reply: z.object({ seq: position.transform(SessionSeq), id: z.string().transform(MessageId), version: position }).nullable(),
   continuedTurn: position.nullable(), awaiting: z.array(tool), terminal: z.boolean(), complete: z.boolean(), needsReview: z.boolean(),
   resumption: z.enum(['automatic', 'paused', 'requested']),
@@ -48,7 +68,9 @@ function nextWork(current: ProjectQuestionWork, state: ProjectWorkIndex, event: 
   if (event.type === 'user/message' && event.surfaceOp === 'append') {
     const source = event.data.source
     if (source.kind === 'user-question-reply' && source.projectDecision?.id === current.id && source.callId === current.callId) {
-      return { ...current, reply: { id: event.data.id, seq: event.seq, version: source.projectDecision.version } }
+      const selected = current.choices && confirmedChoice(current.choices, event.data)
+      return { ...current, reply: { id: event.data.id, seq: event.seq, version: source.projectDecision.version },
+        ...(current.choices && { choices: { ...current.choices, options: selected ? [selected] : [] } }) }
     }
   } else if (event.type === 'project-question/continuation') {
     const link = event.data
@@ -81,6 +103,11 @@ function nextWork(current: ProjectQuestionWork, state: ProjectWorkIndex, event: 
       return { ...current, needsReview: true }
     }
     if (current.continuedTurn === turn) {
+      // A policy stop retires the adopted answer. Only an unresolved external effect
+      // must also hold unrelated future input for review.
+      if (reason.kind === 'aborted' && reason.reason.kind === 'hook') {
+        return { ...current, continuedTurn: null, complete: state.dispatched.length === 0, needsReview: true }
+      }
       const complete = (current.terminal || state.successorSettled) && current.awaiting.length === 0 && (reason.kind === 'completed' || reason.kind === 'interrupted')
       const retryable = reason.kind === 'interrupted' || reason.kind === 'blocked' || reason.kind === 'aborted' || reason.kind === 'error'
       const needsReview = state.dispatched.length > 0 || (!complete && !retryable)
@@ -93,7 +120,7 @@ function nextWork(current: ProjectQuestionWork, state: ProjectWorkIndex, event: 
 
 /** Host-only projection. The committed event sequence points to the exact answer under the original writer. */
 export const projectQuestionProjection = {
-  key: 'projectQuestionWork', stateSchema, stateVersion: 3,
+  key: 'projectQuestionWork', stateSchema, stateVersion: 4,
   init: (_header, inherited) => ({
     inherited, turn: null, step: null, dispatched: [], decisions: [], questionCalls: [], successorSettled: false,
   }),
@@ -115,6 +142,7 @@ export const projectQuestionProjection = {
       decisions: [...state.decisions, {
         id: event.data.decisionId, callId: event.data.callId, scopeId: event.data.scopeId,
         openingTurn: state.turn, openingStep: state.step, reply: null, continuedTurn: null,
+        ...(event.data.choices && { choices: event.data.choices }),
         awaiting: [], terminal: false, complete: false, needsReview: false, resumption: 'automatic',
       }] }
     if (event.type === 'tool/ptc-dispatch' && event.data.name === 'ask_user_question' && !event.data.isError) {

@@ -3,10 +3,28 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { Server as HttpServer } from 'node:http'
 import { Server } from 'node:net'
 import pg from 'pg'
+import { DesktopCoordinator } from '../../src/desktop-coordinator.ts'
 import { LocalLauncher } from '../../src/launcher.ts'
+import { PostgresMaintenanceService } from '../../src/postgres/maintenance-service.ts'
+
+let reported = false
+const heartbeat = PostgresMaintenanceService.prototype.heartbeat
+PostgresMaintenanceService.prototype.heartbeat = async function (...args) {
+  const result = await Reflect.apply(heartbeat, this, args)
+  if (args[3] === undefined) reported = true
+  return result
+}
+const sweep = DesktopCoordinator.prototype.sweep
+DesktopCoordinator.prototype.sweep = function (...args) {
+  if (!reported) throw new Error('Desktop sweep started before the first control heartbeat settled')
+  return Reflect.apply(sweep, this, args)
+}
 
 const listen = Server.prototype.listen
 Server.prototype.listen = function (...args) {
+  if ((args[0] === 8899 || args[0] === 8900) && !reported) {
+    throw new Error('Gateway listener started before the first control heartbeat settled')
+  }
   if (args[0] === 8899) {
     args[0] = 0
     this.once('listening', () => process.send?.({ kind: 'gateway-listening', port: this.address().port }))

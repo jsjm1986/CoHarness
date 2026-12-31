@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { postgresTestDatabaseUrl } from '../postgres-test-database.mjs'
+import { removeFixtureOrganization } from './postgres-fixture-cleanup.mjs'
 
 const [mode, artifactRoot] = process.argv.slice(2)
 assert.ok(mode === 'src' || mode === 'lib'); assert.ok(artifactRoot === undefined || mode === 'lib')
@@ -25,18 +26,6 @@ const { PostgresWorkspaceCatalog } = await import(new URL(`workspace-catalog.${m
 const pool = createPostgresPool(url, { max: 4, application_name: `workbench-computers-${randomUUID()}` })
 const root = await mkdtemp(join(tmpdir(), 'workbench-computers-'))
 let organizationId, gateway, manager, personalIndex, primaryError
-async function removeOrganization(id) {
-  const tables = (await pool.query("SELECT table_name FROM information_schema.columns WHERE table_schema='harness' AND column_name='organization_id' AND table_name<>'organizations'")).rows
-  for (let pass = 0; pass < 12; pass += 1) {
-    let blocked = false
-    for (const { table_name: table } of tables) {
-      try { await pool.query(`DELETE FROM harness."${table.replaceAll('"', '""')}" WHERE organization_id=$1`, [id]) }
-      catch (error) { if (error.code === '23503') blocked = true; else throw error }
-    }
-    if (!blocked) break
-  }
-  await pool.query('DELETE FROM harness.outbox WHERE organization_id=$1', [id]); await pool.query('DELETE FROM harness.organizations WHERE id=$1', [id])
-}
 
 try {
   await runMigrations(pool, process.env.DSH_AUDIT_WORKBENCH_MIGRATIONS ?? fileURLToPath(new URL('../../deploy/postgres/migrations', import.meta.url)))
@@ -175,7 +164,7 @@ finally {
   if (gateway?.listening) await close(() => new Promise((ready, fail) => { gateway.closeAllConnections(); gateway.close(error => error ? fail(error) : ready()) }))
   if (personalIndex !== undefined) await close(() => personalIndex.close())
   if (manager !== undefined) await close(() => manager.stopAll())
-  if (organizationId !== undefined) await close(() => removeOrganization(organizationId))
+  if (organizationId !== undefined) await close(() => removeFixtureOrganization(pool, organizationId))
   await close(() => pool.end()); await close(() => rm(root, { recursive: true, force: true }))
   // oxlint-disable-next-line no-unsafe-finally -- Combine the scenario failure with cleanup failures.
   if (errors.length > 0) throw new AggregateError(primaryError === undefined ? errors : [primaryError, ...errors], 'Workbench computer fixture cleanup failed')

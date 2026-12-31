@@ -61,7 +61,7 @@ const GATE_COPY = {
     environmentsEmpty: '尚未分配可用环境，请联系管理员',
     environmentsRescue: '独立维护入口', environmentsRescueOpen: '进入维护（新标签页）', environmentsRescueFallback: '隧道备用（新标签页）',
     environmentsRescueConsole: '打开独立救援台（新标签页）',
-    environmentsRescueBody: '使用独立认证，不启动或切换受管工作台。请收藏节点地址，主系统故障时直接访问。',
+    environmentsRescueBody: '日常运维和故障救援共用同一条对话。请用独立救援凭据登录并收藏电脑地址，主站离线时可直接打开。',
   },
   en: {
     loginTitle: 'Sign in - COHARNESS', username: 'Username', password: 'Password', signIn: 'Sign in',
@@ -97,7 +97,7 @@ const GATE_COPY = {
     environmentsEmpty: 'No environment is assigned. Contact your administrator.',
     environmentsRescue: 'Independent maintenance', environmentsRescueOpen: 'Enter maintenance (new tab)', environmentsRescueFallback: 'Backup tunnel (new tab)',
     environmentsRescueConsole: 'Open rescue console (new tab)',
-    environmentsRescueBody: 'Sign in independently, without starting or switching a managed workbench. Bookmark node addresses for main-system outages.',
+    environmentsRescueBody: 'Use the same conversation for daily operations and recovery. Sign in with your rescue credential and bookmark the computer’s address for outages.',
   },
 } as const
 
@@ -170,6 +170,46 @@ nav a{margin-right:16px;color:#0071e3;text-decoration:none}
 .card.auth-card{margin:80px auto}
 @media(max-width:480px){main{margin:24px auto;padding:0 12px}.card{padding:20px}.card.auth-card{margin:24px auto}}
 </style></head><body><main>${body}</main></body></html>`
+}
+
+/**
+ * Return one authorized read to the exact independent browser that requested it.
+ * @param node - computer selected by the Gateway's directory.
+ * @param origin - allowlisted HTTPS origin of that computer's maintenance service.
+ * @param language - operator's Gateway language.
+ * @returns a top-level document without embedded credentials or diagnostic data.
+ */
+export function stewardReportPage(node: string, origin: string, language: GatePageLanguage): string {
+  const title = language === 'zh' ? '运维诊断' : 'Maintenance diagnostics'
+  const reading = language === 'zh' ? '正在读取这台电脑的运行情况…' : 'Reading this computer’s status…'
+  const failure = language === 'zh' ? '无法获取在线诊断，请检查主站连接和运维权限。本地对话仍可使用。'
+    : 'Check the main site connection and your maintenance access. The local conversation is still available.'
+  return layout(title, `<section class="card"><h1>${title}</h1>
+<p id="report" data-origin="${escapeHtml(origin)}" data-node="${escapeHtml(node)}" data-error="${failure}">${reading}</p>
+<a class="navigation-action" href="/admin/">${language === 'zh' ? '在线管理' : 'Online administration'}</a></section>
+<script>
+const statusLine = document.getElementById('report')
+const {origin, node, error} = statusLine.dataset
+const source = window.opener
+async function receive(event) {
+  if (event.origin !== origin || event.source !== source || event.data !== 'steward:read') return
+  removeEventListener('message', receive)
+  try {
+    const response = await fetch('/admin/api/steward/diagnostics?dshNode=' + encodeURIComponent(node),
+      {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', redirect:'error'})
+    if (!response.ok) throw new Error()
+    source.postMessage({type:'steward:report', report:await response.json()}, origin)
+    window.close()
+  } catch {
+    statusLine.textContent = error
+    source.postMessage({type:'steward:denied'}, origin)
+  }
+}
+if (source) {
+  addEventListener('message', receive)
+  source.postMessage('steward:ready', origin)
+} else statusLine.textContent = error
+</script>`, '', language)
 }
 
 const AUTH_STYLES = `<style>
@@ -382,6 +422,7 @@ export function shareLandingPage(
     readonly error?: string
     readonly language: GatePageLanguage
     readonly loggedInUsername?: string
+    readonly externalUsername?: string
   },
 ): string {
   const { language, error, token, loggedInUsername } = options
@@ -397,16 +438,21 @@ export function shareLandingPage(
 </style>`
 
   if (info.status !== 'active') {
-    const heading = info.status === 'revoked'
+    const heading = info.status === 'viewer-disabled'
+      ? (en ? 'External account disabled' : '外部账号已停用')
+      : info.status === 'revoked'
       ? (en ? 'Share Revoked' : '该会话分享已被撤销')
       : info.status === 'expired'
-        ? (en ? 'Share Expired' : '该会话分享已过期')
+        ? (en ? 'Share expired' : '该会话分享已过期')
         : info.status === 'disabled'
           ? (en ? 'Session Sharing Disabled' : '外部会话分享已停用')
           : (en ? 'Share Link Unavailable' : '分享链接无效或已失效')
-    const detail = en
-      ? 'This time-bounded session link can no longer be opened. Ask the sharer to create a new link if needed.'
-      : '此协作分享已结束或无效。如需继续访问，请联系分享人重新发起协作分享。'
+    const detail = info.status === 'viewer-disabled'
+      ? (en ? 'Contact the administrator to restore access. You will need to sign in again.' : '如需继续访问，请联系管理员恢复账号，然后重新登录。')
+      : info.status === 'expired'
+        ? (en ? 'The link has expired. Ask the person who shared it for a new one.' : '链接已到期。如需继续访问，请联系分享人。')
+        : (en ? 'This time-bounded session link can no longer be opened. Ask the sharer to create a new link if needed.'
+          : '此协作分享已结束或无效。如需继续访问，请联系分享人重新发起协作分享。')
     return layout(title, `<div class="card auth-card" style="max-width:420px">
 <div class="brand">${BRAND_LOCK}</div>
 <h1>${escapeHtml(heading)}</h1>
@@ -443,10 +489,9 @@ ${info.label ? `<div><strong>${en ? 'Note:' : '备注：'}</strong> ${escapeHtml
   let actionHtml = ''
   if (info.audience === 'guest') {
     actionHtml = `<form method="post" action="${escapeHtml(actionUrl)}">
-<label class="auth-field"><span>${en ? 'Display name (optional)' : '访客昵称（可选）'}</span><input name="guestName" maxlength="64" placeholder="${en ? 'External Guest' : '例如：外部协作者'}"></label>
 ${info.hasPasscode ? `<label class="auth-field"><span>${en ? 'Access passcode' : '访问口令'}</span><input name="passcode" type="password" maxlength="128" required></label>` : ''}
 <p><button class="auth-submit" type="submit">${en ? 'Enter Shared Session' : '进入协作分享会话'}</button></p>
-</form>`
+</form>${options.externalUsername && token ? visitorLogout('/s/' + token, options.externalUsername, en) : ''}`
   } else if (loggedInUsername === undefined) {
     const returnTo = token ? `/s/${encodeURIComponent(token)}` : '/'
     actionHtml = `<p class="muted">${escapeHtml(en
@@ -474,4 +519,47 @@ ${meta}
 ${riskBox}
 ${actionHtml}
 </div>`, styles, language)
+}
+
+/** The same two fields cover first registration and returning visitors on a live link.
+ * @param path - Validated local guest link to reopen after authentication.
+ * @param language - Browser language.
+ * @param problem - Optional authentication failure.
+ * @returns A credential form with no shared metadata.
+ */
+export function visitorLoginPage(path: string, language: GatePageLanguage, problem?: 'invalid' | 'taken' | 'busy' | 'denied'): string {
+  const en = language === 'en'
+  const title = en ? 'Access a shared link' : '访问分享链接'
+  const errors = en ? {
+    invalid: 'Use 2–40 letters, numbers, dots, underscores or hyphens and at least 8 password characters.',
+    taken: 'That name is unavailable. Sign in if it is yours, or choose another name.',
+    busy: 'Too many attempts. Try again later.', denied: 'Check your username and password or contact the administrator.',
+  } : {
+    invalid: '用户名限 2 到 40 个字，可用文字、数字、点、下划线和短横线。密码至少 8 位。',
+    taken: '此用户名不可用。如果是你的账号，请直接登录，或换一个名字。',
+    busy: '尝试次数过多，请稍后再试。', denied: '请检查用户名和密码，或联系管理员。',
+  }
+  return layout(title, `<div class="card auth-card" style="max-width:412px">
+<div class="brand">${BRAND_LOCK}</div><h1>${title}</h1>
+<p class="muted">${en ? 'Register once to open shared links. Administrators can see your username, what you opened and when.' : '首次登记后即可访问。管理员可以查看你的用户名、访问内容和时间。'}</p>
+${problem ? `<p class="error" role="alert">${errors[problem]}</p>` : ''}
+<form method="post" action="/external/session">
+<input type="hidden" name="returnTo" value="${escapeHtml(path)}">
+<label class="auth-field"><span>${en ? 'External username' : '外部用户名'}</span><input name="username" minlength="2" maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+<label class="auth-field"><span>${en ? 'Password (8 or more characters)' : '密码（至少 8 位）'}</span><input name="password" type="password" minlength="8" maxlength="1024" autocomplete="current-password" required></label>
+<p><button class="auth-submit" name="identity" value="register">${en ? 'Register and open' : '登记并打开'}</button></p>
+<p style="text-align:center;margin:0"><button style="background:transparent;color:#0461bf;font-weight:500" name="identity" value="login">${en ? 'Already registered? Sign in' : '已登记，直接登录'}</button></p>
+</form>
+<p style="text-align:center;margin:0"><a style="color:#565d67;font-size:14px" href="/login?returnTo=${encodeURIComponent(path)}">${en ? 'Sign in with an internal account' : '使用内部账号登录'}</a></p></div>`, AUTH_STYLES,language)
+}
+
+/** External browser sign-out control. It never signs out an ordinary member.
+ * @param path - Validated original link.
+ * @param username - Verified external account name.
+ * @param en - English UI.
+ * @returns Escaped form.
+ */
+export function visitorLogout(path: string, username: string, en: boolean): string {
+  return `<form action="/external/logout" method="post"><input type="hidden" name="returnTo" value="${escapeHtml(path)}">
+    <button style="background:transparent;color:#616670;font-size:14px" type="submit">${escapeHtml(username)} · ${en ? 'Sign out' : '退出登录'}</button></form>`
 }

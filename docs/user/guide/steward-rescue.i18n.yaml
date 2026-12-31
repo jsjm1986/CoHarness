@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/steward-rescue.md
 document:
-  en: 484f151587bb839450baf939784d6f7dc3949e64
-  zh: 3465f99e5b4971b507ea7e0cd5bd34cd045ccf4d
+  en: 4915db07ad3142ac16ba322f6d040ef0485f19d6
+  zh: f2b8cbd7df96ff35cdb573438dd36e6decd8744a
 /run-an-independent-maintenance-service-on-each-computer:
   en: 1bb358e54984c23f
   zh: fd4914e03b52f9c3
 /run-an-independent-maintenance-service-on-each-computer/summary:
-  en: e0dfc3d9a0ae2a5d
-  zh: f2c7c14437823058
+  en: 1a173dd74c301b7b
+  zh: 1276a70087736f70
 /run-an-independent-maintenance-service-on-each-computer/table-of-contents:
   en: b073280267a33cd1
   zh: 9b9695ed1cba521b
@@ -18,14 +18,14 @@ document:
   en: 1e6291ab57053080
   zh: 60a3fcc3b5fc12b8
 /run-an-independent-maintenance-service-on-each-computer/generate-service-files:
-  en: 371fe7be4a03e9aa
-  zh: 40aecbf62c07b633
+  en: 946c48f59f8d1c65
+  zh: a762bb1f63d06bcd
 /run-an-independent-maintenance-service-on-each-computer/configure-independent-access:
-  en: 72273683b2609ac2
-  zh: 319b546fbfc5805d
+  en: 92e69c2a08012e68
+  zh: d1d8c0e5713ca2b8
 /run-an-independent-maintenance-service-on-each-computer/advertise-the-entry:
-  en: aa2a4d38179096b1
-  zh: f2510f084b6f5f16
+  en: a5e92b9be95ac385
+  zh: fda73ed7c4ebdc10
 /run-an-independent-maintenance-service-on-each-computer/verify-and-operate:
-  en: 83998b9f668c9a11
-  zh: e5fb8a9b3a966c79
+  en: a7420e159aadabd0
+  zh: 087697875e4d40ef

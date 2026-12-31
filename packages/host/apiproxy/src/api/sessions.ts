@@ -600,6 +600,8 @@ export interface SessionsApi {
     requestId?: RpcId
     /** Require a recoverable, durably flushed admission receipt. */
     durable?: true
+    /** Authorize a separate, read-only consultation fork at this source. */
+    consultFrom?: SessionId
   }>, observe?: PromptAdmissionObserver):
   Promise<RpcResponse<{ accepted: true }>>
 

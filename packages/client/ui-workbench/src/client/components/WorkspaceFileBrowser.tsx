@@ -1,6 +1,6 @@
 /** Session-scoped Workspace directory browser used by the Workbench. */
 import { useEffect, useRef, useState } from 'react'
-import { Button, IconBrowseOutline16, IconDownloadOutline16, IconPlusOutline16, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconShareOutline16, IconBrowseOutline16, IconDownloadOutline16, IconPlusOutline16, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceFileEntry } from '@deepseek-ai/dsh-api-remotes/client'
 import type { WorkspaceResourceOpenRequest, WorkspaceResourceTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import { runtimeTargetKey, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
@@ -27,13 +27,14 @@ export type UploadWorkspaceFile = (owner: WorkspaceBrowserOwner, directory: stri
  * @returns a modal directory browser.
  */
 export function WorkspaceFileBrowser({
-  sessionId, runtimeTarget, cwd, list, open, insert, download, saveToDocuments, upload, close, labels,
+  sessionId, runtimeTarget, cwd, list, open, insert, download, share, saveToDocuments, upload, close, labels,
 }: {
   sessionId: import('@deepseek-ai/dsh-client-connection/client').SessionId
   runtimeTarget: WorkspaceResourceTarget
   cwd?: string | undefined
   insert?: InsertWorkspaceFile | undefined
   download?: DownloadWorkspaceFile | undefined
+  share?: SaveWorkspaceFileToDocuments | undefined
   saveToDocuments?: SaveWorkspaceFileToDocuments | undefined
   upload?: UploadWorkspaceFile | undefined
   list: ListWorkspaceDirectory
@@ -53,6 +54,8 @@ export function WorkspaceFileBrowser({
     insert?: string
     insertFailure?: string
     download?: string
+    downloadFailed?: string
+    share?: string
     saveToDocuments?: string
     upload?: string
     uploading?: string
@@ -115,10 +118,8 @@ export function WorkspaceFileBrowser({
         await upload(owner, path, file, controller.signal)
       }
       if (!controller.signal.aborted) setReload(value => value + 1)
-    } catch (cause: unknown) {
-      if (!controller.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : (labels.uploadFailed ?? labels.error))
-      }
+    } catch {
+      if (!controller.signal.aborted) setError(labels.uploadFailed ?? labels.error)
     } finally {
       if (uploadAbort.current === controller) {
         uploadAbort.current = null
@@ -216,11 +217,15 @@ export function WorkspaceFileBrowser({
             {entry.type === 'file' && download !== undefined && labels.download !== undefined && (
               <Button size="sm" aria-label={`${labels.download} ${entry.name}`}
                 onClick={() => {
-                  void download(ownerOf(), entry).catch((cause: unknown) => {
-                    setError(cause instanceof Error ? cause.message : labels.error)
-                  })
+                  setError(undefined)
+                  void download(ownerOf(), entry).catch(() => { setError(labels.downloadFailed ?? labels.error) })
                 }}>
                 <IconDownloadOutline16 size={14} />
+              </Button>
+            )}
+            {entry.type === 'file' && share && labels.share && (
+              <Button size="sm" aria-label={labels.share + ' ' + entry.name} title={labels.share} onClick={() => { share(ownerOf(), entry) }}>
+                <IconShareOutline16 size={14} />
               </Button>
             )}
             {entry.type === 'file' && saveToDocuments !== undefined && labels.saveToDocuments !== undefined && (

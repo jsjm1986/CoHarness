@@ -1,8 +1,21 @@
-Work with the Build verification chat to verify the release build and integration tests.
+Ask the Build verification chat to run the release build and integration tests.
 - text: Task from another chat Report build status
-- text: Message from another agent Which branch should I check?
+- text: Reply from another chat Which branch should I check?
 - text: Task from another chat Check the release branch
-- text: Message from another agent Build passed on release
+- text: Reply from another chat Build passed on release
 - text: Task from another chat Verify the integration tests on that branch too
-- text: Message from another agent All 36 integration tests passed on release
-- switch "Enable cross-chat messaging"
+- text: Reply from another chat All 36 integration tests passed on release
+- group "Cross-chat messaging":
+  - link "User guide":
+    - /url: /assets/help/cross-chat.html
+  - text: Enable cross-chat messaging Questions use a read-only side conversation. Name a chat and request a change to send work to its main conversation. By default, only your chats in this workspace can work together.
+  - switch "Enable cross-chat messaging"
+  - status: Messaging is off in this space. Your other settings are saved for when you turn it back on.
+  - heading "Who else can your agent contact?" [level=3]
+  - text: My chats in other workspaces For example, connect Frontend and Backend within the same space.
+  - switch "My chats in other workspaces" [checked]
+  - heading "When to stop" [level=3]
+  - text: Automatic rounds A request and reply count as one round. The lower limit applies. Device queues and handoffs do not count.
+  - spinbutton "Automatic rounds": "2"
+  - text: Ask for approval at the limit Both sides must opt in. Approval lifts the limit for this task only. Turn off to stop.
+  - switch "Ask for approval at the limit"

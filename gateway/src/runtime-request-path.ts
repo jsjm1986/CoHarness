@@ -233,7 +233,7 @@ export function isRuntimeStreamControlRequest(pathname: string, method: string |
  * @returns whether this is a resource completion request.
  */
 export function isRuntimeResourceCompletionRequest(pathname: string, method: string | undefined): boolean {
-  return pathname === '/internal/runtime/resources/finish' && method === 'POST'
+  return method === 'POST' && (pathname === '/internal/runtime/resources/finish' || pathname === '/internal/runtime/shared-resources/finish')
 }
 
 /**

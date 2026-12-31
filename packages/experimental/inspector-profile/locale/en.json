@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Developer Tools",
-    "description": "Inspect sessions, chat messages and the Node.js backend. Enabling this plugin starts local diagnostics and captures unredacted Host fetch traffic even with the panel closed."
+    "description": "Inspect sessions. Only standalone runtimes allow debugging and log unredacted Host fetch traffic even with the panel closed."
   }
 }

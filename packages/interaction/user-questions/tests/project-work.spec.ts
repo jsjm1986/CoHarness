@@ -14,7 +14,7 @@ const callId = ToolCallId('ask')
 const sibling = ToolCallId('sibling')
 const scopeId = 'original-scope' as ExecutionScopeId
 
-async function original() {
+async function original(choices?: SessionEvent<'project-question/opened'>['data']['choices']) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
@@ -24,18 +24,43 @@ async function original() {
   const session = ctx.sessions.create(SessionId('original-project'))
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 })
-  session.append('project-question/opened', { decisionId, callId, questions: [{ id: 'when', question: 'When?' }], scopeId })
+  session.append('project-question/opened', { decisionId, callId, questions: [{ id: 'when', question: 'When?' }], scopeId, ...(choices && { choices }) })
   return { ctx, session, log }
 }
 
-function answer(session: Session): SessionEvent<'user/message'> {
+function answer(session: Session, content: SessionEvent<'user/message'>['data']['content'] = [{ type: 'text', text: 'Monday' }]): SessionEvent<'user/message'> {
   session.append('step/end', { turn: 1, step: 1 })
   session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   return session.append('user/message', createUserMessage({
     source: { kind: 'user-question-reply', callId, outcome: 'answered', projectDecision: { id: decisionId, version: 2 } },
-    content: [{ type: 'text', text: 'Monday' }],
+    content,
   }), { surfaceOp: 'append' })
 }
+
+it.each([
+  [{ id: 'when', selected: ['East — idle'] }, 1],
+  [{ id: 'when', selected: ['East'] }, 0],
+  [{ id: 'other', selected: ['East — idle'] }, 0],
+  [{ id: 'when', selected: [], custom: 'East — idle' }, 0],
+  [{ id: 'when', selected: ['East — idle', 'West'] }, 0],
+] as const)('retains only an exact single adopted choice for %j', async (response, count) => {
+  const { session, log } = await original({ kind: 'browser-profile', questionId: 'when', options: [
+    { label: 'East — idle', name: 'East', scope: 'system', id: decisionId, description: { en: 'Available', zh: '空闲' } },
+  ] })
+  answer(session, [{ type: 'text', text: JSON.stringify({ kind: 'answer_to_pending_question', answers: [response] }) }])
+  expect(log.read(session).get(decisionId)?.choices?.options).toHaveLength(count)
+})
+
+it.each(['legacy text', 'multiple parts'])('records the reply without confirming a catalog choice for %s', async (kind) => {
+  const label = 'East'
+  const { session, log } = await original({ kind: 'browser-profile', questionId: 'when', options: [
+    { label, name: label, scope: 'system', id: decisionId, description: { en: 'Available', zh: '空闲' } },
+  ] })
+  const text = JSON.stringify({ kind: 'answer_to_pending_question', answers: [{ id: 'when', selected: [label] }] })
+  const reply = answer(session, kind === 'legacy text' ? [{ type: 'text', text: label }]
+    : [{ type: 'text', text }, { type: 'text', text: 'Cancel' }])
+  expect(log.read(session).get(decisionId)).toMatchObject({ reply: { seq: reply.seq }, choices: { options: [] } })
+})
 
 function modelAnswer(session: Session, turn: number, content = 'Work finished.') {
   const message = createAssistantMessage({ source: { provider: 'fixture', model: 'fixture' }, content: [{ type: 'text', text: content }] })
@@ -92,6 +117,20 @@ it.each([
   session.append('tool/call', { turn: 3, step: 1, name: 'fixture_effect', callId: sibling, arguments: '{}' })
   session.append('turn/end', { turn: 3, reason })
   expect(log.read(session).get(decisionId)).toMatchObject({ complete: false, needsReview: true })
+})
+
+it.each([false, true])('retires a policy-stopped answer and holds only an unresolved call (pending %s)', async (pending) => {
+  const { session, log } = await original()
+  const reply = answer(session)
+  session.append('turn/start', { turn: 2 })
+  session.append('project-question/continuation', { decisionId, version: 2, adoptedEventSeq: reply.seq, turn: 2 })
+  session.append('step/start', { turn: 2, step: 1 })
+  session.append('tool/call', { turn: 2, step: 1, name: 'browser_profile_use', callId: sibling, arguments: '{}' })
+  if (!pending) session.append('tool/result', {
+    turn: 2, step: 1, message: createToolResultMessage({ callId: sibling, isError: true, content: [] }),
+  }, { surfaceOp: 'append' })
+  session.append('turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'Authority withdrawn' } } })
+  expect(log.read(session).get(decisionId)).toMatchObject({ complete: !pending, needsReview: true, continuedTurn: null })
 })
 
 it('keeps an explicit stop through replay until the project accepts a fresh human message', async () => {

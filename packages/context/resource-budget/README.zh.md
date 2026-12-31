@@ -33,6 +33,8 @@ kind: "package-reference"
 <a id="remote-coordination"></a>
 ## 远程协调
 
+Schedule 每次用 `reserveShared` 申请整组声明资源。调用方在请求模型前等待，持有期间监听竞争，轮次和关联作业结束后才释放。托管宿主不能在服务撤下后切换到私有队列。
+
 `./wire` 入口校验操作引用、来源、资源状态、完成报告和已提交的节点策略。UUID 在比较前规范化。请求只能携带 Session／scope 引用、签名 principal 或明确的 Runtime 基础设施来源，禁止指定操作者和项目编号。每批轮询最多包含 512 个精确操作引用，HTTP 消息不超过 64 KiB。
 
 `RESOURCE_ACTIVE_MODEL_CHECK_HEADER` 指定精确模型状态查询的可选提示。`RESOURCE_QUALIFIED_GRANT_HEADER` 标记在预留事务内复核通过的即时个人许可。`RESOURCE_CHANGE_CURSOR_HEADER` 在排队的状态请求之间传递协调器的不透明变更游标。已保存的操作和当前权限决定是否许可。`RESOURCE_GRANT_AGE_HEADER` 报告获得额度时的排队耗时。

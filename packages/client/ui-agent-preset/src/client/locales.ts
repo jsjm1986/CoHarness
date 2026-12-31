@@ -21,6 +21,7 @@ export type AgentPresetSettingsKey =
   | 'composition' | 'copyYaml' | 'copiedYaml' | 'downloadYaml' | 'saveToDocuments' | 'cancel' | 'close' | 'retry'
   | 'copyTitle' | 'copyIntro' | 'create' | 'creating' | 'creatorDraft'
   | 'createPlugin' | 'createPluginDescription' | 'createPluginChecking' | 'createPluginUnavailable' | 'createPluginMissing'
+  | 'pluginFromChat' | 'pluginDraftPrompt' | 'pluginDraftFailed' | 'pluginDraftUnavailable'
   | 'openLocation' | 'showLocation' | 'revealedPathLabel'
   | 'idRequired' | 'idInvalid' | 'idTaken'
   | 'deleteTitle' | 'deleteDescription' | 'deleteConfirm' | 'deleting'
@@ -99,6 +100,10 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   creating: 'Creating…',
   creatorDraft: 'Draft a custom preset with Creator mode',
   createPlugin: 'Let the agent create a plugin',
+  pluginFromChat: 'Create plugin from chat',
+  pluginDraftPrompt: 'In a new folder, draft a reusable plugin for the workflow verified in this chat. Include a usage example. Omit secrets and personal paths. Do not install, publish or rerun the task.',
+  pluginDraftUnavailable: 'Creator mode unavailable',
+  pluginDraftFailed: 'Could not prepare draft. Retry',
   createPluginDescription: 'Enter Creator mode and make your own DSH plugin',
   createPluginChecking: 'Checking whether Creator mode is available',
   createPluginUnavailable: 'Temporarily unavailable. Reopen this menu to retry',
@@ -191,6 +196,10 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   creating: '正在创建…',
   creatorDraft: '用「创造模式」创作自定义预设',
   createPlugin: '让 Agent 创建插件',
+  pluginFromChat: '从对话创建插件',
+  pluginDraftPrompt: '请在新目录里把这条对话跑通的流程写成可复用的插件草稿，附上使用示例。去掉密钥和个人路径，先不安装、发布或重跑原任务。',
+  pluginDraftUnavailable: '当前无法使用创造模式',
+  pluginDraftFailed: '草稿准备失败，点击重试',
   createPluginDescription: '进入创造模式，制作属于你的 DSH 插件',
   createPluginChecking: '正在确认创造模式是否可用',
   createPluginUnavailable: '暂时不可用，请重新打开菜单重试',

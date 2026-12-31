@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-07-24-web-gui-browser-e2e-lane.md
 document:
-  en: 11b1f6ac63fdbfac692ae3d681f723a86621a78f
-  zh: 940bee3344e6e173353173340c5b4d1aa60f0535
+  en: 406d326fc5b46e8181e0db68ebf1bd7d784bd8e3
+  zh: a6822eb6f438a0dca95c4a1d69ab18fa78d0fc2e
 /agent-note-keyless-browser-e2e-lane-for-the-web-gui:
   en: acbf72f6a3c5bea9
   zh: 4d655027ac2b78db
@@ -18,8 +18,8 @@ document:
   en: 26034af48758bda3
   zh: 69f6a035565ad5e0
 /agent-note-keyless-browser-e2e-lane-for-the-web-gui/decision/determinism-rules:
-  en: ebca36f1d4918d10
-  zh: 9b17216d95f25e5b
+  en: 835a48264cd6d63d
+  zh: e237ee28a497cb1a
 /agent-note-keyless-browser-e2e-lane-for-the-web-gui/decision/expected-outputs:
   en: 9e1d8a184a525b5f
   zh: 813c3a84c8c8559d

@@ -1,13 +1,15 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 
+import { parseSessionFixtureName, sessionFixtureFiles } from '../packages/test-support/session-snapshot/src/session-files.ts'
+import { ACP_ROOT, webRecordingInputs } from './web-recording-inputs.ts'
 import { consumerReasons, verifyConsumerReferences } from './ci-consumer-relations.ts'
 import { classifyCiPrProofs } from './ci-pr-proofs.ts'
 import scopePolicy from './ci-scope-policy.json' with { type: 'json' }
 import {
-  exactScenarioFiles, expandPackageGroups, loadWebTestPolicy, scanGoldenOwners,
-  verifiedWebScenarioFiles, WEB_TESTS_ROOT, type WebTestPolicy,
+  exactScenarioFiles, expandPackageGroups, focusedScenarioFiles, loadWebTestPolicy, requiresAdminAssets, scanGoldenOwners,
+  verifiedWebScenarioFiles, webGoldenDirectory, WEB_EXPECTED_ROOT, WEB_TESTS_ROOT, type WebTestPolicy,
 } from './web-test-policy.ts'
 
 /** The expensive pull-request CI lanes that a scope decision controls. */
@@ -90,10 +92,15 @@ function isScopedPath(path: string): boolean {
  * never discovers or executes. Excludes `.spec.{ts,tsx}` and shared `.ts`
  * helpers that unit specs can import.
  */
-function isWebBrowserScenarioOrGoldenPath(path: string, webPolicy: WebTestPolicy): boolean {
+function isWebBrowserScenarioOrGoldenPath(
+  path: string,
+  webPolicy: WebTestPolicy,
+  goldenOwners: ReadonlyMap<string, readonly string[]>,
+): boolean {
   if (!path.startsWith(WEB_TESTS_ROOT)) return false
   const relative = path.slice(WEB_TESTS_ROOT.length)
   if (relative.startsWith('snapshots/')) return true
+  if (path.startsWith(WEB_EXPECTED_ROOT)) return Array.isArray(routeWebTestPath(path, webPolicy, goldenOwners))
   return Object.hasOwn(webPolicy.scenarios, relative)
 }
 
@@ -102,11 +109,12 @@ const DEPENDENCY_PATH = /(^|\/)(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.
 
 /**
  * Documentation records and agent notes, which no lane's inputs depend on.
- * Golden payloads under any snapshot tree or named `*.expected.md` are test data:
+ * Web expectations, snapshot trees and files named `*.expected.md` hold test data:
  * their `.md` extension must not read as documentation, or a golden-only diff
  * would skip every lane.
  */
 function isInertPath(path: string): boolean {
+  if (path.startsWith(WEB_EXPECTED_ROOT)) return false
   if (/(?:^|\/)snapshots\//.test(path) || /\.expected\.(?:md|jsonl?|txt|html)$/.test(path)) return false
   return policy.inertPrefixes.some(prefix => path.startsWith(prefix))
     || path.endsWith('.md')
@@ -215,10 +223,9 @@ function routeWebTestPath(
   const relative = path.slice(WEB_TESTS_ROOT.length)
   const scenarioGroup = policy.scenarios[relative]
   if (scenarioGroup !== undefined) return [relative]
-  const golden = /^snapshots\/([^/]+)\//.exec(relative)
-  if (golden !== null) {
-    const directory = golden[1]
-    const owners = directory === undefined ? undefined : goldenOwners.get(directory)
+  const directory = webGoldenDirectory(path)
+  if (directory !== undefined) {
+    const owners = goldenOwners.get(directory)
     if (owners === undefined || owners.length === 0) return 'full'
     for (const owner of owners) {
       const group = policy.scenarios[owner]
@@ -341,6 +348,50 @@ export function clientSurfacePackages(root: string): ReadonlySet<string> {
   return packages
 }
 
+/** A changed child can also invalidate the directory's role numbering before the parent is opened. */
+function affectsRole(root: string, file: string, path: string): boolean {
+  const folder = posix.dirname(file)
+  if (folder !== posix.dirname(path)) return false
+  const role = parseSessionFixtureName(posix.basename(file))
+  const changed = parseSessionFixtureName(posix.basename(path))
+  if (!role || !changed) return false
+  if (role.index === changed.index) return true
+  const names = readdirSync(resolve(root, folder))
+  try {
+    sessionFixtureFiles(names)
+  } catch {
+    // Preflight must report invalid role inventories to every reader of this directory.
+    return true
+  }
+  return false
+}
+
+/**
+ * Add readers of the changed generations to the historical file triggers.
+ * @param root - Source checkout with the policy, scenarios and recording directories.
+ * @param paths - Repository-relative changed files, including deleted generations.
+ * @returns The checked policy with all affected recording readers for this diff.
+ */
+export function loadWebRecordingPolicy(root: string, paths: readonly string[]): WebTestPolicy {
+  const policy = loadWebTestPolicy(root)
+  // Unknown repository corpus files already require a full run. Never narrow that fallback.
+  const changed = paths.filter(path => path.endsWith('.jsonl') && (path.startsWith(ACP_ROOT + '/')
+    || path.startsWith('snapshots/') && Object.hasOwn(policy.sharedInputs, path)))
+  if (!changed.length) return policy
+  const sharedInputs = { ...policy.sharedInputs }
+  for (const scenario of Object.keys(policy.scenarios)) {
+    const text = readFileSync(resolve(root, WEB_TESTS_ROOT, scenario), 'utf8')
+    if (!text.includes(ACP_ROOT) && !text.includes('snapshots/web/')) continue
+    for (const { file, mode } of webRecordingInputs(scenario, text)) {
+      for (const path of changed) {
+        if (file !== path && (mode !== 'role' || !affectsRole(root, file, path))) continue
+        sharedInputs[path] = [...new Set([...(sharedInputs[path] ?? []), scenario])]
+      }
+    }
+  }
+  return { ...policy, sharedInputs }
+}
+
 /**
  * Classify a pull-request diff for the CI lane selector.
  *
@@ -359,8 +410,8 @@ export function classifyCiPrScope(
   paths: readonly string[],
   _diff: string,
   clientPackages: ReadonlySet<string> = new Set(),
-  policy: WebTestPolicy = loadWebTestPolicy(resolve(import.meta.dirname, '..')),
-  goldenOwners: ReadonlyMap<string, readonly string[]> = scanGoldenOwners(resolve(import.meta.dirname, '..')),
+  policy: WebTestPolicy = loadWebRecordingPolicy(resolve(import.meta.dirname, '..'), paths),
+  goldenOwners: ReadonlyMap<string, readonly string[]> = scanGoldenOwners(resolve(import.meta.dirname, '..'), paths),
 ): CiPrScope {
   const changedSourceFiles = paths.filter(path => /^packages\/[^/]+\/[^/]+\/src\//.test(path))
   const changedPackageFiles = paths.filter(path => path.endsWith('/package.json') || path === 'package.json' || path === 'pnpm-lock.yaml')
@@ -388,12 +439,13 @@ export function classifyCiPrScope(
   // exempt, because it holds the gate runner every lane invokes and the fixture
   // generator the snapshot lane consumes.
   const adminBrowserInput = paths.some(path => isAdminUiPath(path) && Object.hasOwn(policy.sharedInputs, path))
-  const webBrowserTestInput = paths.some(path => isWebBrowserScenarioOrGoldenPath(path, policy))
+  const isBrowserInput = (path: string) => isWebBrowserScenarioOrGoldenPath(path, policy, goldenOwners)
+  const webBrowserTestInput = paths.some(isBrowserInput)
   const onlyAdminSharedInputs = paths.every(path => !Object.hasOwn(policy.sharedInputs, path) || isAdminUiPath(path))
   const nodeLanesUnreachable = !modelInput && (!sharedWebInput || onlyAdminSharedInputs) && paths.length > 0
     && paths.every(path => isInertPath(path) || path.startsWith('python/') || path.startsWith(scopePolicy.adminUiPrefix)
       || isAndroidNodeUnreachablePath(path)
-      || isWebBrowserScenarioOrGoldenPath(path, policy))
+      || isBrowserInput(path))
   // The runtime wheel executes the TypeScript loop and Session protocol too.
   const pythonLanesReachable = reasons.python.length > 0 || paths.some(path => path.startsWith('python/') || DEPENDENCY_PATH.test(path))
   const snapshotModeFromWeb: Record<WebVerificationPlan['mode'], CiPrScope['snapshotMode']> = {
@@ -438,7 +490,7 @@ export function classifyCiPrScope(
     && !modelInput
     && runtimePaths.every(path =>
       (isScopedPath(path) && isKnownScopedPackagePath(path))
-      || isWebBrowserScenarioOrGoldenPath(path, policy))
+      || isBrowserInput(path))
     && packages.length > 0
     && packages.length <= MAX_SCOPED_PACKAGES
   if (scoped) return {
@@ -483,6 +535,8 @@ export interface CiPrScopePlans {
   readonly executionSource: 'candidate'
   readonly candidate: CiPrScope
   readonly execution: CiPrScope
+  /** Install Admin dependencies for full runs or selected scenarios that open the Admin application. */
+  readonly webAdminBuild: boolean
 }
 
 /**
@@ -505,16 +559,19 @@ export function resolveCiPrScopePlans(
     throw new Error('ci-pr-scope: DSH_CI_SCOPE_POLICY must be omitted or candidate; the temporary shadow baseline has been retired')
   }
   verifyConsumerReferences(root)
-  const webPolicy = loadWebTestPolicy(root)
+  const webPolicy = loadWebRecordingPolicy(root, paths)
   verifiedWebScenarioFiles(root, webPolicy)
   const clients = clientSurfacePackages(root)
-  const owners = scanGoldenOwners(root)
+  const owners = scanGoldenOwners(root, paths)
   const candidate = classifyCiPrScope(paths, diff, clients, webPolicy, owners)
   return {
     policy,
     executionSource: 'candidate',
     candidate,
     execution: candidate,
+    webAdminBuild: candidate.snapshotMode === 'full' || (candidate.snapshotMode === 'focused'
+      && requiresAdminAssets(webPolicy, candidate.webScenarios.length > 0
+        ? candidate.webScenarios : focusedScenarioFiles(webPolicy, candidate.webGroups))),
   }
 }
 
@@ -585,6 +642,7 @@ function main(): void {
     `snapshot_mode=${result.snapshotMode}`,
     `web_groups=${result.webGroups.join(',')}`,
     `web_scenarios=${JSON.stringify(result.webScenarios)}`,
+    `web_admin_build=${String(plans.webAdminBuild)}`,
     `compat_mode=${result.compatMode}`,
     `python_mode=${result.pythonMode}`,
     `windows_mode=${result.windowsMode}`,

@@ -183,8 +183,8 @@ describe('Gateway document transfer broker', () => {
     ['text/html', true, "'none'", 'inline'],
     ['image/svg+xml', true, "'none'", 'inline'],
     ['text/plain', true, "'none'", 'inline'],
-    ['application/pdfx', true, "'none'", 'attachment'],
-    ['application/octet-stream', true, "'none'", 'attachment'],
+    ['application/pdfx', true, "'none'", 'unsupported'],
+    ['application/octet-stream', true, "'none'", 'unsupported'],
   ] as const)('keeps type-specific scope framing for %s with inline=%s', async (mediaType, inline, ancestors, disposition) => {
     const runtime = fixture()
     const operationRef = vi.fn(async () => {})
@@ -206,6 +206,15 @@ describe('Gateway document transfer broker', () => {
       user: USER, request: request as never, pathname: '/api/documents/scope/content',
       operation: 'content', scope: { kind: 'project', projectId: 41 }, signal: new AbortController().signal,
     })
+    if (disposition === 'unsupported') {
+      expect(response?.status).toBe(415)
+      expect(response?.headers.has('content-disposition')).toBe(false)
+      expect(await response?.text()).toBe('')
+      expect(operationRef.mock.calls).toEqual([
+        [{ kind: 'project', id: 41 }, 1, 2], [{ kind: 'project', id: 41 }, -1, 2],
+      ])
+      return
+    }
     expect(response?.headers.get('content-security-policy')).toBe(
       `default-src 'none'; img-src 'self' data:; frame-ancestors ${ancestors}; sandbox`,
     )

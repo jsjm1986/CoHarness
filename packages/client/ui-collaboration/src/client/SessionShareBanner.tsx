@@ -161,6 +161,8 @@ export function SessionShareOverlay({
     }
   }, [shares.isShareView])
 
+  const notice = shares.shareViewStatus === 'error' ? 'unavailable'
+    : shares.denial === 'viewer-disabled' ? 'disabled' : shares.denial ?? 'ended'
   const activeSessionId = shares.shareViewStatus === 'active' ? shares.shareContext?.sessionId : undefined
   useEffect(() => {
     if (activeSessionId === undefined || openedSessionRef.current === activeSessionId) return
@@ -245,7 +247,7 @@ export function SessionShareOverlay({
       {shares.isShareView && (shares.shareViewStatus === 'expired' || shares.shareViewStatus === 'error') && (
         <Modal
           open
-          title={shares.shareViewStatus === 'error' ? t('share.external.unavailableTitle') : t('share.external.expiredTitle')}
+          title={t(`share.external.${notice}Title`)}
           closeLabel={t('manager.close')}
           onClose={() => { void handleLeave() }}
           footer={(
@@ -258,7 +260,7 @@ export function SessionShareOverlay({
           )}
         >
           <div className={css.expiredBody}>
-            <p>{shares.shareViewStatus === 'error' ? t('share.external.unavailableBody') : t('share.external.expiredBody')}</p>
+            <p>{t(`share.external.${notice}Body`)}</p>
           </div>
         </Modal>
       )}

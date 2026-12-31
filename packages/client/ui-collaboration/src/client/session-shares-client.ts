@@ -128,6 +128,7 @@ export interface SessionShareDialogTarget {
 /** Immutable snapshot published by {@link SessionSharesClient}. */
 export interface SessionSharesSnapshot {
   readonly isShareView: boolean
+  readonly denial?: 'revoked' | 'viewer-disabled' | 'expired'
   readonly shareViewStatus: 'idle' | 'loading' | 'active' | 'expired' | 'error'
   readonly shareContext?: ExternalShareContext
   readonly policy?: SessionSharePolicy
@@ -164,7 +165,7 @@ export interface SessionSharesTransport {
   readonly listUsers: () => Promise<readonly UserSummary[]>
   readonly loadShareContext: (
     signal: AbortSignal,
-  ) => Promise<{ status: 'active'; context: ExternalShareContext } | { status: 'expired' | 'error' }>
+  ) => Promise<{ status: 'active'; context: ExternalShareContext } | { status: 'expired' | 'error'; denial?: 'revoked' | 'viewer-disabled' | 'expired' }>
   readonly leaveShare: () => Promise<void>
   readonly redirectHome: () => void
 }
@@ -546,7 +547,8 @@ export function createBrowserSessionSharesTransport(options: {
         signal,
       })
       if (response.status === 401 || response.status === 403 || response.status === 404 || response.status === 410) {
-        return { status: 'expired' }
+        const reason = record(await response.json().catch(() => undefined))?.reason
+        return { status: 'expired', ...(reason === 'revoked' || reason === 'viewer-disabled' || reason === 'expired' ? { denial:reason } : {}) }
       }
       if (!response.ok) return { status: 'error' }
       const body = record(await response.json().catch(() => undefined))
@@ -650,7 +652,7 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
       && Date.parse(this.snapshot.shareContext.expiresAt) <= now
       && (this.snapshot.shareViewStatus === 'active' || this.snapshot.shareViewStatus === 'error')) {
       this.shareContextAbort?.abort()
-      this.emit({ ...this.snapshot, now, shareViewStatus: 'expired' })
+      this.emit({ ...this.snapshot, now, shareViewStatus: 'expired', denial:'expired' })
       return
     }
     const summaries = Object.values(this.snapshot.summaryBySession)
@@ -760,6 +762,7 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
         this.emit({
           ...this.snapshot,
           shareViewStatus: expired ? 'expired' : 'active',
+          ...(expired ? { denial:'expired' as const } : {}),
           shareContext: result.context,
           now: Date.now(),
         })
@@ -768,6 +771,7 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
       this.emit({
         ...this.snapshot,
         shareViewStatus: result.status,
+        ...(result.denial ? { denial:result.denial } : {}),
         now: Date.now(),
       })
       return undefined

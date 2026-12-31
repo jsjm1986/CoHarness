@@ -1,6 +1,6 @@
 /** Host pressure sampling and paced admission; running work has no numeric ceiling. */
 import { readFile } from 'node:fs/promises'
-import { availableParallelism, cpus, freemem, totalmem } from 'node:os'
+import { availableParallelism, type CpuInfo, cpus, freemem, totalmem } from 'node:os'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { runGatewayChildCommand } from './child-command.ts'
 
@@ -18,6 +18,8 @@ export interface NodePressureSample {
 export interface NodePressureObservation extends NodePressureSample {
   /** Process-monotonic milliseconds captured before reading host metrics. */
   readonly capturedAt: number
+  /** Serving window confirmed before the first sensor read. */
+  readonly maintenanceEpoch: bigint
 }
 
 /** Deployment thresholds and observation timing, independent of task counts. */
@@ -56,24 +58,51 @@ export function pressureCredits(sample: NodePressureSample, config: NodePressure
   return Math.max(1, Math.floor(sample.parallelism * (1 - sample.cpu)))
 }
 
+interface CpuReading {
+  readonly maintenanceEpoch: bigint
+  readonly capturedAt: number
+  readonly times: CpuInfo['times'][]
+}
+
+function readCpu(maintenanceEpoch: bigint | undefined): CpuReading | undefined {
+  if (maintenanceEpoch === undefined) return
+  return { maintenanceEpoch, capturedAt: performance.now(), times: cpus().map(cpu => ({ ...cpu.times })) }
+}
+
 /** Single-owner sampler; disposal joins its pending measurement and publication. */
 export class NodeResourcePressure {
-  private previous = cpus().map(cpu => ({ ...cpu.times }))
   private readonly histogram = monitorEventLoopDelay({ resolution: 20 })
   private timer: NodeJS.Timeout | undefined
   private pending: Promise<void> = Promise.resolve()
   private closed = false
-  /** @param config - validated thresholds. @param publish - durable node observation writer. @param failed - bounded diagnostic callback. @param enabled - current lifecycle permission to capture another observation. */
-  constructor(private readonly config: NodePressureConfig, private readonly publish: (sample: NodePressureObservation) => Promise<void>, private readonly failed: (error: unknown) => void, private readonly enabled: () => boolean) {}
+  /**
+   * @param config - Validated pressure thresholds.
+   * @param publish - Durable node observation writer.
+   * @param failed - Bounded diagnostic callback.
+   * @param openWindow - Confirmed maintenance epoch, or undefined while captures are suspended.
+   */
+  constructor(
+    private readonly config: NodePressureConfig,
+    private readonly publish: (sample: NodePressureObservation) => Promise<void>,
+    private readonly failed: (error: unknown) => void,
+    private readonly openWindow: () => bigint | undefined,
+  ) {}
 
-  /** Begin observations; the first publication follows one full CPU interval. */
+  /** Begin observations. Each serving window requires a full CPU and event-loop interval before publication. */
   start(): void {
     if (this.timer !== undefined || this.closed) throw new Error('pressure sampler already started or closed')
     if (process.platform !== 'darwin' && process.platform !== 'linux' && process.platform !== 'win32') throw new Error('node pressure admission requires macOS, Linux or Windows')
+    let previous = readCpu(this.openWindow())
     this.histogram.enable()
     const tick = (): void => {
       this.pending = Promise.resolve().then(async () => {
-        if (this.enabled()) await this.publish(await this.sample())
+        const before = previous
+        previous = readCpu(this.openWindow())
+        if (!previous || before?.maintenanceEpoch !== previous.maintenanceEpoch) {
+          this.histogram.reset()
+          return
+        }
+        await this.publish(await this.sample(before, previous))
       }).catch(this.failed).finally(() => {
         if (!this.closed) { this.timer = setTimeout(tick, this.config.sampleMs); this.timer.unref() }
       })
@@ -90,17 +119,15 @@ export class NodeResourcePressure {
     this.histogram.disable()
   }
 
-  private async sample(): Promise<NodePressureObservation> {
-    const capturedAt = performance.now()
-    const current = cpus().map(cpu => ({ ...cpu.times }))
+  private async sample(start: CpuReading, end: CpuReading): Promise<NodePressureObservation> {
+    const { maintenanceEpoch, capturedAt, times: current } = end
     let idle = 0, total = 0
     for (let i = 0; i < current.length; i++) {
-      const before = this.previous[i], after = current[i]!
+      const before = start.times[i], after = current[i]!
       if (before === undefined) continue
       idle += after.idle - before.idle
       for (const key of ['user', 'nice', 'sys', 'idle', 'irq'] as const) total += after[key] - before[key]
     }
-    this.previous = current
     if (total <= 0) throw new Error('host CPU observation did not advance')
     const eventLoopMs = this.histogram.percentile(99) / 1e6
     this.histogram.reset()
@@ -124,7 +151,7 @@ export class NodeResourcePressure {
       memoryAvailableRatio = available / size
       memory = 'normal'
     }
-    return { capturedAt, cpu: Math.max(0, Math.min(1, 1 - idle / total)), memory,
+    return { maintenanceEpoch, capturedAt, cpu: Math.max(0, Math.min(1, 1 - idle / total)), memory,
       ...(memoryAvailableRatio === undefined ? {} : { memoryAvailableRatio }), eventLoopMs, parallelism: availableParallelism() }
   }
 }

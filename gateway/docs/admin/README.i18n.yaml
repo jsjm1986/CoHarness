@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/docs/admin/README.md
 document:
-  en: 8d4ddd939b96d5df3e05a28d7ebbbf1952f1dcd8
-  zh: 06b2cdd07812d1d7ec0adec4fb3337c6ea5b60aa
+  en: b2b52b7bb0f0666a487c605a783a8cc836c8a37b
+  zh: 3b216bd4f8c981bdfac67773254080219c9400e3
 /:
   en: 7ef006df4ac0918d
   zh: 0806473b22b2c1e9
@@ -39,8 +39,8 @@ document:
   en: 5b170d31161fb3a9
   zh: d26e5653361b267d
 /admin-console-user-guide/users/the-user-detail-page:
-  en: b1d97bd2944f0bc1
-  zh: 9b09d5784d41cc94
+  en: 5c068832484bad8a
+  zh: 57c830115b01998e
 /admin-console-user-guide/users/typical-scenarios:
   en: 93527ac8eec1772f
   zh: 03361ef804277560
@@ -192,17 +192,20 @@ document:
   en: e27cf24ee5079d18
   zh: bbf4986cf4ca1b41
 /admin-console-user-guide/maintenance-space:
-  en: 32b9e1ad3469a360
-  zh: 2220f2f5776d4ba9
+  en: 1d8c89bdb5484bde
+  zh: ef0612c2d87aecbc
 /admin-console-user-guide/maintenance-space/the-admission-rules:
-  en: 0b179ad52579551c
-  zh: 0ea827466f99820b
+  en: 55aa233ed61bc908
+  zh: 4cc2ee618d70fe73
+/admin-console-user-guide/maintenance-space/check-plugin-failures-without-changing-anything:
+  en: 47c1a8e39e78acef
+  zh: 2e144670d1b6c085
 /admin-console-user-guide/maintenance-space/constraints-inside-the-space:
-  en: b9f04df141bbbae9
-  zh: b524f29e6d393823
+  en: 43f202d0657fe68e
+  zh: 1d80876ed17f38c9
 /admin-console-user-guide/maintenance-space/typical-scenarios:
-  en: 8ad985f8f887b543
-  zh: 0f0da6ffae62441e
+  en: 26b3d7e4fa568f4a
+  zh: 9928592e164ef0e3
 /admin-console-user-guide/webhook:
   en: 371ca25017786848
   zh: 5aaca9bbdcabd6cd

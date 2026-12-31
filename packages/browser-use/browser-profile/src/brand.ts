@@ -5,12 +5,12 @@
 
 import type { Branded } from '@deepseek-ai/dsh-brand'
 
-/** Opaque durable identifier of one managed browser profile. */
+/** Managed profile UUID or the current root session's temporary browser. */
 export type BrowserProfileId = Branded<'BrowserProfileId'>
 
 /**
  * Brand a validated managed browser profile identifier.
- * @param id - raw profile UUID string.
+ * @param id - profile UUID, `temporary`, or `default` for an omitted selection.
  * @returns branded {@link BrowserProfileId}.
  */
 export function BrowserProfileId(id: string): BrowserProfileId {

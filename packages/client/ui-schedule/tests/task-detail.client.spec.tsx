@@ -278,6 +278,54 @@ function saveFailure(): HTMLElement | null {
 }
 
 describe('TaskDetail authoritative refresh', () => {
+  it('submits only changed resource names and keeps the current delivery visible during edits', async () => {
+    const task = { ...daily, resources: ['phone:01'] }
+    const h = mount([task])
+    selectTask(task.title)
+    const field = screen.getByLabelText<HTMLInputElement>(en['resources.label'])
+    expect(field.value).toBe('phone:01')
+    fireEvent.change(field, { target: { value: 'bad name' } })
+    clickSave()
+    expect(screen.getByText(en['rule.invalidResources'])).toBeDefined()
+    expect(h.updateTiming).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: 'phone:02， camera:01' } })
+    h.update([{ ...task, resourceActivity: { state: 'waiting', resources: ['phone:01'] } }])
+    expect(screen.getByText('Waiting for shared resources · phone:01')).toBeDefined()
+    h.update([{ ...task, resourceActivity: { state: 'held', resources: ['phone:01'] } }])
+    expect(screen.getByText('Using shared resources · phone:01')).toBeDefined()
+    await act(async () => { clickSave() })
+    expect(h.updateTiming).toHaveBeenCalledWith({
+      sessionId: task.sessionId, id: task.id, expected: timingSnapshot(task), resources: ['phone:02', 'camera:01'],
+    })
+  })
+
+  it('shows a delivered one-shot waiting for the device until the reservation ends', () => {
+    const task = { ...at, status: 'inactive' as const, resources: ['phone:01'] }
+    const h = mount([{ ...task, resourceActivity: { state: 'waiting', resources: ['phone:01'] } }])
+    selectTask(task.title)
+    const header = document.querySelector<HTMLElement>(`.${css.nextRun}`)!
+    expect(header.textContent).toBe('Waiting for shared resources · phone:01')
+    expect(screen.queryByText('Shared resources · phone:01')).toBeNull()
+    h.update([task])
+    expect(header.textContent).toBe(en['status.inactive'])
+    expect(screen.getByText('Shared resources · phone:01')).toBeDefined()
+  })
+
+  it('clears a reservation with an empty field and blocks stale resource edits', async () => {
+    const task = { ...daily, resources: ['phone:01'] }
+    const h = mount([task])
+    selectTask(task.title)
+    const field = screen.getByLabelText<HTMLInputElement>(en['resources.label'])
+    fireEvent.change(field, { target: { value: '' } })
+    h.update([{ ...task, resources: ['phone:02'] }])
+    expect(screen.getByRole('button', { name: en['rule.save'] })).toHaveProperty('disabled', true)
+    h.update([task])
+    await act(async () => { clickSave() })
+    expect(h.updateTiming).toHaveBeenCalledWith({
+      sessionId: task.sessionId, id: task.id, expected: timingSnapshot(task), resources: [],
+    })
+  })
+
   it('shows the refreshed stored rule while the draft is clean', () => {
     const h = mount([daily])
     selectTask('Daily weather')
@@ -438,6 +486,7 @@ function rule(
   return {
     title: 'Daily weather',
     prompt: 'Daily weather',
+    resources: '',
     kind: 'daily',
     draft: {
       date: '2026-10-01', time: '23:00:00.000', timeZone: 'Asia/Shanghai',

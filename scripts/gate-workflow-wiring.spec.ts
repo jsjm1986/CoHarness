@@ -9,17 +9,24 @@ interface Workflow { jobs: Record<string, Job>; env?: Record<string, string> }
 const workflow = (name: string): Workflow => load(readFileSync(`.github/workflows/${name}.yml`, 'utf8')) as Workflow
 
 describe('public gate and workflow wiring', () => {
-  it('selects the same test honesty command once before typecheck and in static CI', () => {
-    const config = load(readFileSync('lefthook.yml', 'utf8')) as { 'pre-push': { jobs: Step[] } }
+  it('checks test honesty and the pushed migrations once before typecheck and in static CI', () => {
+    const config = load(readFileSync('lefthook.yml', 'utf8')) as { 'pre-push': { jobs: (Step & { use_stdin?: boolean })[] } }
     const hook = config['pre-push'].jobs.map(job => job.run)
     const command = 'pnpm run verify-test-honesty'
-    expect(hook).toEqual(['node scripts/check-private-values.mjs', command, 'pnpm run typecheck'])
+    expect(hook).toEqual(['node scripts/check-private-values.mjs', command, 'pnpm run verify-release-migrations --pre-push', 'pnpm run typecheck'])
+    expect(config['pre-push'].jobs[2]?.use_stdin).toBe(true)
     const manifest = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> }
     expect(manifest.scripts['verify-test-honesty']).toBe('tsx scripts/verify-test-honesty.ts')
+    expect(manifest.scripts['verify-release-migrations']).toBe('tsx scripts/verify-release-migrations.ts')
     vi.stubEnv('npm_execpath', '/fixture/pnpm.cjs')
     try {
       const selected = gatesForMode('ci-static').filter(gate => gate.id === 'test-honesty')
       expect(selected.map(gate => gate.args.slice(-2))).toEqual([['run', 'verify-test-honesty']])
+      for (const mode of ['check-all', 'ci-static', 'ci-primary', 'ci-linux-primary'] as const) {
+        const checks = gatesForMode(mode).filter(gate => gate.id === 'release-migrations')
+        expect(checks.map(gate => gate.args.slice(-2)), mode).toEqual([['run', 'verify-release-migrations']])
+        expect(checks[0]?.env?.DSH_VERIFY_RELEASE_HEAD).toBe(mode === 'check-all' ? undefined : '1')
+      }
     } finally { vi.unstubAllEnvs() }
   })
 
@@ -73,7 +80,10 @@ describe('public gate and workflow wiring', () => {
       expect(gatesForMode('ci-static').map(gate => gate.id)).toContain('vendored-links')
       const scripts = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> }
       expect(scripts.scripts.hygiene).toBe('tsx scripts/run-gates.ts hygiene')
-      expect(workflow('ci').jobs['node-24']!.steps!.some(step => step.run === 'pnpm run check:ci:static')).toBe(true)
+      const steps = workflow('ci').jobs['node-24']!.steps!
+      const checks = steps.filter(step => step.run === 'pnpm run check:ci:static')
+      expect(checks.map(step => step.env?.DSH_MIGRATION_BASE_REF)).toEqual(['${{ github.event.pull_request.base.sha }}'])
+      expect(steps.find(step => step.uses?.startsWith('actions/checkout@'))?.with?.['fetch-depth']).toBe(0)
       expect(workflow('ci').jobs['node-24-consumers']!.steps!.some(step => step.run === 'pnpm run check:ci:consumers:scoped')).toBe(true)
     } finally { vi.unstubAllEnvs() }
   })

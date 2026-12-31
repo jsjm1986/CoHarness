@@ -47,7 +47,7 @@ const startup = (async () => {
     for (const runtime of [prepared.other, prepared.personal, prepared.peerPersonal]) {
       assert.equal((await prepared.call('/internal/runtime/resources/register', {}, undefined, runtime)).status, 200)
     }
-    await prepared.resourceBudget!.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
+    await prepared.resourceBudget!.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
   }
   return prepared
 })()
@@ -137,7 +137,7 @@ process.on('message', (message: unknown) => {
       if (parent !== undefined && typeof parent !== 'string') throw new Error('invalid fixture parent Session')
       const cwd = 'cwd' in message ? message.cwd : undefined
       if (cwd !== undefined && typeof cwd !== 'string') throw new Error('invalid fixture Session directory')
-      value = await fixture.session(fixture.project, parent, false, cwd)
+      value = await fixture.session('other' in message && message.other === true ? fixture.other : fixture.project, parent, false, cwd)
     } else if (message.action === 'handoff-account') {
       if (closeHandoffAccount !== undefined) throw new Error('account Gateway is already listening')
       value = await openHandoffAccount(fixture)
@@ -150,7 +150,7 @@ process.on('message', (message: unknown) => {
       fixture.project.generation = await fixture.instances.beginStart(fixture.project, Date.now(), createHash('sha256').update(token).digest(), 'explicit')
       fixture.project.token = token
       await fixture.instances.markReady(fixture.project, fixture.project.generation)
-      await fixture.resourceBudget?.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
+      await fixture.resourceBudget?.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
       value = { token, generation: fixture.project.generation }
     } else if (message.action === 'terminal-enable') {
       const policies = new TerminalAccess(fixture.context)
@@ -191,7 +191,7 @@ process.on('message', (message: unknown) => {
       await pool.query('UPDATE harness.node_resource_state SET credits=0,valid_until=NULL,sampled_at=NULL,sampled_before=NULL WHERE organization_id=$1 AND node_id=$2',
         [fixture.organizationId, fixture.context.nodeId])
     } else if (message.action === 'resource-resume') {
-      await fixture.resourceBudget!.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
+      await fixture.resourceBudget!.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 64 })
     } else if (message.action === 'model-governance') {
       if (usageServer !== undefined) throw new Error('usage intake already belongs to this fixture')
       const governance = new PostgresModelGovernanceService(fixture.context, new OrganizationModelCredentialCipher(Buffer.alloc(32, 41)))
@@ -227,6 +227,10 @@ if (process.connected) reply({ ready: true,
   credential: { version: 1, gatewayUrl: fixture.base, organization: fixture.context.organizationSlug,
     runtime: { kind: 'project', id: fixture.project.id, generation: fixture.project.generation, runtimeId: fixture.project.runtimeId },
     token: fixture.project.token, principalPublicKey: fixture.publicKey },
+  otherCredential: { version: 1, gatewayUrl: fixture.base, organization: fixture.context.organizationSlug,
+    runtime: { kind: 'project', id: fixture.other.id, generation: fixture.other.generation, runtimeId: fixture.other.runtimeId },
+    token: fixture.other.token, principalPublicKey: fixture.publicKey },
+  otherPrincipal: fixture.headers(fixture.other, fixture.admin)[PRINCIPAL_HEADER],
   admin: fixture.admin.id, member: fixture.member.id,
   principals: { terminalAdmin: fixture.principals.issue({ user: fixture.admin, runtime: { kind: 'project', id: fixture.project.id, generation: fixture.project.generation, runtimeId: fixture.project.runtimeId }, purpose: 'terminal-admin',
       scope: { kind: 'project', projectId: fixture.project.id, projectName: 'fixture', mode: 'ro' } }),

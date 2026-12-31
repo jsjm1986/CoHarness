@@ -596,6 +596,21 @@ describe('Tooltip', () => {
     expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true)
   })
 
+  it('leaves Escape to the next control after a pointer press outside a departing tooltip', () => {
+    render(<>
+      <Tooltip label="Save"><button>anchor</button></Tooltip>
+      <button>actions</button>
+    </>)
+    const anchor = screen.getByText('anchor')
+    const actions = screen.getByText('actions')
+    fireEvent.mouseEnter(anchor)
+    fireEvent.mouseLeave(anchor)
+    expect(screen.getByRole('tooltip')).toBeTruthy()
+    fireEvent.pointerDown(actions)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(fireEvent.keyDown(actions, { key: 'Escape' })).toBe(true)
+  })
+
   it('a click on the anchor dismisses the bubble even while the anchor stays focused', () => {
     render(
       <Tooltip label="Pin session">

@@ -2,13 +2,13 @@
 import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { Pool } from 'pg'
-import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { Pool, PoolClient } from 'pg'
+import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
 import { DEPLOYMENT_DATA_LOCK, PostgresMaintenanceService } from '../src/postgres/maintenance-service.ts'
 import { PostgresBackupService } from '../src/postgres/backup-service.ts'
 import { acquireDeploymentDataLock } from '../src/postgres/deployment-lock.ts'
-import { createExecutionFixture } from './execution-fixture.ts'
+import { createExecutionRows } from './execution-fixture.ts'
 
 const baseDatabaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 const isolatedDatabase = baseDatabaseUrl === undefined ? undefined : await provisionPostgresTestDatabase(baseDatabaseUrl)
@@ -16,15 +16,35 @@ const databaseUrl = isolatedDatabase?.url
 afterAll(async () => { await isolatedDatabase?.drop() })
 const describePg = databaseUrl === undefined ? describe.skip : describe
 let pool: Pool
-let cleanup: Array<() => Promise<unknown> | void> = []
-afterEach(async () => { for (const dispose of cleanup.reverse()) await dispose(); cleanup = [] })
 async function fixture(running = false) {
-  const value = await createExecutionFixture(pool)
-  cleanup.push(value.dispose)
+  const value = await createExecutionRows(pool)
   if (!running) await pool.query("UPDATE harness.instances SET observed_state='stopped',desired_state='stopped' WHERE organization_id=$1", [value.organizationId])
   return value
 }
 const STALE_MS = 60_000
+
+function switchReport() {
+  return { bootId: randomUUID(), value: { releaseId: 'running', build: null, installation: null } }
+}
+
+// Observe each rejection immediately. Release the blocker's locks before draining workers, even on a failed assertion.
+async function withBlocker(schedule: (client: PoolClient, start: (work: Promise<unknown>) => void) => Promise<void>) {
+  const workers: Promise<PromiseSettledResult<unknown>[]>[] = []
+  let results: PromiseSettledResult<unknown>[]
+  try {
+    await transaction(pool, client => schedule(client, work => { workers.push(Promise.allSettled([work])) }))
+  } finally {
+    results = (await Promise.all(workers)).flat()
+  }
+  return results
+}
+
+// This file owns the entire disposable database. Read waiters outside the blocker's transaction.
+async function blockedWorkers(): Promise<number> {
+  const result = await pool.query<{ waiting: number }>(`SELECT count(*)::integer AS waiting FROM pg_stat_activity
+    WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid))>0`)
+  return result.rows[0]!.waiting
+}
 
 describePg('Gateway maintenance control', () => {
   beforeAll(async () => {
@@ -102,6 +122,223 @@ describePg('Gateway maintenance control', () => {
     expect((await node())?.release).toMatchObject({ current: false, value: fallback })
   })
 
+  it('commits both release heartbeat rows together and keeps the original startup time on refresh', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const release = { bootId: randomUUID(), value: { releaseId: 'running', build: null, installation: null } }
+    const reader = await pool.connect()
+    try {
+      const committed = async () => (await reader.query<{
+        startup: string
+        observed: string
+        sameTransaction: boolean
+        sameTime: boolean
+      }>(`SELECT o.created_at::text AS startup, n.last_heartbeat_at::text AS observed,
+                 n.xmin=o.xmin AS "sameTransaction",
+                 o.started_at=o.created_at AND o.finished_at=o.started_at
+                   AND o.detail->'releaseObservedAt'=to_jsonb(n.last_heartbeat_at)
+                   AND o.detail->'releaseHeartbeat'=to_jsonb(EXTRACT(EPOCH FROM n.last_heartbeat_at)) AS "sameTime"
+            FROM harness.compute_nodes n JOIN harness.deployment_operations o ON o.organization_id=n.organization_id
+           WHERE n.id=$1 AND o.id=$2 AND o.node_name=n.name AND o.detail->'releaseNodeId'=to_jsonb(n.id)`,
+      [f.context.nodeId, release.bootId])).rows
+      await maintenance.heartbeat(0n, 1, 1n)
+      expect(await committed()).toEqual([])
+      await maintenance.heartbeat(0n, 1, 1n, release)
+      const first = await committed()
+      expect(first).toHaveLength(1)
+      expect(first[0]).toMatchObject({ sameTransaction: true, sameTime: true, startup: first[0]!.observed })
+      await maintenance.heartbeat(0n, 0, 1n, release)
+      const next = await committed()
+      expect(next).toHaveLength(1)
+      expect(next[0]).toMatchObject({ sameTransaction: true, sameTime: true, startup: first[0]!.startup })
+      expect(next[0]!.observed).not.toBe(first[0]!.observed)
+    } finally { reader.release() }
+  })
+
+  it.each([
+    'restore', 'organization', 'node', 'name', 'status', 'operator', 'error', 'timing', 'release', 'build', 'other fields',
+    'missing heartbeat', 'missing observation', 'organization only', 'kind only',
+  ])('rolls back both release heartbeat rows on a conflict with %s', async (conflict) => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const value = { releaseId: 'running', build: null, installation: null }
+    const bootId = conflict === 'restore'
+      ? await maintenance.logOperation('restore', 'pending', f.admin.id, { backupId: randomUUID() })
+      : randomUUID()
+    if (conflict !== 'restore') {
+      const owner = conflict === 'organization' ? (await fixture()).context : f.context
+      await new PostgresMaintenanceService(owner, STALE_MS).heartbeat(0n, 3, 1n, { bootId, value })
+    }
+    if (conflict === 'organization only') {
+      const other = await fixture()
+      await pool.query('UPDATE harness.deployment_operations SET organization_id=$2 WHERE id=$1', [bootId, other.organizationId])
+    }
+    const changes: Record<string, string> = {
+      'kind only': `kind='backup'`,
+      node: `detail=jsonb_set(detail,'{releaseNodeId}',to_jsonb(gen_random_uuid()))`,
+      name: `node_name='another'`,
+      status: `status='failed'`,
+      operator: `created_by=(SELECT id FROM harness.users WHERE organization_id=o.organization_id LIMIT 1)`,
+      error: `error='existing error'`,
+      timing: `finished_at=started_at+interval '1 second'`,
+      release: `detail=jsonb_set(detail,'{coharnessRelease,releaseId}',to_jsonb('previous'::text))`,
+      build: `detail=jsonb_set(detail,'{coharnessRelease,build}','{}'::jsonb)`,
+      'other fields': `detail=detail||'{"backupId":"preserve"}'::jsonb`,
+      'missing heartbeat': `detail=detail-'releaseHeartbeat'`,
+      'missing observation': `detail=detail-'releaseObservedAt'`,
+    }
+    const change = changes[conflict]
+    if (change) {
+      const update = await pool.query(`UPDATE harness.deployment_operations o SET ${change} WHERE id=$1`, [bootId])
+      expect(update.rowCount).toBe(1)
+    }
+    await pool.query("UPDATE harness.compute_nodes SET status='offline' WHERE id=$1", [f.context.nodeId])
+    const reader = await pool.connect()
+    try {
+      const read = async () => (await reader.query(`SELECT n.xmin::text nx, o.xmin::text ox, to_jsonb(n) node, to_jsonb(o) operation
+        FROM harness.compute_nodes n CROSS JOIN harness.deployment_operations o WHERE n.id=$1 AND o.id=$2`,
+      [f.context.nodeId, bootId])).rows
+      const prior = await read()
+      expect(prior).toHaveLength(1)
+      const result = maintenance.heartbeat(1n, 0, 1n, { bootId, value })
+      await expect(result).rejects.toThrow('maintenance heartbeat conflicts with an existing operation')
+      expect(await read()).toEqual(prior)
+    } finally { reader.release() }
+  })
+
+  it('keeps the winning writer count and release together when two processes reuse a boot ID', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const bootId = randomUUID()
+    await pool.query('INSERT INTO harness.cluster_control(organization_id) VALUES($1)', [f.organizationId])
+    const results = await withBlocker(async (client, start) => {
+      await client.query('SELECT id FROM harness.compute_nodes WHERE id=$1 FOR UPDATE', [f.context.nodeId])
+      for (const [i, releaseId] of ['first', 'second'].entries()) {
+        start(maintenance.heartbeat(0n, i + 1, 1n, { bootId, value: { releaseId, build: null, installation: null } }))
+      }
+      await vi.waitFor(async () => { expect(await blockedWorkers()).toBe(2) })
+    })
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    const winner = results[0]!.status === 'fulfilled' ? 0 : 1
+    expect(results[1 - winner]).toMatchObject({
+      status: 'rejected', reason: { message: 'maintenance heartbeat conflicts with an existing operation' },
+    })
+    expect((await maintenance.state()).nodes).toMatchObject([{
+      nodeId: f.context.nodeId, inflightWrites: winner + 1,
+      release: { current: true, value: { releaseId: winner === 0 ? 'first' : 'second' } },
+    }])
+    expect((await maintenance.listOperations()).map(row => row.id)).toEqual([bootId])
+  })
+
+  it('drains queued workers after rolling back a failed observation', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const failed = new Error('observation interrupted')
+    let finished = false
+    await expect(withBlocker(async (client, start) => {
+      await client.query('SELECT id FROM harness.compute_nodes WHERE id=$1 FOR UPDATE', [f.context.nodeId])
+      start(maintenance.heartbeat(0n, 0, 2n))
+      start(maintenance.heartbeat(0n, 0, 1n).then(() => { finished = true }))
+      await vi.waitFor(async () => { expect(await blockedWorkers()).toBe(1) })
+      throw failed
+    })).rejects.toBe(failed)
+    expect(finished).toBe(true)
+    expect(await blockedWorkers()).toBe(0)
+  })
+
+  it.each([true, false])('orders first control creation against a waiting heartbeat with release=%s', async (registered) => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const release = registered ? { bootId: randomUUID(), value: { releaseId: 'running', build: null, installation: null } } : undefined
+    const initial = await pool.query('SELECT 1 FROM harness.cluster_control WHERE organization_id=$1', [f.organizationId])
+    expect(initial.rowCount).toBe(0)
+    async function transition() {
+      const state = await maintenance.enterMaintenance(null)
+      if (state.writersQuiesced) {
+        await maintenance.beginRestore(null)
+        await maintenance.completeRestore(null, undefined, {})
+      }
+    }
+    const results = await withBlocker(async (client, start) => {
+      await client.query('SELECT id FROM harness.compute_nodes WHERE id=$1 FOR UPDATE', [f.context.nodeId])
+      start(maintenance.heartbeat(0n, 0, 1n, release))
+      await vi.waitFor(async () => { expect(await blockedWorkers()).toBe(1) })
+      start(transition())
+      await vi.waitFor(async () => {
+        expect(await blockedWorkers() === 2 || await maintenance.currentWriteEpoch() > 1n).toBe(true)
+      })
+    })
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'fulfilled'])
+    expect(await maintenance.currentWriteEpoch()).toBe(1n)
+    expect((await maintenance.state()).writersQuiesced).toBe(false)
+    expect((await maintenance.listOperations()).filter(row => row.kind === 'apply')).toHaveLength(registered ? 1 : 0)
+  })
+
+  it.each([true, false])('orders restore and a heartbeat waiting on the node with release=%s', async (registered) => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const release = registered ? { bootId: randomUUID(), value: { releaseId: 'running', build: null, installation: null } } : undefined
+    await maintenance.enterMaintenance(null)
+    await maintenance.beginRestore(null)
+    let waiting = 0
+    const [report, restore] = await withBlocker(async (client, start) => {
+      await client.query('SELECT id FROM harness.compute_nodes WHERE id=$1 FOR UPDATE', [f.context.nodeId])
+      start(maintenance.heartbeat(1n, 0, 1n, release))
+      await vi.waitFor(async () => { expect(await blockedWorkers()).toBe(1) })
+      start(maintenance.completeRestore(null, undefined, {}))
+      await vi.waitFor(async () => {
+        expect(await blockedWorkers() === 2 || await maintenance.currentWriteEpoch() > 1n).toBe(true)
+      })
+      waiting = await blockedWorkers()
+    })
+    expect(report?.status).toBe('fulfilled')
+    expect(restore?.status).toBe('fulfilled')
+    expect(waiting).toBe(2)
+    expect((await maintenance.writeGate(1n)).verdict).toBe('stale-epoch')
+    await expect(maintenance.heartbeat(1n, 0, 1n, release)).rejects.toThrow('maintenance heartbeat lost its compute node or write epoch')
+  })
+
+  it('rejects a heartbeat that sees the prior epoch while a restore is committing', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    await maintenance.enterMaintenance(null)
+    await maintenance.beginRestore(null)
+    let waiting = 0
+    const [restore, report] = await withBlocker(async (client, start) => {
+      const lock = await client.query(`SELECT id FROM harness.deployment_operations
+        WHERE organization_id=$1 AND kind='restore' AND status='running' FOR UPDATE`, [f.organizationId])
+      expect(lock.rowCount).toBe(1)
+      start(maintenance.completeRestore(null, undefined, {}))
+      await vi.waitFor(async () => { expect(await blockedWorkers()).toBe(1) })
+      let reported = false
+      start(maintenance.heartbeat(1n, 0, 1n, {
+        bootId: randomUUID(), value: { releaseId: 'previous', build: null, installation: null },
+      }).finally(() => { reported = true }))
+      await vi.waitFor(async () => { expect(reported || await blockedWorkers() === 2).toBe(true) })
+      waiting = await blockedWorkers()
+    })
+    expect(restore?.status).toBe('fulfilled')
+    expect(waiting).toBe(2)
+    expect(report).toMatchObject({ status: 'rejected', reason: { message: 'maintenance heartbeat lost its compute node or write epoch' } })
+    expect((await maintenance.state()).nodes[0]!.lastHeartbeatAt).toBeNull()
+    expect((await maintenance.listOperations()).filter(row => row.kind === 'apply')).toEqual([])
+  })
+
+  it('leaves no release observation for a stale epoch or unknown node', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const release = { bootId: randomUUID(), value: { releaseId: 'running', build: null, installation: null } }
+    const missing = new PostgresMaintenanceService({ ...f.context, nodeId: randomUUID() }, STALE_MS)
+    const failure = 'maintenance heartbeat lost its compute node or write epoch'
+    await expect(maintenance.heartbeat(0n, 0, 2n, release)).rejects.toThrow(failure)
+    await expect(missing.heartbeat(0n, 0, 1n, release)).rejects.toThrow(failure)
+    const renamed = new PostgresMaintenanceService({ ...f.context, nodeName: 'stale-name' }, STALE_MS)
+    await expect(renamed.heartbeat(0n, 0, 1n, release)).rejects.toThrow(failure)
+    const control = await pool.query('SELECT 1 FROM harness.cluster_control WHERE organization_id=$1', [f.organizationId])
+    expect(control.rowCount).toBe(0)
+    expect(await maintenance.listOperations()).toEqual([])
+  })
+
   it('gates writes by mode and fences a stale write epoch after restore', async () => {
     const f = await fixture()
     const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
@@ -172,6 +409,238 @@ describePg('Gateway maintenance control', () => {
     await pool.query("UPDATE harness.instances SET observed_state='stopped',desired_state='stopped' WHERE organization_id=$1", [f.organizationId])
     expect((await maintenance.state()).writersQuiesced).toBe(true)
   })
+
+  it.each([
+    'never reported', 'missing count', 'in flight', 'older epoch', 'later epoch', 'before maintenance',
+    'future', 'stale', 'offline', 'offline and stale', 'draining', 'renamed', 'missing', 'running',
+  ])('refuses a managed switch for a target with %s', async (condition) => {
+    const f = await fixture(condition === 'running')
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    await maintenance.enterMaintenance(null)
+    const report = switchReport()
+    if (condition !== 'never reported') {
+      const epoch = condition === 'later epoch' ? 2n : condition === 'older epoch' ? 0n : 1n
+      const count = condition === 'missing count' ? -1 : condition === 'in flight' ? 1 : 0
+      await maintenance.heartbeat(epoch, count, 1n, report)
+    }
+    const changes: Record<string, string> = {
+      future: `last_heartbeat_at=now()+interval '1 minute'`,
+      stale: `last_heartbeat_at=now()-interval '2 minutes'`,
+      offline: `status='offline'`,
+      'offline and stale': `status='offline', last_heartbeat_at=now()-interval '2 minutes'`,
+      draining: `status='draining'`,
+    }
+    if (changes[condition]) {
+      const changed = await pool.query(`UPDATE harness.compute_nodes SET ${changes[condition]} WHERE id=$1`, [f.context.nodeId])
+      expect(changed.rowCount).toBe(1)
+    }
+    if (condition === 'before maintenance') {
+      const updated = await pool.query(`UPDATE harness.cluster_control c
+        SET updated_at=n.last_heartbeat_at+interval '1 microsecond'
+        FROM harness.compute_nodes n WHERE c.organization_id=n.organization_id AND n.id=$1`, [f.context.nodeId])
+      expect(updated.rowCount).toBe(1)
+    }
+    if (condition === 'future') {
+      const updated = await pool.query(`UPDATE harness.deployment_operations o
+        SET detail=o.detail || jsonb_build_object('releaseHeartbeat',EXTRACT(EPOCH FROM n.last_heartbeat_at),
+          'releaseObservedAt',n.last_heartbeat_at)
+        FROM harness.compute_nodes n WHERE o.organization_id=n.organization_id AND n.id=$1 AND o.id=$2`,
+      [f.context.nodeId, report.bootId])
+      expect(updated.rowCount).toBe(1)
+    }
+    const target = condition === 'renamed' ? { ...f.context, nodeName: 'previous' }
+      : condition === 'missing' ? { ...f.context, nodeId: randomUUID() } : f.context
+    const ordinary = await maintenance.state()
+    expect(ordinary.writersQuiesced).toBe(!['missing count', 'in flight', 'older epoch', 'stale', 'running'].includes(condition))
+    if (condition === 'before maintenance' || condition === 'future') {
+      expect(ordinary.nodes[0]?.release?.current).toBe(true)
+    }
+    expect(await new PostgresMaintenanceService(target, STALE_MS).releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+  })
+
+  it.each([0, -1, 0.5, Number.NaN])('rejects a second heartbeat limit of %s ms', async (other) => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    await maintenance.enterMaintenance(null)
+    await maintenance.heartbeat(1n, 0, 1n, switchReport())
+    await expect(maintenance.releaseSwitchEpochs(other)).rejects.toThrow(RangeError)
+  })
+
+  it('refuses to infer a missing heartbeat limit from the selected release', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const release = switchReport()
+    await maintenance.enterMaintenance(null)
+    await maintenance.heartbeat(1n, 0, 1n, release)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: '1' })
+    // The verifier dynamically loads configuration from another compiled JavaScript release.
+    const source = JSON.parse('{}') as Pick<import('../src/config.ts').GatewayConfig, 'nodeStaleMs'>
+    await expect(maintenance.releaseSwitchEpochs(source.nodeStaleMs)).rejects.toThrow(RangeError)
+  })
+
+  it('requires a new report when maintenance is requested again within the same epoch', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const report = switchReport()
+    const entered = await maintenance.enterMaintenance(null)
+    await maintenance.heartbeat(1n, 0, 1n, report)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: '1' })
+    expect((await maintenance.enterMaintenance(null)).maintenanceEpoch).toBe(entered.maintenanceEpoch)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    await maintenance.heartbeat(1n, 0, 1n, report)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: '1' })
+  })
+
+  it('refuses a switch when the latest heartbeat preceded a queued maintenance refresh', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const report = switchReport()
+    await maintenance.enterMaintenance(null)
+    await maintenance.heartbeat(1n, 0, 1n, report)
+    const results = await withBlocker(async (client, start) => {
+      // The control insert waits for this table lock. The heartbeat can still take its shared row lock.
+      await client.query('LOCK TABLE harness.cluster_control IN SHARE MODE')
+      start(maintenance.enterMaintenance(null))
+      await vi.waitFor(async () => { expect(await blockedWorkers()).toBe(1) })
+      await maintenance.heartbeat(1n, 0, 1n, report)
+    })
+    expect(results).toMatchObject([{ status: 'fulfilled', value: { maintenanceEpoch: '1' } }])
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    await maintenance.heartbeat(1n, 0, 1n, report)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: '1' })
+  })
+
+  it('requires a target heartbeat strictly later than the control update', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    await maintenance.enterMaintenance(null)
+    const report = switchReport()
+    await maintenance.heartbeat(1n, 0, 1n, report)
+    const aligned = await pool.query(`UPDATE harness.cluster_control c SET updated_at=n.last_heartbeat_at
+      FROM harness.compute_nodes n WHERE c.organization_id=n.organization_id AND n.id=$1`, [f.context.nodeId])
+    expect(aligned.rowCount).toBe(1)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    await maintenance.heartbeat(1n, 0, 1n, report)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: '1' })
+  })
+
+  it('keeps a legacy registration visible without authorizing a managed switch', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    await maintenance.enterMaintenance(null)
+    const release = switchReport()
+    await maintenance.heartbeat(1n, 0, 1n, release)
+    const changed = await pool.query(`UPDATE harness.deployment_operations
+      SET detail=detail-'releaseWriteEpoch'-'releaseMaintenanceEpoch'
+      WHERE organization_id=$1 AND id=$2`, [f.organizationId, release.bootId])
+    expect(changed.rowCount).toBe(1)
+    expect((await maintenance.state()).nodes[0]?.release).toMatchObject({ current: true, value: release.value })
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    await maintenance.heartbeat(1n, 0, 1n)
+    expect((await maintenance.state()).nodes[0]?.release?.current).toBe(false)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    await maintenance.heartbeat(1n, 0, 1n, switchReport())
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: '1' })
+  })
+
+  it('requires a new managed switch observation after completing a restore', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    await maintenance.heartbeat(0n, 0, 1n)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    await maintenance.enterMaintenance(null)
+    await maintenance.heartbeat(1n, 0, 1n, switchReport())
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: '1' })
+    await maintenance.beginRestore(null)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    const restored = await maintenance.completeRestore(null, undefined, {})
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    await maintenance.heartbeat(1n, 0, BigInt(restored.writeEpoch), switchReport())
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: restored.writeEpoch })
+  })
+
+  it('retains the other nodes’ writer checks during a managed switch', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    await maintenance.enterMaintenance(null)
+    await maintenance.heartbeat(1n, 0, 1n, switchReport())
+    const other = await pool.query<{ id: string }>(
+      `INSERT INTO harness.compute_nodes(organization_id,name,status,last_heartbeat_at,inflight_writes)
+       VALUES($1,$2,'offline',now()-interval '2 minutes',1) RETURNING id`, [f.organizationId, randomUUID()])
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    await pool.query('UPDATE harness.compute_nodes SET inflight_writes=0 WHERE id=$1', [other.rows[0]!.id])
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: '1' })
+  })
+
+  it('refuses a managed switch when restore began before the old writer reported and committed afterward', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    await maintenance.enterMaintenance(null)
+    await maintenance.beginRestore(null)
+    const release = switchReport()
+    const results = await withBlocker(async (client, start) => {
+      // Hold the restore UPDATE at table admission while allowing the old heartbeat to take a row share lock.
+      await client.query('LOCK TABLE harness.cluster_control IN SHARE MODE')
+      start(maintenance.completeRestore(null, undefined, {}))
+      await vi.waitFor(async () => { expect(await blockedWorkers()).toBe(1) })
+      await maintenance.heartbeat(1n, 0, 1n, release)
+    })
+    expect(results).toMatchObject([{ status: 'fulfilled' }])
+    const state = await maintenance.state()
+    expect(state.writersQuiesced).toBe(true)
+    expect(BigInt(state.writeEpoch)).toBeGreaterThan(1n)
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    await maintenance.heartbeat(1n, 0, BigInt(state.writeEpoch), switchReport())
+    expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: state.writeEpoch })
+  })
+
+  it.each(['plain', 'missing generation', 'missing acknowledgment', 'old generation', 'old acknowledgment', 'ambiguous'])(
+    'refuses a managed switch with %s release evidence', async (condition) => {
+      const f = await fixture()
+      const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+      const release = switchReport()
+      await maintenance.enterMaintenance(null)
+      await maintenance.heartbeat(1n, 0, 1n, release)
+      expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toEqual({ maintenanceEpoch: '1', writeEpoch: '1' })
+      if (condition === 'plain') await maintenance.heartbeat(1n, 0, 1n)
+      else if (condition === 'ambiguous') {
+        await pool.query(`INSERT INTO harness.deployment_operations
+            (id,organization_id,kind,status,node_name,detail,created_at,started_at,finished_at)
+            SELECT $2,organization_id,kind,status,node_name,detail,created_at,started_at,finished_at
+            FROM harness.deployment_operations WHERE id=$1`, [release.bootId, randomUUID()])
+      } else {
+        const key = condition.endsWith('generation') ? 'releaseWriteEpoch' : 'releaseMaintenanceEpoch'
+        const change = condition.startsWith('missing') ? 'detail-$2::text' : `jsonb_set(detail,ARRAY[$2::text],'"0"'::jsonb)`
+        await pool.query(`UPDATE harness.deployment_operations SET detail=${change} WHERE id=$1`, [release.bootId, key])
+      }
+      expect((await maintenance.state()).writersQuiesced).toBe(true)
+      expect(await maintenance.releaseSwitchEpochs(STALE_MS)).toBeUndefined()
+    },
+  )
+
+  it.each([[30_000, 60_000], [60_000, 30_000]] as const)(
+    'checks a managed switch with peer limits of %s and %s ms', async (selected, source) => {
+      const f = await fixture()
+      const maintenance = new PostgresMaintenanceService(f.context, selected)
+      const report = switchReport()
+      await maintenance.heartbeat(0n, 0, 1n, report)
+      await maintenance.enterMaintenance(null)
+      await maintenance.heartbeat(1n, 0, 1n, report)
+      const other = await pool.query<{ id: string }>(
+        `INSERT INTO harness.compute_nodes(organization_id,name,status,last_heartbeat_at,inflight_writes)
+         VALUES($1,$2,'offline',now()-interval '45 seconds',0) RETURNING id`, [f.organizationId, randomUUID()])
+      const id = other.rows[0]!.id
+      const ready = { maintenanceEpoch: '1', writeEpoch: '1' }
+      expect(await maintenance.releaseSwitchEpochs(source)).toBeUndefined()
+      await pool.query('UPDATE harness.compute_nodes SET maintenance_applied_epoch=1 WHERE id=$1', [id])
+      expect(await maintenance.releaseSwitchEpochs(source)).toEqual(ready)
+      await pool.query("UPDATE harness.compute_nodes SET status='active' WHERE id=$1", [id])
+      expect(await maintenance.releaseSwitchEpochs(source)).toBeUndefined()
+      await pool.query(`UPDATE harness.compute_nodes SET status='offline',maintenance_applied_epoch=0,
+        last_heartbeat_at=now()-interval '2 minutes' WHERE id=$1`, [id])
+      expect(await maintenance.releaseSwitchEpochs(source)).toEqual(ready)
+    },
+  )
 
   it('never counts a node that predates inflight reporting as quiesced', async () => {
     const f = await fixture()

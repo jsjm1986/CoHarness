@@ -29,10 +29,13 @@ import {
   type ManagedBrowserProfileItem,
   type ManagedFingerprintPatch,
 } from '../browser/managed-profiles-client.ts'
+import { BrowserInstruction, type BrowserTask } from './BrowserInstruction.tsx'
 import { ManagedBrowserVncCanvas, type SidebarVncFactory } from './ManagedBrowserVncCanvas.tsx'
 import css from './Browser.module.css'
 
 interface TabInfo {
+  readonly window?: number
+  readonly tabId?: string
   readonly targetId: string
   readonly title: string
   readonly url: string
@@ -68,6 +71,7 @@ function errorMessage(cause: unknown, fallback: string): string {
  */
 export function ManagedBrowserSurface({
   profile,
+  instruction,
   sessionId,
   engineAvailable,
   onReleased,
@@ -75,21 +79,31 @@ export function ManagedBrowserSurface({
   createVncRfb,
   t,
 }: {
-  readonly profile: ManagedBrowserProfileItem
+  readonly instruction?: BrowserTask | undefined
+  readonly profile: Pick<ManagedBrowserProfileItem, 'id' | 'allowAgentUse' | 'callerAgentQueueId'>
   readonly sessionId: string
   readonly engineAvailable: boolean
-  readonly onReleased: () => void
-  readonly onRefreshProfiles: () => void
+  readonly onReleased: (reason?: 'stale') => void
+  readonly onRefreshProfiles: (reason?: 'cleanup') => void
   readonly createVncRfb?: SidebarVncFactory
   readonly t: TranslateFn
 }): ReactNode {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const lastMoveSentRef = useRef(0)
-  const waiting = useRef<string | null>(null)
+  const waiting = useRef<{ queueId: string; requestedControl: 'agent' | 'human'; owned: boolean } | null>(null)
+  // Keep the original wait through promotion. A stale catalog must never acquire a new lease.
+  const firstTicket = useRef(profile.callerAgentQueueId)
+  const [cancellableTicket, setCancellableTicket] = useState(profile.callerAgentQueueId)
+  const heldLeaseId = useRef<string | undefined>(undefined)
   const attempt = useRef(0)
+  const acquiring = useRef<number | null>(null)
+  const available = useRef(engineAvailable)
+  available.current = engineAvailable
   const ending = useRef(false)
   const mounted = useRef(false)
+  const onReleasedRef = useRef(onReleased)
+  onReleasedRef.current = onReleased
   const onRefreshProfilesRef = useRef(onRefreshProfiles)
   onRefreshProfilesRef.current = onRefreshProfiles
   const tRef = useRef(t)
@@ -99,41 +113,72 @@ export function ManagedBrowserSurface({
   const [noticeText, setNoticeText] = useState('')
   const [streamMode, setStreamMode] = useState<'screencast' | 'vnc'>('screencast')
   const [wsPath, setWsPath] = useState<string | null>(null)
+  const [controlStream, setControlStream] = useState<WebSocket | null>(null)
   const [vncPassword, setVncPassword] = useState('')
   const [lease, setLease] = useState<ManagedBrowserLease | null>(null)
   const [queueInfo, setQueueInfo] = useState<{ id: string; position: number; holder: string } | null>(null)
   const [tabs, setTabs] = useState<readonly TabInfo[]>([])
+  // A single React commit can include a round trip through another page or controller.
+  const activePage = useRef<TabInfo | undefined>(undefined)
+  const liveRevision = useRef(0)
+  const [displayRevision, setDisplayRevision] = useState(0)
+  const controlUpdates = useRef({ human: 0, agent: 0 })
   const [urlDraft, setUrlDraft] = useState('')
-  const [frameSize, setFrameSize] = useState<{ w: number; h: number }>({
-    w: profile.fingerprint.viewport.width,
-    h: profile.fingerprint.viewport.height,
-  })
   const [connectAttempt, setConnectAttempt] = useState(0)
+
+  const withdraw = useCallback(async (id: string) => {
+    try {
+      await cancelManagedBrowserQueue(profile.id, sessionId, id)
+    } catch {
+      // The retired viewer cannot retry. Its parent may refresh the list without changing the current selection.
+      onRefreshProfilesRef.current('cleanup')
+    }
+  }, [profile.id, sessionId])
+
+  useEffect(() => {
+    if (!profile.callerAgentQueueId || firstTicket.current || ending.current || waiting.current || heldLeaseId.current) return
+    // Recovery can start in this commit. An earlier unbound request still owns its outcome.
+    firstTicket.current = profile.callerAgentQueueId
+    if (acquiring.current === null) setCancellableTicket(firstTicket.current)
+  }, [profile.callerAgentQueueId])
 
   const acquire = useCallback(async () => {
     if (ending.current) return
-    const request = ++attempt.current
     if (!engineAvailable) {
+      if (waiting.current) {
+        setNoticeText(tRef.current('managed.engineMissing'))
+        return
+      }
       setPhase('error')
+      setNoticeText('')
       setErrorText(tRef.current('managed.engineMissing'))
       return
     }
+    if (acquiring.current === attempt.current) return
+    // Recovery and polling share the same request until an explicit departure retires it.
+    const request = ++attempt.current
+    acquiring.current = request
     if (!waiting.current) {
       setPhase('connecting')
       setErrorText('')
       setNoticeText('')
     }
+    const leaseId = heldLeaseId.current
+    const queueId = leaseId ? undefined : waiting.current?.queueId ?? firstTicket.current
     try {
-      const res = await acquireManagedBrowserLease(profile.id, sessionId, 'human')
+      const res = await acquireManagedBrowserLease(profile.id, sessionId, 'human', queueId, leaseId)
       if (request !== attempt.current) {
-        if (res.status === 'queued' && !mounted.current && res.queueId !== waiting.current) {
-          await cancelManagedBrowserQueue(profile.id, sessionId, res.queueId)
+        if (!mounted.current && res.status === 'queued' && res.requestedControl === 'human' && res.reused === false) {
+          await withdraw(res.queueId)
         }
         return
       }
+      setNoticeText(available.current ? '' : tRef.current('managed.engineMissing'))
       if (res.status === 'queued') {
-        setNoticeText('')
-        waiting.current = res.queueId
+        const previous = waiting.current
+        const owned = res.requestedControl === 'human'
+          && (res.reused === false || previous?.queueId === res.queueId && previous.owned)
+        waiting.current = { queueId: res.queueId, requestedControl: res.requestedControl, owned }
         setPhase('queued')
         setWsPath(null)
         setLease(null)
@@ -141,8 +186,14 @@ export function ManagedBrowserSurface({
         return
       }
       waiting.current = null
+      heldLeaseId.current = res.lease.id
       setQueueInfo(null)
       setLease(res.lease)
+      if (!available.current) {
+        setPhase('error')
+        setErrorText(tRef.current('managed.engineMissing'))
+        return
+      }
       if (res.streamMode === 'vnc' && res.vncWsPath) {
         setStreamMode('vnc')
         setWsPath(res.vncWsPath)
@@ -156,48 +207,58 @@ export function ManagedBrowserSurface({
       onRefreshProfilesRef.current()
     } catch (error) {
       if (request !== attempt.current) return
+      if ((queueId || leaseId)
+        && error instanceof Error && 'status' in error && [403, 404, 409].includes(Number(error.status))) {
+        waiting.current = null
+        onReleasedRef.current('stale')
+        onRefreshProfilesRef.current()
+        return
+      }
       if (waiting.current) {
         setNoticeText(errorMessage(error, tRef.current('managed.disconnected')))
         return
       }
+      if (!leaseId) setCancellableTicket(firstTicket.current)
       setPhase('error')
       setErrorText(errorMessage(error, tRef.current('managed.disconnected')))
+    } finally {
+      if (acquiring.current === request) acquiring.current = null
     }
-  }, [engineAvailable, profile.id, sessionId])
+  }, [engineAvailable, profile.id, sessionId, withdraw])
 
+  // An engine change may retry acquisition. Only retiring this viewer invalidates an explicit departure.
   useEffect(() => {
     mounted.current = true
-    void acquire()
+    ending.current = false
     return () => {
       mounted.current = false
       ++attempt.current
-      const id = waiting.current
+      const id = !ending.current && waiting.current?.owned ? waiting.current.queueId : null
       waiting.current = null
-      if (id) void cancelManagedBrowserQueue(profile.id, sessionId, id).catch(() => {
-        // The unmounted view cannot retry. Refresh the catalog to show the outstanding wait.
-        onRefreshProfilesRef.current()
-      })
+      if (id) void withdraw(id)
     }
-  }, [acquire, connectAttempt, profile.id, sessionId])
+  }, [withdraw])
+
+  useEffect(() => {
+    void acquire()
+  }, [acquire, connectAttempt])
 
   // While strictly queued, poll politely every 4s until promoted (zero preview exposure).
   useEffect(() => {
-    if (phase === 'queued') {
-      let pending = false
-      const timer = window.setInterval(() => {
-        if (pending) return
-        pending = true
-        void acquire().finally(() => { pending = false })
-      }, 4_000)
+    if (phase === 'queued' && engineAvailable) {
+      const timer = window.setInterval(() => { void acquire() }, 4_000)
       return () => { window.clearInterval(timer) }
     }
     return undefined
-  }, [acquire, phase])
+  }, [acquire, engineAvailable, phase])
 
+  const streamLeaseId = lease?.id
+  const streamFencing = lease?.fencing
   useEffect(() => {
     if (phase !== 'active' || wsPath === null || streamMode === 'vnc') return
     const ws = new WebSocket(buildManagedBrowserWsUrl(wsPath))
     wsRef.current = ws
+    let initialized = false
     ws.onmessage = (event) => {
       if (wsRef.current !== ws) return
       try {
@@ -207,6 +268,8 @@ export function ManagedBrowserSurface({
           width?: number
           height?: number
           tabs?: TabInfo[]
+          leaseId?: string
+          fencing?: number
           controlOwner?: 'human' | 'agent'
           handoffReason?: string | null
           message?: string
@@ -219,10 +282,10 @@ export function ManagedBrowserSurface({
             if (canvas === null || wsRef.current !== ws) return
             const w = msg.width ?? img.width
             const h = msg.height ?? img.height
+            // React writing the dimensions again after drawImage clears a still page's only frame.
             if (canvas.width !== w || canvas.height !== h) {
               canvas.width = w
               canvas.height = h
-              setFrameSize({ w, h })
             }
             canvas.getContext('2d')?.drawImage(img, 0, 0, w, h)
           }
@@ -230,9 +293,23 @@ export function ManagedBrowserSurface({
         } else if (msg.type === 'tabs' && Array.isArray(msg.tabs)) {
           setTabs(msg.tabs)
           const active = msg.tabs.find(tab => tab.active)
+          if (active?.targetId !== activePage.current?.targetId || active?.url !== activePage.current?.url) {
+            activePage.current = active
+            setDisplayRevision(++liveRevision.current)
+          }
           if (active?.url) setUrlDraft(active.url)
         } else if ((msg.type === 'control' || msg.type === 'state') && (msg.controlOwner === 'human' || msg.controlOwner === 'agent')) {
           const nextOwner = msg.controlOwner
+          // Only a registered viewer receives subsequent control changes on this stream.
+          if (msg.type === 'state') {
+            if (initialized || msg.leaseId !== streamLeaseId || msg.fencing !== streamFencing) return
+            initialized = true
+            setControlStream(ws)
+          } else {
+            if (!initialized) return
+            controlUpdates.current[nextOwner]++
+            if (nextOwner === 'human') setDisplayRevision(++liveRevision.current)
+          }
           setLease(prev => (prev === null
             ? /* v8 ignore next -- lease is set before socket opens */ null
             : {
@@ -247,23 +324,37 @@ export function ManagedBrowserSurface({
         // Ignore non-JSON frames.
       }
     }
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       /* v8 ignore next -- guard against late close after unmount */
       if (wsRef.current === ws) {
         wsRef.current = null
+        setControlStream(null)
+        setWsPath(null)
         const canvas = canvasRef.current
         if (canvas) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
+        activePage.current = undefined
+        setDisplayRevision(++liveRevision.current)
         setTabs([])
         setUrlDraft('')
+        // The Gateway can close the stream before acknowledging our release.
+        if (ending.current) return
+        if (event.reason === 'lease-released' || event.reason === 'lease-changed') {
+          onReleasedRef.current('stale')
+        }
         onRefreshProfilesRef.current()
-        setNoticeText(prev => prev || tRef.current('managed.disconnected'))
       }
     }
     return () => {
-      if (wsRef.current === ws) wsRef.current = null
+      if (wsRef.current === ws) {
+        wsRef.current = null
+        setControlStream(null)
+        activePage.current = undefined
+        setDisplayRevision(++liveRevision.current)
+        setTabs([])
+      }
       ws.close()
     }
-  }, [phase, streamMode, wsPath])
+  }, [phase, streamMode, wsPath, streamLeaseId, streamFencing])
 
   const sendCmd = useCallback((cmd: Record<string, unknown>) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -273,8 +364,8 @@ export function ManagedBrowserSurface({
 
   const canvasCoords = (event: MouseEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
-    const scaleX = rect.width > 0 ? frameSize.w / rect.width : 1
-    const scaleY = rect.height > 0 ? frameSize.h / rect.height : 1
+    const scaleX = rect.width > 0 ? event.currentTarget.width / rect.width : 1
+    const scaleY = rect.height > 0 ? event.currentTarget.height / rect.height : 1
     return {
       x: Math.max(0, Math.round((event.clientX - rect.left) * scaleX)),
       y: Math.max(0, Math.round((event.clientY - rect.top) * scaleY)),
@@ -309,45 +400,76 @@ export function ManagedBrowserSurface({
     })
   }
 
-  const handingOff = useRef(false)
+  const handingOff = useRef<number | null>(null)
   const handleHandoff = async (nextOwner: 'human' | 'agent') => {
-    if (handingOff.current) return
-    handingOff.current = true
+    const request = attempt.current
+    const stream = wsRef.current
+    if (!lease || !stream || stream !== controlStream || ending.current || handingOff.current === request) return false
+    // A matching broadcast may precede the HTTP receipt. A conflicting one retires it.
+    const otherOwner = nextOwner === 'human' ? 'agent' : 'human'
+    const prior = controlUpdates.current[otherOwner]
+    const current = () => attempt.current === request && available.current && wsRef.current === stream
+      && controlUpdates.current[otherOwner] === prior
+    handingOff.current = request
     try {
-      const res = await handoffManagedBrowserLease(profile.id, sessionId, nextOwner, undefined, lease?.id)
+      const res = await handoffManagedBrowserLease(profile.id, sessionId, nextOwner, undefined, lease.id)
+      if (!current() || res.lease.id !== lease.id
+        || res.lease.fencing !== lease.fencing || res.lease.controlOwner !== nextOwner) return false
       setLease(res.lease)
       setNoticeText('')
+      return true
     } catch (error) {
-      setNoticeText(errorMessage(error, t('managed.disconnected')))
+      if (current()) setNoticeText(errorMessage(error, t('managed.disconnected')))
+      return false
     } finally {
-      handingOff.current = false
+      if (handingOff.current === request) handingOff.current = null
     }
   }
 
   const leave = async (action: 'release' | 'cancel', id: string) => {
     if (ending.current) return
     ending.current = true
-    ++attempt.current
+    const request = ++attempt.current
+    let stale: boolean
     try {
       if (action === 'cancel') {
         const result = await cancelManagedBrowserQueue(profile.id, sessionId, id)
+        if (request !== attempt.current) return
         if (!result.cancelled && result.promoted) {
+          if (result.promotedLeaseId) {
+            waiting.current = null
+            heldLeaseId.current = result.promotedLeaseId
+            setQueueInfo(null)
+            setCancellableTicket(undefined)
+            setPhase(available.current ? 'connecting' : 'error')
+          }
           ending.current = false
-          await acquire()
+          setConnectAttempt(value => value + 1)
           return
         }
+        stale = !result.cancelled
         waiting.current = null
       } else {
-        await releaseManagedBrowserLease(profile.id, sessionId, id)
+        const { releasedLeaseId } = await releaseManagedBrowserLease(profile.id, sessionId, id)
+        stale = releasedLeaseId !== id
       }
     } catch (error) {
+      if (request !== attempt.current) return
       ending.current = false
+      if (action === 'release') setPhase(current => current === 'connecting' ? 'error' : current)
       setNoticeText(errorMessage(error, t('managed.disconnected')))
       return
     }
+    if (request !== attempt.current) return
     wsRef.current?.close()
-    onRefreshProfiles()
-    onReleased()
+    onRefreshProfilesRef.current()
+    onReleasedRef.current(stale ? 'stale' : undefined)
+  }
+
+  const reconnect = () => {
+    if (ending.current) return
+    if (engineAvailable) setConnectAttempt(value => value + 1)
+    else onRefreshProfilesRef.current()
   }
 
   if (phase === 'queued' && queueInfo !== null) {
@@ -358,7 +480,9 @@ export function ManagedBrowserSurface({
       <section className={css.queueCard} data-testid="managed-browser-queue">
         <p className={css.queueTitle}>{t('managed.queueTitle')}</p>
         <p className={css.queueDetail}>{detail}</p>
+        {waiting.current?.requestedControl === 'agent' && <p className={css.queueDetail}>{t('managed.waitResume')}</p>}
         {noticeText && <p role="alert">{noticeText}</p>}
+        {!engineAvailable && <Button variant="primary" size="sm" onClick={reconnect}>{t('managed.reconnect')}</Button>}
         <Button variant="soft" size="sm" onClick={() => void leave('cancel', queueInfo.id)}>
           {t('managed.queueCancel')}
         </Button>
@@ -366,18 +490,33 @@ export function ManagedBrowserSurface({
     )
   }
 
-  if (phase === 'error') {
+  const leaseId = heldLeaseId.current
+  const awaitingLease = phase === 'connecting' && leaseId !== undefined
+  if (phase === 'error' || awaitingLease) {
     return (
-      <section className={css.queueCard} data-testid="managed-browser-error">
-        <p className={css.queueDetail} role="alert">{errorText}</p>
-        <Button variant="primary" size="sm" onClick={() => { setConnectAttempt(v => v + 1) }}>
-          {t('managed.reconnect')}
-        </Button>
+      <section className={css.queueCard} data-testid={awaitingLease ? 'managed-browser-connecting' : 'managed-browser-error'}>
+        {awaitingLease
+          ? <p className={css.queueDetail} role="status">{t('managed.connecting')}</p>
+          : <p className={css.queueDetail} role="alert">{noticeText || errorText}</p>}
+        {leaseId ? (
+          <Button variant="soft" size="sm" onClick={() => void leave('release', leaseId)}>{t('managed.releaseBtn')}</Button>
+        ) : cancellableTicket && (
+          <Button variant="soft" size="sm" onClick={() => void leave('cancel', cancellableTicket)}>{t('managed.queueCancel')}</Button>
+        )}
+        {!awaitingLease && (
+          <Button variant="primary" size="sm" onClick={reconnect}>
+            {t('managed.reconnect')}
+          </Button>
+        )}
       </section>
     )
   }
 
+  const multipleWindows = tabs.some(tab => tab.window !== tabs[0]?.window)
+  const activeTab = tabs.find(tab => tab.active)
+  const ready = streamMode === 'vnc' || controlStream !== null
   const isAgentControl = lease?.controlOwner === 'agent'
+  const canHandBack = ready && lease !== null && !isAgentControl && profile.allowAgentUse && streamMode !== 'vnc'
 
   return (
     <>
@@ -385,20 +524,34 @@ export function ManagedBrowserSurface({
         className={`${css.handoffBar} ${isAgentControl ? css.handoffAgent : css.handoffHuman}`}
         data-testid="managed-browser-handoff"
       >
-        <span>
-          {isAgentControl ? t('managed.controlAgent') : t('managed.controlHuman')}
-          {lease?.handoffReason ? <span className={css.handoffReason}> — {lease.handoffReason}</span> : null}
+        <span aria-live="polite">
+          {phase === 'connecting' ? null
+            : !ready ? (wsPath === null ? t('managed.disconnected') : t('managed.connecting'))
+              : isAgentControl ? t('managed.controlAgent') : canHandBack ? t('managed.agentPaused') : t('managed.controlHuman')}
+          {ready && lease?.handoffReason ? <span className={css.handoffReason}> — {lease.handoffReason}</span> : null}
         </span>
-        <span style={{ display: 'inline-flex', gap: 6 }}>
-          {isAgentControl ? (
+        <span className={css.browserActions}>
+          {controlStream && instruction && lease && activeTab && profile.allowAgentUse && streamMode !== 'vnc' ? (
+            <BrowserInstruction {...instruction} t={t}
+              view={{
+                profile: profile.id, lease, tab: activeTab,
+                isCurrent: () => wsRef.current === controlStream && !ending.current && available.current
+                  && heldLeaseId.current === lease.id && displayRevision === liveRevision.current,
+                giveControl: () => handleHandoff('agent'),
+              }} />
+          ) : null}
+          {ready && isAgentControl ? (
             <button type="button" className={css.identityAction} onClick={() => void handleHandoff('human')}>
               {t('managed.takeOver')}
             </button>
-          ) : lease !== null && profile.allowAgentUse && streamMode !== 'vnc' ? (
+          ) : canHandBack ? (
             <button type="button" className={css.identityAction} onClick={() => void handleHandoff('agent')}>
               {t('managed.handToAgent')}
             </button>
           ) : null}
+          {phase === 'active' && streamMode === 'screencast' && wsPath === null && (
+            <button type="button" className={css.identityAction} onClick={reconnect}>{t('managed.reconnect')}</button>
+          )}
           {lease !== null && (
             <button type="button" className={css.identityAction} onClick={() => void leave('release', lease.id)}>
               {t('managed.releaseBtn')}
@@ -407,6 +560,7 @@ export function ManagedBrowserSurface({
         </span>
       </div>
 
+      {instruction && (!profile.allowAgentUse || streamMode === 'vnc') && <p className={css.limit}>{t('managed.manualOnly')}</p>}
       {streamMode === 'vnc' && noticeText && <div role="status">{noticeText}</div>}
       {streamMode === 'vnc' && wsPath !== null ? (
         <ManagedBrowserVncCanvas
@@ -429,6 +583,9 @@ export function ManagedBrowserSurface({
                   className={`${css.tabChip} ${tab.active ? css.tabChipActive : ''}`}
                   onClick={() => { sendCmd({ type: 'tab.select', targetId: tab.targetId }) }}
                 >
+                  {multipleWindows && tab.window !== undefined ? (
+                    <span className={css.windowLabel}>{t('managed.window').replace('{n}', String(tab.window))}</span>
+                  ) : null}
                   <span className={css.tabTitle}>{tab.title || tab.url || t('managed.tabUntitled')}</span>
                   {tabs.length > 1 ? (
                     <button
@@ -491,13 +648,11 @@ export function ManagedBrowserSurface({
 
           <div className={css.managedStage} data-testid="managed-browser-stage">
             {phase === 'connecting' ? (
-              <div className={css.start}>{t('managed.connecting')}</div>
+              <div className={css.start} role="status">{t('managed.connecting')}</div>
             ) : (
               <canvas
                 ref={canvasRef}
                 tabIndex={0}
-                width={frameSize.w}
-                height={frameSize.h}
                 className={css.managedCanvas}
                 onMouseDown={(e) => { handleMouse('mousePressed', e) }}
                 onMouseUp={(e) => { handleMouse('mouseReleased', e) }}
@@ -566,7 +721,7 @@ export function ManagedProfileModal({
   const [userAgent, setUserAgent] = useState(inspected?.fingerprint.userAgent ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [copied, setCopied] = useState(false)
+  const [copy, setCopy] = useState<'idle' | 'writing' | 'copied' | 'failed'>('idle')
 
   const canEdit = modal.kind === 'create' || modal.profile.scope === 'user'
 
@@ -646,12 +801,15 @@ export function ManagedProfileModal({
   }
 
   const copyFp = async (profile: ManagedBrowserProfileItem) => {
+    setCopy('writing')
     try {
       await navigator.clipboard.writeText(JSON.stringify(profile.fingerprint, null, 2))
     } catch {
-      // Clipboard unavailable in jsdom.
+      // The clipboard may be unavailable or denied. Keep plaintext out of fallback DOM controls and errors.
+      setCopy('failed')
+      return
     }
-    setCopied(true)
+    setCopy('copied')
   }
 
   return (
@@ -785,8 +943,10 @@ export function ManagedProfileModal({
         <div className={css.modalFooter}>
           {modal.kind === 'inspect' ? (
             <>
-              <button type="button" className={css.identityAction} onClick={() => void copyFp(modal.profile)}>
-                {copied ? t('managed.modalCopiedFp') : t('managed.modalCopyFp')}
+              <button type="button" className={css.identityAction} aria-live="polite" disabled={copy === 'writing'}
+                onClick={() => void copyFp(modal.profile)}>
+                {copy === 'copied' ? t('managed.modalCopiedFp')
+                  : copy === 'failed' ? t('managed.modalCopyFailed') : t('managed.modalCopyFp')}
               </button>
               {canEdit && !editingFp ? (
                 <button type="button" className={css.identityAction} onClick={() => { setEditingFp(true) }}>

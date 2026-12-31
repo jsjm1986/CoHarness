@@ -35,7 +35,9 @@ Import `BrowserProfiles`, `BrowserProfileError`, and branded IDs from `@deepseek
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-`BrowserProfiles` is an abstract Cordis `Service` registered under key `browserProfiles`. It exposes five operations (`list`, `acquire`, `handoff`, `release`, `cancelQueue`) scoped to a root `SessionId` so human users, main agents, and subagents in the same conversation share one exclusive lease while separate sessions queue strictly.
+`BrowserProfiles` is an abstract Cordis `Service` registered under key `browserProfiles`. It exposes six operations (`list`, `acquire`, `act`, `handoff`, `release`, `cancelQueue`) scoped to a Runtime and root `SessionId` so human users, main agents, and subagents in the same conversation share one exclusive lease while separate sessions queue strictly.
+
+The Runtime and root session identify the temporary browser. `temporary` selects it explicitly. An omitted `default` target follows the sidebar selection for the current turn. Without a selection it fails if this session holds or queues for a saved identity. A single lease covers every window and tab of that browser. Tab handles identify pages within that browser run. They expire on close or release.
 
 </details>
 
@@ -45,7 +47,7 @@ Import `BrowserProfiles`, `BrowserProfileError`, and branded IDs from `@deepseek
 ## Further Exploration
 
 - [Gateway provider](../browser-profile-gateway/README.md) — loopback Gateway-backed implementation.
-- [Model tools](../tool-browser-profile/README.md) — `browser_profile_list`, `browser_profile_use`, and `browser_profile_handoff`.
+- [Model tools](../tool-browser-profile/README.md) — `browser_profile_list`, `browser_profile_use`, `browser_action`, and `browser_profile_handoff`.
 
 -----
 
@@ -56,7 +58,7 @@ Import `BrowserProfiles`, `BrowserProfileError`, and branded IDs from `@deepseek
 
 #### What the model sees
 
-Tools use `ctx.browserProfiles` to report available identities, control ownership and queue position. Other root sessions wait for a lease.
+Agent requests to `ctx.browserProfiles.acquire` wait in FIFO order until promotion. A manual wait returns the selected profile ID and position. Its first request sets the control mode. A later request reuses the same position. When the user returns the same lease, an `act` call paused by takeover returns `{ kind: "returned" }`. The action did not run. A `{ kind: "stopped" }` result ends the turn without sending the unapproved input. Page content always arrives as a string. A release or expired grant ends the wait.
 
 #### Token effect
 

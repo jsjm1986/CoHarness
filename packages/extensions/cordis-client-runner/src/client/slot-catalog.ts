@@ -1151,6 +1151,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-conversation TodoDock id \'todo\'',
       'client-ui-goal GoalDock id \'goal\'',
       'client-ui-permission-presets DesktopWindow id \'desktop-window\'',
+      'client-ui-thread-messaging ThreadDetail id \'thread-activity-compact\'',
       'experimental-client-ui-claude-code-mods Band id \'claude-code-mods\'',
       'experimental-client-ui-forge WorktreeProgress id \'forge-panel.worktree\'',
       'experimental-timeline TaskDock id \'timeline\'',
@@ -1809,8 +1810,8 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     key: 'conversation.session.header.titleMeta',
     kind: 'list',
     scope: 'session',
-    summary: 'Session metadata that reads as part of the title unit — the agent-preset suffix and peers — rendered inside the centered title cluster, after the breadcrumb strip and before the view tabs.',
-    doc: 'Session metadata that reads as part of the title unit — the agent-preset\nsuffix and peers — rendered inside the centered title cluster, after the\nbreadcrumb strip and before the view tabs. Entries are text-weight by\nconvention: the title is the header\'s one heavy element, and interactive\ncontrols belong to `…header.actions` or `…header.utilities`.',
+    summary: 'Each registration folds as a unit, including text or sibling elements.',
+    doc: 'Each registration folds as a unit, including text or sibling elements.\nTo report activity, use a single root element with data-header-status\nset to running, approval, waiting (input) or failed. Plugins own\nrendering, actions and lifetime. Return null when inactive.\nReserve negative order for activity and identity.',
     registerOptions: [
       {
         name: 'id',
@@ -1858,6 +1859,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-ui-agent-preset AgentPresetLabel id \'agent-preset\'',
       'client-ui-collaboration SessionComputerLabel id \'collaboration-session-computer\'',
+      'client-ui-thread-messaging ThreadDetail id \'thread-activity-header\'',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.session.header.titleMeta\', () => ctx.slots.register(\n      { name: \'conversation.session.header.titleMeta\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
@@ -2157,7 +2159,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     doc: 'Workbench controls rendered above the multi-pane surface.',
     registerOptions: [],
     ownerProps: [
-      '/** Owner share for the root-level workbench toolbar. */\nexport interface ConversationWorkbenchToolbarOwnerProps {\n  /** DOM id of the host for the selected Session\'s header tools. */\n  toolsHostId?: string | undefined\n  /** Fit the controls into an existing session title row. */\n  inline?: boolean\n  /** Current viewport state, supplied as immutable render data. */\n  viewport: ConversationViewportSnapshot\n  /** Show tabs when the conversation container cannot fit parallel panes. */\n  tabbed: boolean\n  /** Preset matching the current arrangement; absent for a custom layout. */\n  layout?: WorkbenchLayoutPreset | undefined\n  /** Apply a width preset or switch to the single-pane tabbed presentation. Absent in inline mode. */\n  onSelectLayout?: ((preset: WorkbenchLayoutPreset) => void) | undefined\n}',
+      '/** Owner share for the root-level workbench toolbar. */\nexport interface ConversationWorkbenchToolbarOwnerProps {\n  /** DOM id of the host for the selected Session\'s header tools. */\n  toolsHostId?: string | undefined\n  /** Show the selector in a desktop chat. An open workbench keeps its own toolbar at every width. */\n  inline?: boolean\n  /** Current viewport state, supplied as immutable render data. */\n  viewport: ConversationViewportSnapshot\n  /** Show tabs when the conversation container cannot fit parallel panes. */\n  tabbed: boolean\n  /** Preset matching the current arrangement; absent for a custom layout. */\n  layout?: WorkbenchLayoutPreset | undefined\n  /** Apply a width preset or switch to the single-pane tabbed presentation. Absent in inline mode. */\n  onSelectLayout?: ((preset: WorkbenchLayoutPreset) => void) | undefined\n}',
     ],
     ownerPropsReferences: [
       'ConversationViewportSnapshot',
@@ -3670,7 +3672,9 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'root\' (client-ui-layout), so it exists while that entry is mounted',
     occupants: [
       'client-ui-collaboration SessionShareOverlay id \'collaboration-external-share-overlay\'',
+      'client-ui-deliverables DownloadToast id \'deliverables.download\'',
       'client-ui-documents DocumentsOverlay id \'documents.picker\'',
+      'client-ui-documents ArtifactShareOverlay id \'documents.publication\'',
       'client-ui-plugin-manager PluginRefreshToast id \'plugin-manager.refresh-toast\'',
       'client-ui-schedule ScheduleDeleteToast id \'schedule.delete-toast\'',
       'client-ui-settings-general HostReleasePrompt id \'host-release-change\'',
@@ -4294,6 +4298,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-ui-collaboration SessionShareRowHover id \'collaboration-external-share-hover\'',
       'client-ui-schedule SessionScheduleHover id \'schedule-tasks\'',
+      'client-ui-thread-messaging ThreadDetail id \'thread-activity-hover\'',
       'experimental-client-ui-forge SessionHoverForge id \'forge-panel.row\'',
     ],
     replaceRisk: 'none',
@@ -4403,6 +4408,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'sidebar.workspaces\' (client-ui-workspace), so it exists while that entry is mounted',
     occupants: [
       'client-ui-collaboration SessionShareRowTrailing id \'collaboration-external-share-trailing\'',
+      'client-ui-thread-messaging ThreadRow id \'thread-activity\'',
       'experimental-client-ui-forge SessionRowForge id \'forge-panel.row\'',
     ],
     replaceRisk: 'none',
@@ -4611,6 +4617,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '{ hooks: { menuOpenState: SlotHookFactory<\'sidebar.workspaces.session.menu.item\', UseMenuOpenState> shortcuts: HostObservable<readonly ShortcutCatalogEntry[]> } }',
     declaredBy: 'an entry in \'sidebar.workspaces\' (client-ui-workspace), so it exists while that entry is mounted',
     occupants: [
+      'client-ui-agent-preset PluginFromChat id \'plugin-from-chat\'',
       'client-ui-collaboration SessionShareRowMenuItem id \'collaboration-external-share-menu\'',
       'client-ui-workspace PinSessionMenuItem id \'pin\'',
       'client-ui-workspace RenameSessionMenuItem id \'rename\'',

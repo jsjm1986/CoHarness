@@ -33,6 +33,7 @@ import {
   parseSessionHeader,
   parseSessionLog,
   prepareSessionSnapshotFixtureForComparison,
+  resolveReplayScript,
   resolveScriptedEntry,
 } from '../src/index.ts'
 
@@ -616,6 +617,18 @@ describe('deriveReplayScript', () => {
 })
 
 describe('loadReplayScript', () => {
+  it('resolves independent patches from the admitted events without reopening the primary', () => {
+    const events = parseSessionLog(replaySessionJsonl([TEXT_CHUNKS]))
+    const overrideFile = join(dir, 'replay.override.json')
+    const entry = { kind: 'throw', chunks: [], message: 'transient', code: 'SERVER' }
+    writeFileSync(overrideFile, JSON.stringify({ patches: [{ at: 0, entry }] }))
+    expect(resolveReplayScript({ file, overrideFile }, events)).toEqual([entry])
+    expect(resolveReplayScript({ file }, events)).toEqual([{ kind: 'chunks', chunks: TEXT_CHUNKS }])
+    expect(() => resolveReplayScript({ file, overrideFile }, undefined)).toThrow(/fixture not found/)
+    writeFileSync(overrideFile, JSON.stringify([entry]))
+    expect(resolveReplayScript({ file, overrideFile }, undefined)).toEqual([entry])
+  })
+
   it('derives from the session JSONL when no override is present', () => {
     writeFileSync(file, replaySessionJsonl([TEXT_CHUNKS]), 'utf8')
     expect(loadReplayScript({ file })).toEqual([{ kind: 'chunks', chunks: TEXT_CHUNKS }])

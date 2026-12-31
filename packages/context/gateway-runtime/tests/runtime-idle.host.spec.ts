@@ -1,5 +1,5 @@
 /** Real Host readiness preserves background obligations before automatic process release. */
-import { createHmac } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url'
 import { expect, it, onTestFinished } from 'vitest'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import SettingsFile from '@deepseek-ai/dsh-settings-file'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
+import type { ExecutionAuthority, ExecutionInheritance, ExecutionInputId, ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as Persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -182,6 +184,14 @@ it('retains a future timer after its original Agent is unloaded', async () => {
   ctx.provide('sessionController', { resolveAgent: () => { throw new Error('A future task must not activate its Session') } } as never)
   await ctx.plugin(Schedule)
   const handle = await ctx.agents.create({ sessionId: SessionId('future-timer-owner') })
+  const scope: ExecutionInheritance = {
+    parentSessionId: handle.agent.id,
+    inputs: [brandString<ExecutionInputId>(randomUUID())],
+    scopeId: brandString<ExecutionScopeId>(randomUUID()),
+    primaryActorUserId: 1,
+    unverifiedHistory: false,
+  }
+  ctx.provide('executionAuthority', { current: () => scope } as ExecutionAuthority)
   const record = await ctx.schedule.create(handle.agent.id, { title: 'Later', prompt: 'Later', after_seconds: 3600 })
   await handle.dispose()
   expect(ctx.agents.list()).toEqual([])

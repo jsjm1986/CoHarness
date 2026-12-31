@@ -1,12 +1,13 @@
 /** Real Git branch preservation and managed preparation lifetime. */
 import { execFile } from 'node:child_process'
-import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, delimiter } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, expect, it, vi } from 'vitest'
 import { scrubbedGatewayChildEnv } from '../src/child-environment.ts'
 import { prepareStewardWorktree } from '../src/steward-worktree.ts'
+import { testConfig } from './test-config.ts'
 
 const execute = promisify(execFile)
 const roots: string[] = []
@@ -15,6 +16,10 @@ async function directory(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'steward-worktree-'))
   roots.push(root)
   return root
+}
+function gitCommands(trace: string) {
+  const events = trace.trim().split('\n').map(line => JSON.parse(line) as { event: string; argv?: string[] })
+  return events.filter(row => row.event === 'start').map(row => row.argv)
 }
 async function repository(root: string) {
   const sourcePath = join(root, 'source'), workspacePath = join(root, 'workspace')
@@ -34,6 +39,57 @@ it('prepares a plain directory without a source repository', async () => {
   await prepareStewardWorktree({ workspacePath, sourcePath: '', prepareTimeoutMs: 15000, prepareKillGraceMs: 1000, runtimeUser: '' }, new AbortController().signal)
   await writeFile(join(workspacePath, 'retained.txt'), 'retained')
   expect(await readFile(join(workspacePath, 'retained.txt'), 'utf8')).toBe('retained')
+})
+
+it('prepares and reopens the configured plain Steward directory without invoking Git', async () => {
+  const root = await directory()
+  vi.stubEnv('HOME', root)
+  vi.stubEnv('USERPROFILE', root)
+  for (const key of Object.keys(process.env)) {
+    if (/^GIT_/i.test(key)) vi.stubEnv(key, undefined)
+  }
+  const { sourcePath, git } = await repository(root)
+  const stewardRoot = join(root, 'steward')
+  const env = { HGW_STEWARD: 'on', HGW_STEWARD_ROOT: stewardRoot, HGW_STEWARD_RUNTIME_USER: 'nobody' }
+  const plain = testConfig(root, env).steward
+  const signal = new AbortController().signal
+  const trace = join(root, 'git.jsonl')
+  await writeFile(trace, '')
+  vi.stubEnv('GIT_TRACE2_EVENT', trace)
+
+  await prepareStewardWorktree(plain, signal)
+  const retained = join(plain.workspacePath, 'notes.txt')
+  await writeFile(retained, 'operator notes')
+  await prepareStewardWorktree(plain, signal)
+  expect(await readdir(plain.workspacePath)).toEqual(['notes.txt'])
+  expect(await readFile(retained, 'utf8')).toBe('operator notes')
+  expect(await readFile(trace, 'utf8')).toBe('')
+
+  const reserved = testConfig(root, {
+    ...env, HGW_STEWARD_SOURCE: '', HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([sourcePath]),
+  }).steward
+  expect(reserved.sourcePath).toBe('')
+  await prepareStewardWorktree(reserved, signal)
+  expect(await readFile(retained, 'utf8')).toBe('operator notes')
+  expect(await readFile(trace, 'utf8')).toBe('')
+
+  // Prove the same trace channel observes a real checkout before testing the existing worktree.
+  const workspace = join(stewardRoot, 'checkout')
+  const existing = { ...env, HGW_STEWARD_WORKSPACE: workspace }
+  const checkout = testConfig(root, { ...existing, HGW_STEWARD_SOURCE: sourcePath }).steward
+  await prepareStewardWorktree(checkout, signal)
+  const checkoutTrace = await readFile(trace, 'utf8')
+  expect(gitCommands(checkoutTrace)).toContainEqual(expect.arrayContaining(['worktree', 'add', workspace]))
+  const worktrees = () => git(['worktree', 'list', '--porcelain']).then(result => result.stdout)
+  const before = await worktrees()
+  const registration = await readFile(join(workspace, '.git'), 'utf8')
+  await writeFile(join(workspace, 'README.md'), 'pending edits')
+
+  await prepareStewardWorktree(testConfig(root, existing).steward, signal)
+  expect(await readFile(trace, 'utf8')).toBe(checkoutTrace)
+  expect(await worktrees()).toBe(before)
+  expect(await readFile(join(workspace, '.git'), 'utf8')).toBe(registration)
+  expect(await readFile(join(workspace, 'README.md'), 'utf8')).toBe('pending edits')
 })
 
 it('refuses cancellation before directory preparation', async () => {
@@ -81,8 +137,7 @@ it('preserves a source lookup failure instead of attempting a detached checkout'
   vi.stubEnv('GIT_TRACE2_EVENT', trace)
   await expect(prepareStewardWorktree({ sourcePath: join(root, 'missing'), workspacePath: join(root, 'workspace'), prepareTimeoutMs: 15000, prepareKillGraceMs: 1000, runtimeUser: '' }, new AbortController().signal))
     .rejects.toMatchObject({ code: 128, killed: false })
-  const events = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { event: string; argv?: string[] })
-  const commands = events.filter(row => row.event === 'start').map(row => row.argv)
+  const commands = gitCommands(await readFile(trace, 'utf8'))
   expect(commands).toHaveLength(1)
   expect(commands[0]).toContain('show-ref')
 })

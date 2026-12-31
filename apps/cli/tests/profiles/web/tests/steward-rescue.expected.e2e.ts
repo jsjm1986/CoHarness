@@ -1,6 +1,7 @@
 /** Real standalone Web rescue behavior with a local Messages upstream and no managed Gateway. */
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -51,10 +52,13 @@ it('authenticates, runs a terminal and a direct model request, and restores loca
           imageRequest = { model: sent.model, mediaType: image.media_type, thinking: sent.thinking }
         }
       }
+      const transcript = JSON.stringify(sent.messages)
+      const continued = transcript.includes('Continue the maintenance check.') && transcript.includes('Report rescue readiness.')
+        && sent.messages.some(message => message.role === 'assistant' && JSON.stringify(message.content).includes('rescue-ready'))
       const events = [
         { type: 'message_start', message: { id: 'rescue-response', role: 'assistant', type: 'message', content: [], model: 'fixture-beta', usage: { input_tokens: 3, output_tokens: 0 } } },
         { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'rescue-ready' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: continued ? 'same-conversation' : 'rescue-ready' } },
         { type: 'content_block_stop', index: 0 },
         { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
         { type: 'message_stop' },
@@ -76,6 +80,7 @@ it('authenticates, runs a terminal and a direct model request, and restores loca
   const authorities = ['192.0.2.10:19099', '192.0.2.10:19100', 'rescue.example.test']
   await writeFile(patch, JSON.stringify([
     { id: 'connection', config: { trustedHosts: authorities } },
+    { id: 'ui-collaboration', config: { independentSteward: true, managementUrl: 'https://unavailable.example.test/' } },
   ]))
   const sessionId = SessionId('standalone-rescue-session')
   const options = { home, patches: [overlay, patch] }
@@ -85,9 +90,45 @@ it('authenticates, runs a terminal and a direct model request, and restores loca
   const event: unknown = expect.objectContaining({ type: 'assistant/message', data })
   const records: unknown = expect.arrayContaining([expect.objectContaining({ event })])
   const replyHistory = { ok: true, value: { records } }
+  const loginKey = join(home, 'rescue.key')
+  const signIn = (url: string, body: string, origin = 'https://' + new URL(url).host) =>
+    webRequest(new URL('/login?lang=en', url), test.signal, {
+      method: 'POST', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' }, body,
+    })
   const receipt = await withDefaultWeb(test, async ({ url, request }) => {
     const anonymous = await webGet(new URL('/api/host.describe', url), test.signal)
     expect(anonymous.status).toBe(401)
+    const secret = (await readFile(loginKey, 'utf8')).trim()
+    expect(secret).toMatch(/^[\w-]{43}$/u)
+    if (process.platform !== 'win32') expect((await stat(loginKey)).mode & 0o777).toBe(0o600)
+    const rootUrl = new URL('/', url)
+    const browser = { accept: 'text/html', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'cross-site' }
+    const entry = await webGet(rootUrl, test.signal, { ...browser, 'accept-language': 'zh-CN' })
+    expect(entry.status).toBe(200)
+    expect(entry.text).toContain('救援密钥')
+    expect(entry.text).not.toContain(secret)
+    expect(entry.text).not.toContain('__DSH_')
+    expect(entry.headers['set-cookie']).toBeUndefined()
+    expect(entry.headers['content-security-policy']).toContain("form-action 'self'")
+    expect((await webGet(rootUrl, test.signal, { ...browser, host: 'unsigned.example.test' })).status).toBe(403)
+    const en = await webGet(new URL('/?lang=en', url), test.signal, { accept: 'text/html' })
+    expect(en.text).toContain('Rescue key')
+    const status = await webGet(new URL('/rescue/status', url), test.signal, { origin: 'https://directory.example.test' })
+    expect(status.text).toBe('coharness-rescue')
+    expect(status.headers['set-cookie']).toBeUndefined()
+    expect(status.headers['access-control-allow-credentials']).toBeUndefined()
+    for (const body of ['key=wrong', 'key=' + secret + '&key=' + secret, 'key=' + 'x'.repeat(513)]) {
+      const bad = await signIn(url, body)
+      expect(bad.status).toBe(401)
+      expect(bad.headers['set-cookie']).toBeUndefined()
+      expect(bad.text).toContain('Incorrect key')
+      expect(bad.text).not.toContain(secret)
+    }
+    for (const origin of ['null', 'https://directory.example.test', rootUrl.origin]) {
+      const refused = await signIn(url, 'key=' + secret, origin)
+      expect(refused.status).toBe(403)
+      expect(refused.headers['set-cookie']).toBeUndefined()
+    }
     const cookies: string[] = []
     for (const host of authorities) {
       const exchange = await webGet(url, test.signal, { host })
@@ -112,6 +153,8 @@ it('authenticates, runs a terminal and a direct model request, and restores loca
       webRequest(new URL(path, url), test.signal, { method: 'POST', headers: { ...headers, cookie }, body: JSON.stringify(body) })
     const page = await webGet(new URL('/', url), test.signal, { host, cookie: cookies[2]! })
     expect(page.text).toContain('__DSH_RESCUE_MODELS__')
+    expect(page.text).toContain('__DSH_INDEPENDENT_STEWARD__')
+    expect(page.text).toContain('https://unavailable.example.test/')
     expect((await send({ op: 'read' }, '')).status).toBe(401)
     expect((await send({ op: 'read' }, cookies[0])).status).toBe(401)
     for (const method of ['settings.describe', 'credentials.describe', 'credentials.set']) {
@@ -151,9 +194,12 @@ it('authenticates, runs a terminal and a direct model request, and restores loca
     const efforts = group?.models[0]?.reasoning?.efforts.map(effort => effort.id)
     expect(efforts).toEqual(['off', 'high'])
     const roster = await request('roster')
-    const forbidden = new Set(['hmr', 'client-hmr', 'plugin-manager', 'plugin-manager-catalog', 'ui-plugin-manager', 'userdoc-gateway'])
+    const forbidden = new Set([
+      'hmr', 'client-hmr', 'plugin-manager', 'plugin-manager-catalog', 'ui-plugin-manager', 'tool-plugin-manager',
+      'userdoc-gateway', 'gateway-runtime', 'gateway-execution', 'steward-tools',
+    ])
     expect(roster.entries.filter(entry => forbidden.has(entry.id) && entry.state === FiberState.ACTIVE)).toEqual([])
-    expect(roster.modules.some(file => /gateway-(runtime|execution)/u.test(file))).toBe(false)
+    expect(roster.modules.some(file => /gateway-(runtime|execution)|dsh-steward-tools/u.test(file))).toBe(false)
     expect(await post('session.create', { sessionId, cwd: workspace })).toMatchObject({ ok: true })
     expect(await post('session.selectModel', {
       sessionId, provider: save.id, model: selected.id, reasoningEffort: 'high',
@@ -167,16 +213,72 @@ it('authenticates, runs a terminal and a direct model request, and restores loca
       { type: 'text', text: 'Report rescue readiness.' },
     ] })).toMatchObject({ ok: true })
     await expect.poll(() => post('session.history', { sessionId }), { timeout: test.task.timeout }).toMatchObject(replyHistory)
+    const credentials = new URL('/rescue/credentials', url)
+    const origin = 'https://unavailable.example.test'
+    const inspect = () => webGet(credentials, test.signal, { origin })
+    expect((await webGet(credentials, test.signal, { origin: 'https://other.example.test' })).status).toBe(403)
+    expect(JSON.parse((await inspect()).text)).toEqual({ configured: true })
+    const pair = generateKeyPairSync('ed25519')
+    const pin = join(home, 'rescue-admin.pub')
+    await writeFile(pin, pair.publicKey.export({ type: 'spki', format: 'pem' }), { mode: 0o600 })
+    const approve = async (action: string, changes: Record<string, unknown> = {}) => {
+      const { challenge } = JSON.parse((await inspect()).text) as { challenge: string }
+      const body = Buffer.from(JSON.stringify({ audience: 'coharness-rescue-v1', origin: 'https://' + rootUrl.host,
+        challenge, action, userId: 7, expiresAt: Date.now() + 30_000, ...changes })).toString('base64url')
+      return body + '.' + sign(null, Buffer.from(body), pair.privateKey).toString('base64url')
+    }
+    const apply = (body: string) => webRequest(credentials, test.signal, {
+      method: 'POST', headers: { origin, 'content-type': 'text/plain' }, body,
+    })
+    for (const changes of [{ expiresAt: 0 }, { origin: 'https://other.example.test' }, { audience: 'other' }]) {
+      expect((await apply(await approve('rotate', changes))).status).toBe(403)
+    }
+    const view = await approve('view')
+    expect((await apply('invalid.' + view)).status).toBe(403)
+    const revealed = await apply(view)
+    expect(revealed.headers['cache-control']).toBe('no-store')
+    expect(JSON.parse(revealed.text)).toEqual({ key: secret })
+    const replay = await apply(view)
+    expect(replay.status).toBe(403)
+    const rotate = await approve('rotate')
+    const replacement = await apply(rotate)
+    const next = (await readFile(loginKey, 'utf8')).trim()
+    expect(next).not.toBe(secret)
+    expect(JSON.parse(replacement.text)).toEqual({ key: next })
+    if (process.platform !== 'win32') expect((await stat(loginKey)).mode & 0o777).toBe(0o600)
+    expect((await apply(rotate)).status).toBe(403)
+    const oldLogin = await signIn(url, 'key=' + secret)
+    expect(oldLogin.status).toBe(401)
+    for (const host of authorities) {
+      expect((await webGet(rootUrl, test.signal, { host, cookie: cookies.join('; ') })).status).toBe(401)
+    }
+    const pending = await approve('view')
+    await rm(pin)
+    expect((await apply(pending)).status).toBe(403)
     return { anonymousStatus: anonymous.status, disabledServicesActive: [], terminalClosed: true, modelReply: 'rescue-ready',
+      credentialManagement: { view: revealed.status, replay: replay.status, rotate: replacement.status, oldLogin: oldLogin.status,
+        previousCookiesRejected: true },
+      login: { titles: [entry.text, en.text].map(html => /<h1>([^<]+)<\/h1>/u.exec(html)?.[1]), status: status.text },
       rescueModels: { discovered: choices.map(item => item.id), selected: selected.id, configured: true,
         inputs: group?.models[0]?.inputModalities, efforts, imageRequest,
         generalSettingsBlocked: true, grantReplayBlocked: true },
       independentEntries: { count: authorities.length, cookieNamesDistinct: true, crossAuthorityCookieRejected: true,
         crossOriginRequestRejected: true, unknownHostRejected: true } }
   }, options)
+  const savedKey = (await readFile(loginKey, 'utf8')).trim()
   await withDefaultWeb(test, async ({ url }) => {
-    const { post } = await connectDefaultWeb(url, test.signal)
+    expect((await webGet(new URL('/', url), test.signal)).status).toBe(401)
+    const login = await signIn(url, 'key=' + savedKey)
+    expect(login.status).toBe(303)
+    expect(login.headers.location).toBe('./')
+    expect(login.headers['set-cookie']?.[0]).toContain('HttpOnly; SameSite=Strict')
+    const { post } = await connectDefaultWeb(new URL(url).origin, test.signal, login.headers)
     expect(await post('session.history', { sessionId })).toMatchObject(replyHistory)
+    expect(await post('session.prompt', { sessionId, mode: 'queue', content: [
+      { type: 'text', text: 'Continue the maintenance check.' },
+    ] })).toMatchObject({ ok: true })
+    await expect.poll(async () => JSON.stringify(await post('session.history', { sessionId })),
+      { timeout: test.task.timeout }).toContain('same-conversation')
     const after = await post('llm.models', {})
     if (!after.ok) throw new Error('Unable to reload rescue models')
     expect(after.value.groups.find(group => group.id === 'rescue-example')?.models).toMatchObject([{
@@ -185,5 +287,5 @@ it('authenticates, runs a terminal and a direct model request, and restores loca
   }, options)
   expect(calls).toBeGreaterThan(0)
   const expected: unknown = JSON.parse(await readFile(new URL('./expected/steward-rescue.json', import.meta.url), 'utf8'))
-  expect({ ...receipt, localHistoryRestored: true, directUpstreamUsed: true }).toEqual(expected)
+  expect({ ...receipt, localHistoryRestored: true, directUpstreamUsed: true, continuedWithoutGateway: true }).toEqual(expected)
 })

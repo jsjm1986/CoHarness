@@ -35,6 +35,22 @@ export const GATEWAY_RUNTIME_PACKAGES: readonly { readonly directory: string; re
   { directory: 'vendor/schemastery', entry: 'lib/index.mjs' },
 ]
 
+function runtimeLink(root: string, directory: string) {
+  const name = (JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as { name?: unknown }).name
+  if (typeof name !== 'string' || name === '') throw new Error(`build-production: Gateway runtime package has no name: ${directory}`)
+  if (!/^@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/u.test(name)) {
+    throw new Error(`build-production: invalid Gateway runtime package name at ${directory}`)
+  }
+  const link = join(root, 'gateway/node_modules', name)
+  const scope = dirname(link)
+  const modules = dirname(scope)
+  for (const path of [dirname(modules), modules, scope]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    if (stat && !stat.isDirectory()) throw new Error(`build-production: expected a direct runtime directory: ${path}`)
+  }
+  return link
+}
+
 /**
  * Make the standalone Gateway's compiled ESM graph resolve the workspace
  * packages it imports at runtime. The Gateway is intentionally outside the
@@ -52,11 +68,7 @@ export function ensureGatewayRuntimePackages(root: string): void {
     if (!existsSync(packageManifest) || !existsSync(packageEntry)) {
       throw new Error(`build-production: Gateway runtime package is incomplete: ${packageRoot}`)
     }
-    const manifest = JSON.parse(readFileSync(packageManifest, 'utf8')) as { name?: string }
-    if (typeof manifest.name !== 'string' || manifest.name === '') {
-      throw new Error(`build-production: Gateway runtime package has no name: ${packageRoot}`)
-    }
-    const link = resolve(root, 'gateway/node_modules', ...manifest.name.split('/'))
+    const link = runtimeLink(root, packageRoot)
     mkdirSync(dirname(link), { recursive: true })
     const expected = realpathSync(packageRoot)
     const existing = lstatSync(link, { throwIfNoEntry: false })
@@ -80,9 +92,7 @@ export function gatewayRuntimePackageLinksValid(root: string): boolean {
   return GATEWAY_RUNTIME_PACKAGES.every((pkg) => {
     const packageRoot = resolve(root, pkg.directory)
     try {
-      const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')) as { name?: string }
-      if (typeof manifest.name !== 'string' || manifest.name === '') return false
-      const link = resolve(root, 'gateway/node_modules', ...manifest.name.split('/'))
+      const link = runtimeLink(root, packageRoot)
       const entry = statSync(join(packageRoot, pkg.entry))
       return entry.isFile() && entry.size > 0 && realpathSync(link) === realpathSync(packageRoot)
     } catch {

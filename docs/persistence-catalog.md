@@ -23,14 +23,14 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `JsonlHeaderLine` | header | `9136dd6271b5aba11b4748a03cb05bdb0cc9b05f17be5af3d87a86406177033c` | [`packages/session/session-persistence-jsonl/src/format.ts#HeaderLine`](#persistence-type-packagessessionsession-persistence-jsonlsrcformattsheaderline) |
 | `SessionEventEnvelope` | envelope | `5776e5553ff2dfe3f5bc202dbb1e7c9f93e35a531aebb7764c23b2b6153b2ccc` | [`SessionEventEnvelope`](#persistence-type-sessioneventenvelope) |
 | `event:agent-preset/selected` | event | `a10c17474eaf2ddab7095a099e0fe3d046fc18e56c3e344fc8894c05ff9ef97b` | [`event:agent-preset/selected`](#persistence-type-eventagent-presetselected) |
-| `event:agent/inbox/spliced` | event | `24cb2113f707da166f4f7e88721519cda7df1adb961e5d27fb277579e5ed84a0` | [`event:agent/inbox/spliced`](#persistence-type-eventagentinboxspliced) |
+| `event:agent/inbox/spliced` | event | `f868766bb7c80d69bf1ee155974a05eb26cda06616a38f5ed42c67257475a19a` | [`event:agent/inbox/spliced`](#persistence-type-eventagentinboxspliced) |
 | `event:approval/asked` | event | `3bfeb47b58606f4661904bc723da612782214c463d01e6d61cd6d6193d7374e1` | [`event:approval/asked`](#persistence-type-eventapprovalasked) |
 | `event:approval/decided` | event | `bb1ab3d08f49a9f3b265f844cd78d5c49813062a7b34b54904b426f85d0ff6e3` | [`event:approval/decided`](#persistence-type-eventapprovaldecided) |
 | `event:approval/policy` | event | `26718e15e7e395bce9642dba5bbe09b3b1a4ce2213d20d566cd9207d7fc5fb78` | [`event:approval/policy`](#persistence-type-eventapprovalpolicy) |
 | `event:assistant/attempt` | event | `153b841c3c35bc747c310e21aca6aee533814f52096f8e65e9198b72bf5a29d9` | [`event:assistant/attempt`](#persistence-type-eventassistantattempt) |
 | `event:assistant/message` | event | `eaf72fc58fc3a3e9d7bf5727a2db76f173a7ee3be6789f83f67c4db83396afc2` | [`event:assistant/message`](#persistence-type-eventassistantmessage) |
-| `event:auto-review/request` | event | `5798a016b48104aaea52aa5e546a34a8cc1c8f267516dc84e2f899502e85a305` | [`event:auto-review/request`](#persistence-type-eventauto-reviewrequest) |
-| `event:browser-use/stagehand-llm-request` | event | `ba19d0de8b5454063b7970b84d8b36216e04383f5246396be79e89db33fbb866` | [`event:browser-use/stagehand-llm-request`](#persistence-type-eventbrowser-usestagehand-llm-request) |
+| `event:auto-review/request` | event | `f138df084ddf276e7a2b952ac4455708f4c8438983064a980a491555e08b9924` | [`event:auto-review/request`](#persistence-type-eventauto-reviewrequest) |
+| `event:browser-use/stagehand-llm-request` | event | `41ae92aceb8c84e7126016c4473d1f8f79b75fc344eb47e50635bf658dfdfe52` | [`event:browser-use/stagehand-llm-request`](#persistence-type-eventbrowser-usestagehand-llm-request) |
 | `event:command/done` | event | `15196447222782e773eb943c92b18316ce96b9af0f0cfddb6e57ba8274ecc5ff` | [`event:command/done`](#persistence-type-eventcommanddone) |
 | `event:command/run` | event | `37184378c6439257d105c4e2022d80fc9c3a3f7c7f6ac661b00bc9f18d871006` | [`event:command/run`](#persistence-type-eventcommandrun) |
 | `event:compaction/end` | event | `deecb70a1fd705b6301ee278a2f997fcdd9250208cdf717d6e863d19ce3a759e` | [`event:compaction/end`](#persistence-type-eventcompactionend) |
@@ -39,7 +39,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:compaction/summary` | event | `e2f9a41e0989f54ed8cee80f8db2bcf9d60a5c810dc9d45b83fa050b9dce7602` | [`event:compaction/summary`](#persistence-type-eventcompactionsummary) |
 | `event:compaction/threshold` | event | `1acca3cb9a682435e4caccfdecee547a3057393d9fad9a81f301677aa9a87c09` | [`event:compaction/threshold`](#persistence-type-eventcompactionthreshold) |
 | `event:deliverables/presented` | event | `13d3d180f977bf78081d487ffa0ecb75857349bcab29a5a3fb48189fca2a6176` | [`event:deliverables/presented`](#persistence-type-eventdeliverablespresented) |
-| `event:developer/message` | event | `9a2ac53dcff175b5378450eae996e6a5af9c9d0e0f95058cebbb08e5af4bada2` | [`event:developer/message`](#persistence-type-eventdevelopermessage) |
+| `event:developer/message` | event | `082330ccd3ba17a94f0465a4ebb90ed46a180627b26bbeb112333c4867eb8f6f` | [`event:developer/message`](#persistence-type-eventdevelopermessage) |
 | `event:feedback/message-delete` | event | `7641b74a731237003b2cff1e72e21ea4b9c1b23e59f1c83a337dab25b2932d2f` | [`event:feedback/message-delete`](#persistence-type-eventfeedbackmessage-delete) |
 | `event:feedback/message-put` | event | `b5086d249e8502e9ead1d39156bb8d559bde7951cac0f14ce150345b4e42a2bf` | [`event:feedback/message-put`](#persistence-type-eventfeedbackmessage-put) |
 | `event:feedback/record` | event | `b54940ff095c17e874c5be03815f4c2145a256cf3a1d34dae4ab2f7769dfffe8` | [`event:feedback/record`](#persistence-type-eventfeedbackrecord) |
@@ -55,13 +55,13 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:job/settled` | event | `edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf` | [`event:job/settled`](#persistence-type-eventjobsettled) |
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`event:llm/retry`](#persistence-type-eventllmretry) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`event:llm/retry-started`](#persistence-type-eventllmretry-started) |
-| `event:memory/curation-request` | event | `095586368ef2a984fa84948b7a8db415f3b9da2251833e5896d8e9766c81bc29` | [`event:memory/curation-request`](#persistence-type-eventmemorycuration-request) |
-| `event:memory/recall-request` | event | `eb5bce836b092836a159fbe3c145292f8739be98a392cd33074feb25aa31dc24` | [`event:memory/recall-request`](#persistence-type-eventmemoryrecall-request) |
+| `event:memory/curation-request` | event | `73634074e79fb2a59529cfab02df655892a40da7261914f0c0281b31b38cf985` | [`event:memory/curation-request`](#persistence-type-eventmemorycuration-request) |
+| `event:memory/recall-request` | event | `3b0133d67d15a0fdd85dbbeb2a03d40b8faad9964d98781233587fe9fd36d094` | [`event:memory/recall-request`](#persistence-type-eventmemoryrecall-request) |
 | `event:model/selection` | event | `35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc` | [`event:model/selection`](#persistence-type-eventmodelselection) |
 | `event:permission/preset` | event | `7271e4b771406aaf06014c2269edd6cb68055bb8b8686571730813ce0ababc22` | [`event:permission/preset`](#persistence-type-eventpermissionpreset) |
 | `event:plan/mode` | event | `a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f` | [`event:plan/mode`](#persistence-type-eventplanmode) |
 | `event:project-question/continuation` | event | `6066f6f4cbfb88d31a59acf969e97cda5cf5e7a87f3044446a8d1c0102ae4162` | [`event:project-question/continuation`](#persistence-type-eventproject-questioncontinuation) |
-| `event:project-question/opened` | event | `9cef4a7868ad6fe00063044ff3e2916d7abb751b467eebc4bb011e4b89336dad` | [`event:project-question/opened`](#persistence-type-eventproject-questionopened) |
+| `event:project-question/opened` | event | `2e7e762f9be362a4dccd6703de3158b8a30f287d07b520a680d04d84b5cb7a7f` | [`event:project-question/opened`](#persistence-type-eventproject-questionopened) |
 | `event:request/context` | event | `37cbc9cf06d494cfe5c67f078af1605eacb8e4c2c853e9e26455b73de0ee7ccf` | [`event:request/context`](#persistence-type-eventrequestcontext) |
 | `event:request/header` | event | `4208123b50df5006b181481ab45fcf1cde807b88d3fd4d340090bc2e202fac41` | [`event:request/header`](#persistence-type-eventrequestheader) |
 | `event:sandbox/mode` | event | `516da4cdd6d2f1e5ce488e648578ca51f40e458f707b803e5b24de870e799415` | [`event:sandbox/mode`](#persistence-type-eventsandboxmode) |
@@ -70,7 +70,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:session/end-seed` | event | `5e6db6e24948d4a853c71cb9fabd252ad051ce93d4672c1266cf837c1c17b84e` | [`event:session/end-seed`](#persistence-type-eventsessionend-seed) |
 | `event:session/handoff-llm-request` | event | `e158e789d5f24a4b55c6de22ff22778917df7635ab0d4235ad87d19b282565f5` | [`event:session/handoff-llm-request`](#persistence-type-eventsessionhandoff-llm-request) |
 | `event:session/title` | event | `1b912703e2d64f91c99c675b8f805b01076c8325b905c1218ad81ef0b24909d5` | [`event:session/title`](#persistence-type-eventsessiontitle) |
-| `event:session/title-llm-request` | event | `ace04c9929cd26a942bb1f5bf27588adb762cc3777c2b4dc781b83cb97eb5661` | [`event:session/title-llm-request`](#persistence-type-eventsessiontitle-llm-request) |
+| `event:session/title-llm-request` | event | `ae7558a0419f940576f06fe4dbe39867ac59cadf2b9762fa1e5f94720cc9436a` | [`event:session/title-llm-request`](#persistence-type-eventsessiontitle-llm-request) |
 | `event:step/end` | event | `e0a787e6ec76c7c94fecbc501b489164ab0293db05bc947914077ad01e674f05` | [`event:step/end`](#persistence-type-eventstepend) |
 | `event:step/start` | event | `4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986` | [`event:step/start`](#persistence-type-eventstepstart) |
 | `event:subagent/catalog` | event | `d49164d37eab0f0f70fa787c65d887abbea869c010ccb103d717fab3519c3a41` | [`event:subagent/catalog`](#persistence-type-eventsubagentcatalog) |
@@ -94,7 +94,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:tool/result` | event | `7c9f44e90a0058f4cc532ae20dad0c10afa6eba22e70a6c79fc79490bad64397` | [`event:tool/result`](#persistence-type-eventtoolresult) |
 | `event:turn/end` | event | `0f8512903d94f57a4748fa1a2092e64342856796684e6b8343db685b192745ce` | [`event:turn/end`](#persistence-type-eventturnend) |
 | `event:turn/start` | event | `aa0957eca50aeb28bcd2e6930b95809926edacb550c8c340ba526ba6b861b3d8` | [`event:turn/start`](#persistence-type-eventturnstart) |
-| `event:user/message` | event | `6fd3b8d8bf5553e832adb3ed28e7b2f26898134d3b39c7012efa97285708b10c` | [`event:user/message`](#persistence-type-eventusermessage) |
+| `event:user/message` | event | `feeb23a6658765d9685d8b42ca38af2b89dbc1a41bc9b67cc8b1715970693e56` | [`event:user/message`](#persistence-type-eventusermessage) |
 | `event:userdoc/attached` | event | `7578271fabb3d5d4bcae41075cf1a5a901c4fe4f6e517c9c01caf971b4cb41de` | [`event:userdoc/attached`](#persistence-type-eventuserdocattached) |
 | `event:web/deepseek-search-llm-request` | event | `0c556c9b9f2a96238a6b9bbb99e748206cbff2ed6203041c9571f04ae5802f52` | [`event:web/deepseek-search-llm-request`](#persistence-type-eventwebdeepseek-search-llm-request) |
 | `event:web/perplexity-search-llm-request` | event | `0951068900ea2532daa58a0018ae60e013977ea692b9553e9f8b232527b49d03` | [`event:web/perplexity-search-llm-request`](#persistence-type-eventwebperplexity-search-llm-request) |
@@ -868,7 +868,7 @@ Source: [`packages/plan/plan-mode/src/index.ts:55`](../packages/plan/plan-mode/s
 }
 ```
 
-Source: [`packages/interaction/user-questions/src/types.ts:25`](../packages/interaction/user-questions/src/types.ts)
+Source: [`packages/interaction/user-questions/src/types.ts:39`](../packages/interaction/user-questions/src/types.ts)
 
 <a id="project-questionopened--log-only"></a>
 
@@ -880,13 +880,14 @@ Source: [`packages/interaction/user-questions/src/types.ts:25`](../packages/inte
   decisionId: ProjectDecisionId
   callId: ToolCallId
   questions: readonly AskUserQuestionItem[]
+  choices?: ProjectQuestionChoices
   scopeId: ExecutionScopeId
 }
 ```
 
 Types: [ToolCallId](subsystems/core.md)
 
-Source: [`packages/interaction/user-questions/src/types.ts:18`](../packages/interaction/user-questions/src/types.ts)
+Source: [`packages/interaction/user-questions/src/types.ts:31`](../packages/interaction/user-questions/src/types.ts)
 
 ### `request/*`
 
@@ -962,7 +963,7 @@ Source: [`packages/sandbox/sandbox-policy/src/session-mode.ts:33`](../packages/s
 
 Types: [ScheduleChange](subsystems/schedule.md)
 
-Source: [`packages/schedule/schedule/src/types.ts:365`](../packages/schedule/schedule/src/types.ts)
+Source: [`packages/schedule/schedule/src/types.ts:370`](../packages/schedule/schedule/src/types.ts)
 
 ### `session/*`
 
@@ -1844,6 +1845,14 @@ SHA-256: `aa93010d0e521ad7c42273f58d5c9b8bf1dfc94edf1b805a3971b364a35c1877`
 
 `boolean`
 
+<a id="persistence-type-browser-return"></a>
+
+### `"browser-return"`
+
+SHA-256: `2285f3e5067c09068ec2066208329b77cd4e6e4eb38a2b6e11bbb2ced5b6dfa5`
+
+`"browser-return"`
+
 <a id="persistence-type-browser-usestagehand-llm-request"></a>
 
 ### `"browser-use/stagehand-llm-request"`
@@ -2210,7 +2219,7 @@ Sources: [`packages/preset/agent-preset-registry/src/session.ts:31`](../packages
 
 ### `event:agent/inbox/spliced`
 
-SHA-256: `24cb2113f707da166f4f7e88721519cda7df1adb961e5d27fb277579e5ed84a0`
+SHA-256: `f868766bb7c80d69bf1ee155974a05eb26cda06616a38f5ed42c67257475a19a`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -2224,7 +2233,7 @@ SHA-256: `24cb2113f707da166f4f7e88721519cda7df1adb961e5d27fb277579e5ed84a0`
 
 ### `event:agent/inbox/spliced.data`
 
-SHA-256: `6cc2730de08043def1cf6c8445da7f4574851714a632291e066f76ec91f94e13`
+SHA-256: `c200451e8351b6b3ab1d9250ced17a1b5be4857684d8f94a56ea8a2d7f483bbc`
 
 Sources: [`packages/core/agent/src/types.ts:116`](../packages/core/agent/src/types.ts)
 
@@ -2240,7 +2249,7 @@ Sources: [`packages/core/agent/src/types.ts:116`](../packages/core/agent/src/typ
 
 ### `event:agent/inbox/spliced.data.inserted`
 
-SHA-256: `7a08496763294117d6b48cdd0a80785fcdf1bbf27c2dfa93ce8203530198c7ed`
+SHA-256: `48b33c35e67f055625dbaf8c000de413deb2b7c7d9c7b17a0da97b27e2de841c`
 
 Array of [`packages/llm/llm/src/message.ts#UserMessage`](#persistence-type-packagesllmllmsrcmessagetsusermessage).
 
@@ -2269,38 +2278,87 @@ Sources: [`packages/attachment/attachment/src/types.ts:28`](../packages/attachme
 
 ### `event:agent/inbox/spliced.data.inserted.item.source.variant-0`
 
-SHA-256: `7d82e01910244b844eb931a6ca3af13ec30f63c17026dc02555947e23ebaf220`
+SHA-256: `f6605d6c57933aeaaf10911b5fbd6c61e655baa181af7192d3240f49d255b90d`
 
 | Property | Presence | Type |
 |---|---|---|
 | `form` | required | `"instructions"` |
-| `kind` | required | `"tool-cordis"` |
+| `kind` | required | `"model-selection"` |
 
 <a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1"></a>
 
 ### `event:agent/inbox/spliced.data.inserted.item.source.variant-1`
 
-SHA-256: `6085488d223aeffdef51d7ae17655fc26ab22ee13cbed82a50e62e2b6fb5b918`
+SHA-256: `941841d55f4ec68ceeb66aa88e0faad604a77d9099847b2508da71f86994a0a4`
+
+Sources: [`packages/interaction/user-questions/src/types.ts:182`](../packages/interaction/user-questions/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"tool-goal"` |
+| `callId` | required | `string` |
+| `kind` | required | `"user-question-reply"` |
+| `outcome` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.outcome`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1outcome) |
+| `participant` | optional | [`packages/context/collaboration/src/types.ts#CollaborationParticipant`](#persistence-type-packagescontextcollaborationsrctypestscollaborationparticipant) |
+| `projectDecision` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.projectDecision`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1projectdecision) |
 
 <a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-10"></a>
 
 ### `event:agent/inbox/spliced.data.inserted.item.source.variant-10`
 
-SHA-256: `f6329fb30c7ea8013e8975ca5e78284fb7685cc6bd620e8aa4e9a99bc81d45eb`
+SHA-256: `638f9f6cf94327bf916d7719e89cb8630b23aef65c0a6bdd2505687b93c92722`
 
 | Property | Presence | Type |
 |---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"plan-mode"` |
+| `form` | required | `"instructions"` |
+| `kind` | required | `"todo-reminder"` |
 
 <a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-100"></a>
 
 ### `event:agent/inbox/spliced.data.inserted.item.source.variant-100`
+
+SHA-256: `f97f47b0eb87905ed77cc27c5e4ed75ef805cb372c98905253709de1aab9b63c`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"relay"` |
+| `kind` | required | `"tmux-context"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-101"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-101`
+
+SHA-256: `e3f1665d7a10e6a50284566ec5dd987dbb87acdd82de6eb3a0a1fbf0efce61bb`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"relay"` |
+| `kind` | required | `"todo-reminder"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-102"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-102`
+
+SHA-256: `0ddadf0cf6bf21d7103c6460908cc92b63b333972f5d692d4db1021871f6a238`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"relay"` |
+| `kind` | required | `"tool-cordis"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-103"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-103`
+
+SHA-256: `8f324cea3916c0517261e88167def8efb3a9994c1135e23d40ed9fd48f8c7bd4`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"relay"` |
+| `kind` | required | `"tool-goal"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-104"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-104`
 
 SHA-256: `5cdbf342b7748d152bc987b68f58e565e5bba4b227e076e2d2120d87662e45cd`
 
@@ -2309,9 +2367,32 @@ SHA-256: `5cdbf342b7748d152bc987b68f58e565e5bba4b227e076e2d2120d87662e45cd`
 | `form` | required | `"relay"` |
 | `kind` | required | `"user-approval"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-102"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-105"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-102`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-105`
+
+SHA-256: `260523b412c19ad8c2bb00093b07f64245ff8ba6b2f76c5b545303772ac9704c`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"catalog"` |
+| `kind` | required | `"tool-goal"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-107"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-107`
+
+SHA-256: `fdd066db2b7798485ac392584b6660e22375d858d1faf0c4884c399c6919b612`
+
+| Property | Presence | Type |
+|---|---|---|
+| `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
+| `kind` | required | `"schedule"` |
+| `sharedResources` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-108"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-108`
 
 SHA-256: `0ed5872ccc7f7cec45789d5121ccdc1ecfd241da369865bfe206a9358efb08f4`
 
@@ -2320,20 +2401,20 @@ SHA-256: `0ed5872ccc7f7cec45789d5121ccdc1ecfd241da369865bfe206a9358efb08f4`
 | `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
 | `kind` | required | `"tool-jobs"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-104"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-110"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-104`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-110`
 
-SHA-256: `0eeb17e1df89b1ebc2902116fe7145e0d321ef0db26e6bdebc802cb8513a01c1`
+SHA-256: `825ca23416b1ea9d81442afead5cf9229a6fa05842f042135cc3aa9710a6a2d8`
 
 | Property | Presence | Type |
 |---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"runtime-context"` |
+| `form` | required | `"catalog"` |
+| `kind` | required | `"user-approval"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-106"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-112"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-106`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-112`
 
 SHA-256: `02b2c23f2d94b028c9588a8faace3fce1217405db346da3389368b495457bf79`
 
@@ -2343,29 +2424,9 @@ Sources: [`packages/extensions/cordis-host-runner/src/index.ts:20`](../packages/
 |---|---|---|
 | `kind` | required | `"cordis-host-runner"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-107changes"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-113"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-107.changes`
-
-SHA-256: `2ab12a0e345658f9342816d773fe610f049982bcad82631f43b9205abe43e5ee`
-
-Array of [`packages/context/agent-instructions/src/render.ts#AgentInstructionChange`](#persistence-type-packagescontextagent-instructionssrcrendertsagentinstructionchange).
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-107changesitemaction"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-107.changes.item.action`
-
-SHA-256: `904bf499d98be4a3a5f836fcac533b6c4899569b018071e6604e1d32657d00fd`
-
-One of:
-
-- `"remove"`
-- `"replace"`
-- `"set"`
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-108"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-108`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-113`
 
 SHA-256: `290f32bfd81ff85a8095886a8066fae06e885942b63a8bcd6a8d66d328445808`
 
@@ -2373,9 +2434,9 @@ SHA-256: `290f32bfd81ff85a8095886a8066fae06e885942b63a8bcd6a8d66d328445808`
 |---|---|---|
 | `kind` | required | `"dsh-session-title-llm"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-109"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-114"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-109`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-114`
 
 SHA-256: `f0290738a0f88f258321ea9f4d44a871ed021e7029e4ef32441e04e6add99f7a`
 
@@ -2385,31 +2446,9 @@ Sources: [`packages/llm/llm/src/message.ts:149`](../packages/llm/llm/src/message
 |---|---|---|
 | `kind` | required | `"fixture"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-11"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-115"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-11`
-
-SHA-256: `8620189c8e33582708ece48fd2d20dc4d57912486a17bdbb9aea4c44f7018062`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"repeat-tool-reminder"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-110"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-110`
-
-SHA-256: `1938c8c20f1cba7c82dbedcfa4f14c3ee191cd77ed3314ee1fc676d44cadf3be`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"schedule"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-111"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-111`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-115`
 
 SHA-256: `0ed8d1108fe7a5e1c3078ef1faea12199a56b6b1216ccaceb0f6103b0c9a7691`
 
@@ -2417,9 +2456,9 @@ SHA-256: `0ed8d1108fe7a5e1c3078ef1faea12199a56b6b1216ccaceb0f6103b0c9a7691`
 |---|---|---|
 | `kind` | required | `"hooks-claude-code"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-112"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-116"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-112`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-116`
 
 SHA-256: `b4ec0af39fd52ed971990e42f04e5be3204882e555c409eb330f8238eec21569`
 
@@ -2427,9 +2466,9 @@ SHA-256: `b4ec0af39fd52ed971990e42f04e5be3204882e555c409eb330f8238eec21569`
 |---|---|---|
 | `kind` | required | `"hooks-codex"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-113"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-117"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-113`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-117`
 
 SHA-256: `f7283223aacdc39b0adca728c8cbd4c090a20006a6fecec74421c30e943b489c`
 
@@ -2437,9 +2476,20 @@ SHA-256: `f7283223aacdc39b0adca728c8cbd4c090a20006a6fecec74421c30e943b489c`
 |---|---|---|
 | `kind` | required | `"model-selection"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-114"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-118"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-114`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-118`
+
+SHA-256: `224aa11d4d5f88c450822d01b99e6ca5e3a9c7f26a5ede10bae33384a09ef4dc`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"instructions"` |
+| `kind` | required | `"dsh-session-title-llm"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-119"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-119`
 
 SHA-256: `f4a66f654996c093aae700ea4c434ff2ee3569fea9c0e5813ccf6afdccabd163`
 
@@ -2447,9 +2497,54 @@ SHA-256: `f4a66f654996c093aae700ea4c434ff2ee3569fea9c0e5813ccf6afdccabd163`
 |---|---|---|
 | `kind` | required | `"plan-mode"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-115"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-11sections"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-115`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-11.sections`
+
+SHA-256: `8decd4949d9ee4adccbe0b436abac75d5bf1a9bced2fd142866bdc5ff122833d`
+
+Array of [`packages/llm/llm/src/message.ts#SystemPromptSectionState`](#persistence-type-packagesllmllmsrcmessagetssystempromptsectionstate).
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-11sectionsitemvariant-0"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-11.sections.item.variant-0`
+
+SHA-256: `792eb6cb1f6bed8331e25d90ebd3b84a5c2c3f0f346ac5f64c4fb1d077eb463b`
+
+| Property | Presence | Type |
+|---|---|---|
+| `contentIndex` | required | `number` |
+| `name` | required | `string` |
+| `noticeIndex` | optional | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
+| `order` | required | `number` |
+| `state` | required | `"active"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-11sectionsitemvariant-1"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-11.sections.item.variant-1`
+
+SHA-256: `a408aa610f991ff3c5a60164145c756e551c38ef5c8faf136920738077fea7a7`
+
+| Property | Presence | Type |
+|---|---|---|
+| `name` | required | `string` |
+| `noticeIndex` | optional | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
+| `state` | required | `"retired"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-12"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-12`
+
+SHA-256: `7d82e01910244b844eb931a6ca3af13ec30f63c17026dc02555947e23ebaf220`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"instructions"` |
+| `kind` | required | `"tool-cordis"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-120"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-120`
 
 SHA-256: `dba54c09c6e7aafc9acbed7792ecc920d99f92d0784aeeed10af55f7fe0bc8cd`
 
@@ -2459,9 +2554,9 @@ Sources: [`packages/core/tool-executor-ptc/src/types.ts:68`](../packages/core/to
 |---|---|---|
 | `kind` | required | `"ptc-mode"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-116"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-121"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-116`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-121`
 
 SHA-256: `b062078e899958f99ae464514578b8c093924dfe34bd9a835932b420ff2150b1`
 
@@ -2469,9 +2564,9 @@ SHA-256: `b062078e899958f99ae464514578b8c093924dfe34bd9a835932b420ff2150b1`
 |---|---|---|
 | `kind` | required | `"repeat-tool-reminder"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-117"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-122"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-117`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-122`
 
 SHA-256: `0203243b72fc867afc81aff5f4cf2167e564ed342534eb612fc92f295cf07789`
 
@@ -2479,41 +2574,9 @@ SHA-256: `0203243b72fc867afc81aff5f4cf2167e564ed342534eb612fc92f295cf07789`
 |---|---|---|
 | `kind` | required | `"runtime-context"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-118"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-123"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-118`
-
-SHA-256: `f6afe41e3926f422fe849debe90819fddd739f0f59e20be9c71018b9554a7f09`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"time-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-119"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-119`
-
-SHA-256: `f29d63336e8266d80dd7baeab219436db86341304f6be1cd0edb36f5134c4a47`
-
-| Property | Presence | Type |
-|---|---|---|
-| `kind` | required | `"schedule"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-12"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-12`
-
-SHA-256: `96bfb916a727cd4445a594df264c523fc039749a31bfed924b8cc7bb308a5bb0`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"runtime-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-120"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-120`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-123`
 
 SHA-256: `1cabcb769659bbb0015ed00172961a320a46747e9803b2fd9152378037fa09a1`
 
@@ -2523,9 +2586,9 @@ Sources: [`packages/experimental/session-auto-resume/src/index.ts:60`](../packag
 |---|---|---|
 | `kind` | required | `"session-auto-resume"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-121"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-124"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-121`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-124`
 
 SHA-256: `b79641a9d25e756636dc0c706fdf3c4583ccb7d4920e009e6e86c0759cf4de4c`
 
@@ -2533,9 +2596,9 @@ SHA-256: `b79641a9d25e756636dc0c706fdf3c4583ccb7d4920e009e6e86c0759cf4de4c`
 |---|---|---|
 | `kind` | required | `"time-context"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-122"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-125"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-122`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-125`
 
 SHA-256: `8a046b52331959aa3394680d6acbe09b8a5447c6b61375f263445bfcef19b7f1`
 
@@ -2543,9 +2606,40 @@ SHA-256: `8a046b52331959aa3394680d6acbe09b8a5447c6b61375f263445bfcef19b7f1`
 |---|---|---|
 | `kind` | required | `"tmux-context"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-123"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-126changes"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-123`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-126.changes`
+
+SHA-256: `2ab12a0e345658f9342816d773fe610f049982bcad82631f43b9205abe43e5ee`
+
+Array of [`packages/context/agent-instructions/src/render.ts#AgentInstructionChange`](#persistence-type-packagescontextagent-instructionssrcrendertsagentinstructionchange).
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-126changesitemaction"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-126.changes.item.action`
+
+SHA-256: `904bf499d98be4a3a5f836fcac533b6c4899569b018071e6604e1d32657d00fd`
+
+One of:
+
+- `"remove"`
+- `"replace"`
+- `"set"`
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-127"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-127`
+
+SHA-256: `b70f3e81fe11b7a5f2504fb47a4502fb8d9c8f0731fdfe8ddcaf9b41f5a6e196`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"instructions"` |
+| `kind` | required | `"hooks-claude-code"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-128"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-128`
 
 SHA-256: `da8b69f78156efd2dcfbc751b82dab63d68583b020103c7a92bf5fc4296a416f`
 
@@ -2553,9 +2647,9 @@ SHA-256: `da8b69f78156efd2dcfbc751b82dab63d68583b020103c7a92bf5fc4296a416f`
 |---|---|---|
 | `kind` | required | `"todo-reminder"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-124"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-129"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-124`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-129`
 
 SHA-256: `6aa508c7542f5fa3bb3be1e9a29bbed69e42ea6af26dfd64d24f5629cda49e08`
 
@@ -2563,9 +2657,20 @@ SHA-256: `6aa508c7542f5fa3bb3be1e9a29bbed69e42ea6af26dfd64d24f5629cda49e08`
 |---|---|---|
 | `kind` | required | `"tool-cordis"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-125"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-13"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-125`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-13`
+
+SHA-256: `6085488d223aeffdef51d7ae17655fc26ab22ee13cbed82a50e62e2b6fb5b918`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"instructions"` |
+| `kind` | required | `"tool-goal"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-130"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-130`
 
 SHA-256: `a2066bd52f61218ba15b758def2641cc6a8bd3d4a594a488ee4c65be356d7e39`
 
@@ -2573,9 +2678,9 @@ SHA-256: `a2066bd52f61218ba15b758def2641cc6a8bd3d4a594a488ee4c65be356d7e39`
 |---|---|---|
 | `kind` | required | `"tool-goal"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-126"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-131"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-126`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-131`
 
 SHA-256: `8fcb0b44a575e998665c053643d1ab04c82f39253ebd190ac0c975b78e40b543`
 
@@ -2585,9 +2690,9 @@ Sources: [`packages/core/tools/src/index.ts:31`](../packages/core/tools/src/inde
 |---|---|---|
 | `kind` | required | `"tool-registry"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-127"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-132"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-127`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-132`
 
 SHA-256: `6292bcbedaa97feaec5b48a03bb8144b581b93309d9d6c905f26da7a6a7a0a4f`
 
@@ -2595,71 +2700,9 @@ SHA-256: `6292bcbedaa97feaec5b48a03bb8144b581b93309d9d6c905f26da7a6a7a0a4f`
 |---|---|---|
 | `kind` | required | `"user-approval"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-128"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-133"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-128`
-
-SHA-256: `941841d55f4ec68ceeb66aa88e0faad604a77d9099847b2508da71f86994a0a4`
-
-Sources: [`packages/interaction/user-questions/src/types.ts:164`](../packages/interaction/user-questions/src/types.ts)
-
-| Property | Presence | Type |
-|---|---|---|
-| `callId` | required | `string` |
-| `kind` | required | `"user-question-reply"` |
-| `outcome` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-128.outcome`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-128outcome) |
-| `participant` | optional | [`packages/context/collaboration/src/types.ts#CollaborationParticipant`](#persistence-type-packagescontextcollaborationsrctypestscollaborationparticipant) |
-| `projectDecision` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-128.projectDecision`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-128projectdecision) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-128outcome"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-128.outcome`
-
-SHA-256: `3e8ed906c20694e13769d14e7f510ea650bc1977d318ad3375eb5e25d75a8dc3`
-
-One of:
-
-- `"answered"`
-- `"dismissed"`
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-128projectdecision"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-128.projectDecision`
-
-SHA-256: `acaa4c3b01f69f040a01ccddc6cc8b633492b22b2e379f0e11e6fb69711d5917`
-
-Sources: [`packages/interaction/user-questions/src/types.ts:171`](../packages/interaction/user-questions/src/types.ts)
-
-| Property | Presence | Type |
-|---|---|---|
-| `id` | required | `string` |
-| `version` | required | `number` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-129"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-129`
-
-SHA-256: `9f65c43e340bba31cdc0fc37bd93ccb68d5e9b36f47a68c207e95a8e68620a5d`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"tmux-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-13"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-13`
-
-SHA-256: `a16e567c8cd2c55cf1e911aed3c200c4e1f6febb1459ff2a9e7adf159afb68cb`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"schedule"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-130"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-130`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-133`
 
 SHA-256: `2235d957bf4b7c6cf959231d480f0ba1f3a6d72d82981493fb6c7c963021d3d5`
 
@@ -2669,34 +2712,53 @@ Sources: [`packages/session/working-directory/src/index.ts:47`](../packages/sess
 |---|---|---|
 | `kind` | required | `"working-directory"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-131"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-134"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-131`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-134`
 
-SHA-256: `638f9f6cf94327bf916d7719e89cb8630b23aef65c0a6bdd2505687b93c92722`
+SHA-256: `b6f94c17dd9bbd7cd57015198b7c7c88407f0e3b89faab176ca3c11c3d864d3e`
 
 | Property | Presence | Type |
 |---|---|---|
 | `form` | required | `"instructions"` |
-| `kind` | required | `"todo-reminder"` |
+| `kind` | required | `"hooks-codex"` |
 
 <a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-14"></a>
 
 ### `event:agent/inbox/spliced.data.inserted.item.source.variant-14`
 
-SHA-256: `610aba84d5d424cc86131f97cc4eff5a75cffbbe47a4ed2bedbb42fc9d0e95e4`
-
-Sources: [`packages/interaction/user-questions/src/types.ts:152`](../packages/interaction/user-questions/src/types.ts)
+SHA-256: `aa2bf9e82b9fdeb94a42af20031fffa30e4e23f01f4ac39757427d4c64c407f0`
 
 | Property | Presence | Type |
 |---|---|---|
-| `decisionId` | required | `string` |
-| `kind` | required | `"project-question-notice"` |
-| `version` | required | `number` |
+| `form` | required | `"instructions"` |
+| `kind` | required | `"user-approval"` |
 
 <a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15"></a>
 
 ### `event:agent/inbox/spliced.data.inserted.item.source.variant-15`
+
+SHA-256: `b2a5c8c008a31e3dc6c3013502f2356aca13894b31c8e70601fa92f2d40d1dba`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"dsh-session-title-llm"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-16"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-16`
+
+SHA-256: `87b1a33564b9a4d63b00988a524c12259243953aebb9c9a05127d87b27464df9`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"hooks-claude-code"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-17`
 
 SHA-256: `844e2decba6e7c717c04484888eb8c1ee5c1f38e613e9aa8ce7dbe95e53b2e64`
 
@@ -2704,16 +2766,16 @@ Sources: [`packages/host/apiproxy/src/api/sessions.ts:111`](../packages/host/api
 
 | Property | Presence | Type |
 |---|---|---|
-| `admission` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.admission`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15admission) |
+| `admission` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-17.admission`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17admission) |
 | `clientTimeZone` | optional | `string` |
-| `documents` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.documents`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15documents) |
+| `documents` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-17.documents`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17documents) |
 | `kind` | required | `"user"` |
 | `participant` | optional | [`packages/host/apiproxy/src/api/sessions.ts#AuthenticatedParticipant`](#persistence-type-packageshostapiproxysrcapisessionstsauthenticatedparticipant) |
 | `rpcId` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15admission"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17admission"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15.admission`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-17.admission`
 
 SHA-256: `f7e8c6fddd59fe7ecec72b632ae599cbad848dcc487be86881da11c156be7697`
 
@@ -2724,17 +2786,17 @@ Sources: [`packages/host/apiproxy/src/api/sessions.ts:116`](../packages/host/api
 | `digest` | required | `string` |
 | `key` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15documents"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17documents"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15.documents`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-17.documents`
 
 SHA-256: `d38e1ead07a19e534fb911b30462d5c0bfd5dc968fa7fb6631344f664507c8a3`
 
 Array of [`packages/attachment/userdoc/src/types.ts#UserDocPromptAttachment`](#persistence-type-packagesattachmentuserdocsrctypestsuserdocpromptattachment).
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15documentsitemrefidentityorigin"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17documentsitemrefidentityorigin"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15.documents.item.ref.identity.origin`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-17.documents.item.ref.identity.origin`
 
 SHA-256: `2d0824a21ab540965bb50739bd53ead76c452e42a4ce9c4d31f94459a1e18223`
 
@@ -2745,9 +2807,9 @@ One of:
 - `"transfer"`
 - `"upload"`
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15documentsitemrepresentationvariant-0"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17documentsitemrepresentationvariant-0"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15.documents.item.representation.variant-0`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-17.documents.item.representation.variant-0`
 
 SHA-256: `1e788d9e90f320b51cba113f9dbed35cae28a903fec07a9cd4c52605d2a0c0dd`
 
@@ -2758,9 +2820,9 @@ Sources: [`packages/attachment/userdoc/src/types.ts:501`](../packages/attachment
 | `kind` | required | `"inline"` |
 | `text` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15documentsitemrepresentationvariant-1"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17documentsitemrepresentationvariant-1"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15.documents.item.representation.variant-1`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-17.documents.item.representation.variant-1`
 
 SHA-256: `275a4fcdb1adac21ee846fc5b6dcd16c6808a3969c53ca22008c6b076f729dfe`
 
@@ -2770,31 +2832,20 @@ Sources: [`packages/attachment/userdoc/src/types.ts:502`](../packages/attachment
 |---|---|---|
 | `kind` | required | `"path"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantrole"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17participantscope"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.role`
-
-SHA-256: `36f8d9ef1c34851845307f0580382c14307b35ecb8fb85fb41b60cfa5a18a67c`
-
-One of:
-
-- `"admin"`
-- `"user"`
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscope"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-17.participant.scope`
 
 SHA-256: `de4d0da9d9b46f42f9c05e72d6a469a83ac00d89aed6d1a1a0311206cd9666ba`
 
 One of:
 
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope.variant-0`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscopevariant-0)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscopevariant-1)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-17.participant.scope.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17participantscopevariant-1)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscopevariant-1)
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscopevariant-0"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17participantscopevariant-1"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope.variant-0`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-17.participant.scope.variant-1`
 
 SHA-256: `11e15542af87e45e8f0f1e133f03e1e0effb99b719a8c2a1cea677a18325f083`
 
@@ -2803,47 +2854,27 @@ Sources: [`packages/host/apiproxy/src/api/sessions.ts:41`](../packages/host/apip
 | Property | Presence | Type |
 |---|---|---|
 | `kind` | required | `"project"` |
-| `mode` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope.variant-0.mode`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscopevariant-0mode) |
+| `mode` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope.variant-0.mode`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscopevariant-0mode) |
 | `projectId` | required | `number` |
 | `projectName` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscopevariant-0mode"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-18"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope.variant-0.mode`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-18`
 
-SHA-256: `efb42e4ced4fa4e9deea742f9f29b0f190e7adcf0bca003d53e09196b3d3cae1`
+SHA-256: `610aba84d5d424cc86131f97cc4eff5a75cffbbe47a4ed2bedbb42fc9d0e95e4`
 
-One of:
-
-- `"ro"`
-- `"rw"`
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscopevariant-1"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope.variant-1`
-
-SHA-256: `c04ca7d7d5b7733834cbc49bf8c396c7d07dd9ec5f4537e45cefd44f8d2df965`
-
-Sources: [`packages/context/collaboration/src/types.ts:36`](../packages/context/collaboration/src/types.ts) · [`packages/host/apiproxy/src/api/sessions.ts:40`](../packages/host/apiproxy/src/api/sessions.ts)
+Sources: [`packages/interaction/user-questions/src/types.ts:170`](../packages/interaction/user-questions/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
-| `kind` | required | `"personal"` |
+| `decisionId` | required | `string` |
+| `kind` | required | `"project-question-notice"` |
+| `version` | required | `number` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-16"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-19"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-16`
-
-SHA-256: `756b5e23a5cb2c7f486f366a828f7461c88902af21125bd6810881f4ccbff6cc`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"time-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-17`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-19`
 
 SHA-256: `9edc162949abf93bd5ff049191b345454ba104f583937ce5580fb50f067d2b94`
 
@@ -2859,17 +2890,135 @@ Sources: [`packages/webhook/webhook/src/types.ts:74`](../packages/webhook/webhoo
 | `source` | required | `string` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-18entries"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1outcome"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-18.entries`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-1.outcome`
+
+SHA-256: `3e8ed906c20694e13769d14e7f510ea650bc1977d318ad3375eb5e25d75a8dc3`
+
+One of:
+
+- `"answered"`
+- `"dismissed"`
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantrole"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.role`
+
+SHA-256: `36f8d9ef1c34851845307f0580382c14307b35ecb8fb85fb41b60cfa5a18a67c`
+
+One of:
+
+- `"admin"`
+- `"user"`
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscope"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope`
+
+SHA-256: `de1bc3abfe92a4025b621154d9b64e83c73b8a07db65aec65a8689393deb34b1`
+
+One of:
+
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope.variant-0`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscopevariant-0)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscopevariant-1)
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscopevariant-0"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope.variant-0`
+
+SHA-256: `27af04d7b3345f7d45a7ac9a217e3e0e5b485c9b23f6b8d0ced24eeeaa442a93`
+
+Sources: [`packages/context/collaboration/src/types.ts:37`](../packages/context/collaboration/src/types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `canManage` | optional | `boolean` |
+| `kind` | required | `"project"` |
+| `mode` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope.variant-0.mode`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscopevariant-0mode) |
+| `projectId` | required | `number` |
+| `projectName` | required | `string` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscopevariant-0mode"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope.variant-0.mode`
+
+SHA-256: `efb42e4ced4fa4e9deea742f9f29b0f190e7adcf0bca003d53e09196b3d3cae1`
+
+One of:
+
+- `"ro"`
+- `"rw"`
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscopevariant-1"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope.variant-1`
+
+SHA-256: `c04ca7d7d5b7733834cbc49bf8c396c7d07dd9ec5f4537e45cefd44f8d2df965`
+
+Sources: [`packages/context/collaboration/src/types.ts:36`](../packages/context/collaboration/src/types.ts) · [`packages/host/apiproxy/src/api/sessions.ts:40`](../packages/host/apiproxy/src/api/sessions.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `kind` | required | `"personal"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantshareaudience"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.share.audience`
+
+SHA-256: `e56850e2d92ab21f9dbd3e30c0fd9c133aabaa478be77dd8dce079e4c0526f57`
+
+One of:
+
+- `"guest"`
+- `"user"`
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1projectdecision"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-1.projectDecision`
+
+SHA-256: `acaa4c3b01f69f040a01ccddc6cc8b633492b22b2e379f0e11e6fb69711d5917`
+
+Sources: [`packages/interaction/user-questions/src/types.ts:189`](../packages/interaction/user-questions/src/types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `id` | required | `string` |
+| `version` | required | `number` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-2"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-2`
+
+SHA-256: `408927267422a7b2beb6df354ff7c1406d929a5646554f48adf85eb8372f811c`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"instructions"` |
+| `kind` | required | `"plan-mode"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-20`
+
+SHA-256: `3b4f2c9ef2c1217eac596c7b070173cb7896e2fae09e729bc7c56c801e56bb29`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"hooks-codex"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-21entries"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-21.entries`
 
 SHA-256: `aba175fb20ffc71112c55efe70458ff5d7dbfb83501892b4ba8d077f0ea5d7ba`
 
-Array of [`event:agent/inbox/spliced.data.inserted.item.source.variant-18.entries.item`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-18entriesitem).
+Array of [`event:agent/inbox/spliced.data.inserted.item.source.variant-21.entries.item`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-21entriesitem).
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-18entriesitem"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-21entriesitem"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-18.entries.item`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-21.entries.item`
 
 SHA-256: `83079c8a3f733ac3fa603eefa0fbb4737ca4d8b69e7e2e7298b60f9ac4098693`
 
@@ -2880,17 +3029,17 @@ Sources: [`packages/skill/tool-skill/src/index.ts:43`](../packages/skill/tool-sk
 | `description` | required | `string` |
 | `name` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-19entries"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-22entries"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-19.entries`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-22.entries`
 
 SHA-256: `53b7a5fcb9e6b5acefb95ec333c87e35ffdee4b7fb2575793e46cbf7fa8390e8`
 
-Array of [`event:agent/inbox/spliced.data.inserted.item.source.variant-19.entries.item`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-19entriesitem).
+Array of [`event:agent/inbox/spliced.data.inserted.item.source.variant-22.entries.item`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-22entriesitem).
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-19entriesitem"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-22entriesitem"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-19.entries.item`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-22.entries.item`
 
 SHA-256: `b8a0f67e1fcd302c74c4bdaf8c12b9e98b2f22441699ddaa14037752027bcdb9`
 
@@ -2904,20 +3053,39 @@ Sources: [`packages/memory/memory-context/src/index.ts:55`](../packages/memory/m
 | `scope` | required | [`packages/memory/memory/src/types.ts#MemoryScopeKind`](#persistence-type-packagesmemorymemorysrctypestsmemoryscopekind) |
 | `updated` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-2"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-2`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-23`
 
-SHA-256: `aa2bf9e82b9fdeb94a42af20031fffa30e4e23f01f4ac39757427d4c64c407f0`
+SHA-256: `4ac59a4d92b9b3caa4a3466bec7fb9639bcb6ad29067945b72902eb4f79610be`
 
 | Property | Presence | Type |
 |---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"user-approval"` |
+| `form` | required | `"snapshot"` |
+| `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
+| `kind` | required | `"schedule"` |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
+| `sharedResources` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-20`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`
+
+SHA-256: `93c33d9687613293f8c95d46c4d922fe9ceae83b84c384beff5c3315abe005f2`
+
+Array of `string`.
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`
+
+SHA-256: `c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262`
+
+Array of [`packages/llm/llm/src/message.ts#ContextSnapshotSection`](#persistence-type-packagesllmllmsrcmessagetscontextsnapshotsection).
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-24"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-24`
 
 SHA-256: `92b4768e966fddc0b7cdc0b776bd74fd7894a0bba374b20f03be566ae9581943`
 
@@ -2926,38 +3094,11 @@ SHA-256: `92b4768e966fddc0b7cdc0b776bd74fd7894a0bba374b20f03be566ae9581943`
 | `form` | required | `"snapshot"` |
 | `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
 | `kind` | required | `"tool-jobs"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-25stopreason"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`
-
-SHA-256: `93c33d9687613293f8c95d46c4d922fe9ceae83b84c384beff5c3315abe005f2`
-
-Array of `string`.
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`
-
-SHA-256: `c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262`
-
-Array of [`packages/llm/llm/src/message.ts#ContextSnapshotSection`](#persistence-type-packagesllmllmsrcmessagetscontextsnapshotsection).
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-21"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-21`
-
-SHA-256: `fcf81d3c58c13593bf2594e342e31734f4ab2d24938dc610875194c6079749c7`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"tmux-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-22stopreason"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-22.stopReason`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-25.stopReason`
 
 SHA-256: `866f7b2dbdc5b421eab3e629312d1c839b75c259633b4b43b50d23bac44d92a0`
 
@@ -2969,9 +3110,75 @@ One of:
 - `"max-tokens"`
 - `"refusal"`
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-24"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-27"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-24`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-27`
+
+SHA-256: `a31c6bf5c7f1829a6005741e76460bc8d0a89c4b0a464af2f573bc3a38e9eadf`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"notice"` |
+| `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
+| `kind` | required | `"schedule"` |
+| `sharedResources` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
+| `summary` | required | `string` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-28"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-28`
+
+SHA-256: `175dabd9d59f178516e9ca1e8f8a124e41dbe089ab2e45770153eee7cdf297dc`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"catalog"` |
+| `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
+| `kind` | required | `"schedule"` |
+| `sharedResources` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-29"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-29`
+
+SHA-256: `8b358f9ff583787bdbc3d70b1b390a5944e3f6b3b62c1d55fd491f794a0d1db6`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"instructions"` |
+| `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
+| `kind` | required | `"schedule"` |
+| `sharedResources` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-30"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-30`
+
+SHA-256: `7ecd0046c0826b572d21a85985d06bb180fed759a035664a2fcce8f1bb847ac7`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
+| `kind` | required | `"schedule"` |
+| `sharedResources` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-31"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-31`
+
+SHA-256: `c906d7702fe57ca7dad3693d7be1f1e5a3756f1b194160c6b105a26eb34e5c28`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"relay"` |
+| `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
+| `kind` | required | `"schedule"` |
+| `sharedResources` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-32"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-32`
 
 SHA-256: `2c174fcf7d5a01c6191e4c237b867df6b9593e2922df6f476b6b52c11478f93f`
 
@@ -2982,9 +3189,9 @@ SHA-256: `2c174fcf7d5a01c6191e4c237b867df6b9593e2922df6f476b6b52c11478f93f`
 | `kind` | required | `"tool-jobs"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-25"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-33"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-25`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-33`
 
 SHA-256: `872a312838a4973feda2d1b43841a526aa071b3a48969c5430deea0d75d82175`
 
@@ -2994,9 +3201,9 @@ SHA-256: `872a312838a4973feda2d1b43841a526aa071b3a48969c5430deea0d75d82175`
 | `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
 | `kind` | required | `"tool-jobs"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-26"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-34"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-26`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-34`
 
 SHA-256: `d7967f9b3dd300812652b6e0e2ff28add81b17fa0f8590e137c1c5ac60e51346`
 
@@ -3006,9 +3213,20 @@ SHA-256: `d7967f9b3dd300812652b6e0e2ff28add81b17fa0f8590e137c1c5ac60e51346`
 | `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
 | `kind` | required | `"tool-jobs"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-27"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-35"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-27`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-35`
+
+SHA-256: `aae343bc3d663c83f2e8b5e1c7eea5d509dc7a5361bc8bd8b5ac3bb8d3b1ed56`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"model-selection"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-36"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-36`
 
 SHA-256: `d17429fb588ddbf3d0ee7dae402323b6254e90de7dd720d73110653ecc2d74c3`
 
@@ -3018,9 +3236,9 @@ SHA-256: `d17429fb588ddbf3d0ee7dae402323b6254e90de7dd720d73110653ecc2d74c3`
 | `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
 | `kind` | required | `"tool-jobs"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-28"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-37"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-28`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-37`
 
 SHA-256: `645d4be2a9954efaf02fa0fc170bb6171e73a20b20e4b8f9e11dde5184e2d328`
 
@@ -3030,30 +3248,28 @@ SHA-256: `645d4be2a9954efaf02fa0fc170bb6171e73a20b20e4b8f9e11dde5184e2d328`
 | `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
 | `kind` | required | `"tool-jobs"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-3"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-4"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-3`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-4`
 
-SHA-256: `b8ed92a5ca59733f046ea3506d64c35c64044b6a084fd51daee4c6c72727d39f`
-
-Sources: [`packages/llm/llm/src/message.ts:136`](../packages/llm/llm/src/message.ts)
+SHA-256: `6f44f32be9bcd9a8bf075c3b575b06c8ed63446386e5b0995c7b73762e68ddae`
 
 | Property | Presence | Type |
 |---|---|---|
-| `clientTimeZone` | optional | `string` |
-| `kind` | required | `"user"` |
+| `form` | required | `"instructions"` |
+| `kind` | required | `"repeat-tool-reminder"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-31packages"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-40packages"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-31.packages`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-40.packages`
 
 SHA-256: `f035412b0ca48db97b568fc1d5e051ccf726b7104097b738b7acfcf0ef505aa5`
 
-Array of [`event:agent/inbox/spliced.data.inserted.item.source.variant-31.packages.item`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-31packagesitem).
+Array of [`event:agent/inbox/spliced.data.inserted.item.source.variant-40.packages.item`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-40packagesitem).
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-31packagesitem"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-40packagesitem"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-31.packages.item`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-40.packages.item`
 
 SHA-256: `0b9e308d7aefb1a32dc31c3d661b1af1a8c870d6f81a93f811d4900a6ae42f68`
 
@@ -3064,55 +3280,17 @@ Sources: [`packages/boot/plugin-manager/src/plugin-reference.ts:29`](../packages
 | `label` | required | `string` |
 | `packageName` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-32participantscope"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-42references"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-32.participant.scope`
-
-SHA-256: `de1bc3abfe92a4025b621154d9b64e83c73b8a07db65aec65a8689393deb34b1`
-
-One of:
-
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-32.participant.scope.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-32participantscopevariant-1)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscopevariant-1)
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-32participantscopevariant-1"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-32.participant.scope.variant-1`
-
-SHA-256: `27af04d7b3345f7d45a7ac9a217e3e0e5b485c9b23f6b8d0ced24eeeaa442a93`
-
-Sources: [`packages/context/collaboration/src/types.ts:37`](../packages/context/collaboration/src/types.ts)
-
-| Property | Presence | Type |
-|---|---|---|
-| `canManage` | optional | `boolean` |
-| `kind` | required | `"project"` |
-| `mode` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope.variant-0.mode`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscopevariant-0mode) |
-| `projectId` | required | `number` |
-| `projectName` | required | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-32participantshareaudience"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-32.participant.share.audience`
-
-SHA-256: `e56850e2d92ab21f9dbd3e30c0fd9c133aabaa478be77dd8dce079e4c0526f57`
-
-One of:
-
-- `"guest"`
-- `"user"`
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-33references"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-33.references`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-42.references`
 
 SHA-256: `df843efd87c78cf8de98f8e0d0216956cd568d0d0e56a22c853663e274aa1a18`
 
-Array of [`event:agent/inbox/spliced.data.inserted.item.source.variant-33.references.item`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-33referencesitem).
+Array of [`event:agent/inbox/spliced.data.inserted.item.source.variant-42.references.item`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-42referencesitem).
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-33referencesitem"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-42referencesitem"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-33.references.item`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-42.references.item`
 
 SHA-256: `4f91f187baeabef5c7950c4780d31bbe39f3345dff591a6cf26ac7e135ac1cf4`
 
@@ -3132,9 +3310,9 @@ Sources: [`packages/context/session-reference/src/types.ts:18`](../packages/cont
 | `sessionId` | required | `string` |
 | `truncated` | required | `boolean` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-34"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-43"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-34`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-43`
 
 SHA-256: `ba4c40b4381e0dcdfab8fc9fc75b5c9b3e8f09ef56deeb1bec8e703b0ef8cd6d`
 
@@ -3142,11 +3320,11 @@ SHA-256: `ba4c40b4381e0dcdfab8fc9fc75b5c9b3e8f09ef56deeb1bec8e703b0ef8cd6d`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"dsh-session-title-llm"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-35"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-44"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-35`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-44`
 
 SHA-256: `3bdb8dc6989655b0d4ec361edafb8e2629bc263e1ea591819414fdafc1a413b3`
 
@@ -3154,11 +3332,22 @@ SHA-256: `3bdb8dc6989655b0d4ec361edafb8e2629bc263e1ea591819414fdafc1a413b3`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"hooks-claude-code"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-36"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-45"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-36`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-45`
+
+SHA-256: `f6329fb30c7ea8013e8975ca5e78284fb7685cc6bd620e8aa4e9a99bc81d45eb`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"plan-mode"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-46"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-46`
 
 SHA-256: `88841202942c7683b3b7e5ea6a796047ec326b6701ac23e58cc236d85613b9fa`
 
@@ -3166,11 +3355,11 @@ SHA-256: `88841202942c7683b3b7e5ea6a796047ec326b6701ac23e58cc236d85613b9fa`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"hooks-codex"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-37"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-47"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-37`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-47`
 
 SHA-256: `52c6113cb0e53f345324bf84f01928bea5d5df57ee80bc0dd65407b8bc5a3734`
 
@@ -3178,11 +3367,11 @@ SHA-256: `52c6113cb0e53f345324bf84f01928bea5d5df57ee80bc0dd65407b8bc5a3734`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"model-selection"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-38"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-48"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-38`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-48`
 
 SHA-256: `8c1c4f72755a78ea163523a46565316e36e9b644382eb48e6635c71a6f412dd2`
 
@@ -3190,22 +3379,11 @@ SHA-256: `8c1c4f72755a78ea163523a46565316e36e9b644382eb48e6635c71a6f412dd2`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"plan-mode"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-39"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-49"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-39`
-
-SHA-256: `8d5a23e1b28d571e5d0d9e9bec1366880da40507f2fca4850a6ed2d038dfaf93`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"todo-reminder"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-40"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-40`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-49`
 
 SHA-256: `db06ef35b27a38425046b2228fa6bce9582abe140d781d363137eb2f4d233a1c`
 
@@ -3213,11 +3391,22 @@ SHA-256: `db06ef35b27a38425046b2228fa6bce9582abe140d781d363137eb2f4d233a1c`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"repeat-tool-reminder"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-41"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-5"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-41`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-5`
+
+SHA-256: `0eeb17e1df89b1ebc2902116fe7145e0d321ef0db26e6bdebc802cb8513a01c1`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"instructions"` |
+| `kind` | required | `"runtime-context"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-50"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-50`
 
 SHA-256: `2aad1179f957631477b582e57cd8f538cb82618fc3fb816bde1171154235b065`
 
@@ -3225,23 +3414,11 @@ SHA-256: `2aad1179f957631477b582e57cd8f538cb82618fc3fb816bde1171154235b065`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"runtime-context"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-42"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-51"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-42`
-
-SHA-256: `28936c614bd4e7e2774806edcbb3cbfd3ee643ac1cbf0bbdff43d915505a8fe3`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"snapshot"` |
-| `kind` | required | `"schedule"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-43"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-43`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-51`
 
 SHA-256: `f230c0b583e23b25ee0a61dbe4c05e95c1e2ae44b27939501eb9e03696f0c278`
 
@@ -3249,11 +3426,11 @@ SHA-256: `f230c0b583e23b25ee0a61dbe4c05e95c1e2ae44b27939501eb9e03696f0c278`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"time-context"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-44"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-52"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-44`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-52`
 
 SHA-256: `49dab019d00e8c26f27ad2ccff7b604d69e323ae4d17e0d2a7b6b8a830b1ade2`
 
@@ -3261,11 +3438,11 @@ SHA-256: `49dab019d00e8c26f27ad2ccff7b604d69e323ae4d17e0d2a7b6b8a830b1ade2`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"tmux-context"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-45"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-53"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-45`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-53`
 
 SHA-256: `ba738b8079039e56499c468f45f5e56e3acd6ed05d23e78468d493de1350e554`
 
@@ -3273,11 +3450,11 @@ SHA-256: `ba738b8079039e56499c468f45f5e56e3acd6ed05d23e78468d493de1350e554`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"todo-reminder"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-46"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-54"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-46`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-54`
 
 SHA-256: `a6e5322211a56915923b0ba5651d40c9e04aab9a34a94adef76f63a771b001a5`
 
@@ -3285,11 +3462,22 @@ SHA-256: `a6e5322211a56915923b0ba5651d40c9e04aab9a34a94adef76f63a771b001a5`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"tool-cordis"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-47"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-55"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-47`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-55`
+
+SHA-256: `8620189c8e33582708ece48fd2d20dc4d57912486a17bdbb9aea4c44f7018062`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"repeat-tool-reminder"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-56"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-56`
 
 SHA-256: `11638dc58a31496fb6706ced3e23e3a2db1f3b2a8845968c810827a72b5fc811`
 
@@ -3297,11 +3485,11 @@ SHA-256: `11638dc58a31496fb6706ced3e23e3a2db1f3b2a8845968c810827a72b5fc811`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"tool-goal"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-48"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-57"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-48`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-57`
 
 SHA-256: `5654685d7557ec747e74887237065e626a5bdfa426ca43f7fbb0b6fee9b0916c`
 
@@ -3309,33 +3497,11 @@ SHA-256: `5654685d7557ec747e74887237065e626a5bdfa426ca43f7fbb0b6fee9b0916c`
 |---|---|---|
 | `form` | required | `"snapshot"` |
 | `kind` | required | `"user-approval"` |
-| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20sections) |
+| `sections` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23sections) |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-49"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-58"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-49`
-
-SHA-256: `af776091d1ec0b076b3b20946bce950e228ca1a692410d207b8d3c80ddb2a927`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"tool-cordis"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-5"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-5`
-
-SHA-256: `b2a5c8c008a31e3dc6c3013502f2356aca13894b31c8e70601fa92f2d40d1dba`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"dsh-session-title-llm"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-50"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-50`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-58`
 
 SHA-256: `8338ee303e2bd448e9e6144069942f63e3cfd5868962bddc9347d7009e8919d6`
 
@@ -3345,9 +3511,9 @@ SHA-256: `8338ee303e2bd448e9e6144069942f63e3cfd5868962bddc9347d7009e8919d6`
 | `kind` | required | `"dsh-session-title-llm"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-51"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-59"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-51`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-59`
 
 SHA-256: `edbbfff1128099fda7b792c56330d2cb04debc9790988e66d1c3f4026e813e0e`
 
@@ -3357,9 +3523,20 @@ SHA-256: `edbbfff1128099fda7b792c56330d2cb04debc9790988e66d1c3f4026e813e0e`
 | `kind` | required | `"hooks-claude-code"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-52"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-6"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-52`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-6`
+
+SHA-256: `f6afe41e3926f422fe849debe90819fddd739f0f59e20be9c71018b9554a7f09`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"instructions"` |
+| `kind` | required | `"time-context"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-60"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-60`
 
 SHA-256: `854db3efdfb0cd39d30953b28703e519c121f1115cebfffc40369fe86c406dd1`
 
@@ -3369,9 +3546,9 @@ SHA-256: `854db3efdfb0cd39d30953b28703e519c121f1115cebfffc40369fe86c406dd1`
 | `kind` | required | `"hooks-codex"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-53"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-61"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-53`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-61`
 
 SHA-256: `a3c6f1ea38e9a61d7a9706057ba65aabe02dfe6d9dd90d4736aa62325d874531`
 
@@ -3381,9 +3558,9 @@ SHA-256: `a3c6f1ea38e9a61d7a9706057ba65aabe02dfe6d9dd90d4736aa62325d874531`
 | `kind` | required | `"model-selection"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-54"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-62"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-54`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-62`
 
 SHA-256: `baccc97ec34be6c4c78e95aa88c85c29820269479445e5b13f956cd64c5e286f`
 
@@ -3393,9 +3570,9 @@ SHA-256: `baccc97ec34be6c4c78e95aa88c85c29820269479445e5b13f956cd64c5e286f`
 | `kind` | required | `"plan-mode"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-55"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-63"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-55`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-63`
 
 SHA-256: `fe1a7acdeed4d0f5ab483396eaa5b3dc97263b7c10eb4da2f0028cb01728bfc9`
 
@@ -3405,9 +3582,20 @@ SHA-256: `fe1a7acdeed4d0f5ab483396eaa5b3dc97263b7c10eb4da2f0028cb01728bfc9`
 | `kind` | required | `"repeat-tool-reminder"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-56"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-64"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-56`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-64`
+
+SHA-256: `96bfb916a727cd4445a594df264c523fc039749a31bfed924b8cc7bb308a5bb0`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"runtime-context"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-65"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-65`
 
 SHA-256: `cda2345a9be9d139df49ccbd16dcba716f3440178bf20ff8b801fda1f5eb77dc`
 
@@ -3417,21 +3605,23 @@ SHA-256: `cda2345a9be9d139df49ccbd16dcba716f3440178bf20ff8b801fda1f5eb77dc`
 | `kind` | required | `"runtime-context"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-57"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-66"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-57`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-66`
 
-SHA-256: `312aee2f0c42aabbae6cc60d92d596d8453c0aeb061c5868d1755a69ef49e69a`
+SHA-256: `52d395f5be42e15a83d938b55bdd7bae7f165c9ae9184570b42dd334e98f46e2`
+
+Sources: [`packages/schedule/schedule/src/shared-resources.ts:17`](../packages/schedule/schedule/src/shared-resources.ts)
 
 | Property | Presence | Type |
 |---|---|---|
 | `form` | required | `"notice"` |
-| `kind` | required | `"schedule"` |
+| `kind` | required | `"shared-resources"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-58"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-67"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-58`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-67`
 
 SHA-256: `ee577a0cc18664c9daee50e9455153321155604f8f1817362f8f4a4b6fb9e1ad`
 
@@ -3441,31 +3631,9 @@ SHA-256: `ee577a0cc18664c9daee50e9455153321155604f8f1817362f8f4a4b6fb9e1ad`
 | `kind` | required | `"time-context"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-59"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-68"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-59`
-
-SHA-256: `7554565be416b0342053ee6a46256c9dab07c487349b4a5f10bab1edc151c619`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"tool-goal"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-6"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-6`
-
-SHA-256: `87b1a33564b9a4d63b00988a524c12259243953aebb9c9a05127d87b27464df9`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"hooks-claude-code"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-60"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-60`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-68`
 
 SHA-256: `d215701afb7aafbfd63205a6bbb8803aed60810bd613e2dbbc43071c38b6c568`
 
@@ -3477,9 +3645,9 @@ Sources: [`packages/experimental/timeline/src/reminders.ts:18`](../packages/expe
 | `kind` | required | `"timeline-priority"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-61"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-69"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-61`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-69`
 
 SHA-256: `b3681c026a0b98e98b103f057dfd217fbe904129c090efd668253ec9aea7fece`
 
@@ -3489,9 +3657,22 @@ SHA-256: `b3681c026a0b98e98b103f057dfd217fbe904129c090efd668253ec9aea7fece`
 | `kind` | required | `"tmux-context"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-62"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-7"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-62`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-7`
+
+SHA-256: `b8ed92a5ca59733f046ea3506d64c35c64044b6a084fd51daee4c6c72727d39f`
+
+Sources: [`packages/llm/llm/src/message.ts:136`](../packages/llm/llm/src/message.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `clientTimeZone` | optional | `string` |
+| `kind` | required | `"user"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-70"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-70`
 
 SHA-256: `038ba1f0b7f09055ae602f248d2466b20a39b6185014dfdffe11289641561e6e`
 
@@ -3501,9 +3682,9 @@ SHA-256: `038ba1f0b7f09055ae602f248d2466b20a39b6185014dfdffe11289641561e6e`
 | `kind` | required | `"todo-reminder"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-63"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-71"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-63`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-71`
 
 SHA-256: `3ab41be964c31024fd4a2acaf5dba7ef6e5f9ae2dfa1698e16a4effe2cda1ece`
 
@@ -3513,9 +3694,9 @@ SHA-256: `3ab41be964c31024fd4a2acaf5dba7ef6e5f9ae2dfa1698e16a4effe2cda1ece`
 | `kind` | required | `"tool-cordis"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-64"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-72"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-64`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-72`
 
 SHA-256: `8c627d7a45fa406cea879a3922105e27ed4c3c7966e264afaf11ea7a330f2dd1`
 
@@ -3525,9 +3706,9 @@ SHA-256: `8c627d7a45fa406cea879a3922105e27ed4c3c7966e264afaf11ea7a330f2dd1`
 | `kind` | required | `"tool-goal"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-65"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-73"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-65`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-73`
 
 SHA-256: `6ccb6bc423fb3952458abf9c1b1c3284208b7e660344b612cc55da773d61afe4`
 
@@ -3537,9 +3718,34 @@ SHA-256: `6ccb6bc423fb3952458abf9c1b1c3284208b7e660344b612cc55da773d61afe4`
 | `kind` | required | `"user-approval"` |
 | `summary` | required | `string` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-66"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-74"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-66`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-74`
+
+SHA-256: `756b5e23a5cb2c7f486f366a828f7461c88902af21125bd6810881f4ccbff6cc`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"time-context"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-75"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-75`
+
+SHA-256: `f9f7ca68646dece2d38412ba11ecfb3166418d1ab1c36f97cbb6a672f931cf40`
+
+Sources: [`packages/browser-use/tool-browser-profile/src/index.ts:25`](../packages/browser-use/tool-browser-profile/src/index.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"notice"` |
+| `kind` | required | `"browser-return"` |
+| `summary` | required | `string` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-76"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-76`
 
 SHA-256: `80677c8c8b804189a0fde8aa70dd4ad7af8bb12dfd03027e8e023c8592c838bc`
 
@@ -3548,9 +3754,9 @@ SHA-256: `80677c8c8b804189a0fde8aa70dd4ad7af8bb12dfd03027e8e023c8592c838bc`
 | `form` | required | `"catalog"` |
 | `kind` | required | `"dsh-session-title-llm"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-67"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-77"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-67`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-77`
 
 SHA-256: `297fbd8067d7815adae02b89790ec6ff5fb7c2cb0d0eb026e1746c24ec857761`
 
@@ -3559,9 +3765,9 @@ SHA-256: `297fbd8067d7815adae02b89790ec6ff5fb7c2cb0d0eb026e1746c24ec857761`
 | `form` | required | `"catalog"` |
 | `kind` | required | `"hooks-claude-code"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-68"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-78"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-68`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-78`
 
 SHA-256: `99f0e98184709ad10f27bfdeaafb4457d9d2b413f402331764798cdb7d3cbe4d`
 
@@ -3570,20 +3776,9 @@ SHA-256: `99f0e98184709ad10f27bfdeaafb4457d9d2b413f402331764798cdb7d3cbe4d`
 | `form` | required | `"catalog"` |
 | `kind` | required | `"hooks-codex"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-69"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-79"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-69`
-
-SHA-256: `022623b9ef98ec47ec3c3bae0c51027c70d2601141c5e92e26a0d83d1b4cef06`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"user-approval"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-70"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-70`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-79`
 
 SHA-256: `99135d8a3937977955eaac5f8f04f930dcd1562f8450a54a51cde9b921dd59a6`
 
@@ -3592,9 +3787,20 @@ SHA-256: `99135d8a3937977955eaac5f8f04f930dcd1562f8450a54a51cde9b921dd59a6`
 | `form` | required | `"catalog"` |
 | `kind` | required | `"model-selection"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-71"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-8"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-71`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-8`
+
+SHA-256: `9f65c43e340bba31cdc0fc37bd93ccb68d5e9b36f47a68c207e95a8e68620a5d`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"instructions"` |
+| `kind` | required | `"tmux-context"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-80"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-80`
 
 SHA-256: `3b04790e08b35241ffa0d38f6d7e4f8788aa921341f6c0d7574a329397c59408`
 
@@ -3603,9 +3809,9 @@ SHA-256: `3b04790e08b35241ffa0d38f6d7e4f8788aa921341f6c0d7574a329397c59408`
 | `form` | required | `"catalog"` |
 | `kind` | required | `"plan-mode"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-72"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-81"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-72`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-81`
 
 SHA-256: `d85590a5675c6e2fd8164e5792a6cceac714605b8ac228adae5ee668facb1490`
 
@@ -3614,9 +3820,9 @@ SHA-256: `d85590a5675c6e2fd8164e5792a6cceac714605b8ac228adae5ee668facb1490`
 | `form` | required | `"catalog"` |
 | `kind` | required | `"repeat-tool-reminder"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-73"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-82"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-73`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-82`
 
 SHA-256: `58015da1c1950a66daf66ae24913d6a1fc6d1d9ac441b155f8847f7f8584ba8e`
 
@@ -3625,20 +3831,9 @@ SHA-256: `58015da1c1950a66daf66ae24913d6a1fc6d1d9ac441b155f8847f7f8584ba8e`
 | `form` | required | `"catalog"` |
 | `kind` | required | `"runtime-context"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-74"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-83"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-74`
-
-SHA-256: `1e709346005826eb81809eeb76a3f713cf13ad6c5cec75146d07020ab9adc938`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"catalog"` |
-| `kind` | required | `"schedule"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-75"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-75`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-83`
 
 SHA-256: `85fe96bf15d5c7559eec3bae4d6cf1a76fda9f5be05a29c2830cff560cab0c0d`
 
@@ -3647,20 +3842,9 @@ SHA-256: `85fe96bf15d5c7559eec3bae4d6cf1a76fda9f5be05a29c2830cff560cab0c0d`
 | `form` | required | `"catalog"` |
 | `kind` | required | `"time-context"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-76"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-84"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-76`
-
-SHA-256: `7df62978a2b7de8540e714152297743e0a622209a46a5ac9513fc0fad73ca23b`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"catalog"` |
-| `kind` | required | `"tmux-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-77"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-77`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-84`
 
 SHA-256: `6d246d41defcf7c2bf7b1d3b7d0f35de6d2ee65577858f2997b000721f5404a7`
 
@@ -3669,9 +3853,75 @@ SHA-256: `6d246d41defcf7c2bf7b1d3b7d0f35de6d2ee65577858f2997b000721f5404a7`
 | `form` | required | `"catalog"` |
 | `kind` | required | `"todo-reminder"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-78"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-85"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-78`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-85`
+
+SHA-256: `fcf81d3c58c13593bf2594e342e31734f4ab2d24938dc610875194c6079749c7`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"tmux-context"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-86"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-86`
+
+SHA-256: `7df62978a2b7de8540e714152297743e0a622209a46a5ac9513fc0fad73ca23b`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"catalog"` |
+| `kind` | required | `"tmux-context"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-87`
+
+SHA-256: `8d5a23e1b28d571e5d0d9e9bec1366880da40507f2fca4850a6ed2d038dfaf93`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"todo-reminder"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-88"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-88`
+
+SHA-256: `af776091d1ec0b076b3b20946bce950e228ca1a692410d207b8d3c80ddb2a927`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"tool-cordis"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-89"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-89`
+
+SHA-256: `7554565be416b0342053ee6a46256c9dab07c487349b4a5f10bab1edc151c619`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"tool-goal"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-90"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-90`
+
+SHA-256: `022623b9ef98ec47ec3c3bae0c51027c70d2601141c5e92e26a0d83d1b4cef06`
+
+| Property | Presence | Type |
+|---|---|---|
+| `form` | required | `"recall"` |
+| `kind` | required | `"user-approval"` |
+
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-91"></a>
+
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-91`
 
 SHA-256: `7eaef7a763ba5b949b8464bc8add8980a3a5ab566014b69787aeba71e5dfe07b`
 
@@ -3680,142 +3930,9 @@ SHA-256: `7eaef7a763ba5b949b8464bc8add8980a3a5ab566014b69787aeba71e5dfe07b`
 | `form` | required | `"relay"` |
 | `kind` | required | `"dsh-session-title-llm"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-79"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-92"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-79`
-
-SHA-256: `9ce58cdb66082e7bf058031a2de72c6df0f1197727671cf82523403c5517625a`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"catalog"` |
-| `kind` | required | `"tool-cordis"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-7sections"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-7.sections`
-
-SHA-256: `8decd4949d9ee4adccbe0b436abac75d5bf1a9bced2fd142866bdc5ff122833d`
-
-Array of [`packages/llm/llm/src/message.ts#SystemPromptSectionState`](#persistence-type-packagesllmllmsrcmessagetssystempromptsectionstate).
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-7sectionsitemvariant-0"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-7.sections.item.variant-0`
-
-SHA-256: `792eb6cb1f6bed8331e25d90ebd3b84a5c2c3f0f346ac5f64c4fb1d077eb463b`
-
-| Property | Presence | Type |
-|---|---|---|
-| `contentIndex` | required | `number` |
-| `name` | required | `string` |
-| `noticeIndex` | optional | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
-| `order` | required | `number` |
-| `state` | required | `"active"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-7sectionsitemvariant-1"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-7.sections.item.variant-1`
-
-SHA-256: `a408aa610f991ff3c5a60164145c756e551c38ef5c8faf136920738077fea7a7`
-
-| Property | Presence | Type |
-|---|---|---|
-| `name` | required | `string` |
-| `noticeIndex` | optional | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
-| `state` | required | `"retired"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-8"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-8`
-
-SHA-256: `3b4f2c9ef2c1217eac596c7b070173cb7896e2fae09e729bc7c56c801e56bb29`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"hooks-codex"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-80"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-80`
-
-SHA-256: `260523b412c19ad8c2bb00093b07f64245ff8ba6b2f76c5b545303772ac9704c`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"catalog"` |
-| `kind` | required | `"tool-goal"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-81"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-81`
-
-SHA-256: `825ca23416b1ea9d81442afead5cf9229a6fa05842f042135cc3aa9710a6a2d8`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"catalog"` |
-| `kind` | required | `"user-approval"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-82"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-82`
-
-SHA-256: `224aa11d4d5f88c450822d01b99e6ca5e3a9c7f26a5ede10bae33384a09ef4dc`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"dsh-session-title-llm"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-83"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-83`
-
-SHA-256: `b70f3e81fe11b7a5f2504fb47a4502fb8d9c8f0731fdfe8ddcaf9b41f5a6e196`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"hooks-claude-code"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-84"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-84`
-
-SHA-256: `b6f94c17dd9bbd7cd57015198b7c7c88407f0e3b89faab176ca3c11c3d864d3e`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"hooks-codex"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-85"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-85`
-
-SHA-256: `f6605d6c57933aeaaf10911b5fbd6c61e655baa181af7192d3240f49d255b90d`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"model-selection"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-86"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-86`
-
-SHA-256: `408927267422a7b2beb6df354ff7c1406d929a5646554f48adf85eb8372f811c`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"plan-mode"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-87`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-92`
 
 SHA-256: `6ea608bdc8a7a63d3d23b84c49721325094db88d136482e43a820945295eee3e`
 
@@ -3824,9 +3941,9 @@ SHA-256: `6ea608bdc8a7a63d3d23b84c49721325094db88d136482e43a820945295eee3e`
 | `form` | required | `"relay"` |
 | `kind` | required | `"hooks-claude-code"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-88"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-93"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-88`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-93`
 
 SHA-256: `1fdad624334d354820dfb3a26e28d0bc9fc1b62a33f87bab63f715b3f4391bfd`
 
@@ -3835,9 +3952,9 @@ SHA-256: `1fdad624334d354820dfb3a26e28d0bc9fc1b62a33f87bab63f715b3f4391bfd`
 | `form` | required | `"relay"` |
 | `kind` | required | `"hooks-codex"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-89"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-94"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-89`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-94`
 
 SHA-256: `a15a19ef63cf5d1b711db1d249821dab0cedcd3a9ad09137b47352c93841fd20`
 
@@ -3846,20 +3963,20 @@ SHA-256: `a15a19ef63cf5d1b711db1d249821dab0cedcd3a9ad09137b47352c93841fd20`
 | `form` | required | `"relay"` |
 | `kind` | required | `"model-selection"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-9"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-95"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-9`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-95`
 
-SHA-256: `aae343bc3d663c83f2e8b5e1c7eea5d509dc7a5361bc8bd8b5ac3bb8d3b1ed56`
+SHA-256: `9ce58cdb66082e7bf058031a2de72c6df0f1197727671cf82523403c5517625a`
 
 | Property | Presence | Type |
 |---|---|---|
-| `form` | required | `"recall"` |
-| `kind` | required | `"model-selection"` |
+| `form` | required | `"catalog"` |
+| `kind` | required | `"tool-cordis"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-90"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-96"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-90`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-96`
 
 SHA-256: `deaae5cd30987d4f49398e8f9d994c125907e7f928300745fb1dbf15f145d0e7`
 
@@ -3868,9 +3985,9 @@ SHA-256: `deaae5cd30987d4f49398e8f9d994c125907e7f928300745fb1dbf15f145d0e7`
 | `form` | required | `"relay"` |
 | `kind` | required | `"plan-mode"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-91"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-97"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-91`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-97`
 
 SHA-256: `4991dfc415c9efebc36fa6969e1798c7d2e42396cc1e6e0ac7d7c89c5c5c4aea`
 
@@ -3879,9 +3996,9 @@ SHA-256: `4991dfc415c9efebc36fa6969e1798c7d2e42396cc1e6e0ac7d7c89c5c5c4aea`
 | `form` | required | `"relay"` |
 | `kind` | required | `"repeat-tool-reminder"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-92"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-98"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-92`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-98`
 
 SHA-256: `cb1c8959e1726f82f9a3d2ef2bc90bf8c451a98fd56175e956022124c770c818`
 
@@ -3890,20 +4007,9 @@ SHA-256: `cb1c8959e1726f82f9a3d2ef2bc90bf8c451a98fd56175e956022124c770c818`
 | `form` | required | `"relay"` |
 | `kind` | required | `"runtime-context"` |
 
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-93"></a>
+<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-99"></a>
 
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-93`
-
-SHA-256: `5bc66269cfaf614c0ecda8ecb469f23101a7609793fc2b693ac23c4aecdb575e`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"relay"` |
-| `kind` | required | `"schedule"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-94"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-94`
+### `event:agent/inbox/spliced.data.inserted.item.source.variant-99`
 
 SHA-256: `5d7a64ed6aac5551ebf998dc25e1e7b48a144769913f89702840180e61dc3995`
 
@@ -3911,61 +4017,6 @@ SHA-256: `5d7a64ed6aac5551ebf998dc25e1e7b48a144769913f89702840180e61dc3995`
 |---|---|---|
 | `form` | required | `"relay"` |
 | `kind` | required | `"time-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-95"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-95`
-
-SHA-256: `f97f47b0eb87905ed77cc27c5e4ed75ef805cb372c98905253709de1aab9b63c`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"relay"` |
-| `kind` | required | `"tmux-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-96"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-96`
-
-SHA-256: `6f44f32be9bcd9a8bf075c3b575b06c8ed63446386e5b0995c7b73762e68ddae`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"instructions"` |
-| `kind` | required | `"repeat-tool-reminder"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-97"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-97`
-
-SHA-256: `e3f1665d7a10e6a50284566ec5dd987dbb87acdd82de6eb3a0a1fbf0efce61bb`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"relay"` |
-| `kind` | required | `"todo-reminder"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-98"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-98`
-
-SHA-256: `0ddadf0cf6bf21d7103c6460908cc92b63b333972f5d692d4db1021871f6a238`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"relay"` |
-| `kind` | required | `"tool-cordis"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-99"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-99`
-
-SHA-256: `8f324cea3916c0517261e88167def8efb3a9994c1135e23d40ed9fd48f8c7bd4`
-
-| Property | Presence | Type |
-|---|---|---|
-| `form` | required | `"relay"` |
-| `kind` | required | `"tool-goal"` |
 
 <a id="persistence-type-eventapprovalasked"></a>
 
@@ -4096,7 +4147,7 @@ Sources: [`packages/llm/llm/src/assistant-stream.ts:35`](../packages/llm/llm/src
 
 | Property | Presence | Type |
 |---|---|---|
-| `args` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `args` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `dt` | required | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
 | `id` | required | `string` |
 | `index` | required | `number` |
@@ -4300,7 +4351,7 @@ Sources: [`packages/llm/llm/src/assistant-stream.ts:28`](../packages/llm/llm/src
 |---|---|---|
 | `dt` | required | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
 | `index` | required | `number` |
-| `texts` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `texts` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `time0` | required | `number` |
 | `type` | required | `"reasoning-chunks"` |
 
@@ -4316,7 +4367,7 @@ Sources: [`packages/llm/llm/src/assistant-stream.ts:21`](../packages/llm/llm/src
 |---|---|---|
 | `dt` | required | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
 | `index` | required | `number` |
-| `texts` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `texts` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `time0` | required | `number` |
 | `type` | required | `"text-chunks"` |
 
@@ -4356,7 +4407,7 @@ Sources: [`packages/core/session/src/types.ts:446`](../packages/core/session/src
 
 ### `event:auto-review/request`
 
-SHA-256: `5798a016b48104aaea52aa5e546a34a8cc1c8f267516dc84e2f899502e85a305`
+SHA-256: `f138df084ddf276e7a2b952ac4455708f4c8438983064a980a491555e08b9924`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4370,7 +4421,7 @@ SHA-256: `5798a016b48104aaea52aa5e546a34a8cc1c8f267516dc84e2f899502e85a305`
 
 ### `event:auto-review/request.data.request`
 
-SHA-256: `660c4ea2d2c6f4eb50dcbfae7ee3167eb33bd531c171e080b2faede062afd06a`
+SHA-256: `d0907df08eb58b7a4739cfd2af345d8c6950f2acef105008ce1e7f45d350140c`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4380,7 +4431,7 @@ SHA-256: `660c4ea2d2c6f4eb50dcbfae7ee3167eb33bd531c171e080b2faede062afd06a`
 | `operation` | optional | [`event:auto-review/request.data.request.operation`](#persistence-type-eventauto-reviewrequestdatarequestoperation) |
 | `provider` | required | `string` |
 | `reasoningEffort` | optional | `string` |
-| `stop` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `stop` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `system` | optional | `string` |
 | `temperature` | optional | `number` |
 | `toolHistory` | optional | [`packages/llm/llm/src/types.ts#ToolHistory`](#persistence-type-packagesllmllmsrctypeststoolhistory) |
@@ -4390,7 +4441,7 @@ SHA-256: `660c4ea2d2c6f4eb50dcbfae7ee3167eb33bd531c171e080b2faede062afd06a`
 
 ### `event:auto-review/request.data.request.messages`
 
-SHA-256: `c12cfaafd349568af90678f01453cc64048ac69b3c601d874fc6cbb250a880a0`
+SHA-256: `3598412252b3134e7efaab673fabfd8de09e685fa2bb53ea2df0fbc0707cc7d4`
 
 Array of [`packages/llm/llm/src/types.ts#RequestMessage`](#persistence-type-packagesllmllmsrctypestsrequestmessage).
 
@@ -4646,7 +4697,7 @@ Sources: [`packages/llm/llm/src/types.ts:562`](../packages/llm/llm/src/types.ts)
 
 ### `event:browser-use/stagehand-llm-request`
 
-SHA-256: `ba19d0de8b5454063b7970b84d8b36216e04383f5246396be79e89db33fbb866`
+SHA-256: `41ae92aceb8c84e7126016c4473d1f8f79b75fc344eb47e50635bf658dfdfe52`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4660,7 +4711,7 @@ SHA-256: `ba19d0de8b5454063b7970b84d8b36216e04383f5246396be79e89db33fbb866`
 
 ### `event:browser-use/stagehand-llm-request.data.request`
 
-SHA-256: `7e9c99e0380f2fc87619a2abbf2adb7fe15bd029f57ecc16f5572b4bdbac5941`
+SHA-256: `1fc6d4d2b3f885548d9d8273f35bcb45a7d263d3a2e08c23927b372ad415cb7c`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4671,7 +4722,7 @@ SHA-256: `7e9c99e0380f2fc87619a2abbf2adb7fe15bd029f57ecc16f5572b4bdbac5941`
 | `operation` | optional | [`event:auto-review/request.data.request.operation`](#persistence-type-eventauto-reviewrequestdatarequestoperation) |
 | `provider` | required | `string` |
 | `reasoningEffort` | optional | `string` |
-| `stop` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `stop` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `system` | optional | `string` |
 | `temperature` | optional | `number` |
 | `tools` | optional | [`event:auto-review/request.data.request.toolHistory.tools`](#persistence-type-eventauto-reviewrequestdatarequesttoolhistorytools) |
@@ -4686,7 +4737,7 @@ Sources: [`packages/context/execution-authority/src/types.ts:49`](../packages/co
 
 | Property | Presence | Type |
 |---|---|---|
-| `inputs` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `inputs` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `primaryActorUserId` | optional | `number` |
 
 <a id="persistence-type-eventcommanddone"></a>
@@ -4993,7 +5044,7 @@ Array of [`packages/deliverables/tool-present/src/types.ts#PresentedFile`](#pers
 
 ### `event:developer/message`
 
-SHA-256: `9a2ac53dcff175b5378450eae996e6a5af9c9d0e0f95058cebbb08e5af4bada2`
+SHA-256: `082330ccd3ba17a94f0465a4ebb90ed46a180627b26bbeb112333c4867eb8f6f`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5009,7 +5060,7 @@ SHA-256: `9a2ac53dcff175b5378450eae996e6a5af9c9d0e0f95058cebbb08e5af4bada2`
 
 ### `event:developer/message.data`
 
-SHA-256: `27b3c8fbbad276d2e8c22eb220ee6f54fe34a1daaa92721e90c78005fe9e9755`
+SHA-256: `4f41534a173a4d0712b1caf700c20f1739c67d1dc7d9e6ea1312cf02b744cf2a`
 
 Sources: [`packages/core/session/src/types.ts:415`](../packages/core/session/src/types.ts)
 
@@ -5470,7 +5521,7 @@ Sources: [`packages/llm/llm-retry/src/types.ts:30`](../packages/llm/llm-retry/sr
 
 ### `event:memory/curation-request`
 
-SHA-256: `095586368ef2a984fa84948b7a8db415f3b9da2251833e5896d8e9766c81bc29`
+SHA-256: `73634074e79fb2a59529cfab02df655892a40da7261914f0c0281b31b38cf985`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5495,7 +5546,7 @@ One of:
 
 ### `event:memory/recall-request`
 
-SHA-256: `eb5bce836b092836a159fbe3c145292f8739be98a392cd33074feb25aa31dc24`
+SHA-256: `3b0133d67d15a0fdd85dbbeb2a03d40b8faad9964d98781233587fe9fd36d094`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5604,7 +5655,7 @@ SHA-256: `6066f6f4cbfb88d31a59acf969e97cda5cf5e7a87f3044446a8d1c0102ae4162`
 
 SHA-256: `ace2ca41fd6786975160094d0560dc0b895143caa6143b08e93a44cd3bf82e17`
 
-Sources: [`packages/interaction/user-questions/src/types.ts:25`](../packages/interaction/user-questions/src/types.ts)
+Sources: [`packages/interaction/user-questions/src/types.ts:39`](../packages/interaction/user-questions/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5617,7 +5668,7 @@ Sources: [`packages/interaction/user-questions/src/types.ts:25`](../packages/int
 
 ### `event:project-question/opened`
 
-SHA-256: `9cef4a7868ad6fe00063044ff3e2916d7abb751b467eebc4bb011e4b89336dad`
+SHA-256: `2e7e762f9be362a4dccd6703de3158b8a30f287d07b520a680d04d84b5cb7a7f`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5631,24 +5682,75 @@ SHA-256: `9cef4a7868ad6fe00063044ff3e2916d7abb751b467eebc4bb011e4b89336dad`
 
 ### `event:project-question/opened.data`
 
-SHA-256: `949e65b282f4925009b2803293bc29fbabbb95af4d4167dc49bab8e17f5f3301`
+SHA-256: `6afeb01b74f1c16269f547341f82c1eb2ab45791c5f2ee1e0eb359fa38fdfd6e`
 
-Sources: [`packages/interaction/user-questions/src/types.ts:18`](../packages/interaction/user-questions/src/types.ts)
+Sources: [`packages/interaction/user-questions/src/types.ts:31`](../packages/interaction/user-questions/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
 | `callId` | required | `string` |
+| `choices` | optional | [`packages/interaction/user-questions/src/types.ts#ProjectQuestionChoices`](#persistence-type-packagesinteractionuser-questionssrctypestsprojectquestionchoices) |
 | `decisionId` | required | `string` |
 | `questions` | required | [`event:project-question/opened.data.questions`](#persistence-type-eventproject-questionopeneddataquestions) |
 | `scopeId` | required | `string` |
+
+<a id="persistence-type-eventproject-questionopeneddatachoicesoptions"></a>
+
+### `event:project-question/opened.data.choices.options`
+
+SHA-256: `91beff6161ac8b0755690bc0aec2a08d00d045ac5696d4d66f3c1e36906109c0`
+
+Array of [`event:project-question/opened.data.choices.options.item`](#persistence-type-eventproject-questionopeneddatachoicesoptionsitem).
+
+<a id="persistence-type-eventproject-questionopeneddatachoicesoptionsitem"></a>
+
+### `event:project-question/opened.data.choices.options.item`
+
+SHA-256: `ab3eb161bdc02b00fca986c1f3420bc3caf5d937fdb09ec7cc74726ddbba9be9`
+
+Sources: [`packages/interaction/user-questions/src/types.ts:19`](../packages/interaction/user-questions/src/types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `description` | required | [`event:project-question/opened.data.choices.options.item.description`](#persistence-type-eventproject-questionopeneddatachoicesoptionsitemdescription) |
+| `id` | required | `string` |
+| `label` | required | `string` |
+| `name` | required | `string` |
+| `scope` | required | `string` |
+
+<a id="persistence-type-eventproject-questionopeneddatachoicesoptionsitemdescription"></a>
+
+### `event:project-question/opened.data.choices.options.item.description`
+
+SHA-256: `39aed4923c1b87c010b88eb20160140ff23bbdb49c0e6d63ff14b0c44a752749`
+
+Sources: [`packages/interaction/user-questions/src/types.ts:24`](../packages/interaction/user-questions/src/types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `en` | required | `string` |
+| `zh` | required | `string` |
 
 <a id="persistence-type-eventproject-questionopeneddataquestions"></a>
 
 ### `event:project-question/opened.data.questions`
 
-SHA-256: `716b141d0eb7cae81ee0cd09db921196de334f99273230e41fd6be7a636a72d7`
+SHA-256: `c3cbc804099ebd99d76ac92805c23afa54b7071d88d6c43fa13c5a1820de1a89`
 
 Array of [`packages/interaction/user-questions/src/types.ts#AskUserQuestionItem`](#persistence-type-packagesinteractionuser-questionssrctypestsaskuserquestionitem).
+
+<a id="persistence-type-eventproject-questionopeneddataquestionsitemdisplayquestion"></a>
+
+### `event:project-question/opened.data.questions.item.displayQuestion`
+
+SHA-256: `d2b343b85664da959cd1d426f080c186e2e8a8a98911a04fbd9806f36d0d552f`
+
+Sources: [`packages/interaction/user-questions/src/types.ts:102`](../packages/interaction/user-questions/src/types.ts) · [`packages/interaction/user-questions/src/types.ts:55`](../packages/interaction/user-questions/src/types.ts) · [`packages/interaction/user-questions/src/types.ts:89`](../packages/interaction/user-questions/src/types.ts) · [`packages/interaction/user-questions/src/types.ts:90`](../packages/interaction/user-questions/src/types.ts) · [`packages/interaction/user-questions/src/types.ts:91`](../packages/interaction/user-questions/src/types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `en` | required | `string` |
+| [`string`] | index signature | `string` |
 
 <a id="persistence-type-eventproject-questionopeneddataquestionsitemintent"></a>
 
@@ -5667,7 +5769,7 @@ One of:
 
 SHA-256: `f5a95a1225737baba4e201a3f6c121bddafaea17631ae5b2b593cb7326126206`
 
-Sources: [`packages/interaction/user-questions/src/types.ts:60`](../packages/interaction/user-questions/src/types.ts)
+Sources: [`packages/interaction/user-questions/src/types.ts:76`](../packages/interaction/user-questions/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5684,26 +5786,13 @@ Sources: [`packages/interaction/user-questions/src/types.ts:60`](../packages/int
 
 SHA-256: `08df9e07810a8bf33ee19e537709c7d4f9f311e5e0632171bf2b18a70f06e8a3`
 
-Sources: [`packages/interaction/user-questions/src/types.ts:72`](../packages/interaction/user-questions/src/types.ts)
+Sources: [`packages/interaction/user-questions/src/types.ts:88`](../packages/interaction/user-questions/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
-| `approve` | optional | [`event:project-question/opened.data.questions.item.intent.variant-0.display.approve`](#persistence-type-eventproject-questionopeneddataquestionsitemintentvariant-0displayapprove) |
-| `detail` | optional | [`event:project-question/opened.data.questions.item.intent.variant-0.display.approve`](#persistence-type-eventproject-questionopeneddataquestionsitemintentvariant-0displayapprove) |
-| `question` | required | [`event:project-question/opened.data.questions.item.intent.variant-0.display.approve`](#persistence-type-eventproject-questionopeneddataquestionsitemintentvariant-0displayapprove) |
-
-<a id="persistence-type-eventproject-questionopeneddataquestionsitemintentvariant-0displayapprove"></a>
-
-### `event:project-question/opened.data.questions.item.intent.variant-0.display.approve`
-
-SHA-256: `d2b343b85664da959cd1d426f080c186e2e8a8a98911a04fbd9806f36d0d552f`
-
-Sources: [`packages/interaction/user-questions/src/types.ts:73`](../packages/interaction/user-questions/src/types.ts) · [`packages/interaction/user-questions/src/types.ts:74`](../packages/interaction/user-questions/src/types.ts) · [`packages/interaction/user-questions/src/types.ts:75`](../packages/interaction/user-questions/src/types.ts)
-
-| Property | Presence | Type |
-|---|---|---|
-| `en` | required | `string` |
-| [`string`] | index signature | `string` |
+| `approve` | optional | [`event:project-question/opened.data.questions.item.displayQuestion`](#persistence-type-eventproject-questionopeneddataquestionsitemdisplayquestion) |
+| `detail` | optional | [`event:project-question/opened.data.questions.item.displayQuestion`](#persistence-type-eventproject-questionopeneddataquestionsitemdisplayquestion) |
+| `question` | required | [`event:project-question/opened.data.questions.item.displayQuestion`](#persistence-type-eventproject-questionopeneddataquestionsitemdisplayquestion) |
 
 <a id="persistence-type-eventproject-questionopeneddataquestionsitemintentvariant-0subject"></a>
 
@@ -5711,7 +5800,7 @@ Sources: [`packages/interaction/user-questions/src/types.ts:73`](../packages/int
 
 SHA-256: `87a4b87818bf9c3e784ae92e732818d2ec70979bed5ad1dde30f01af49c69ae5`
 
-Sources: [`packages/interaction/user-questions/src/types.ts:70`](../packages/interaction/user-questions/src/types.ts)
+Sources: [`packages/interaction/user-questions/src/types.ts:86`](../packages/interaction/user-questions/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5724,7 +5813,7 @@ Sources: [`packages/interaction/user-questions/src/types.ts:70`](../packages/int
 
 SHA-256: `d8732ac7522f6af98cb129cbde832da10b0b4cb27407fc6c3d2e5a87daf3508d`
 
-Sources: [`packages/interaction/user-questions/src/types.ts:49`](../packages/interaction/user-questions/src/types.ts)
+Sources: [`packages/interaction/user-questions/src/types.ts:65`](../packages/interaction/user-questions/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5736,7 +5825,7 @@ Sources: [`packages/interaction/user-questions/src/types.ts:49`](../packages/int
 
 ### `event:project-question/opened.data.questions.item.options`
 
-SHA-256: `56c787eb780a00d717a80b0a2220cbfe0637d20e47ec22558309cfb33ae5292c`
+SHA-256: `7fd8db22fc58fa22c5780682cb0ab8268aa599b526dcfb413f403009eb26f749`
 
 Array of [`packages/interaction/user-questions/src/types.ts#AskUserQuestionOption`](#persistence-type-packagesinteractionuser-questionssrctypestsaskuserquestionoption).
 
@@ -5917,7 +6006,7 @@ SHA-256: `1b912703e2d64f91c99c675b8f805b01076c8325b905c1218ad81ef0b24909d5`
 
 ### `event:session/title-llm-request`
 
-SHA-256: `ace04c9929cd26a942bb1f5bf27588adb762cc3777c2b4dc781b83cb97eb5661`
+SHA-256: `ae7558a0419f940576f06fe4dbe39867ac59cadf2b9762fa1e5f94720cc9436a`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5931,7 +6020,7 @@ SHA-256: `ace04c9929cd26a942bb1f5bf27588adb762cc3777c2b4dc781b83cb97eb5661`
 
 ### `event:session/title-llm-request.data.messages`
 
-SHA-256: `80a21d8b606ec18ae276bd44343eee275d45bf1e8d943bd7321ed2ea6a96991e`
+SHA-256: `429269a955a91ff39f1d8ac0c5ecd08b0533468d9408520b6a5c8c3a798256bc`
 
 Array of [`packages/llm/llm/src/message.ts#Message`](#persistence-type-packagesllmllmsrcmessagetsmessage).
 
@@ -6904,7 +6993,7 @@ SHA-256: `7578271fabb3d5d4bcae41075cf1a5a901c4fe4f6e517c9c01caf971b4cb41de`
 
 ### `event:user/message`
 
-SHA-256: `6fd3b8d8bf5553e832adb3ed28e7b2f26898134d3b39c7012efa97285708b10c`
+SHA-256: `feeb23a6658765d9685d8b42ca38af2b89dbc1a41bc9b67cc8b1715970693e56`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -7702,7 +7791,7 @@ Sources: [`packages/attachment/userdoc/src/types.ts:12`](../packages/attachment/
 |---|---|---|
 | `createdBy` | optional | `string` |
 | `incarnationId` | required | `string` |
-| `origin` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.documents.item.ref.identity.origin`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15documentsitemrefidentityorigin) |
+| `origin` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-17.documents.item.ref.identity.origin`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17documentsitemrefidentityorigin) |
 | `revision` | required | `number` |
 
 <a id="persistence-type-packagesattachmentuserdocsrctypestsuserdocpromptattachment"></a>
@@ -7728,8 +7817,8 @@ Sources: [`packages/attachment/userdoc/src/types.ts:500`](../packages/attachment
 
 One of:
 
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.documents.item.representation.variant-0`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15documentsitemrepresentationvariant-0)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.documents.item.representation.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15documentsitemrepresentationvariant-1)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-17.documents.item.representation.variant-0`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17documentsitemrepresentationvariant-0)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-17.documents.item.representation.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17documentsitemrepresentationvariant-1)
 
 <a id="persistence-type-packagesattachmentuserdocsrctypestsuserdocref"></a>
 
@@ -7761,7 +7850,7 @@ Sources: [`packages/boot/plugin-manager/src/plugin-reference.ts:25`](../packages
 |---|---|---|
 | `form` | required | `"recall"` |
 | `kind` | required | `"plugin-reference"` |
-| `packages` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-31.packages`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-31packages) |
+| `packages` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-40.packages`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-40packages) |
 | `version` | required | `1` |
 
 <a id="persistence-type-packagescompactioncompaction-image-offloadsrcprojectiontsimageoffloadtarget"></a>
@@ -7840,7 +7929,7 @@ Sources: [`packages/context/agent-instructions/src/render.ts:53`](../packages/co
 
 | Property | Presence | Type |
 |---|---|---|
-| `action` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-107.changes.item.action`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-107changesitemaction) |
+| `action` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-126.changes.item.action`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-126changesitemaction) |
 | `digest` | optional | `string` |
 | `path` | required | `string` |
 | `scope` | required | `string` |
@@ -7857,7 +7946,7 @@ Sources: [`packages/context/agent-instructions/src/state.ts:40`](../packages/con
 |---|---|---|
 | `baseline` | optional | `true` |
 | `baselineIdentity` | optional | `string` |
-| `changes` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-107.changes`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-107changes) |
+| `changes` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-126.changes`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-126changes) |
 | `form` | required | `"instructions"` |
 | `kind` | required | `"agent-instructions"` |
 
@@ -7888,8 +7977,8 @@ Sources: [`packages/context/collaboration/src/types.ts:30`](../packages/context/
 | Property | Presence | Type |
 |---|---|---|
 | `displayName` | required | `string` |
-| `role` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.role`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantrole) |
-| `scope` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-32.participant.scope`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-32participantscope) |
+| `role` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.role`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantrole) |
+| `scope` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscope) |
 | `share` | optional | [`packages/context/collaboration/src/types.ts#CollaborationShareGrant`](#persistence-type-packagescontextcollaborationsrctypestscollaborationsharegrant) |
 | `userId` | required | `number` |
 | `username` | required | `string` |
@@ -7906,9 +7995,9 @@ Sources: [`packages/context/collaboration/src/types.ts:19`](../packages/context/
 |---|---|---|
 | `actorDisplayName` | required | `string` |
 | `actorUserId` | optional | `number` |
-| `audience` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-32.participant.share.audience`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-32participantshareaudience) |
+| `audience` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.share.audience`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantshareaudience) |
 | `expiresAt` | required | `number` |
-| `mode` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope.variant-0.mode`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscopevariant-0mode) |
+| `mode` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.scope.variant-0.mode`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantscopevariant-0mode) |
 | `sessionId` | required | `string` |
 | `shareId` | required | `string` |
 
@@ -7935,7 +8024,7 @@ Sources: [`packages/context/execution-authority/src/types.ts:33`](../packages/co
 
 | Property | Presence | Type |
 |---|---|---|
-| `inputs` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `inputs` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `parentSessionId` | required | `string` |
 | `primaryActorUserId` | optional | `number` |
 | `scopeId` | optional | `string` |
@@ -7952,7 +8041,7 @@ Sources: [`packages/context/execution-authority/src/types.ts:23`](../packages/co
 | Property | Presence | Type |
 |---|---|---|
 | `actors` | required | [`event:gateway/execution.data.variant-1.state.actors`](#persistence-type-eventgatewayexecutiondatavariant-1stateactors) |
-| `inputs` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `inputs` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `primaryActorUserId` | optional | `number` |
 | `revision` | required | `string` |
 | `scopeId` | optional | `string` |
@@ -7970,7 +8059,7 @@ Sources: [`packages/context/session-reference/src/types.ts:13`](../packages/cont
 |---|---|---|
 | `form` | required | `"recall"` |
 | `kind` | required | `"session-reference"` |
-| `references` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-33.references`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-33references) |
+| `references` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-42.references`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-42references) |
 | `version` | required | `1` |
 
 <a id="persistence-type-packagescontextuserdoc-contextsrcindextsuserdocattachedeventdata"></a>
@@ -8249,8 +8338,8 @@ Sources: [`packages/core/tools/src/contracts.ts:442`](../packages/core/tools/src
 
 | Property | Presence | Type |
 |---|---|---|
-| `allow` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
-| `deny` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `allow` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
+| `deny` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 
 <a id="persistence-type-packagesdeliverablestool-presentsrctypestspresentedfile"></a>
 
@@ -8377,7 +8466,7 @@ Sources: [`packages/experimental/agent-team/src/types.ts:82`](../packages/experi
 
 | Property | Presence | Type |
 |---|---|---|
-| `blockedBy` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `blockedBy` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `description` | required | `string` |
 | `id` | required | `string` |
 | `ownerId` | optional | `string` |
@@ -8385,7 +8474,7 @@ Sources: [`packages/experimental/agent-team/src/types.ts:82`](../packages/experi
 | `revision` | required | `number` |
 | `status` | required | [`packages/experimental/agent-team/src/types.ts#TeamTaskStatus`](#persistence-type-packagesexperimentalagent-teamsrctypeststeamtaskstatus) |
 | `subject` | required | `string` |
-| `writeScopes` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `writeScopes` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 
 <a id="persistence-type-packagesexperimentalagent-teamsrctypeststeamtaskstatus"></a>
 
@@ -8406,7 +8495,7 @@ One of:
 
 ### `packages/experimental/auto-review/src/index.ts#AutoReviewRequestEventData`
 
-SHA-256: `4169b0424b5d95c92cb0964ab3663e7ecfb52ecde87035732bf9183d5c4f1b71`
+SHA-256: `807f0fe3c6d5a36594ab24ae7466cd7fcff5eb130fc7d4d526d993c338ca1c5c`
 
 Sources: [`packages/experimental/auto-review/src/index.ts:117`](../packages/experimental/auto-review/src/index.ts)
 
@@ -8419,7 +8508,7 @@ Sources: [`packages/experimental/auto-review/src/index.ts:117`](../packages/expe
 
 ### `packages/experimental/browser-use-stagehand-native/src/model.ts#StagehandLlmRequestEventData`
 
-SHA-256: `a84c9cd33cd15a7996684fa814a176fc8270757dd3aa3cf65a9f5d8ab1310263`
+SHA-256: `d4300609b535998e38e4d55ad4b1d5ac65b963c198734bc1cd30a5911215838a`
 
 Sources: [`packages/experimental/browser-use-stagehand-native/src/model.ts:23`](../packages/experimental/browser-use-stagehand-native/src/model.ts)
 
@@ -8571,8 +8660,8 @@ Sources: [`packages/host/apiproxy/src/api/sessions.ts:34`](../packages/host/apip
 | Property | Presence | Type |
 |---|---|---|
 | `displayName` | required | `string` |
-| `role` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.role`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantrole) |
-| `scope` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-15.participant.scope`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15participantscope) |
+| `role` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-1.participant.role`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1participantrole) |
+| `scope` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-17.participant.scope`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17participantscope) |
 | `userId` | required | `number` |
 | `username` | required | `string` |
 
@@ -8602,7 +8691,7 @@ Sources: [`packages/image/image-generation/src/types.ts:42`](../packages/image/i
 |---|---|---|
 | `api` | required | [`packages/llm/llm/src/types.ts#LlmImageApi`](#persistence-type-packagesllmllmsrctypestsllmimageapi) |
 | `body` | required | [`event:auto-review/request.data.request.operation.variant-1.request.body`](#persistence-type-eventauto-reviewrequestdatarequestoperationvariant-1requestbody) |
-| `endpoints` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `endpoints` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `references` | required | [`event:auto-review/request.data.request.operation.variant-1.request.references`](#persistence-type-eventauto-reviewrequestdatarequestoperationvariant-1requestreferences) |
 
 <a id="persistence-type-packagesinteractioncommandssrctypestscommandsource"></a>
@@ -8649,13 +8738,14 @@ One of:
 
 ### `packages/interaction/user-questions/src/types.ts#AskUserQuestionItem`
 
-SHA-256: `c0504a7165c3cd626048d7e506e50854c241ba2762b219ac153731ec80af328c`
+SHA-256: `79d4132e567b16da1fa05f032263dd07b6c74dd2d78120ce3b812131a655bd18`
 
-Sources: [`packages/interaction/user-questions/src/types.ts:80`](../packages/interaction/user-questions/src/types.ts)
+Sources: [`packages/interaction/user-questions/src/types.ts:96`](../packages/interaction/user-questions/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
 | `detail` | optional | `string` |
+| `displayQuestion` | optional | [`event:project-question/opened.data.questions.item.displayQuestion`](#persistence-type-eventproject-questionopeneddataquestionsitemdisplayquestion) |
 | `header` | optional | `string` |
 | `id` | required | `string` |
 | `intent` | optional | [`event:project-question/opened.data.questions.item.intent`](#persistence-type-eventproject-questionopeneddataquestionsitemintent) |
@@ -8667,14 +8757,29 @@ Sources: [`packages/interaction/user-questions/src/types.ts:80`](../packages/int
 
 ### `packages/interaction/user-questions/src/types.ts#AskUserQuestionOption`
 
-SHA-256: `983d60c9ac67223fc75e5bd54b115cea2873c757b2f03444b63cd2cd292bdb49`
+SHA-256: `410f22363987013bea0259b0a3f4cfe7aa09eabcf60cd4194b7af249e43a1976`
 
-Sources: [`packages/interaction/user-questions/src/types.ts:35`](../packages/interaction/user-questions/src/types.ts)
+Sources: [`packages/interaction/user-questions/src/types.ts:49`](../packages/interaction/user-questions/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
 | `description` | optional | `string` |
+| `displayDescription` | optional | [`event:project-question/opened.data.questions.item.displayQuestion`](#persistence-type-eventproject-questionopeneddataquestionsitemdisplayquestion) |
 | `label` | required | `string` |
+
+<a id="persistence-type-packagesinteractionuser-questionssrctypestsprojectquestionchoices"></a>
+
+### `packages/interaction/user-questions/src/types.ts#ProjectQuestionChoices`
+
+SHA-256: `88225be2c8772f563771c9b9c777add28c5df702aa050097487f28b14087bbe2`
+
+Sources: [`packages/interaction/user-questions/src/types.ts:16`](../packages/interaction/user-questions/src/types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `kind` | required | `string` |
+| `options` | required | [`event:project-question/opened.data.choices.options`](#persistence-type-eventproject-questionopeneddatachoicesoptions) |
+| `questionId` | required | `string` |
 
 <a id="persistence-type-packagesjobsjobssrctypestsjobregistereddata"></a>
 
@@ -8799,7 +8904,7 @@ Sources: [`packages/llm/llm/src/call-config.ts:19`](../packages/llm/llm/src/call
 | `model` | required | `string` |
 | `provider` | required | `string` |
 | `reasoningEffort` | optional | `string` |
-| `stop` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `stop` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `temperature` | optional | `number` |
 
 <a id="persistence-type-packagesllmllmsrccall-configtsllmcallconfigadapterdefaults"></a>
@@ -8847,7 +8952,7 @@ Sources: [`packages/llm/llm/src/message.ts:95`](../packages/llm/llm/src/message.
 
 ### `packages/llm/llm/src/message.ts#DeveloperMessage`
 
-SHA-256: `a74b2e7e463457a5551045a29a9e646bfab088db3dc4c753018ae8a610364c97`
+SHA-256: `6164c7fa38ed14d293ca0fa65ec18b7ee7f576364d13c0ccd11b3d72d3f7f0f3`
 
 Sources: [`packages/llm/llm/src/message.ts:192`](../packages/llm/llm/src/message.ts)
 
@@ -8862,7 +8967,7 @@ Sources: [`packages/llm/llm/src/message.ts:192`](../packages/llm/llm/src/message
 
 ### `packages/llm/llm/src/message.ts#Message`
 
-SHA-256: `3cc2290dd2a51312be27362bc6283994a117add7082644e19c6f27d438f350c8`
+SHA-256: `e729973aacd06fc76f3b05ad9a797d112234cbc1b3af2a8b2a87dc034cbc8322`
 
 Sources: [`packages/llm/llm/src/message.ts:231`](../packages/llm/llm/src/message.ts)
 
@@ -8878,37 +8983,36 @@ One of:
 
 ### `packages/llm/llm/src/message.ts#MessageSource`
 
-SHA-256: `337dfe6ccbb4c845e38f5efb8195da0115d2cd16fa4f9679001d069ee2c79471`
+SHA-256: `3c9d1909f28140cf8dc82ae562dc38531f9ebc58e17eed7dc195d3a97e282503`
 
 Sources: [`packages/llm/llm/src/message.ts:171`](../packages/llm/llm/src/message.ts)
 
 One of:
 
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-67`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-67)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-68`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-68)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-70`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-70)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-71`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-71)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-72`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-72)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-73`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-73)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-74`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-74)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-75`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-75)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-101`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-101)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-102`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-102)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-103`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-103)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-104`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-104)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-76`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-76)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-77`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-77)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-78`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-78)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-79`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-79)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-80`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-80)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-81`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-81)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-82`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-82)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-83`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-83)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-86`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-86)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-84`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-84)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-95`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-95)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-105`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-105)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-110`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-110)
 - [`packages/experimental/agent-team/src/types.ts#TeamMessageSource`](#persistence-type-packagesexperimentalagent-teamsrctypeststeammessagesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-102`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-102)
-- [`packages/goal/goal/src/domain.ts#GoalMessageSource`](#persistence-type-packagesgoalgoalsrcdomaintsgoalmessagesource)
-- [`packages/skill/tool-skill/src/index.ts#SkillCatalogSource`](#persistence-type-packagesskilltool-skillsrcindextsskillcatalogsource)
-- [`packages/llm/llm/src/message.ts#ModelMessageSource`](#persistence-type-packagesllmllmsrcmessagetsmodelmessagesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-106`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-106)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-107`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-107)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-108`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-108)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-109`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-109)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-111`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-111)
+- [`packages/goal/goal/src/domain.ts#GoalMessageSource`](#persistence-type-packagesgoalgoalsrcdomaintsgoalmessagesource)
+- [`packages/llm/llm/src/message.ts#ModelMessageSource`](#persistence-type-packagesllmllmsrcmessagetsmodelmessagesource)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-112`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-112)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-113`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-113)
-- [`packages/memory/memory-context/src/index.ts#MemoryCatalogSource`](#persistence-type-packagesmemorymemory-contextsrcindextsmemorycatalogsource)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-114`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-114)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-115`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-115)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-116`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-116)
@@ -8918,91 +9022,95 @@ One of:
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-121`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-121)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-122`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-122)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-123`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-123)
+- [`packages/skill/tool-skill/src/index.ts#SkillCatalogSource`](#persistence-type-packagesskilltool-skillsrcindextsskillcatalogsource)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-124`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-124)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-20`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-125`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-125)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-126`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-126)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-127`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-127)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-128`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-128)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-129`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-129)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-130`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-130)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-131`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-131)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-132`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-132)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-133`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-133)
+- [`packages/memory/memory-context/src/index.ts#MemoryCatalogSource`](#persistence-type-packagesmemorymemory-contextsrcindextsmemorycatalogsource)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-23`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-24`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-24)
 - [`packages/subagent/subagent/src/continuation-messages.ts#SubagentSettledMessageSource`](#persistence-type-packagessubagentsubagentsrccontinuation-messagestssubagentsettledmessagesource)
 - [`packages/subagent/subagent/src/continuation-messages.ts#AgentMessageSource`](#persistence-type-packagessubagentsubagentsrccontinuation-messagestsagentmessagesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-24`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-24)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-26`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-26)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-27`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-27)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-29`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-29)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-30`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-30)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-31`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-31)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-28`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-28)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-25`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-25)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-17`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17)
+- [`packages/context/agent-instructions/src/state.ts#AgentInstructionSource`](#persistence-type-packagescontextagent-instructionssrcstatetsagentinstructionsource)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1)
+- [`packages/llm/llm/src/message.ts#ToolMessageSource`](#persistence-type-packagesllmllmsrcmessagetstoolmessagesource)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-7`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-7)
+- [`packages/compaction/compaction/src/checkpoint.ts#CompactionCheckpointSource`](#persistence-type-packagescompactioncompactionsrccheckpointtscompactioncheckpointsource)
+- [`packages/llm/llm/src/message.ts#SystemPromptMessageSource`](#persistence-type-packagesllmllmsrcmessagetssystempromptmessagesource)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-32`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-32)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-18`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-18)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-19`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-19)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-34`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-34)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-36`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-36)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-37`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-37)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-33`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-33)
 - [`packages/memory/memory-context/src/index.ts#MemoryRecallSource`](#persistence-type-packagesmemorymemory-contextsrcindextsmemoryrecallsource)
 - [`packages/skill/skill/src/index.ts#SkillInvocationSource`](#persistence-type-packagesskillskillsrcindextsskillinvocationsource)
 - [`packages/boot/plugin-manager/src/plugin-reference.ts#PluginReferenceSource`](#persistence-type-packagesbootplugin-managersrcplugin-referencetspluginreferencesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-15`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15)
-- [`packages/context/agent-instructions/src/state.ts#AgentInstructionSource`](#persistence-type-packagescontextagent-instructionssrcstatetsagentinstructionsource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-128`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-128)
-- [`packages/llm/llm/src/message.ts#ToolMessageSource`](#persistence-type-packagesllmllmsrcmessagetstoolmessagesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-3`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-3)
-- [`packages/compaction/compaction/src/checkpoint.ts#CompactionCheckpointSource`](#persistence-type-packagescompactioncompactionsrccheckpointtscompactioncheckpointsource)
-- [`packages/llm/llm/src/message.ts#SystemPromptMessageSource`](#persistence-type-packagesllmllmsrcmessagetssystempromptmessagesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-14`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-14)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-17`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17)
 - [`packages/context/collaboration-context/src/index.ts#CollaborationNoticeSource`](#persistence-type-packagescontextcollaboration-contextsrcindextscollaborationnoticesource)
 - [`packages/context/session-reference/src/types.ts#SessionReferenceSource`](#persistence-type-packagescontextsession-referencesrctypestssessionreferencesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-34`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-34)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-35`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-35)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-36`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-36)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-37`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-37)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-38`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-38)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-40`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-40)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-41`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-41)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-42`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-42)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-43`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-43)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-44`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-44)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-45`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-45)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-46`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-46)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-47`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-47)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-48`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-48)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-49`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-49)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-50`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-50)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-51`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-51)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-52`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-52)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-53`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-53)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-54`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-54)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-55`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-55)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-56`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-56)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-57`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-57)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-58`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-58)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-59`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-59)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-60`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-60)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-61`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-61)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-62`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-62)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-63`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-63)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-64`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-64)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-65`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-65)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-82`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-82)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-83`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-83)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-84`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-84)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-85`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-85)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-86`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-86)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-96`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-96)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-104`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-104)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-110`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-110)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-66`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-66)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-67`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-67)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-68`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-68)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-69`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-69)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-70`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-70)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-71`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-71)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-72`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-72)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-73`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-73)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-75`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-75)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-118`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-118)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-129`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-129)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-131`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-131)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-127`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-127)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-134`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-134)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-0`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-0)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-2`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-2)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-4`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-4)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-5`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-5)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-6`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-6)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-8`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-8)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-9`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-9)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-10`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-10)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-11`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-11)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-12`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-12)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-13`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-13)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-14`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-14)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-15`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-16`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-16)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-21`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-21)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-39`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-39)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-49`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-49)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-59`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-59)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-69`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-69)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-78`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-78)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-20`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-35`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-35)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-45`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-45)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-55`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-55)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-64`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-64)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-74`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-74)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-85`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-85)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-87`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-88`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-88)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-89`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-89)
@@ -9011,12 +9119,11 @@ One of:
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-92`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-92)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-93`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-93)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-94`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-94)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-95`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-95)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-96`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-96)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-97`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-97)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-98`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-98)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-99`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-99)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-100`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-100)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-66`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-66)
 
 <a id="persistence-type-packagesllmllmsrcmessagetsmodelmessagesource"></a>
 
@@ -9061,7 +9168,7 @@ Sources: [`packages/llm/llm/src/message.ts:54`](../packages/llm/llm/src/message.
 | `complete` | optional | `true` |
 | `kind` | required | `"system-prompt"` |
 | `reset` | optional | `true` |
-| `sections` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-7.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-7sections) |
+| `sections` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-11.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-11sections) |
 
 <a id="persistence-type-packagesllmllmsrcmessagetssystempromptsectionstate"></a>
 
@@ -9073,8 +9180,8 @@ Sources: [`packages/llm/llm/src/message.ts:34`](../packages/llm/llm/src/message.
 
 One of:
 
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-7.sections.item.variant-0`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-7sectionsitemvariant-0)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-7.sections.item.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-7sectionsitemvariant-1)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-11.sections.item.variant-0`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-11sectionsitemvariant-0)
+- [`event:agent/inbox/spliced.data.inserted.item.source.variant-11.sections.item.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-11sectionsitemvariant-1)
 
 <a id="persistence-type-packagesllmllmsrcmessagetstoolmessagesource"></a>
 
@@ -9110,7 +9217,7 @@ Sources: [`packages/llm/llm/src/message.ts:208`](../packages/llm/llm/src/message
 
 ### `packages/llm/llm/src/message.ts#UserMessage`
 
-SHA-256: `5bd2a7ef0c4ce53dfe07f28dbd938ce07c443d07136a512ba18f16a3833e8c07`
+SHA-256: `e264da8c85370b604181b315777ae31f9de8947261ee60f40eb01f9d8b14a337`
 
 Sources: [`packages/llm/llm/src/message.ts:197`](../packages/llm/llm/src/message.ts)
 
@@ -9282,7 +9389,7 @@ Sources: [`packages/llm/llm/src/types.ts:485`](../packages/llm/llm/src/types.ts)
 
 ### `packages/llm/llm/src/types.ts#RequestMessage`
 
-SHA-256: `f51ce0725052a1ba9799d65a42e8d95400d779fd225fcae32357f2ccffd84586`
+SHA-256: `bece1a811f08975a7cba16c0fe28886ffa8b7431d3a287c086c6811e769a3b1e`
 
 Sources: [`packages/llm/llm/src/types.ts:555`](../packages/llm/llm/src/types.ts)
 
@@ -9436,7 +9543,7 @@ Sources: [`packages/memory/memory-context/src/index.ts:49`](../packages/memory/m
 
 | Property | Presence | Type |
 |---|---|---|
-| `entries` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-19.entries`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-19entries) |
+| `entries` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-22.entries`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-22entries) |
 | `form` | required | `"catalog"` |
 | `kind` | required | `"memory-catalog"` |
 | `omitted` | optional | `number` |
@@ -9446,7 +9553,7 @@ Sources: [`packages/memory/memory-context/src/index.ts:49`](../packages/memory/m
 
 ### `packages/memory/memory-context/src/index.ts#MemoryRecallRequestEventData`
 
-SHA-256: `3dccd777bb21dd4d7e3c7222dcf7048e6ace70cae7f94e55bfb7389a9a411376`
+SHA-256: `9a1bc8e7a28163595d113a6c2330be2e9c9dc4d2134d51794c80a43e69020a3c`
 
 Sources: [`packages/memory/memory-context/src/index.ts:31`](../packages/memory/memory-context/src/index.ts)
 
@@ -9465,14 +9572,14 @@ Sources: [`packages/memory/memory-context/src/index.ts:71`](../packages/memory/m
 | Property | Presence | Type |
 |---|---|---|
 | `form` | required | `"recall"` |
-| `keys` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-20.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20gatewayexecutionscopeinputs) |
+| `keys` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-23.gatewayExecutionScope.inputs`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23gatewayexecutionscopeinputs) |
 | `kind` | required | `"memory-recall"` |
 
 <a id="persistence-type-packagesmemorymemory-curationsrcindextsmemorycurationrequesteventdata"></a>
 
 ### `packages/memory/memory-curation/src/index.ts#MemoryCurationRequestEventData`
 
-SHA-256: `c7d922d2fc370e250f2ad06a1b87b31f1c75808e0bbd14990807b0fd84a07379`
+SHA-256: `76823e39fbd31ff63fc96c046a34a5f6f4df91589dc6992e0cb906e318f9f542`
 
 Sources: [`packages/memory/memory-curation/src/index.ts:48`](../packages/memory/memory-curation/src/index.ts)
 
@@ -9531,7 +9638,7 @@ One of:
 
 SHA-256: `e6063d0451dc02026fd9b54ad3f77c7b1b6392ad3e872a7737ac84e13ca72344`
 
-Sources: [`packages/schedule/schedule/src/types.ts:244`](../packages/schedule/schedule/src/types.ts)
+Sources: [`packages/schedule/schedule/src/types.ts:249`](../packages/schedule/schedule/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9610,7 +9717,7 @@ One of:
 
 SHA-256: `8e8e91646a5cae3fc78f7532a0013ff2088ae47077642c2edd507a508209b8af`
 
-Sources: [`packages/schedule/schedule/src/types.ts:237`](../packages/schedule/schedule/src/types.ts)
+Sources: [`packages/schedule/schedule/src/types.ts:242`](../packages/schedule/schedule/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9624,7 +9731,7 @@ Sources: [`packages/schedule/schedule/src/types.ts:237`](../packages/schedule/sc
 
 SHA-256: `2e3523541e942ef6cc9fbc5b91f242e0ca4c6ada479b79b96025b797f6e41f3f`
 
-Sources: [`packages/schedule/schedule/src/types.ts:256`](../packages/schedule/schedule/src/types.ts)
+Sources: [`packages/schedule/schedule/src/types.ts:261`](../packages/schedule/schedule/src/types.ts)
 
 One of:
 
@@ -9639,7 +9746,7 @@ One of:
 
 SHA-256: `eea687d437880bd5f55fb447a561112800ca34334c0724d9cecb98493059d9e4`
 
-Sources: [`packages/schedule/schedule/src/types.ts:223`](../packages/schedule/schedule/src/types.ts)
+Sources: [`packages/schedule/schedule/src/types.ts:228`](../packages/schedule/schedule/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9653,7 +9760,7 @@ Sources: [`packages/schedule/schedule/src/types.ts:223`](../packages/schedule/sc
 
 SHA-256: `18dc21f12bbac8ade8377e6fbb54179e20c3d955d73fba3244c57fb6bf001df0`
 
-Sources: [`packages/schedule/schedule/src/types.ts:230`](../packages/schedule/schedule/src/types.ts)
+Sources: [`packages/schedule/schedule/src/types.ts:235`](../packages/schedule/schedule/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9702,7 +9809,7 @@ Sources: [`packages/session/session-persistence-jsonl/src/format.ts:85`](../pack
 
 ### `packages/session/session-title-llm/src/index.ts#SessionTitleLlmRequestEventData`
 
-SHA-256: `882a0ddea9324ae00589bde1397e068540dae3b1ca85c3dda618e03608e76a57`
+SHA-256: `1e18f3ea785d1f710e9095a4c099cfd90984a86939dfc87e6898d0276a99185c`
 
 Sources: [`packages/session/session-title-llm/src/index.ts:36`](../packages/session/session-title-llm/src/index.ts)
 
@@ -9781,7 +9888,7 @@ Sources: [`packages/skill/tool-skill/src/index.ts:35`](../packages/skill/tool-sk
 
 | Property | Presence | Type |
 |---|---|---|
-| `entries` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-18.entries`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-18entries) |
+| `entries` | required | [`event:agent/inbox/spliced.data.inserted.item.source.variant-21.entries`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-21entries) |
 | `form` | required | `"catalog"` |
 | `incomplete` | optional | `true` |
 | `kind` | required | `"skill-catalog"` |
@@ -9849,7 +9956,7 @@ Sources: [`packages/subagent/subagent/src/continuation-messages.ts:33`](../packa
 | `gatewayExecutionScope` | optional | [`packages/context/execution-authority/src/types.ts#ExecutionInheritance`](#persistence-type-packagescontextexecution-authoritysrctypestsexecutioninheritance) |
 | `kind` | required | `"subagent-settled"` |
 | `senderSessionId` | required | `string` |
-| `stopReason` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-22.stopReason`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-22stopreason) |
+| `stopReason` | optional | [`event:agent/inbox/spliced.data.inserted.item.source.variant-25.stopReason`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-25stopreason) |
 | `summary` | required | `string` |
 
 <a id="persistence-type-packagessubagentsubagentsrcdescriptortscontinuablesubagentdescriptordata"></a>
@@ -10583,6 +10690,14 @@ SHA-256: `b765ee31033cea463863faf3fc6a0a1b85c47c6a2f13fe1ce833abe56105114b`
 
 `"set"`
 
+<a id="persistence-type-shared-resources"></a>
+
+### `"shared-resources"`
+
+SHA-256: `31cac7e4dd2e17cf41812870dbb6c4d97931eb823b59d472e35a135c8e1881e4`
+
+`"shared-resources"`
+
 <a id="persistence-type-siliconflow"></a>
 
 ### `"siliconflow"`
@@ -10645,7 +10760,7 @@ SHA-256: `57f3f606ff8b6c84d9c443faace9d1dd10cca0354f37a4f515ef075f7c351b90`
 
 SHA-256: `4cd48f3e5108bd6ebedf7301c3638839b8b2b9db8dbd493974177fbdeb91a01b`
 
-Sources: [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/attachment/userdoc/src/brand.ts:25`](../packages/attachment/userdoc/src/brand.ts) · [`packages/attachment/userdoc/src/brand.ts:28`](../packages/attachment/userdoc/src/brand.ts) · [`packages/attachment/userdoc/src/brand.ts:44`](../packages/attachment/userdoc/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/context/execution-authority/src/types.ts:6`](../packages/context/execution-authority/src/types.ts) · [`packages/context/execution-authority/src/types.ts:9`](../packages/context/execution-authority/src/types.ts) · [`packages/core/session/src/types.ts:27`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:356`](../packages/core/session/src/types.ts) · [`packages/deliverables/workspace-changes/src/types.ts:6`](../packages/deliverables/workspace-changes/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:12`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:24`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:36`](../packages/experimental/agent-team/src/types.ts) · [`packages/goal/goal/src/types.ts:20`](../packages/goal/goal/src/types.ts) · [`packages/host/apiproxy/src/api/rpc.ts:19`](../packages/host/apiproxy/src/api/rpc.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/interaction/user-questions/src/types.ts:13`](../packages/interaction/user-questions/src/types.ts) · [`packages/jobs/jobs/src/brand.ts:20`](../packages/jobs/jobs/src/brand.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/index.ts:29`](../packages/session/session-title/src/index.ts) · [`packages/webhook/webhook/src/brand.ts:12`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:6`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:9`](../packages/webhook/webhook/src/brand.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
+Sources: [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/attachment/userdoc/src/brand.ts:25`](../packages/attachment/userdoc/src/brand.ts) · [`packages/attachment/userdoc/src/brand.ts:28`](../packages/attachment/userdoc/src/brand.ts) · [`packages/attachment/userdoc/src/brand.ts:44`](../packages/attachment/userdoc/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/context/execution-authority/src/types.ts:6`](../packages/context/execution-authority/src/types.ts) · [`packages/context/execution-authority/src/types.ts:9`](../packages/context/execution-authority/src/types.ts) · [`packages/core/session/src/types.ts:27`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:356`](../packages/core/session/src/types.ts) · [`packages/deliverables/workspace-changes/src/types.ts:6`](../packages/deliverables/workspace-changes/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:12`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:24`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:36`](../packages/experimental/agent-team/src/types.ts) · [`packages/goal/goal/src/types.ts:20`](../packages/goal/goal/src/types.ts) · [`packages/host/apiproxy/src/api/rpc.ts:19`](../packages/host/apiproxy/src/api/rpc.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/interaction/user-questions/src/types.ts:13`](../packages/interaction/user-questions/src/types.ts) · [`packages/jobs/jobs/src/brand.ts:20`](../packages/jobs/jobs/src/brand.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/index.ts:29`](../packages/session/session-title/src/index.ts) · [`packages/util/brand/src/index.ts:18`](../packages/util/brand/src/index.ts) · [`packages/webhook/webhook/src/brand.ts:12`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:6`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:9`](../packages/webhook/webhook/src/brand.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
 
 `string`
 

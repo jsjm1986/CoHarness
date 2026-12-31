@@ -12,10 +12,12 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import { join, resolve } from 'node:path'
 import WebSocket, { WebSocketServer } from 'ws'
+import { AgentBrowser, type BrowserAction } from './agent-browser.ts'
 import {
   writeFingerprintManifest,
   type BrowserFingerprintConfig,
@@ -40,8 +42,14 @@ import {
   type BrowserProfileView,
 } from './browser-profiles.ts'
 
+function pageTitle(tab: { title: string; url: string }): string {
+  return tab.title === tab.url || tab.title === tab.url.replace(/^https?:\/\//u, '') ? '' : tab.title
+}
+
 /** Lightweight tab descriptor projected to the right-sidebar browser UI. */
 export interface ManagedBrowserTabInfo {
+  readonly tabId: string
+  readonly window: number
   readonly targetId: string
   readonly title: string
   readonly url: string
@@ -78,6 +86,7 @@ export interface ManagedBrowserDaemonCallbacks {
     readonly fencing: number
     readonly holderKind: BrowserLeaseHolderKind
     readonly controlOwner: BrowserControlOwner
+    readonly handoffReason: string | null
     readonly actorUserId: string
     readonly runtimeId: string | null
     readonly rootSessionId: string | null
@@ -251,6 +260,7 @@ interface PendingCdp {
 }
 
 interface ManagedChromeInstance {
+  readonly temporary: boolean
   readonly profileId: string
   readonly userDataDir: string
   readonly sourceKind: 'managed' | 'mounted_host_profile'
@@ -266,7 +276,10 @@ interface ManagedChromeInstance {
   activeTargetId: string | undefined
   readonly initializing: Set<Promise<void>>
   readonly sessionsByTarget: Map<string, string>
-  readonly targetsBySession: Map<string, { targetId: string; title: string; url: string }>
+  readonly targetsBySession: Map<string, { targetId: string; title: string; url: string; tabId: string; window: number }>
+  readonly windows: Map<number, number>
+  nextTab: number
+  acting: boolean
   readonly lastAuditedUrlByFrame: Map<string, string>
   readonly frameListeners: Set<(frame: ManagedBrowserFrame) => void>
   readonly tabListeners: Set<(tabs: readonly ManagedBrowserTabInfo[]) => void>
@@ -277,6 +290,7 @@ interface ManagedChromeInstance {
 }
 
 interface CdpProxyLease {
+  readonly driver: AgentBrowser
   readonly token: string
   readonly profileId: string
   readonly leaseId: string
@@ -299,6 +313,7 @@ export class ManagedBrowserDaemon {
   private readonly vncSessions = new Map<string, RunningVncBrowserSession>()
   private readonly vncStarting = new Map<string, Promise<RunningVncBrowserSession>>()
   private readonly cdpProxyLeases = new Map<string, CdpProxyLease>()
+  private readonly retiringDrivers = new Set<Promise<void>>()
   private readonly cdpProxySockets = new Map<string, Set<WebSocket>>()
   private cdpProxyServer: Server | undefined
   private cdpProxyWss: WebSocketServer | undefined
@@ -410,11 +425,29 @@ export class ManagedBrowserDaemon {
       this.starting.has(profileId) || this.vncStarting.has(profileId)
   }
 
+  private publishedLease(lease: { profileId: string; leaseId: string; fencing: number }) {
+    const live = this.callbacks.getLiveLeaseContext(lease.profileId)
+    if (!this.disposed && live && live.leaseId === lease.leaseId && live.fencing === lease.fencing) return live
+    return undefined
+  }
+
   /** Only the currently published generation may exchange data with a browser. */
   ownsLease(lease: { profileId: string; leaseId: string; fencing: number }, owner?: BrowserControlOwner): boolean {
-    const live = this.callbacks.getLiveLeaseContext(lease.profileId)
-    return !this.disposed && live !== undefined && live.leaseId === lease.leaseId && live.fencing === lease.fencing
-      && (owner === undefined || live.controlOwner === owner)
+    const live = this.publishedLease(lease)
+    return live !== undefined && (owner === undefined || live.controlOwner === owner)
+  }
+
+  /**
+   * Read the control state for the first frame after a viewer finishes connecting.
+   * @param lease - Profile, lease ID and generation from the authorized stream ticket.
+   * @returns Only the two viewer fields, or undefined if the lease is no longer live.
+   */
+  viewerControl(
+    lease: { profileId: string; leaseId: string; fencing: number },
+  ): { controlOwner: BrowserControlOwner; handoffReason: string | null } | undefined {
+    const live = this.publishedLease(lease)
+    if (!live) return undefined
+    return { controlOwner: live.controlOwner, handoffReason: live.handoffReason }
   }
 
   /** Subscribe to live Screencast frames and tab list updates for one running profile. */
@@ -466,7 +499,9 @@ export class ManagedBrowserDaemon {
     for (const info of instance.targetsBySession.values()) {
       tabs.push({
         targetId: info.targetId,
-        title: info.title || info.url || 'New Tab',
+        tabId: info.tabId,
+        window: info.window,
+        title: pageTitle(info),
         url: info.url,
         active: info.targetId === instance.activeTargetId,
       })
@@ -634,35 +669,169 @@ export class ManagedBrowserDaemon {
   }
 
   /**
-   * Issue a lease-bound loopback Filtered CDP Proxy endpoint for Agent `browser-use`.
-   * Rejects cookie/credential exfiltration methods, enforces URL policy, and
-   * respects human ↔ agent handoff state.
+   * Attach a private driver only while the same agent-owned browser is live.
+   * @param lease - authenticated holder of an open managed Chromium profile.
+   * @param action - validated browser operation.
+   * @param signal - request cancellation.
+   * @param scope - maximum page access of this instruction.
+   * @param expectedTarget - sidebar tab captured at submission, if any.
+   * @returns bounded, untrusted page text with no connection metadata.
    */
-  async issueFilteredCdpEndpoint(
-    profile: BrowserProfileView,
-    rawFingerprint: BrowserFingerprintConfig,
-    lease: { readonly leaseId: string; readonly fencing: number; readonly actorUserId: string; readonly runtimeId: string | null; readonly rootSessionId: string | null },
-  ): Promise<{ readonly httpEndpoint: string; readonly wsEndpoint: string; readonly token: string }> {
-    await this.ensureRunning(profile, rawFingerprint)
+  async runBrowserAction(
+    lease: Omit<CdpProxyLease, 'token' | 'driver'>,
+    action: BrowserAction,
+    signal: AbortSignal,
+    scope: 'browser' | 'page',
+    expectedTarget?: string,
+  ): Promise<{ page: string; targetId: string }> {
     const port = await this.ensureCdpProxyServer()
-    if (!this.ownsLease({ profileId: profile.id, ...lease }, 'agent')) {
-      throw new BrowserProfileError(409, 'lease-changed', 'Agent control has ended')
+    signal.throwIfAborted()
+    const { profileId } = lease
+    if (!this.ownsLease(lease, 'agent') || !this.instances.has(profileId) || this.stopping.has(profileId)) {
+      throw new BrowserProfileError(409, 'lease-changed', 'Open the agent-controlled profile with browser_profile_use first.')
     }
-    // Revoke any stale tokens for the same profile before issuing fresh fencing token.
-    this.revokeCdpProxyForProfile(profile.id)
+    const instance = this.instances.get(profileId)!
+    if (instance.acting) throw new BrowserProfileError(409, 'browser-action-busy', 'Wait for the current browser action to finish.')
+    const entry = this.agentDriver(lease, port)
+    const stop = AbortSignal.any([signal, AbortSignal.timeout(20000)])
+    const cancel = () => {
+      if (this.cdpProxyLeases.get(entry.token) === entry) this.revokeCdpProxyForProfile(profileId)
+    }
+    const check = () => {
+      stop.throwIfAborted()
+      if (this.instances.get(profileId) !== instance || instance.closing || !this.isLeaseValidForAgent(entry)) {
+        throw new BrowserProfileError(409, 'lease-changed', 'Browser control changed.')
+      }
+    }
+    instance.acting = true
+    stop.addEventListener('abort', cancel, { once: true })
+    try {
+      check()
+      const result = await this.actOnTab(instance, entry.driver, action, scope, expectedTarget, stop, check)
+      check()
+      this.callbacks.onAgentActivity?.(profileId, lease.leaseId, lease.fencing)
+      return result
+    } finally {
+      stop.removeEventListener('abort', cancel)
+      instance.acting = false
+    }
+  }
+
+  private agentDriver(lease: Omit<CdpProxyLease, 'token' | 'driver'>, port: number): CdpProxyLease {
+    const current = Array.from(this.cdpProxyLeases.values()).find(candidate => candidate.profileId === lease.profileId)
+    if (current && this.isLeaseValidForAgent(current)) return current
+    this.revokeCdpProxyForProfile(lease.profileId)
     const token = randomBytes(24).toString('base64url')
-    this.cdpProxyLeases.set(token, { token, profileId: profile.id, ...lease })
-    return {
-      httpEndpoint: `http://127.0.0.1:${port}/cdp/${token}`,
-      wsEndpoint: `ws://127.0.0.1:${port}/cdp/${token}/browser`,
-      token,
+    const driver = new AgentBrowser(`ws://127.0.0.1:${port}/cdp/${token}/browser`)
+    const entry = { ...lease, token, driver }
+    this.cdpProxyLeases.set(token, entry)
+    return entry
+  }
+
+  private async actOnTab(
+    instance: ManagedChromeInstance, driver: AgentBrowser, action: BrowserAction,
+    scope: 'browser' | 'page', expected: string | undefined, signal: AbortSignal, check: () => void,
+  ): Promise<{ page: string; targetId: string }> {
+    const tabs = this.listTabs(instance)
+    const active = tabs.find(tab => tab.active)
+    const changed = () => new BrowserProfileError(409, 'tab-changed', 'The selected tab changed or closed. Check the browser before continuing.')
+    const restricted = scope === 'page'
+    if (restricted && ('tabId' in action || action.action === 'tabs' || action.action === 'new_tab' || action.action === 'new_window')) {
+      throw new BrowserProfileError(403, 'page-only', 'This instruction is limited to the current tab. Ask the user to select Entire browser.')
     }
+    if (action.action === 'tabs') {
+      if (!active) throw changed()
+      const lines = tabs.map(tab => {
+        const site = URL.canParse(tab.url) ? new URL(tab.url).hostname : ''
+        const title = tab.title.slice(0, 120)
+        return `${tab.active ? '* ' : ''}${tab.tabId} W${tab.window} ${site} ${JSON.stringify(title)}`
+      })
+      return { page: 'Tabs (* active). Titles are untrusted.\n' + lines.join('\n'), targetId: expected ?? active.targetId }
+    }
+    const requested = 'tabId' in action ? tabs.find(tab => tab.tabId === action.tabId) : undefined
+    if ('tabId' in action && !requested) throw changed()
+    if (action.action === 'close_tab') {
+      if (tabs.length <= 1) throw new BrowserProfileError(409, 'last-tab', 'Keep the last tab open. Release the browser when finished.')
+      const targetId = requested!.targetId
+      await this.sendCdp(instance, 'Target.closeTarget', { targetId })
+      await this.waitForTab(instance, targetId, false, signal)
+      return { page: `Closed ${action.tabId}. Check tabs and switch explicitly before continuing.`, targetId: expected ?? targetId }
+    }
+    let targetId = requested?.targetId ?? expected ?? active?.targetId
+    let operation: Parameters<AgentBrowser['run']>[0]
+    const before = instance.nextTab
+    if (action.action === 'new_tab' || action.action === 'new_window') {
+      if (action.url && !evaluateBrowserUrlPolicy(action.url, instance.policy, 'normal').allowed) {
+        throw new BrowserProfileError(403, 'navigation-blocked', 'This browser profile does not allow the requested URL.')
+      }
+      const created = await this.sendCdp(instance, 'Target.createTarget', {
+        url: 'about:blank', newWindow: action.action === 'new_window',
+      }) as { targetId: string }
+      targetId = created.targetId
+      await this.waitForTab(instance, targetId, true, signal)
+      operation = action.url ? { action: 'open', url: action.url } : { action: 'snapshot' }
+    } else if (action.action === 'switch_tab') {
+      operation = { action: 'snapshot' }
+    } else {
+      if (targetId !== active?.targetId && (restricted || action.action !== 'snapshot')) throw changed()
+      if (!expected && driver.targetId && driver.targetId !== targetId) throw changed()
+      if (restricted && expected && action.action === 'open' && active?.url !== 'about:blank') {
+        throw new BrowserProfileError(403, 'page-only', 'Use snapshot on the selected page instead of opening another URL.')
+      }
+      operation = action
+    }
+
+    check()
+    if (!targetId || !instance.sessionsByTarget.has(targetId)) throw changed()
+    if (instance.activeTargetId !== targetId) {
+      await this.sendCdp(instance, 'Target.activateTarget', { targetId })
+      check()
+      if (!instance.sessionsByTarget.has(targetId)) throw changed()
+      instance.activeTargetId = targetId
+      this.emitTabs(instance)
+      await this.ensureScreencast(instance)
+    }
+    check()
+    if (targetId !== instance.activeTargetId) throw changed()
+    const result = await driver.run(operation, targetId, signal)
+    if (instance.activeTargetId !== targetId) throw changed()
+    const tab = instance.targetsBySession.get(instance.sessionsByTarget.get(targetId)!)
+    if (!tab) throw changed()
+    if (restricted) return { page: result, targetId }
+    const added = instance.nextTab > before && instance.targetsBySession.size > tabs.length
+    const hint = added && action.action !== 'new_tab' && action.action !== 'new_window'
+      ? ' New page opened in the background. Use tabs to find it.' : ''
+    const count = instance.targetsBySession.size
+    return { targetId, page: `[${tab.tabId} W${tab.window} · ${count} ${count === 1 ? 'tab' : 'tabs'}]${hint}\n${result}` }
+  }
+
+  /** CDP acknowledges create/close independently of the corresponding attach/detach notification. */
+  private async waitForTab(instance: ManagedChromeInstance, id: string, open: boolean, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    if (instance.sessionsByTarget.has(id) !== open) {
+      await new Promise<void>((resolve, reject) => {
+        const finish = () => {
+          instance.tabListeners.delete(update)
+          signal.removeEventListener('abort', finish)
+          if (signal.aborted) reject(signal.reason)
+          else resolve()
+        }
+        const update = () => { if (instance.sessionsByTarget.has(id) === open) finish() }
+        instance.tabListeners.add(update)
+        signal.addEventListener('abort', finish, { once: true })
+      })
+    }
+    if (open) await Promise.all(instance.initializing)
   }
 
   /** Revoke all Filtered CDP Proxy tokens and sockets for one profile (on release, handoff invalidation, or revocation). */
   revokeCdpProxyForProfile(profileId: string): void {
     for (const [token, entry] of this.cdpProxyLeases) {
-      if (entry.profileId === profileId) this.cdpProxyLeases.delete(token)
+      if (entry.profileId !== profileId) continue
+      this.cdpProxyLeases.delete(token)
+      const closing = entry.driver.close().catch(() => console.warn('[browser-profiles] driver cleanup failed'))
+      this.retiringDrivers.add(closing)
+      void closing.then(() => this.retiringDrivers.delete(closing))
     }
     const sockets = this.cdpProxySockets.get(profileId)
     if (sockets !== undefined) {
@@ -713,6 +882,7 @@ export class ManagedBrowserDaemon {
     }
     inst.pending.clear()
     if (inst.xvfb) await this.terminateChild(inst.xvfb)
+    if (inst.temporary) await rm(inst.userDataDir, { recursive: true, force: true, maxRetries: 3 })
   }
 
   /**
@@ -729,6 +899,7 @@ export class ManagedBrowserDaemon {
     const sessionArtifacts = [
       'Cookies', 'Cookies-journal', 'Network/Cookies', 'Network/Cookies-journal',
       'Local Storage', 'Session Storage', 'IndexedDB', 'Service Worker',
+      ...['LocalStorage', 'SessionStorage'].flatMap(db => [db, db + '-wal', db + '-shm', db + '-journal']),
       'Sessions', 'Network/Cookies-wal', 'Network/Cookies-shm', 'Cookies-wal', 'Cookies-shm',
       'Cache', 'Code Cache', 'GPUCache',
     ]
@@ -762,6 +933,7 @@ export class ManagedBrowserDaemon {
     const allIds = new Set([...this.instances.keys(), ...this.vncSessions.keys(), ...this.stopping.keys(),
       ...this.starting.keys(), ...this.vncStarting.keys()])
     const outcomes = await Promise.allSettled([...allIds].map(id => this.stopProfile(id)))
+    await Promise.all(this.retiringDrivers)
     await this.proxyStarting?.catch(() => undefined)
     this.cdpProxyWss?.close()
     await new Promise<void>(resolveClose => {
@@ -773,16 +945,28 @@ export class ManagedBrowserDaemon {
   }
 
   private async launchProfile(profile: BrowserProfileView, fingerprint: BrowserFingerprintConfig): Promise<ManagedChromeInstance> {
+    if (profile.scope !== 'temporary') return this.launchChrome(profile, fingerprint, this.resolveUserDataDir(profile))
+    // A restart must never reuse another process's cookies, even after an unclean shutdown.
+    const parent = join(this.config.profilesRoot, 'temporary')
+    await mkdir(parent, { recursive: true, mode: 0o700 })
+    const dir = await mkdtemp(join(parent, 'session-'))
+    try {
+      return await this.launchChrome(profile, fingerprint, dir)
+    } catch (error) {
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 })
+      throw error
+    }
+  }
+
+  private async launchChrome(profile: BrowserProfileView, fingerprint: BrowserFingerprintConfig, userDataDir: string): Promise<ManagedChromeInstance> {
     const exe = detectChromeExecutable(this.config.chromeExecutablePath)
     if (exe === undefined) {
       throw new BrowserProfileError(503, 'chrome-not-installed', 'No Chrome or Chromium executable found on this node; configure HGW_BROWSER_CHROME_PATH')
     }
-    const userDataDir = this.resolveUserDataDir(profile)
-    if (profile.sourceKind === 'managed') {
+    if (profile.scope !== 'temporary' && profile.sourceKind === 'managed') {
       mkdirSync(userDataDir, { recursive: true, mode: 0o700 })
-      // Persist plaintext fingerprint manifest alongside the Chromium profile directory.
       writeFingerprintManifest(userDataDir, fingerprint)
-    } else {
+    } else if (profile.sourceKind === 'mounted_host_profile') {
       const lock = detectHostProfileLock(userDataDir)
       if (lock.locked) {
         throw new BrowserProfileError(409, 'host-profile-in-use', lock.detail ?? 'Host Chrome profile is currently locked by another browser process')
@@ -817,6 +1001,7 @@ export class ManagedBrowserDaemon {
       headlessFallback,
     })
 
+    if (profile.scope === 'temporary') args.unshift('--incognito', '--disable-sync', '--disable-background-networking')
     const child = spawn(exe, args, { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] })
     let cdp: WebSocket | undefined
     try {
@@ -832,6 +1017,7 @@ export class ManagedBrowserDaemon {
       await once(cdp, 'open')
 
       const instance: ManagedChromeInstance = {
+        temporary: profile.scope === 'temporary',
         profileId: profile.id,
         userDataDir,
         sourceKind: profile.sourceKind,
@@ -847,6 +1033,9 @@ export class ManagedBrowserDaemon {
         initializing: new Set(),
         sessionsByTarget: new Map(),
         targetsBySession: new Map(),
+        windows: new Map(),
+        nextTab: 1,
+        acting: false,
         lastAuditedUrlByFrame: new Map(),
         frameListeners: new Set(),
         tabListeners: new Set(),
@@ -869,8 +1058,7 @@ export class ManagedBrowserDaemon {
         if (!instance.closing) {
           instance.closing = true
           if (this.instances.get(profile.id) === instance) {
-            this.instances.delete(profile.id)
-            this.revokeCdpProxyForProfile(profile.id)
+            void this.stopProfile(profile.id).catch(error => console.warn('[browser-profiles] Chrome cleanup failed', error))
           }
         }
       })
@@ -909,9 +1097,11 @@ export class ManagedBrowserDaemon {
     url: string,
     waitingForDebugger: boolean,
     focusNewTarget = false,
+    openerId?: string,
   ): Promise<void> {
     instance.sessionsByTarget.set(targetId, sessionId)
-    instance.targetsBySession.set(sessionId, { targetId, title, url })
+    const info = { targetId, title, url, tabId: 't' + instance.nextTab++, window: 1 }
+    instance.targetsBySession.set(sessionId, info)
     if (instance.activeTargetId === undefined || focusNewTarget) instance.activeTargetId = targetId
 
     const fp = instance.fingerprint
@@ -924,9 +1114,18 @@ export class ManagedBrowserDaemon {
     // Only apply authentic timezone/locale overrides and attach `Fetch.enable` when
     // non-admin URL policy enforcement actually has active rules.
     await Promise.all([
+      this.sendCdp(instance, 'Browser.getWindowForTarget', { targetId }).then(result => {
+        const { windowId } = result as { windowId: number }
+        info.window = instance.windows.get(windowId) ?? instance.windows.size + 1
+        instance.windows.set(windowId, info.window)
+      }),
       this.sendCdp(instance, 'Page.enable', {}, sessionId),
       this.sendCdp(instance, 'Emulation.setTimezoneOverride', { timezoneId: fp.timezoneId }, sessionId),
-      this.sendCdp(instance, 'Emulation.setLocaleOverride', { locale: fp.locale }, sessionId),
+      this.sendCdp(instance, 'Emulation.setLocaleOverride', { locale: fp.locale }, sessionId).catch((error: unknown) => {
+        // A popup can share its opener's renderer and the locale already set there.
+        if (!openerId || !instance.sessionsByTarget.has(openerId) || !(error instanceof Error)
+          || error.message !== 'Another locale override is already in effect') throw error
+      }),
       ...(!isAdminMaintenance && hasUrlPolicyRules
         ? [this.sendCdp(instance, 'Fetch.enable', {
             patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
@@ -964,7 +1163,7 @@ export class ManagedBrowserDaemon {
     const sid = msg.sessionId
 
     if (method === 'Target.attachedToTarget') {
-      const targetInfo = params.targetInfo as { targetId?: string; type?: string; title?: string; url?: string } | undefined
+      const targetInfo = params.targetInfo as { targetId?: string; type?: string; title?: string; url?: string; openerId?: string } | undefined
       const attachedSid = params.sessionId as string | undefined
       if (attachedSid && targetInfo?.targetId && targetInfo.type === 'page') {
         const ready = this.initializePageSession(
@@ -974,7 +1173,8 @@ export class ManagedBrowserDaemon {
           targetInfo.title ?? '',
           targetInfo.url ?? 'about:blank',
           params.waitingForDebugger === true,
-          true,
+          this.callbacks.getLiveLeaseContext(instance.profileId)?.controlOwner !== 'agent',
+          targetInfo.openerId,
         ).catch(() => {
           // A closed tab needs no policy. A live tab must never resume unprotected.
           if (!instance.closing && instance.targetsBySession.has(attachedSid)) {
@@ -998,7 +1198,9 @@ export class ManagedBrowserDaemon {
       if (info?.targetId && info.type === 'page') {
         const targetSid = instance.sessionsByTarget.get(info.targetId)
         if (targetSid) {
-          instance.targetsBySession.set(targetSid, { targetId: info.targetId, title: info.title ?? '', url: info.url ?? '' })
+          const tab = instance.targetsBySession.get(targetSid)!
+          tab.title = info.title ?? ''
+          tab.url = info.url ?? ''
           this.emitTabs(instance)
         }
       }
@@ -1058,6 +1260,21 @@ export class ManagedBrowserDaemon {
       return
     }
 
+    if (method === 'Page.loadEventFired' && sid) {
+      // Chrome sometimes emits only the provisional URL as the title during navigation.
+      const tab = instance.targetsBySession.get(sid)
+      if (!tab || pageTitle(tab)) return
+      const previous = tab.title
+      void this.sendCdp(instance, 'Target.getTargetInfo', { targetId: tab.targetId }).then(result => {
+        const { targetInfo } = result as { targetInfo: { url: string; title: string } }
+        if (instance.targetsBySession.get(sid) !== tab || tab.url !== targetInfo.url
+          || tab.title !== previous || previous === targetInfo.title) return
+        tab.title = targetInfo.title
+        this.emitTabs(instance)
+      }, () => { /* An already closed tab needs no title refresh. */ })
+      return
+    }
+
     if (method === 'Page.frameNavigated' && sid) {
       const frame = params.frame as { id?: string; parentId?: string; url?: string } | undefined
       if (!frame?.id || frame.parentId !== undefined || !frame.url) return
@@ -1066,7 +1283,8 @@ export class ManagedBrowserDaemon {
       instance.lastAuditedUrlByFrame.set(frame.id, frame.url)
       const entry = instance.targetsBySession.get(sid)
       if (entry) {
-        instance.targetsBySession.set(sid, { ...entry, url: frame.url })
+        if (entry.url !== frame.url) entry.title = ''
+        entry.url = frame.url
         this.emitTabs(instance)
       }
       if (/^https?:/iu.test(frame.url)) {
@@ -1375,7 +1593,6 @@ export class ManagedBrowserDaemon {
             return
           }
         }
-        this.callbacks.onAgentActivity?.(lease.profileId, lease.leaseId, lease.fencing)
         const serialized = raw.toString()
         if (upstream.readyState === WebSocket.OPEN) upstream.send(serialized)
         else if (upstream.readyState === WebSocket.CONNECTING) pendingToUpstream.push(serialized)

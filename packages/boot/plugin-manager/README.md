@@ -79,6 +79,8 @@ Materializing the managed rows preserves handwritten YAML nodes, including expre
 
 The same runtime reports its full observed inventory — the `listBundles` and `listPlugins` projections, including localized titles, install sources, and fiber phases — to the deployment's inventory store once startup settles, after each committed change, and after a burst of loader-entry transitions (debounced to one report). Reports serialize behind desired-state publishes and degrade to a warning, so a store outage never blocks management; spaces that never open the manager still report. Standalone profiles without the provider report nothing.
 
+`restartNotice` preserves the most recent committed change that explicitly requested a restart in this Host process, including a package replacement with an unchanged manifest. A new process starts with no notice. The notice records the change result. It cannot establish the cause of a subsequent failure.
+
 Administrative installation uses a request-scoped stream, with a bounded progress buffer and fresh authority checks. Duplicate active request ids are rejected. Disconnect cancels the installation and waits for its cleanup; clients must not automatically replay it. Ordinary Host event subscriptions never receive these logs.
 
 <a id="version-compatibility-and-exemptions"></a>

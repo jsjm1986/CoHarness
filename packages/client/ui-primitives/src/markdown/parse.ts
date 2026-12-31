@@ -31,11 +31,13 @@ export function parseGfm(text: string): Root {
 
 /**
  * Parse settled GFM Markdown with inline and display math delimiters
- * (the settled arm's grammar).
+ * (the settled arm's grammar). Without a possible closing delimiter the
+ * streaming grammar produces the same tree, including Markdown escapes.
  * @param text - Markdown source.
  * @returns The mdast root.
  */
 export function parseGfmWithMath(text: string): Root {
+  if (!text.includes('$') && !text.includes('\\]') && !text.includes('\\)')) return parseGfm(text)
   return recoverLocalImages(fromMarkdown(text, {
     extensions: [gfm(), cjkFriendlyStrong(), math(text)],
     mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],

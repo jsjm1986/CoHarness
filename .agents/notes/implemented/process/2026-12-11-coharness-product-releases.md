@@ -18,6 +18,10 @@ The complete CoHarness client build embeds the product version. Packaging checks
 
 The archive writer preserves Unicode filenames from the checkout on all release runners.
 
+The [migration verifier](../../../../gateway/src/release-migrations.ts) owns the reviewed SQL histories. An index can omit an untracked migration that contributed to a directory digest. An archive reader must reject collisions before collecting entries by name and compare the actual bytes with the same histories. Each platform can emit different binaries while carrying identical migrations.
+
+The host binds approval and completed installation to separate records outside the release. Separate host accounts stage dependencies and register the verified installation so package hooks cannot grant launch permission. A missing receipt leaves the directory ineligible. A standby can be installed first without granting it permission to initiate a cutover. Activation checks its specific rehearsal and maintenance epoch. Recovery rechecks the same pair before changing the selected executable. The managed Gateway requires an exact ledger on every startup attempt.
+
 ## Alternatives considered
 
 **A migrations-backed release status table.** It adds a version dependency to the governance database and to rollback compatibility for a read-mostly deployment observation. The operation ledger already retains finalized deployment evidence in the organization.

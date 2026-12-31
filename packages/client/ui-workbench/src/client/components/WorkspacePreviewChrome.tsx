@@ -16,7 +16,7 @@ export type WorkspacePreviewChromeState = Pick<
  */
 export function WorkspacePreviewChrome({
   request, resource, state, className, message, hasContent, close,
-  onDownload, onSaveToDocuments, toolbarActions, labels, children,
+  onDownload, onShare, onSaveToDocuments, toolbarActions, labels, children,
 }: {
   request: WorkspaceResourceOpenRequest
   resource: WorkspacePreviewResource
@@ -29,6 +29,7 @@ export function WorkspacePreviewChrome({
   hasContent: boolean
   close: () => void
   onDownload?: (() => Promise<boolean>) | undefined
+  onShare?: (() => void) | undefined
   onSaveToDocuments?: (() => void) | undefined
   toolbarActions?: ReactNode
   /** Localized action and notice labels. */
@@ -38,7 +39,7 @@ export function WorkspacePreviewChrome({
   const metadata = resource.metadata
   return <section aria-label={request.path} className={className}>
     <WorkspacePreviewActions close={close} reload={state.reload}
-      onDownload={onDownload} onSaveToDocuments={onSaveToDocuments}
+      onDownload={onDownload} onShare={onShare} onSaveToDocuments={onSaveToDocuments}
       disabled={state.pending || state.denied || state.reloading || metadata.status === 'loading'}
       denied={state.denied} hasContent={hasContent} failure={state.error ?? metadata.error} message={message} labels={labels}>
       {toolbarActions}

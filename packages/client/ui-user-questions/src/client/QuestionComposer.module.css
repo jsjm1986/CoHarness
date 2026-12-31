@@ -8,6 +8,11 @@
   padding: 6px calc(var(--dsh-composer-side-clearance) + 16px) 10px;
 }
 
+.inlineFrame {
+  container: user-question / inline-size;
+  margin-block: var(--dsw-space-3);
+}
+
 /* Figma Input 973:36348 body over the 1019:36938 header: no banner strip —
    the card keeps zero padding and sections carry their own insets. */
 .card {
@@ -20,6 +25,7 @@
      so header and footer actions stay reachable on long batches. */
   --dsh-question-max-height: min(60dvh, 520px);
   max-height: var(--dsh-question-max-height);
+  --question-inset: var(--dsw-space-6);
   padding: 0 0 10px;
   border: 0;
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l2-darkmode-thin);
@@ -51,9 +57,8 @@
   box-sizing: border-box;
 }
 
-/* Collapsed to the header strip: drop the height cap and the inner scroll
-   seat so the card hugs the title row, freeing the viewport for the
-   conversation above while the question stays pending. */
+/* An inline question scrolls with the conversation. Only the composer needs a height cap. */
+.inlineFrame .card,
 .cardMinimized {
   max-height: none;
 }
@@ -100,12 +105,17 @@
   gap: var(--dsw-space-4);
   row-gap: var(--dsw-space-2);
   flex-shrink: 0;
-  padding: var(--dsw-space-5) var(--dsw-space-4) 0 var(--dsw-space-6);
+  padding: var(--dsw-space-5) var(--dsw-space-4) 0 var(--question-inset);
 }
 
 .headingBlock {
   flex: 1 1 14rem;
   min-width: 0;
+}
+
+/* A project card has just the two header icons, even on a narrow screen. */
+.inlineFrame .headingBlock {
+  flex-basis: 0;
 }
 
 .eyebrow {
@@ -125,7 +135,38 @@
 }
 
 .detail {
-  margin: 0 2px var(--dsw-space-2);
+  margin: 0 var(--question-inset) var(--dsw-space-2);
+}
+
+/* Let a wrapped title use the space beneath the controls. */
+.approval .header {
+  display: flow-root;
+}
+
+.approval .headerActions {
+  float: inline-end;
+  margin-inline-start: var(--dsw-space-2);
+}
+
+.approval .detail {
+  flex: none;
+  font: var(--dsw-font-markdown-base);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  text-wrap: pretty;
+}
+
+:global([data-viewport='compact']) .approval .detail {
+  font: var(--dsw-mobile-font-body);
+  font-size: calc(14px + var(--dsh-content-font-delta, 0px));
+  line-height: calc(22px + var(--dsh-content-font-delta, 0px));
+}
+
+.approval .preview {
+  margin-top: var(--dsw-space-2);
+  padding: var(--dsw-space-3) var(--dsw-space-4);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-overlay);
 }
 
 .footerActions {
@@ -513,11 +554,16 @@
 /* Compact-viewport tightening (below the 768 medium boundary, docs/web-styling.md). */
 @media (max-width: 767px) {
   .card {
+    --question-inset: 18px;
     border-radius: var(--dsw-radius-xl);
   }
 
   .header {
-    padding: 10px var(--dsw-space-3) 0 18px;
+    padding: 10px var(--dsw-space-3) 0 var(--question-inset);
+  }
+
+  .approval .headingBlock {
+    padding-block-start: var(--dsw-space-2);
   }
 
   .options {

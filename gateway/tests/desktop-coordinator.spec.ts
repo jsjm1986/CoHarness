@@ -8,7 +8,7 @@ import {
   desktopResourceKey,
 } from '../src/desktop-coordinator.ts'
 import type { GatewayPrincipalClaims } from '../src/principal.ts'
-import type { RuntimeTarget } from '../src/instances.ts'
+import { RuntimeAssignmentMissingError, type RuntimeTarget } from '../src/instances.ts'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { checkDesktopHistory } from './desktop-history.ts'
 
@@ -33,12 +33,16 @@ function claims(over: Partial<{
   }
 }
 
-function harness(options: { now?: () => number; generations?: Record<string, number> } = {}) {
+function harness(options: {
+  now?: () => number
+  generations?: Record<string, number>
+  generationOf?: (target: RuntimeTarget) => Promise<number>
+} = {}) {
   const db = new Database(':memory:')
   const repo = new SqliteDesktopCoordinatorRepository(db)
   const generations = {
-    generationOf: async (target: RuntimeTarget) =>
-      options.generations?.[`${target.kind}:${String(target.id)}`] ?? 1,
+    generationOf: options.generationOf ?? (async (target: RuntimeTarget) =>
+      options.generations?.[`${target.kind}:${String(target.id)}`] ?? 1),
   }
   let now = 1_000_000
   const coordinator = new DesktopCoordinator(repo, generations, {
@@ -214,6 +218,72 @@ describe('DesktopCoordinator', () => {
     expect(promoted.status).toBe('granted')
   })
 
+  it.each([5_000, 5_001])('checks the queue deadline at %i ms on release before any sweep', async elapsed => {
+    const { coordinator, advance, db } = harness()
+    onTestFinished(() => { db.close() })
+    await coordinator.initialize()
+    const holder = claims()
+    const first = await coordinator.acquire(holder, { ...desktop, requestId: 'active' })
+    if (first.status !== 'granted') throw new Error('expected grant')
+    const head = claims({ runtimeId: 8, userId: 8 })
+    const next = claims({ runtimeId: 9, userId: 9 })
+    const firstRequest = { ...desktop, requestId: 'head' }
+    const nextRequest = { ...desktop, requestId: 'next' }
+    expect(await coordinator.acquire(head, firstRequest)).toMatchObject({ status: 'queued' })
+    advance(4_500)
+    await coordinator.heartbeat(holder, first.grantId)
+    expect(await coordinator.acquire(next, nextRequest)).toMatchObject({ status: 'queued' })
+    advance(elapsed - 4_500)
+    await coordinator.release(holder, first.grantId)
+    expect(await coordinator.status(head, firstRequest)).toMatchObject({ status: elapsed === 5_000 ? 'granted' : 'expired' })
+    expect(await coordinator.status(next, nextRequest)).toMatchObject({ status: elapsed === 5_000 ? 'queued' : 'granted' })
+  })
+
+  it.each(['revoked', 'timeout', 'query failure'])('handles a queued Runtime lookup on release: %s', async mode => {
+    const runtimeId = '76c5b3ae-f5ca-4134-ae05-93b1ed362f32' as RuntimeId
+    let now = 1_000_000
+    let promoting = false
+    const failure = new Error('generation query failed')
+    const { coordinator, db } = harness({
+      now: () => now,
+      generationOf: async target => {
+        if (promoting && target.runtimeId === runtimeId) {
+          if (mode === 'revoked') throw new RuntimeAssignmentMissingError(target)
+          if (mode === 'query failure') throw failure
+          await Promise.resolve()
+          now += 1
+        }
+        return 1
+      },
+    })
+    onTestFinished(() => { db.close() })
+    await coordinator.initialize()
+    const holder = claims()
+    const first = await coordinator.acquire(holder, { ...desktop, requestId: 'active' })
+    if (first.status !== 'granted') throw new Error('expected grant')
+    const owner = claims({ runtimeId: 8, userId: 8 })
+    const head = { ...owner, runtime: { ...owner.runtime, runtimeId } }
+    const next = { ...owner, runtime: { ...owner.runtime, runtimeId: '6c3867c3-b44c-4c8a-b28d-f35f84bb8254' as RuntimeId } }
+    const firstRequest = { ...desktop, requestId: 'head' }
+    const nextRequest = { ...desktop, requestId: 'next' }
+    expect(await coordinator.acquire(head, firstRequest)).toMatchObject({ status: 'queued', position: 1 })
+    now += 4_500
+    await coordinator.heartbeat(holder, first.grantId)
+    expect(await coordinator.acquire(next, nextRequest)).toMatchObject({ status: 'queued', position: 2 })
+    now += 500
+    promoting = true
+    const release = coordinator.release(holder, first.grantId)
+    if (mode === 'query failure') {
+      await expect(release).rejects.toBe(failure)
+      expect(await coordinator.status(head, firstRequest)).toMatchObject({ status: 'queued' })
+      expect(await coordinator.status(next, nextRequest)).toMatchObject({ status: 'queued' })
+      return
+    }
+    await release
+    expect(await coordinator.status(head, firstRequest)).toMatchObject({ status: 'expired' })
+    expect(await coordinator.status(next, nextRequest)).toMatchObject({ status: 'granted' })
+  })
+
   it('promotes the FIFO head on release', async () => {
     const { coordinator } = harness()
     await coordinator.initialize()
@@ -364,6 +434,31 @@ describe('DesktopCoordinator', () => {
     expect(await coordinator.status(waiter, { ...desktop, requestId: 'r2' })).toMatchObject({ status: 'queued' })
     await expect(coordinator.clearUnavailable({ node: 'node-a', desktop: 'absent' }, { userId: 1 }))
       .rejects.toMatchObject({ code: 'not-found' })
+  })
+
+  it('looks up a queued Runtime on the desktop node during a remote administrator clear', async () => {
+    const { coordinator, repo, db, advance } = harness()
+    onTestFinished(() => { db.close() })
+    await coordinator.initialize()
+    const user = claims({ userId: 8, runtimeId: 8 })
+    const runtimeId = '76c5b3ae-f5ca-4134-ae05-93b1ed362f32' as RuntimeId
+    const waiter = { ...user, runtime: { ...user.runtime, runtimeId } }
+    const resource = { node: 'node-b', desktop: desktop.desktop }
+    const request = { ...resource, requestId: 'waiter' }
+    expect(await coordinator.acquire(claims(), { ...resource, requestId: 'holder' })).toMatchObject({ status: 'granted' })
+    expect(await coordinator.acquire(waiter, request)).toMatchObject({ status: 'queued' })
+    advance(1_500)
+    await coordinator.sweep()
+    advance(2_500)
+    await coordinator.sweep()
+    const remote = new DesktopCoordinator(repo, {
+      async generationOf(target: RuntimeTarget, node = 'node-a') {
+        if (node !== resource.node || target.runtimeId !== runtimeId) throw new RuntimeAssignmentMissingError(target)
+        return waiter.runtime.generation
+      },
+    }, DEFAULT_DESKTOP_COORDINATOR_CONFIG, undefined, () => 1_004_000)
+    await remote.clearUnavailable(resource, { userId: 1 })
+    expect(await coordinator.status(waiter, request)).toMatchObject({ status: 'granted' })
   })
 
   it('still clears an unavailable resource and promotes the queue head', async () => {

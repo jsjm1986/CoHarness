@@ -1,11 +1,10 @@
 /** Build and verify every repository-owned production payload. */
 
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   accessSync,
   constants,
   existsSync,
-  readFileSync,
   readdirSync,
   statSync,
 } from 'node:fs'
@@ -13,7 +12,32 @@ import { resolve } from 'node:path'
 import { pnpmInvocation } from './pnpm-invocation.ts'
 import { ensureGatewayRuntimePackages, gatewayRuntimePackageLinksValid } from './gateway-runtime-packages.ts'
 import { verifyReleaseRuntimeDigest, writeReleaseRuntimeDigest } from '../gateway/src/runtime-dependency-fingerprint.ts'
-import { assertCompleteCompilerOutputs } from './build-artifacts.ts'
+import { assertCompleteCompilerOutputs, checkoutTrackedFiles } from './build-artifacts.ts'
+import { declarations, directories, requiredReleaseFiles } from '../gateway/src/release-migrations.ts'
+import { readMigrationSources, verifiedSourceProof } from './verify-release-migrations.ts'
+
+/** Compare a release checkout, including ignored entries, with the exact source to be packaged.
+ * @param root - canonical checkout or installed payload root.
+ * @param ref - committed input for a tagged build. Omit for local work or verified extractions.
+ * @returns validated SQL and declaration digests.
+ */
+export function productionMigrations(root: string, ref?: string) {
+  const proof = verifiedSourceProof(readMigrationSources(root))
+  if (ref !== undefined) {
+    checkoutTrackedFiles(root)
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+    if (process.env.COHARNESS_COMMIT && process.env.COHARNESS_COMMIT !== head) throw new Error('Unexpected release commit')
+    if (process.env.COHARNESS_INPUTS && process.env.COHARNESS_INPUTS !== proof.inputsSha256) throw new Error('Unexpected release inputs')
+    const diff = execFileSync('git', ['diff', '--cached', '--name-only', '-z', ref, '--', ...directories, ...declarations], {
+      cwd: root, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+    })
+    if (diff.length) throw new Error('Migration index differs from the release commit')
+    if (proof.inputsSha256 !== verifiedSourceProof(readMigrationSources(root, ref)).inputsSha256) {
+      throw new Error('Migration files differ from the release commit')
+    }
+  }
+  return proof
+}
 
 interface BuildStep {
   label: string
@@ -21,7 +45,6 @@ interface BuildStep {
   args: string[]
 }
 
-const root = resolve(import.meta.dirname, '..')
 const linuxExecutables = ['gateway/libexec/hgw-btrfs-witness', 'gateway/libexec/hgw-runtime-supervisor']
 function run(step: BuildStep): void {
   console.log(`build-production: ${step.label}`)
@@ -47,9 +70,16 @@ function requireAsset(directory: string, suffix: string, failures: string[]): vo
   }
 }
 
-function verifyArtifacts(): void {
+/** Verify migration inputs, platform payloads and local Gateway links without running a build.
+ * @param root - absolute directory of the built checkout or installed release.
+ */
+function verifyArtifacts(root: string): void {
   const failures: string[] = []
-  const paths = readFileSync(resolve(root, 'gateway/deploy/required-release-files.txt'), 'utf8').replace(/\n$/u, '').split('\n')
+  const inputs = readMigrationSources(root)
+  verifiedSourceProof(inputs)
+  const list = inputs.get(requiredReleaseFiles)
+  if (!list) throw new Error('Missing production release list')
+  const paths = list.toString('utf8').replace(/\r?\n$/u, '').split(/\r?\n/u)
   if (!paths.includes('gateway/lib/local-runtime-supervisor.js') || paths.some(path =>
     !/^[A-Za-z0-9_-][A-Za-z0-9_./-]*$/u.test(path) || path.split('/').some(segment => segment === '..' || segment === '.' || segment === ''))) {
     throw new Error('build-production: invalid Gateway release manifest')
@@ -72,12 +102,15 @@ function verifyArtifacts(): void {
   if (failures.length > 0) {
     throw new Error(`build-production: missing or empty production payloads:\n${failures.join('\n')}`)
   }
-  assertCompleteCompilerOutputs(root)
-  console.log('build-production: verified Harness, Web, Gateway, Admin UI, and plugin payloads')
 }
 
-const verifyOnly = process.argv.includes('--verify-only')
-if (!verifyOnly) {
+/** @param root - installed platform payload. Compiler evidence must be verified by the archive reader. */
+export function verifyProductionPayload(root: string): void {
+  verifyArtifacts(root)
+  verifyReleaseRuntimeDigest(root)
+}
+
+function build(root: string): void {
   const steps: BuildStep[] = [
     { label: 'Harness libraries and Web', cwd: root, args: ['run', 'build', '--force-emit'] },
     {
@@ -114,8 +147,20 @@ if (!verifyOnly) {
     if (step.label === 'Gateway artifact') ensureGatewayRuntimePackages(root)
     run(step)
   }
-  writeReleaseRuntimeDigest(root)
 }
 
-verifyArtifacts()
-if (verifyOnly) verifyReleaseRuntimeDigest(root)
+if (import.meta.main) {
+  const root = resolve(import.meta.dirname, '..')
+  const verifyOnly = process.argv.includes('--verify-only')
+  const ref = process.env.COHARNESS_TAG === undefined ? undefined : 'HEAD'
+  const original = productionMigrations(root, ref)
+  if (!verifyOnly) build(root)
+  verifyArtifacts(root)
+  assertCompleteCompilerOutputs(root, checkoutTrackedFiles(root))
+  if (productionMigrations(root, ref).inputsSha256 !== original.inputsSha256) {
+    throw new Error('Migration inputs changed during production verification')
+  }
+  if (verifyOnly) verifyReleaseRuntimeDigest(root)
+  else writeReleaseRuntimeDigest(root)
+  console.log('build-production: verified Harness, Web, Gateway, Admin UI, and plugin payloads')
+}

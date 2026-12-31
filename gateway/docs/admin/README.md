@@ -110,7 +110,7 @@ The **capability qualifications** section manages six qualifications one at a ti
 - **Desktop**: request interactive desktop grants. Note the qualification does not replace the user's in-session confirmation of specific desktop operations.
 - **Plugin management**: enable, install, and remove plugins in the personal space.
 - **Memory writing**: let agents save, change, and delete shared project memory in projects that enable it. Members can always read project memory; private conversations stay read-only.
-- **Maintenance space**: the qualification to enter the resident maintenance channel, which only active administrators may hold — see [Maintenance space](#steward).
+- **Maintenance space** controls [online maintenance access](#steward) for active administrators. Independent sign-in requires a rescue credential.
 
 A grant takes effect immediately; revoking one is equally immediate, and running sessions are notified to re-verify. If a row shows "grant ineffective", the grant record still exists but the user no longer meets a precondition (for example his computer access was removed); you can clear the stale row.
 
@@ -388,19 +388,31 @@ Installing a plugin for a project team: choose the project runtime, follow the g
 
 ## Maintenance space
 
-The maintenance space is a resident maintenance channel where granted administrators operate the deployment database and project code with full auditing. Because its power is so great, admission is designed to be strict.
+Use the same conversation for daily maintenance and recovery. Open the computer’s independent entry from the environment chooser, sign in with its rescue credential and bookmark its direct address. The page shows whether an address is configured. Check availability by opening it.
 
 ### The admission rules
 
-Entering the maintenance space requires two conditions at once: an active organization administrator role, and a separate maintenance-space grant — the role alone does not admit, and the grant is denied by default. Revoking the grant or demoting the administrator ends admission immediately, and running sessions are asked to re-verify. The page shows each member's grant state and whether they can enter right now; a "stale grant" whose record exists but whose precondition no longer holds can be cleared.
+The main site checks active organization administrator status, access to the computer and its maintenance grant. Revoking any of them blocks new diagnostic requests. Other administration pages retain their own rules. Independent credentials are issued and revoked separately on the computer.
+
+Under **Rescue credentials**, check the computer name before opening its direct or backup entry. **Download offline directory** saves only the addresses. Store it where you can reach it during an outage. **Local only** requires [setup on this computer](../../../docs/user/guide/steward-rescue.md#configure-independent-access). **Status unknown** means the browser could not check the independent service. Try a direct link.
+
+Choose **View key** and verify your main-site password. Copy the key into a vault you can open offline. The page hides it after 30 seconds or when you leave. The clipboard retains your copy. **Regenerate** also requires confirmation. Share the replacement securely with the remaining operators. The old key and login cookies stop working for new requests. Existing connections and running tasks can continue.
+
+### Check plugin failures without changing anything
+
+If online management is configured, choose **Independent operations → Add online diagnostics to draft** in the conversation. Sign in to the main site if prompted. Review the report time, failure counts, restart notices and the first affected Runtime ID. Add a question such as “Which logs should I check first?” and send the draft.
+
+A running space can have a failed plugin. An older report cannot explain a later failure by itself. Requesting the summary changes no settings and starts no services.
+
+If Steward is unavailable or you want to inspect the details yourself, open **Plugins → Spaces overview**, select **Needs attention only** and expand the space. **Refresh** checks again without starting the service.
 
 ### Constraints inside the space
 
-Every action in the space is audited, and database write statements need in-session approval. The gateway seeds the space automatically once enabled; while disabled the page explains how to turn it on in the deployment environment.
+Online operations retain their existing approvals and audit trail. The computer keeps the independent conversation locally. Its rescue credential alone cannot authorize Gateway database writes.
 
 ### Typical scenarios
 
-Granting a senior administrator operations access: confirm they are an active administrator → grant maintenance-space admission in the members area → revoke promptly when the work ends. The maintenance space suits the highest-trust cases that need direct access to system data; prefer the ordinary admin pages for daily management.
+If the Gateway becomes unavailable, use the bookmarked address. Sign in independently, reopen the same conversation and use the local terminal to check the service logs. A previously saved report shows only the state at its timestamp. Request a fresh report after recovery.
 
 <a id="webhooks"></a>
 

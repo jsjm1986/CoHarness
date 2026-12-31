@@ -36,6 +36,9 @@
       "path": "../../host/apiproxy"
     },
     {
+      "path": "../../interaction/user-questions"
+    },
+    {
       "path": "../../settings/settings"
     },
     {

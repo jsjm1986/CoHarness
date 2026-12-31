@@ -4,6 +4,7 @@ The existing personal-space switch reaches computer B without starting a center 
 Concurrent authorized browser reads share node access without launching another Runtime.
 User-created project documents retain their stored origin under Linux directory policy without starting a Runtime.
 The existing Admin user API runs on the explicitly selected computer.
+Remote self-grant and revocation return their committed revisions. A stale revision still conflicts.
 Organization administration on B does not require a personal runtime on B.
 The administrator selects another user's exact runtime without borrowing its personal access.
 The shipped Web profile starts on computer B; the center starts no local runtime.

@@ -499,6 +499,45 @@ describe('Gateway request context', () => {
     }
   })
 
+  it('verifies a workspace change only for the signed Runtime, chat, receipt and original task', async () => {
+    const { credential } = fixture()
+    const pair = generateKeyPairSync('ed25519')
+    const runtimeId = '11111111-1111-4111-8111-111111111111'
+    const root = await mkdtemp(join(tmpdir(), 'dsh-gateway-write-'))
+    const ctx = new Context()
+    try {
+      const file = join(root, 'credential.json')
+      await writeFile(file, JSON.stringify({ ...credential, runtime: { ...credential.runtime, runtimeId },
+        principalPublicKey: pair.publicKey.export({ format: 'pem', type: 'spki' }).toString() }))
+      process.env.DSH_GATEWAY_CREDENTIAL_FILE = file
+      ctx.provide('connection', {} as never)
+      await ctx.plugin(GatewayRuntime).await()
+      const request = 'thread-message-NEW_TASK-' + 'a'.repeat(64)
+      const instruction = 'Task\n{"type":"NEW_TASK"}'
+      const body = 'Update the schema.'
+      const proof = (runtime = runtimeId, domain = 'dsh-workspace-write-v1') => sign(null, Buffer.from(JSON.stringify(
+        [domain, credential.organization, runtime, 'target', request, instruction, body])), pair.privateKey).toString('base64url')
+      const header = (signature: string) => instruction + '\nWorkspace-Write: ' + signature + '\nPayload:\n'
+      const check = (text: string, task = body, id = request, session = 'target') =>
+        ctx.gatewayRuntime.verifyWorkspaceWrite(SessionId(session), id, [{ type: 'text', text }, { type: 'text', text: task }])
+      const signed = header(proof())
+      expect(check(signed)).toBe(true)
+      expect(check(instruction)).toBe(false)
+      expect(check(header('x'.repeat(86)))).toBe(false)
+      expect(check(header(proof('another')))).toBe(false)
+      expect(check(header(proof(runtimeId, 'dsh-chat-reply-v1')))).toBe(false)
+      expect(check(signed, body, request, 'other')).toBe(false)
+      expect(check(signed, body, request.replace('NEW_TASK', 'MESSAGE'))).toBe(false)
+      expect(check(signed, body, request.slice(0, -1) + 'b')).toBe(false)
+      expect(check(signed, 'Different task')).toBe(false)
+      expect(check('Extra instructions' + signed)).toBe(false)
+      expect(ctx.gatewayRuntime.verifyWorkspaceWrite(SessionId('target'), request, [])).toBe(false)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('isolates concurrent principals and forwards only the selected assertion', async () => {
     const { credential, issue } = fixture()
     const root = await mkdtemp(join(tmpdir(), 'dsh-gateway-runtime-'))

@@ -1,8 +1,8 @@
 /**
  * Managed Browser Profile Service Definition (`ctx.browserProfiles`).
  *
- * Exposes Runtime-authorized persistent browser identities, exclusive FIFO
- * lease acquisition returning a lease-gated Filtered CDP endpoint, and
+ * Exposes temporary browsers, Runtime-authorized persistent identities, exclusive FIFO
+ * lease acquisition, page operations, and
  * human-agent handoff without ever revealing cookies or credentials to Runtimes.
  * @module @deepseek-ai/dsh-browser-profile
  */
@@ -14,6 +14,7 @@ import type {
   AuthorizedBrowserProfile,
   BrowserControlOwner,
   BrowserFingerprintSummary,
+  BrowserOperation,
   BrowserProfileAcquireResult,
   BrowserProfileErrorCode,
   BrowserProfileLease,
@@ -26,6 +27,7 @@ export type {
   AuthorizedBrowserProfile,
   BrowserControlOwner,
   BrowserFingerprintSummary,
+  BrowserOperation,
   BrowserProfileAcquireResult,
   BrowserProfileErrorCode,
   BrowserProfileLease,
@@ -65,13 +67,14 @@ export abstract class BrowserProfiles extends Service {
   abstract list(sessionId: SessionId, signal?: AbortSignal): Promise<readonly AuthorizedBrowserProfile[]>
 
   /**
-   * Acquire or reuse the exclusive lease for one profile and obtain its lease-gated Filtered CDP endpoint.
-   * When another session holds the profile, enqueues the caller strictly without exposing the holder's screen.
+   * Acquire or reuse the exclusive lease for one profile.
+   * Agent tickets wait for FIFO promotion without exposing the holder's screen. A manual wait retains its place.
+   * Interrupting a call can withdraw only a ticket that the Gateway reports as new to that call.
    * @param profileId - target managed browser profile identifier.
    * @param sessionId - root conversation session identifier.
    * @param reason - optional human-readable purpose for audit attribution.
    * @param signal - optional cancellation signal.
-   * @returns either the acquired lease with Filtered CDP endpoints or the FIFO queue position.
+   * @returns the acquired lease or the selected identity and its FIFO queue position.
    */
   abstract acquire(
     profileId: BrowserProfileId,
@@ -81,18 +84,27 @@ export abstract class BrowserProfiles extends Service {
   ): Promise<BrowserProfileAcquireResult>
 
   /**
-   * Transition active control between `'human'` and `'agent'` on an already-held lease.
+   * Operate an authorized browser. A human takeover pauses the call until explicit return. A lost lease fails the call.
+   * @param profileId - authorized browser identity.
+   * @param sessionId - root conversation holding the lease.
+   * @param operation - single navigation, observation or interaction.
+   * @param signal - optional cancellation signal.
+   * @param readerId - session receiving the page when an agent shares its parent’s lease. Defaults to the lease holder.
+   * @returns untrusted page text, or a skipped action after takeover (returned control or missing approval).
+   */
+  abstract act(profileId: BrowserProfileId, sessionId: SessionId, operation: BrowserOperation, signal?: AbortSignal, readerId?: SessionId): Promise<string | { readonly kind: 'returned' | 'stopped' }>
+
+  /**
+   * Hand control to a human. Only the authenticated sidebar can return it.
    * @param profileId - target managed browser profile identifier.
    * @param sessionId - root conversation session identifier.
-   * @param controlOwner - next active controller (`'human'` or `'agent'`).
    * @param reason - optional handoff explanation (e.g. login/2FA/CAPTCHA needed).
    * @param signal - optional cancellation signal.
-   * @returns updated lease state.
+   * @returns the original lease after explicit return. Cancellation leaves the human in control.
    */
   abstract handoff(
     profileId: BrowserProfileId,
     sessionId: SessionId,
-    controlOwner: BrowserControlOwner,
     reason?: string,
     signal?: AbortSignal,
   ): Promise<BrowserProfileLease>

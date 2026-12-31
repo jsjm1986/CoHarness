@@ -1,7 +1,8 @@
 /** The cross-space plugin inventory: every space's reported composition, expandable to its bundles and live entries. */
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
-import { pluginInventoryList, type PluginInventoryBundle, type PluginInventoryLocalizedText, type PluginInventoryPlugin, type PluginInventorySpaceRow, type PluginDesiredState } from '../api.ts'
+import { compareProfile, type PluginDiagnosis, type ProfileComparison } from '../../../src/plugin-diagnostics.ts'
+import { pluginInventoryList, pluginManagementState, type PluginInventoryBundle, type PluginInventoryLocalizedText, type PluginInventoryPlugin, type PluginInventorySpaceRow, type PluginDesiredState } from '../api.ts'
 import { Button, ErrorBanner, Section, StatusBadge } from '../components/ui.tsx'
 import { adminLanguage } from '../language.ts'
 import { packageText, resolveLocalized, rowText, type Translate } from './presentation.ts'
@@ -84,17 +85,71 @@ function SavedComposition({ desired, t }: { readonly desired: PluginDesiredState
   </div>
 }
 
+const issues = {
+  runtime: ['issueRuntime', 'runtimeAdvice'], plugin: ['issuePlugin', 'pluginAdvice'],
+  unconfirmed: ['issueUnconfirmed', 'unconfirmedAdvice'], pending: ['issuePending', 'pendingAdvice'],
+} as const
+const stopLabels = {
+  manual: 'spaceStoppedManual', idle: 'spaceStoppedIdle', shutdown: 'spaceStoppedShutdown',
+  'access-change': 'spaceStoppedAccess', failed: 'spaceStopped',
+} as const
+const profileLabels = {
+  changed: 'profileChanged', unknown: 'profileUnknown', unmanaged: 'profileUnmanaged',
+  match: 'profileMatch', different: 'profileDifferent',
+} as const
+
+function Diagnosis({ row, diagnosis, t }: {
+  row: PluginInventorySpaceRow; diagnosis: PluginDiagnosis; t: Translate
+}) {
+  const { kind, id, runtimeId, steward } = row.target
+  const [comparison, setComparison] = useState<ProfileComparison>()
+  const profile = steward ? 'profileFixed' : comparison ? profileLabels[comparison.profile] : 'profileCheck'
+  const change = comparison?.switchChange
+  useEffect(() => {
+    if (steward) return
+    if (!runtimeId) { setComparison({ profile: 'unknown' }); return }
+    const abort = new AbortController()
+    void pluginManagementState(kind, id, abort.signal, runtimeId).then(state => {
+      if (!abort.signal.aborted) setComparison(compareProfile({ ...row, diagnosis }, state))
+    }).catch(() => { if (!abort.signal.aborted) setComparison({ profile: 'unknown' }) })
+    return () => abort.abort()
+  }, [diagnosis, row, kind, id, runtimeId, steward])
+  const { issue, report, reportGeneration, savedRevision, appliedRevision } = diagnosis
+  const reportKey = { current: 'currentReport', historical: 'oldReport', missing: 'spacesNoReport', unreadable: 'badReport' } as const
+  const failed = row.inventory?.plugins.filter(entry => entry.fiberPhase === 'failed') ?? []
+  const errors = row.inventory?.bundles.filter(bundle => bundle.error) ?? []
+  return <div className="spaceDiagnosis">
+    {issue && <strong>{t(issues[issue][1])}</strong>}
+    <div className="spaceFacts muted">
+      <span>{t('spaceGeneration', { value: String(row.generation) })}</span>
+      <span>{t(reportKey[report], { value: String(reportGeneration) })}</span>
+      {steward || savedRevision === '0' ? null : <span>{t('revisionPair', { saved: savedRevision, applied: appliedRevision })}</span>}
+    </div>
+    <div role="status" className={profile === 'profileDifferent' ? 'spaceDifference' : undefined}>{t(profile)}</div>
+    {change && <div>{t('switchChange', {
+      id: change.id, saved: t(change.savedEnabled ? 'boolOn' : 'boolOff'), file: t(change.fileEnabled ? 'boolOn' : 'boolOff'),
+    })}</div>}
+    {report === 'current' && failed.length > 0 && <div>{t('failedEntries')} · {failed.map(entry => entry.entryId).join(', ')}</div>}
+    {report === 'current' && errors.length > 0 && <div>{t('bundleErrors')} · {errors.map(bundle => bundle.name).join(', ')}</div>}
+  </div>
+}
+
 /** One space's collapsible card: headline summary plus its bundle inventory or saved-state fallback. */
-function SpaceCard({ row, resolveText, t, onPick }: {
+function SpaceCard({ row, resolveText, t, onPick, focused }: {
+  readonly focused: boolean
   readonly row: PluginInventorySpaceRow
   readonly resolveText: ResolveInventoryText
   readonly t: Translate
-  readonly onPick: (key: string) => void
+  readonly onPick: (key: string, runtimeId?: PluginInventorySpaceRow['target']['runtimeId']) => void
 }) {
   const inventory = row.inventory
-  const failed = inventory?.plugins.filter(plugin => plugin.fiberPhase === 'failed').length ?? 0
+  const d = row.diagnosis
+  const issue = d?.issue
+  const failed = d ? (d.report === 'current' ? d.failedEntries : 0) : inventory?.plugins.filter(plugin => plugin.fiberPhase === 'failed').length ?? 0
+  const stateLabel = d?.observed === 'starting' ? 'spaceStarting' : d?.observed === 'stopping' ? 'spaceStopping'
+    : d?.stopReason ? stopLabels[d.stopReason] : 'spaceStopped'
   const live = useMemo(() => new Map((inventory?.plugins ?? []).map(plugin => [plugin.entryId, plugin])), [inventory])
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(focused)
   const contentId = useId()
   return <div className="spaceCard">
     <div className="spaceCardHeader">
@@ -111,18 +166,24 @@ function SpaceCard({ row, resolveText, t, onPick }: {
             ? (row.desired === null ? t('spacesNoReport') : `${t('spacesBundles', { count: `${row.desired.bundles.length}` })} · ${t('spacesSavedOnly')}`)
             : `${t('spacesBundles', { count: `${inventory.bundles.length}` })} · ${t('spacesEntries', { count: `${inventory.plugins.length}` })}${failed === 0 ? '' : ` · ${t('partsCountFailed', { count: `${failed}` })}`}`}
         </span>
-        {row.live ? <StatusBadge tone="success">{t('spaceRunning')}</StatusBadge> : <StatusBadge>{t('spaceStopped')}</StatusBadge>}
-        {row.reportedAt === null ? null : <time className="muted spaceCardTime" dateTime={row.reportedAt}>{new Date(row.reportedAt).toLocaleString()}</time>}
+        <span className="spaceSignals">
+          {issue && <StatusBadge tone={issue === 'pending' ? 'info' : issue === 'runtime' ? 'danger' : 'warning'}>
+            {t(issues[issue][0])}
+          </StatusBadge>}
+          {row.live ? <StatusBadge tone="success">{t('spaceRunning')}</StatusBadge> : <StatusBadge>{t(stateLabel)}</StatusBadge>}
+          {row.reportedAt === null ? null : <time className="muted spaceCardTime" dateTime={row.reportedAt}>{new Date(row.reportedAt).toLocaleString(adminLanguage(), { dateStyle: 'short', timeStyle: 'short' })}</time>}
+        </span>
       </button>
-      <Button type="button" variant="ghost" onClick={() => onPick(`${row.target.kind}:${String(row.target.id)}`)}>
+      {!row.target.steward && <Button type="button" variant="ghost" onClick={() => onPick(`${row.target.kind}:${String(row.target.id)}`, row.target.runtimeId)}>
         {t('spacesManage')}
-      </Button>
+      </Button>}
     </div>
     <div className="spaceCardBody" id={contentId} hidden={!expanded}>
-      {inventory === null
+      {expanded && d && <Diagnosis row={row} diagnosis={d} t={t} />}
+      {expanded && (inventory === null
         ? (row.desired === null ? <p className="muted">{t('spacesNoReport')}</p> : <SavedComposition desired={row.desired} t={t} />)
         : <>
-            {inventory.bundles.length === 0 ? <p className="muted">{t('spacesNoBundles')}</p> : null}
+            {inventory.bundles.length === 0 && inventory.plugins.length === 0 ? <p className="muted">{t('spacesNoBundles')}</p> : null}
             {inventory.bundles.map(bundle => <BundleCard key={bundle.name} bundle={bundle} live={live} resolveText={resolveText} t={t} />)}
             <details className="spaceEntries">
               <summary>{t('spacesRuntimeEntries', { count: `${inventory.plugins.length}` })}</summary>
@@ -137,13 +198,14 @@ function SpaceCard({ row, resolveText, t, onPick }: {
                 })}
               </ul>
             </details>
-          </>}
+          </>)}
     </div>
   </div>
 }
 
 /** Whether a space's label, bundle names, titles, or module names contain the filter needle. */
 function spaceMatches(row: PluginInventorySpaceRow, needle: string, resolveText: ResolveInventoryText): boolean {
+  if (row.target.runtimeId === needle) return true
   const names = [row.target.label]
   for (const bundle of row.inventory?.bundles ?? []) {
     names.push(bundle.name)
@@ -164,11 +226,16 @@ function spaceMatches(row: PluginInventorySpaceRow, needle: string, resolveText:
  * and entries it last reported, and whether the instance is live. The filter
  * matches space labels and plugin names, answering "who installed X" without
  * opening each card. Picking a row binds the target picker below.
+ * @param props - localized copy and the exact Runtime selection callback.
+ * @returns the inventory for the selected computer.
  */
-export function SpacesInventory({ t, onPick }: { readonly t: Translate; readonly onPick: (key: string) => void }) {
+export function SpacesInventory({ t, onPick }: { readonly t: Translate; readonly onPick: (key: string, runtimeId?: PluginInventorySpaceRow['target']['runtimeId']) => void }) {
   const [rows, setRows] = useState<PluginInventorySpaceRow[] | null>(null)
   const [error, setError] = useState('')
+  const [focused, setFocused] = useState(() => new URLSearchParams(location.search).get('runtime'))
   const [filter, setFilter] = useState('')
+  const [attention, setAttention] = useState(false)
+  const [reload, setReload] = useState(0)
   const language = adminLanguage()
   useEffect(() => {
     const abort = new AbortController()
@@ -178,23 +245,34 @@ export function SpacesInventory({ t, onPick }: { readonly t: Translate; readonly
       if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
     })
     return () => { abort.abort() }
-  }, [])
+  }, [reload])
   const resolveText = useCallback<ResolveInventoryText>(text => resolveLocalized(text, language), [language])
   const needle = filter.trim().toLowerCase()
   const visible = useMemo(
-    () => rows === null || needle === '' ? rows : rows.filter(row => spaceMatches(row, needle, resolveText)),
-    [rows, needle, resolveText],
+    () => rows?.filter(row => focused ? row.target.runtimeId === focused
+      : (!attention || row.diagnosis?.issue) && (!needle || spaceMatches(row, needle, resolveText))) ?? [],
+    [rows, focused, attention, needle, resolveText],
   )
-  if (error !== '') return <Section title={t('spacesTitle')}><ErrorBanner message={error} /></Section>
-  if (rows === null) return null
-  return <Section title={t('spacesTitle')}>
-    <p className="muted">{t('spacesHint')}</p>
-    <input className="input spaceFilter" type="search" value={filter} placeholder={t('spacesFilter')} aria-label={t('spacesFilter')}
-      onChange={event => { setFilter(event.target.value) }} />
-    {visible === null || visible.length === 0
+  const reloadRows = () => { setRows(null); setError(''); setReload(value => value + 1) }
+  const refresh = <Button type="button" icon={RefreshCw} onClick={reloadRows}>{t('refresh')}</Button>
+  if (error !== '') return <Section title={t('spacesTitle')} actions={refresh}><ErrorBanner message={error} /></Section>
+  if (rows === null) return <Section title={t('spacesTitle')}><p role="status">{t('loading')}</p></Section>
+  return <Section title={t('spacesTitle')} actions={refresh}>
+    {focused ? <div className="spaceControls">
+      <Button type="button" onClick={() => setFocused(null)}>{t('allSpaces')}</Button>
+    </div> : <>
+      <p className="muted">{t('spacesHint')}</p>
+      <div className="spaceControls">
+        <input className="input spaceFilter" type="search" value={filter} placeholder={t('spacesFilter')} aria-label={t('spacesFilter')}
+          onChange={event => { setFilter(event.target.value) }} />
+        <label><input type="checkbox" checked={attention} onChange={event => setAttention(event.target.checked)} />
+          {t('spaceAttention')}</label>
+      </div>
+    </>}
+    {visible.length === 0
       ? <p className="muted">{rows.length === 0 ? t('spacesEmpty') : t('spacesFilterEmpty')}</p>
       : <div className="spaceList" role="region" aria-label={t('spacesTitle')}>
-          {visible.map(row => <SpaceCard key={`${row.target.kind}:${String(row.target.id)}:${row.target.runtimeId ?? ''}`} row={row} resolveText={resolveText} t={t} onPick={onPick} />)}
+          {visible.map(row => <SpaceCard key={`${row.target.kind}:${String(row.target.id)}:${row.target.runtimeId ?? ''}`} row={row} resolveText={resolveText} t={t} onPick={onPick} focused={Boolean(focused)} />)}
         </div>}
   </Section>
 }

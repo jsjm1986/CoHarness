@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-27-scheduled-shared-resources.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-27-scheduled-shared-resources.md
+document:
+  en: ceed930e8278b4802b563aa64c41fb9803bcd5b1
+  zh: 5d49b1d15894f5deb01aefa7cc30e708853fd7b5
+/agent-note-reserve-shared-resources-across-scheduled-conversations:
+  en: aa8783cd48632dba
+  zh: 5eec06e4aeb6739e
+/agent-note-reserve-shared-resources-across-scheduled-conversations/problem:
+  en: 18104f1a716ab070
+  zh: f75976f32073e81e
+/agent-note-reserve-shared-resources-across-scheduled-conversations/decision:
+  en: 7f7bed8823ded272
+  zh: c4395b9091d617c6
+/agent-note-reserve-shared-resources-across-scheduled-conversations/alternatives-considered:
+  en: f6bfb5b301c93378
+  zh: d507ca4d87c6bf06
+/agent-note-reserve-shared-resources-across-scheduled-conversations/consequences:
+  en: cb5bc7b33ed0c573
+  zh: a1056acae991d0c5

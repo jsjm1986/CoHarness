@@ -3,23 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/README.md
 document:
-  en: 28ff5599de5d34e301ad80a40cd6c6666df18b92
-  zh: 7f0cb7e39c53a858eeb9e8ebb6690cb9456282e9
+  en: 2efc3d36c6e6e197127292e2dc665d845a233d91
+  zh: 1f926399ac0c10620b3339b41cf863a98591d604
 /harness-gateway:
   en: d06b73ef2a831bb8
   zh: 8a3e3f0d5c13677e
 /harness-gateway/toolchain:
-  en: c78bd1ed1435efc2
-  zh: 3a14b7251f75e2ae
+  en: 0b8a63519fd78ae7
+  zh: b2f03f758ee20534
 /harness-gateway/configuration-environment-variables-see-src-config-ts:
-  en: f67c2b84b82aff7d
-  zh: f95f88f93c37bb8f
+  en: 669386a9b7cab873
+  zh: 130d6af531560b0d
+/harness-gateway/downloads-and-sharing:
+  en: 0dbaed4a08413d5c
+  zh: ebf095007179cdb7
 /harness-gateway/shared-sign-in-state:
-  en: 50b449a03c5cf341
-  zh: fc0c6faa1ec441b5
+  en: 06a95b05f9e289f4
+  zh: 9d196583791717d0
 /harness-gateway/performance-and-runtime-admission:
-  en: d1f67ea61f51670c
-  zh: a6c25959cb2cba8b
+  en: fe973f7daf0cdd28
+  zh: fd457d6f27cddea2
 /harness-gateway/public-access-tunnel:
   en: cb899eb32564dc68
   zh: c6d16f6215cb0aa8
@@ -30,17 +33,17 @@ document:
   en: d13a61b43e53835b
   zh: c9ccfd202b449bfa
 /harness-gateway/admin-console-and-project-grants:
-  en: d4129fd296da7634
-  zh: 6bb9fcd6def0d74e
+  en: 9ea1c017da9fbec0
+  zh: 5fe98e323486eb0b
 /harness-gateway/admin-console-and-project-grants/project-progress:
-  en: 0a2585a4651ef1b9
-  zh: 57d3c29c085257a0
+  en: d2436aa6397ada1d
+  zh: 84184a60f96c2aad
 /harness-gateway/plugin-management:
   en: 71956981900d34f6
   zh: bbd9ef1dfda9d3fe
 /harness-gateway/steward-maintenance-space:
-  en: 257339f8303a8b9a
-  zh: 81f711b35fc19af0
+  en: c8e14433b97d7658
+  zh: 442ab416352caf48
 /harness-gateway/user-terminals:
   en: 30907f06c6d37f19
   zh: 6f75ee740b4f2c20
@@ -48,8 +51,8 @@ document:
   en: 95426cf76de9ff78
   zh: abc25a543641da4c
 /harness-gateway/project-collaborative-conversations:
-  en: 81a3db4db566ab3e
-  zh: 78760d6d306f23d3
+  en: 097a51ddd0ab9972
+  zh: 7e300cdfc398bee9
 /harness-gateway/model-governance-and-usage-accounting:
   en: 0a56af406e653c8a
   zh: 85ba0d894de0ccfb
@@ -57,8 +60,8 @@ document:
   en: ff29348f1a9500ca
   zh: 049e38d0fd1de8b3
 /harness-gateway/deployment-maintenance-and-coordinated-restore:
-  en: 4b79daa8dad7fa7a
-  zh: 96a6fdeccf6df399
+  en: 74294042210ea6b8
+  zh: eec20b4f80cb8b18
 /harness-gateway/access-revocation-across-gateways:
   en: 067f9048133623f6
   zh: df0de2659735bdd3

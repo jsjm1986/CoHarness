@@ -126,6 +126,39 @@ describePg('PostgreSQL project creation and mutations', () => {
       .resolves.toMatchObject({ name: 'Shared workspace' })
   })
 
+  it('retains one Steward mount and identity when its Git source is omitted on re-entry', async () => {
+    const f = await fixture()
+    const env = { HGW_STEWARD: 'on', HGW_STEWARD_ROOT: join(f.root, 'steward'), HGW_PROJECT_PATH_ROOTS: f.imports }
+    const source = join(f.imports, 'source')
+    const cfg = testConfig(f.root, { ...env, HGW_STEWARD_SOURCE: source })
+    const workspace = cfg.steward.workspacePath
+    await mkdir(source)
+    await mkdir(workspace, { recursive: true })
+    const service = new PostgresProjectService(f.context, cfg)
+    const mounts = async () => (await pool.query(
+      'SELECT canonical_path FROM harness.project_mounts WHERE organization_id=$1 AND node_id=$2',
+      [f.context.organizationId, f.context.nodeId],
+    )).rows
+    for (const path of [source, workspace]) {
+      await expect(service.create({ name: 'Ordinary', path, createdBy: f.creator, actorUserId: f.creator }))
+        .rejects.toThrow('project-path-reserved')
+    }
+    expect(await mounts()).toEqual([])
+    const input = { name: 'Steward', path: workspace }
+    const seeded = await service.ensureSteward(input)
+    const reopened = new PostgresProjectService(f.context, testConfig(f.root, env))
+    const retained = await reopened.ensureSteward(input)
+    expect(retained.id).toBe(seeded.id)
+    expect(retained.path).toBe(await realpath(workspace))
+    const reserved = new PostgresProjectService(f.context, testConfig(f.root, {
+      ...env, HGW_STEWARD_SOURCE: '', HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([source]),
+    }))
+    await expect(reserved.create({ name: 'Source', path: source, createdBy: f.creator, actorUserId: f.creator }))
+      .rejects.toThrow('project-path-reserved')
+    await expect(reserved.ensureSteward(input)).resolves.toMatchObject({ id: seeded.id, path: retained.path })
+    expect(await mounts()).toEqual([{ canonical_path: retained.path }])
+  })
+
   it('seeds the configured Steward workspace and keeps ordinary imports and sibling paths reserved', async () => {
     const f = await fixture()
     const root = join(f.root, 'steward')

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-28-registered-file-sharing.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-28-registered-file-sharing.md
+document:
+  en: c0d83a825b36af1b12ed24eeb2e8bc78f7ef1a21
+  zh: 8a6194cd48979ba3608d8a2dc59b4ea8235fadfb
+/agent-note-registered-link-access-and-file-downloads:
+  en: 8646bbbcea99e7eb
+  zh: 8118caf4f67290ba
+/agent-note-registered-link-access-and-file-downloads/problem:
+  en: de77372df63e60e1
+  zh: cd323730cc24d9fd
+/agent-note-registered-link-access-and-file-downloads/decision:
+  en: fc877a3b14ecfba8
+  zh: c238c449f14c31ce
+/agent-note-registered-link-access-and-file-downloads/alternatives-considered:
+  en: e45fb41986031568
+  zh: 60fc909dcbdce485
+/agent-note-registered-link-access-and-file-downloads/consequences:
+  en: 1fa4dd99f650fc26
+  zh: 536d4f6a4afd4400

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleAccountBrowserProfiles, handleRuntimeBrowserProfiles, type GatewayBrowserProfileController } from '../src/browser-profile-api.ts'
-import { BrowserProfileError, type BrowserProfileView } from '../src/browser-profiles.ts'
+import { browserLeaseHolderKey, BrowserProfileError, type BrowserProfileView } from '../src/browser-profiles.ts'
 import { generateUniqueFingerprint, toPlaintextFingerprintView } from '../src/browser-profile-fingerprint.ts'
 import { ManagedBrowserDaemon } from '../src/browser-profile-daemon.ts'
 import * as display from '../src/browser-profile-vnc-runner.ts'
@@ -263,6 +263,32 @@ describe('browser-profile-api security boundaries', () => {
     })).rejects.toSatisfy((error: unknown) =>
       error instanceof BrowserProfileError && error.status === 403 && error.code === 'browser-profile-share-forbidden',
     )
+  })
+
+  it('identifies only the promoted lease of an explicit ticket for this account session', async () => {
+    const queueId = '88888888-8888-4888-8888-888888888888'
+    const leaseId = '77777777-7777-4777-8777-777777777777'
+    const controller = makeStubController()
+    const cancelQueue = vi.fn(async () => false)
+    const promotedLeaseId = vi.fn(async (): Promise<string | undefined> => leaseId)
+    Object.assign(controller.service, { resolveProfileId: async () => PROFILE_ID, cancelQueue, promotedLeaseId })
+    const pool = { query: vi.fn(async () => ({ rows: [{ id: USER_UUID }] })) } as never
+    const cancel = (ticket?: string) => handleAccountBrowserProfiles(controller, { pool, organizationId: ORG_ID, nodeId: NODE_ID }, {
+      method: 'POST', pathname: '/account/api/browser-profiles/' + PROFILE_ID + '/queue/cancel',
+      searchParams: new URLSearchParams(), body: JSON.stringify({ sessionId: 'my-sess', queueId: ticket }),
+      userPublicId: 7, runtimeId: RUNTIME_ID, runtimeKind: 'user',
+    })
+    const holder = browserLeaseHolderKey({ kind: 'session', organizationId: ORG_ID, runtimeId: RUNTIME_ID, rootSessionId: 'my-sess' })
+    expect(await cancel()).toEqual({ status: 200, body: { cancelled: false, promoted: false } })
+    cancelQueue.mockResolvedValueOnce(true)
+    expect(await cancel(queueId)).toEqual({ status: 200, body: { cancelled: true, promoted: false } })
+    expect(promotedLeaseId).not.toHaveBeenCalled()
+    promotedLeaseId.mockResolvedValueOnce(undefined)
+    expect(await cancel(queueId)).toEqual({ status: 200, body: { cancelled: false, promoted: false } })
+    expect(await cancel(queueId)).toEqual({ status: 200, body: { cancelled: false, promoted: true, promotedLeaseId: leaseId } })
+    expect(promotedLeaseId).toHaveBeenCalledTimes(2)
+    expect(promotedLeaseId).toHaveBeenNthCalledWith(2, PROFILE_ID, holder, queueId)
+    expect(controller.refreshLiveCache).not.toHaveBeenCalled()
   })
 
   it('strips other sessions private metadata from account listings and blocks personal profile creation in project runtime', async () => {

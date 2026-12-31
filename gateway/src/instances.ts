@@ -34,7 +34,7 @@ import { performance } from 'node:perf_hooks'
 import { connect } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import type Database from 'better-sqlite3'
-import { RuntimeLaunchTiming } from './runtime-launch-timing.ts'
+import { RuntimeLaunchProgress, RuntimeLaunchTiming, type RuntimeLaunchFailure } from './runtime-launch-timing.ts'
 import { LocalRuntimeOwnerEvidenceMissingError, LocalRuntimeRebootRequiredError } from './local-runtime-control.ts'
 import type { RuntimeStartIntent, RuntimeTarget } from './runtime-instance-types.ts'
 import type { UserRow } from './auth.ts'
@@ -153,6 +153,8 @@ export interface RuntimeEndpoint {
 
 /** One durable assignment read; an endpoint still requires supervision and activity admission. */
 export interface RuntimeInstanceSnapshot {
+  /** Reserved project retained for administrative inspection only. */
+  steward?: true
   target: RuntimeTarget
   state: string
   port: number
@@ -196,11 +198,7 @@ export interface ProjectRuntime {
   path: string
   /** Exact assigned environment; omission requires a unique local project assignment. */
   runtimeId?: RuntimeId
-  /**
-   * True for the reserved steward space: the runtime is resident (idle-reaper
-   * exempt, supervisor restart policy), privileged-confined, and mounts the
-   * steward tools package.
-   */
+  /** Legacy metadata only. The repository's project kind excludes maintenance from managed starts. */
   steward?: boolean
 }
 
@@ -237,6 +235,8 @@ export class RuntimeLeaseUnavailableError extends Error {
 
 /** Current start-eligibility row, optionally carrying instance coordinates fetched in the same query. */
 export interface RuntimeStartEligibility {
+  /** A reserved allocation cannot be started or attached as a managed chat. */
+  steward?: true
   stopReason: RuntimeStopReason | null
   port?: number
   state?: string
@@ -306,6 +306,18 @@ export class RuntimeAssignmentMissingError extends Error {
     super(`no instance row for ${target.kind} ${String(target.id)}`)
     this.name = 'RuntimeAssignmentMissingError'
   }
+}
+
+/** Keep only known failure categories. Plugin and supervisor messages may contain credentials. */
+function launchReason(error: unknown): string {
+  if (error instanceof RuntimeCapacityError) return 'capacity-' + error.reason
+  if (error instanceof RuntimeStartBlockedError) return error.reason ?? 'blocked'
+  if (error instanceof RuntimeLaunchCleanupError) return 'cleanup-unconfirmed'
+  if (error instanceof LocalRuntimeOwnerEvidenceMissingError) return 'owner-unconfirmed'
+  if (error instanceof LocalRuntimeRebootRequiredError) return 'reboot-required'
+  const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined
+  return code && ['ENOSPC', 'EACCES', 'EPERM', 'EROFS', 'ENOENT', 'EADDRINUSE', 'EMFILE', 'ENOMEM', 'ERR_MODULE_NOT_FOUND'].includes(code)
+    ? code : 'unknown'
 }
 
 /** A destructive stop failed during supervision, stopped publication or accounting. */
@@ -786,6 +798,7 @@ export class InstanceManager {
   private readonly ops = new Map<string, Promise<unknown>>()
   /** Consecutive-failure backoff per target; a sustained ready observation clears the streak. */
   private readonly reconcileRecovery = new Map<string, { failures: number; retryAt: number; readySince?: number }>()
+  private readonly launchFailures = new Map<string, RuntimeLaunchFailure>()
   /** Gateway maintenance admission and writer accounting around the complete start operation. */
   startAdmission?: (operation: () => Promise<RuntimeEndpoint>) => Promise<RuntimeEndpoint>
 
@@ -863,20 +876,35 @@ export class InstanceManager {
     private readonly security: RuntimeSecurityConfig = { principalPublicKey: '' },
     private readonly resources?: Pick<NodeResourceBudget, 'stopped' | 'registered' | 'admitRuntimeStart'>,
     private readonly processOwner?: Pick<GatewayModelBudget, 'withOwnership'>,
+    assignments: 'initialize' | 'existing' = 'initialize',
   ) {
     this.repository = 'prepare' in source ? new SqliteInstanceRepository(source) : source
     this.launcher = launcher ?? new LocalLauncher(cfg)
     this.capacity = new RuntimeCapacity(cfg.runtimeCapacity)
-    this.initialized = this.repository.initialize().then(async () => {
-      for (const target of await this.repository.activeTargets()) {
-        const key = targetKey(target)
-        this.residentLeases.set(key, this.capacity.adopt(key))
-      }
-    })
+    this.initialized = this.adoptProcesses(assignments)
+  }
+
+  // The serving Gateway owns missing assignments separately, after its first open heartbeat.
+  private async adoptProcesses(assignments: 'initialize' | 'existing'): Promise<void> {
+    if (assignments === 'initialize') await this.repository.initialize()
+    for (const target of await this.repository.activeTargets()) {
+      const key = targetKey(target)
+      this.residentLeases.set(key, this.capacity.adopt(key))
+    }
   }
 
   /** @returns node-local process admission counts; excludes AI, tool and child-process resource usage. */
   capacitySnapshot(): RuntimeCapacitySnapshot { return this.capacity.snapshot() }
+
+  /**
+   * @param target - exact local assignment.
+   * @param generation - generation observed by the inventory read.
+   * @returns the last failed launch for this generation while the Gateway retains it.
+   */
+  launchFailure(target: RuntimeTarget, generation: number): RuntimeLaunchFailure | undefined {
+    const failure = this.launchFailures.get(targetKey(target))
+    return failure?.generation === generation ? failure : undefined
+  }
 
   private releaseResident(key: string): void {
     this.residentLeases.get(key)?.release()
@@ -1045,7 +1073,7 @@ export class InstanceManager {
   async liveEndpoint(target: RuntimeTargetInput): Promise<(RuntimeEndpoint & { target: RuntimeTarget }) | null> {
     await this.initialized
     const snapshot = await this.repository.snapshotOf(targetOf(target))
-    if (snapshot === null || snapshot.state !== 'ready') return null
+    if (snapshot === null || snapshot.steward || snapshot.state !== 'ready') return null
     // An incompatible process retains its work; new forwarding waits for an explicit safe restart.
     if (!this.stampCompatible(snapshot.launchStamp)) return null
     return this.supervisedEndpoint(snapshot)
@@ -1343,25 +1371,18 @@ export class InstanceManager {
       || resolve(owner.homePath) !== resolve(subject.path)) {
       throw new Error(`project runtime ${String(subject.id)} ownership changed before launch`)
     }
-    // Steward privileges only apply while the space is enabled; a disabled
-    // steward row launches as an ordinary confined project runtime. The
-    // database kind, not the caller's flag, authorizes the privileged unit so
-    // a forged subject cannot elevate a standard project.
-    const steward = subject.steward === true && owner.projectKind === 'steward' && this.cfg.steward.enabled
+    if (owner.projectKind === 'steward') throw new CollaborationDeniedError('steward-reserved')
     const projectPath = validateProjectRuntimePath(this.cfg, subject.path, owner.projectOrigin, owner.projectKind)
     return {
       kind: 'project',
       ownerId: subject.id,
       target,
-      project: { ...subject, path: projectPath, steward },
+      project: { ...subject, path: projectPath, steward: false },
       username: `project-${String(subject.id)}`,
       runtimeKey: `project-${String(subject.id)}`,
-      systemUser: steward ? this.cfg.steward.runtimeUser : this.cfg.projectRuntimeUser,
-      // The steward unit runs privileged so its agent can reach the release
-      // tree and deployment tooling it maintains; ordinary project runtimes
-      // stay masked to their project path.
-      privileged: steward,
-      resident: steward,
+      systemUser: this.cfg.projectRuntimeUser,
+      privileged: false,
+      resident: false,
       port: selectedPort ?? await this.portOf(target),
       homePath: projectPath,
       dshHome: owner.dshHome??join(this.cfg.projectRuntimesRoot, String(subject.id), 'dsh'),
@@ -1487,8 +1508,10 @@ export class InstanceManager {
       if (this.closedStartRequest !== undefined) throw new RuntimeCapacityError('cancelled')
       if (administratorUserId !== undefined) await this.repository.authorizeAdministrator(administratorUserId)
       let eligibility = await this.repository.startEligibility(target)
+      if (eligibility?.steward) throw new CollaborationDeniedError('steward-reserved')
       if (eligibility === null) {
         const previous = await this.repository.snapshotOf(target)
+        if (previous?.steward) throw new CollaborationDeniedError('steward-reserved')
         if (previous !== null) {
           const key = targetKey(target)
           const busy = () => (this.operationTotals.get(key) ?? 0) > 0 || (this.wsTotals.get(key) ?? 0) > 0
@@ -1604,7 +1627,8 @@ export class InstanceManager {
           }
         }
       }
-      timing?.mark('capacityRequested')
+      const progress = timing ?? new RuntimeLaunchProgress()
+      progress.mark('capacityRequested')
       let reserved = false
       try {
         const request = this.capacity.request(targetKey(target), signal)
@@ -1612,22 +1636,31 @@ export class InstanceManager {
         const lease = await request.lease
         this.residentLeases.set(targetKey(target), lease)
         reserved = true
-        timing?.mark('capacityGranted')
+        progress.mark('capacityGranted')
         if (signal.aborted) throw new RuntimeCapacityError('cancelled')
         const start = async () => {
-          timing?.mark('startAdmitted')
+          progress.mark('startAdmitted')
           if (administratorUserId !== undefined) await this.repository.authorizeAdministrator(administratorUserId)
           const descriptor = await this.launchContext(subject, port)
-          timing?.mark('contextReady')
-          return this.start(descriptor, intent, signal, administratorUserId, recordActivity, timing)
+          progress.mark('contextReady')
+          return this.start(descriptor, intent, signal, progress, administratorUserId, recordActivity)
         }
         const result = await (this.startAdmission === undefined ? start() : this.startAdmission(start))
         lease.ready()
+        this.launchFailures.delete(targetKey(target))
         timing?.finish(target, intent, 'ready')
         return result
       } catch (error) {
         // Failed termination retains the process handle and its reservation.
         if (reserved && !this.procs.has(targetKey(target))) this.releaseResident(targetKey(target))
+        const generation = progress.generation ?? eligibility.generation
+        if (generation !== undefined && !signal.aborted && !(error instanceof RuntimeCapacityError && error.reason === 'cancelled')) {
+          this.launchFailures.set(targetKey(target), {
+            generation, claimed: progress.generation !== undefined, failedAt: new Date().toISOString(),
+            lastCompleted: progress.lastCompleted, readinessProbes: progress.readinessProbes,
+            reason: progress.readinessFailure ?? launchReason(error),
+          })
+        }
         timing?.finish(target, intent, signal.aborted ? 'cancelled' : 'failed')
         throw error
       }
@@ -1871,17 +1904,17 @@ export class InstanceManager {
     descriptor: Omit<RuntimeLaunchContext, 'generation'>,
     intent: RuntimeStartIntent,
     signal: AbortSignal,
+    progress: RuntimeLaunchProgress,
     administratorUserId?: number,
     recordActivity = true,
-    timing?: RuntimeLaunchTiming,
   ): Promise<RuntimeEndpoint> {
     const now = Date.now()
     const runtimeToken = randomBytes(32).toString('base64url')
     const runtimeTokenHash = createHash('sha256').update(runtimeToken).digest()
     const verifyPreparedStorage=await this.repository.checkProjectStorage?.(descriptor.target)
-    if (this.repository.checkProjectStorage !== undefined) timing?.mark('storageChecked')
+    if (this.repository.checkProjectStorage !== undefined) progress.mark('storageChecked')
     const claimedPort = await this.reclaimInstancePort(descriptor.target, descriptor.port, signal)
-    timing?.mark('portReady')
+    progress.mark('portReady')
     // Minted before the claim so an unmintable variant fails without consuming
     // a generation. The attempt still publishes quiescence for the existing
     // generation — the failed-start cleanup downstream of `beginStart` cannot
@@ -1890,7 +1923,7 @@ export class InstanceManager {
     let bootId: string | null = null
     try {
       launchStamp = this.stamps().stampFor(launchVariantOf(descriptor))
-      timing?.mark('stampReady')
+      progress.mark('stampReady')
       bootId = await this.launcher.kernelBootId?.(signal) ?? null
     } catch (error) {
       const existing = await this.repository.generationOf(descriptor.target)
@@ -1910,25 +1943,23 @@ export class InstanceManager {
       bootId,
     )
     const runtime: RuntimeLaunchContext = { ...descriptor, port: claimedPort, generation }
-    if (timing !== undefined) {
-      timing.generation = generation
-      timing.mark('generationClaimed')
-    }
+    progress.generation = generation
+    progress.mark('generationClaimed')
     const key = targetKey(runtime.target)
     let proc: InstanceProc | undefined
     try {
       if (runtime.kind === 'project' && this.cfg.launcher === 'systemd') {
         await prepareProjectRuntimeData(this.cfg, runtime.ownerId, runtime.systemUser, INSTANCE_PROFILE, signal,runtime.dshHome)
-        timing?.mark('projectDataReady')
+        progress.mark('projectDataReady')
       }
       this.prepareRuntimeProfile(runtime)
-      timing?.mark('profileReady')
+      progress.mark('profileReady')
       await this.beforeStart?.(runtime, 'launch')
-      if (this.beforeStart !== undefined) timing?.mark('policiesReady')
+      if (this.beforeStart !== undefined) progress.mark('policiesReady')
       const recoveryPolicy = await this.prepareRecovery?.(runtime)
-      if (this.prepareRecovery !== undefined) timing?.mark('recoveryReady')
+      if (this.prepareRecovery !== undefined) progress.mark('recoveryReady')
       await verifyPreparedStorage?.()
-      if (verifyPreparedStorage !== undefined) timing?.mark('storageVerified')
+      if (verifyPreparedStorage !== undefined) progress.mark('storageVerified')
       if (signal.aborted) throw new RuntimeCapacityError('cancelled')
       const gatewayCredential = JSON.stringify({
         version: 1,
@@ -1951,21 +1982,21 @@ export class InstanceManager {
         ...runtime, credentialHash: runtimeTokenHash.toString('hex'), gatewayCredential, signal,
         ...(recoveryPolicy === undefined ? {} : { recoveryPolicy }),
         beforeAllocation: async () => {
-          timing?.mark('allocationRequested')
+          progress.mark('allocationRequested')
           await resources?.admitRuntimeStart(runtime.target, generation, signal)
-          if (resources !== undefined) timing?.mark('creditGranted')
+          if (resources !== undefined) progress.mark('creditGranted')
           if (runtime.user !== undefined) {
             if (!await this.personalPolicyMatches(runtime.user, administratorUserId)) {
               throw new RuntimeStartBlockedError('unavailable', 'Runtime account policy changed before allocation. Retry with current authority.')
             }
           } else if (administratorUserId !== undefined) await this.repository.authorizeAdministrator(administratorUserId)
           if (signal.aborted) throw new RuntimeCapacityError('cancelled')
-          timing?.mark('allocationAuthorized')
+          progress.mark('allocationAuthorized')
         },
       }
       try {
-        proc = await (timing !== undefined && this.launcher instanceof LocalLauncher
-          ? this.launcher.start(launch, timing) : this.launcher.start(launch))
+        proc = await (progress instanceof RuntimeLaunchTiming && this.launcher instanceof LocalLauncher
+          ? this.launcher.start(launch, progress) : this.launcher.start(launch))
       } catch (launchError: unknown) {
         if (launchError instanceof RuntimeLaunchCleanupError) {
           proc = launchError.process
@@ -1974,15 +2005,18 @@ export class InstanceManager {
         }
         throw launchError
       }
-      this.trackProcess(runtime.target, generation, proc)
-      timing?.mark('launcherReturned')
+      const exitIndicated = this.trackProcess(runtime.target, generation, proc)
+      progress.mark('launcherReturned')
 
       const deadline = performance.now() + this.cfg.readinessTimeoutMs
       const launched = proc
       this.procTokens.set(launched, runtimeToken)
       const withinDeadline = (): boolean => {
         if (signal.aborted) throw new RuntimeCapacityError('cancelled')
-        return performance.now() < deadline && !launched.hasExited()
+        if (performance.now() >= deadline) return false
+        if (!exitIndicated()) return true
+        progress.readinessFailure = 'process-exited'
+        return false
       }
       const readinessNonce = randomBytes(32).toString('base64url')
       const readinessIdentity = {
@@ -2001,7 +2035,7 @@ export class InstanceManager {
           if (remaining <= 0) break
           const probeTimeoutMs = Math.max(1, Math.floor(Math.min(1000, remaining)))
           const authority = `127.0.0.1:${String(claimedPort)}`
-          if (timing !== undefined) timing.readinessProbes += 1
+          progress.readinessProbes += 1
           const response = await fetch(`http://${authority}${RUNTIME_READINESS_PATH}`, {
             method: 'GET',
             headers: {
@@ -2034,13 +2068,13 @@ export class InstanceManager {
         }
         if (!withinDeadline()) break
         if (authenticated) {
-          timing?.mark('readinessAuthenticated')
+          progress.mark('readinessAuthenticated')
           const registered = this.resources === undefined || await this.resources.registered(runtime.target, generation)
           if (!withinDeadline()) break
           if (registered) {
-            if (this.resources !== undefined) timing?.mark('registrationVerified')
+            if (this.resources !== undefined) progress.mark('registrationVerified')
             await this.repository.markReady(runtime.target, generation)
-            timing?.mark('readyPublished')
+            progress.mark('readyPublished')
             if (!withinDeadline()) break
             return { port: claimedPort, generation, ...(runtime.target.runtimeId === undefined ? {} : { runtimeId: runtime.target.runtimeId }) }
           }
@@ -2055,6 +2089,7 @@ export class InstanceManager {
           throw error
         }
       }
+      progress.readinessFailure ??= 'readiness-timeout'
       throw new Error(`instance for ${runtime.runtimeKey ?? runtime.username} failed to become ready on port ${claimedPort}`)
     } catch (error) {
       // A failed post-beginStart path must never strand the durable row in
@@ -2305,7 +2340,7 @@ export class InstanceManager {
    */
   private async warmSubject(target: RuntimeTarget): Promise<RuntimeSubject | undefined> {
     const owner = await this.repository.owner(target)
-    if (owner === null) return undefined
+    if (owner === null || owner.projectKind === 'steward') return undefined
     if (target.kind === 'user') {
       return { id: owner.id, username: owner.username, homePath: owner.homePath, runtimeId: target.runtimeId } as PersonalRuntime
     }
@@ -2418,22 +2453,14 @@ export class InstanceManager {
    * @param operation - work receiving the stop receipt and the database lease when available
    * @param actorUserId - authenticated administrator checked with the initial stop transition before cancellation or termination; omission permits trusted lifecycle maintenance.
    * @param expectedGeneration - reviewed process generation; a mismatch refuses before cancelling starts or reserving a destructive operation.
-   * @param purpose - restart permits an administrator to replace an exact, incompatible Steward generation; other operations refuse reserved projects.
+   * @param purpose - operation recorded on the lease. Reserved maintenance projects reject all stop purposes.
    * @returns the operation result
    */
   async withStopped<T>(target: RuntimeTargetInput, operation: (lease: RuntimeStopLease | undefined, receipt: RuntimeStopReceipt) => Promise<T>, actorUserId?: number, expectedGeneration?: number,
     purpose: RuntimeStopPurpose = 'destructive'): Promise<T> {
     await this.initialized
     const selected = targetOf(target)
-    if (await this.isSteward(selected)) {
-      if (purpose !== 'restart' || actorUserId === undefined || expectedGeneration === undefined || selected.runtimeId === undefined) {
-        throw new CollaborationDeniedError('steward-reserved')
-      }
-      await this.repository.authorizeAdministrator(actorUserId)
-      const snapshot = await this.repository.snapshotOf(selected)
-      if (snapshot !== null && snapshot.generation !== expectedGeneration) throw new RuntimeGenerationConflictError()
-      if (snapshot?.state !== 'ready' || this.stampCompatible(snapshot.launchStamp)) throw new CollaborationDeniedError('steward-reserved')
-    }
+    if (await this.isSteward(selected)) throw new CollaborationDeniedError('steward-reserved')
     if (purpose === 'content-publication' && (this.repository.acquireStopLease === undefined || this.repository.confirmStopLease === undefined)) {
       throw new RuntimeStopError(new Error('Content publication requires process-owned quiescence confirmation.'))
     }
@@ -2651,18 +2678,22 @@ export class InstanceManager {
     return proc
   }
 
-  private trackProcess(target: RuntimeTarget, generation: number, proc: InstanceProc): void {
+  private trackProcess(target: RuntimeTarget, generation: number, proc: InstanceProc): () => boolean {
     const key = targetKey(target)
     this.procGenerations.set(proc, generation)
     this.procs.set(key, proc)
     const tracked = () => this.closedStartRequest === undefined && this.procs.get(key) === proc
     const exited = proc.exited ?? proc.observeExit?.(tracked)
+    let notified = false
     void exited?.then(() => {
       if (!tracked()) return
+      // The stop runs behind startup on the same lane. Readiness can stop polling before quiescence is confirmed.
+      notified = true
       return this.serialize(target, async () => {
         if (tracked()) await this.terminate(target, 'failed', { expectedGeneration: generation })
       })
     }).catch((error: unknown) => { console.error(`[gateway] Runtime exit cleanup failed for ${key}:`, error) })
+    return () => notified || proc.hasExited()
   }
 
   /** Apply one generation's lease delta to the O(1) runtime aggregate. */

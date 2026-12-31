@@ -1,0 +1,14 @@
+- dialog "Share file":
+  - heading "Share file" [level=2]
+  - button "Close":
+    - img
+  - text: brief.txt Follow source file changes
+  - switch "Follow source file changes" [checked]
+  - text: Viewers will see the current file and future saves, including drafts saved by teammates and agents. Previews refresh automatically. Form entries or playback progress may be lost. Who can view
+  - combobox "Who can view":
+    - option "Anyone signed in with the link" [selected]
+    - option "One account"
+  - text: New visitors register once.
+  - group: More options · Expires in 1 hr · View only
+  - button "Cancel"
+  - button "Create and copy link"

@@ -38,12 +38,12 @@ kind: "package-reference"
 
 `answer(agent, callId, batch, signal)` 是异步方法。托管运行时在排队前登记实际回复的身份，因此即使当前 Turn 由另一用户发起，后续请求仍使用答题者的身份。登记期间发生取消、服务撤下、调用 Agent 替换或授权提供方替换时，不再投递。身份登记和排队中的回复会阻止其所属 Agent 被空闲回收。托管项目回复还保留已验证答题者快照，供贡献记录与模型归属提示使用；恢复会话时保留该快照，并重新检查执行权限。独立组合可以省略执行授权服务。
 
-项目提供方将新业务提问登记在原根会话中。`project-question/opened` 事件将该调用的答复交给 Gateway，计时等待和前台订阅都无法接受同一调用的答复。同一会话中的其他调用保留各自的答复方式。
+项目提供方将新业务提问登记在原根会话中。`project-question/opened` 事件将该调用的答复交给 Gateway，计时等待和前台订阅都无法接受同一调用的答复。执行权限检查终止关联轮次后，投影停止使用该答复。如果仍有工具调用结果不明，后续输入也将等待人工复核。有候选列表时，投影只保留已采纳的单选答复精确对应的条目。自由输入或未匹配的选项无法选中条目。
 
 <a id="role"></a>
 ## 职责
 
-`UserQuestionService` 拥有每个 `TimedQuestionWait`、可取消的 Client 接手记录和无人接手计时器。有人接手时，倒计时与聚焦／编辑决策归 Client 所有。无人接手时超时只中止前台请求的 signal 并返回 pending，不中止 Turn。`userQuestions` projection 从现有 Session 事件记录开放、已继续和已结算的计时调用；记录的工具 schema 排除 legacy 调用。`answer` RPC 校验每个问题恰有一条回答，且每个已继续的调用只接受一条排队回复；第二次回复以 `REPLY_QUEUED` 失败。被丢弃的回复会让问题恢复为可回答。迟到批次保留在投影中，因为原工具结果包含的是超时而不是该回答。保留的 `dismissed` 来源结果仍可读取，但没有生产者。
+`UserQuestionService` 拥有每个 `TimedQuestionWait`、可取消的 Client 接手记录和无人接手计时器。有人接手时，倒计时与聚焦／编辑决策归 Client 所有。无人接手时超时只中止前台请求的 signal 并返回 pending，不中止 Turn。`userQuestions` projection 从现有 Session 事件记录开放、已继续和已结算的计时调用；记录的工具 schema 排除 legacy 调用。`answer` RPC 校验每个问题恰有一条回答，且每个已继续的调用只接受一条排队回复；第二次回复以 `REPLY_QUEUED` 失败。被丢弃的回复会让问题恢复为可回答。迟到批次保留在投影中，因为原工具结果包含的是超时而不是该回答。保留的 `dismissed` 来源结果仍可读取，但没有生产者。阻塞式选择可用 `displayQuestion` 提供多语言标题，回答仍以原选项标签为准。
 
 <a id="model-experience"></a>
 ## 模型体验

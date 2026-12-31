@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/interaction/project-questions-gateway/README.md
 document:
-  en: 81babff07db87675c07ff8d357e8488ff24ca16e
-  zh: 0360371b79ad9891f227306fa9ae645f1bf4753d
+  en: a669a8bd87ad89beb3c8b3e411c9fbde47b44e65
+  zh: c6d9b3c6fab90ccaaf60d82608810fe65a9af3c7
 /:
   en: 6b1bf65be818c4bd
   zh: ed269fc37a4f6a93
@@ -21,8 +21,8 @@ document:
   en: e995209100bae9f7
   zh: 0d7cfe50546d2006
 /deepseek-ai-dsh-project-questions-gateway/recovery-and-model-input:
-  en: f097e72907a23df3
-  zh: 34c1afd1253375e2
+  en: 538dd8d6782d592a
+  zh: f5670ada7820f57b
 /deepseek-ai-dsh-project-questions-gateway/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

@@ -29,6 +29,29 @@ import { assertFixtureInventory, captureStableAria, compareOrRefreshGolden, webS
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/admin-layout', import.meta.url))
 const screenshotDirectory = process.env.DSH_ADMIN_LAYOUT_SCREENSHOTS
 
+function downloadAttempts() {
+  const date = '2026-12-28T15:00:00Z'
+  const requested = {
+    id: '1', requestedAt: date, finishedAt: date, kind: 'external', username: 'Lin', viewerId: 'v1',
+    source: 'artifact', resource: 'manual.bin', nodeId: 'node', runtimeId: 'runtime', scope: null, sessionId: null,
+    shareId: 'link', revision: 1, revisionAt: 'requested', ip: null, status: 'sent', httpStatus: 200,
+  }
+  return { items: [
+    { ...requested, id: '4', source: 'session', resource: 'chat.zip', revision: null, revisionAt: null, shareId: null },
+    { ...requested, id: '3', revision: 3, revisionAt: 'sent', scope: 'personal' },
+    { ...requested, id: '2', revision: 2, status: 'started', finishedAt: null, httpStatus: null },
+    requested,
+  ], more: false }
+}
+
+function downloadLabels(rows: Element[]): string[] {
+  return rows.map((row) => {
+    const file = row.querySelector('td[data-label="文件"]')!
+    const label = Array.from(file.childNodes).filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join('')
+    return label + ' / ' + row.querySelector('td[data-label="结果"]')!.textContent.trim()
+  })
+}
+
 interface Box { x: number; y: number; width: number; height: number }
 const right = (box: Box) => box.x + box.width
 const bottom = (box: Box) => box.y + box.height
@@ -382,7 +405,18 @@ it('keeps admin controls inside their sections and navigation reachable on short
         await captureStableAria(page, 'main', root), webSnapshotMode())
       await page.unroute(failure.api)
     }
+    const historyUrl = '**/admin/api/file-downloads**'
+    await page.route(historyUrl, route => route.fulfill({ json: downloadAttempts() }))
+    await page.goto(`${base}/admin/file-downloads`)
+    const history = page.getByRole('table', { name: '下载与导出' })
+    await history.waitFor()
+    const labels = await history.locator('tbody tr').evaluateAll(downloadLabels)
+    expect(labels).toHaveLength(4)
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'file-downloads.expected.md'), labels.join('\n'), webSnapshotMode())
+    await page.unroute(historyUrl)
+
     await assertFixtureInventory(SNAPSHOT_DIR, [
+      'file-downloads.expected.md',
       'audit-query-failure.expected.md', 'models-query-failure.expected.md', 'webhooks-query-failure.expected.md',
       'mobile-user-form.expected.md', 'route-load-failure.expected.md', 'browser-profiles.expected.md',
     ])

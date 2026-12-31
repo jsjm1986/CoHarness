@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import { restoreGatewayDocumentBackup } from '../src/document-backups.ts'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { installedRelease, managedRelease, requireMigrationDirectory, requireMigrationWorkspace } from '../src/release-admission.ts'
 import { loadConfig } from '../src/config.ts'
 import { loadManagedNodeEnvironment } from '../src/node-config-store.ts'
 import { createDeploymentCommands, inspectDumpMigrations, DeploymentCommandError, type ManagedSnapshot } from '../src/deployment-commands.ts'
@@ -125,6 +126,12 @@ async function contextOrUndefined(pool: Pool, slug: string, node: string): Promi
 const { command, flags } = parseArgs(process.argv.slice(2))
 const effectiveEnvironment = await loadManagedNodeEnvironment(process.env)
 const cfg = loadConfig(effectiveEnvironment)
+const programRoot = resolve(import.meta.dirname, '../..')
+if (managedRelease(programRoot)) {
+  if (command[0] === 'apply') requireMigrationWorkspace(programRoot)
+  installedRelease(programRoot, process.env.HGW_RELEASE_AUTHORITY)
+  requireMigrationDirectory(programRoot, cfg.deployMigrationsDir)
+}
 const databaseUrl = await databaseUrlFromFile(effectiveEnvironment)
 const pool = createPostgresPool(databaseUrl)
 const commands = createDeploymentCommands(cfg.pgDumpCommand, cfg.pgRestoreCommand, cfg.psqlCommand,

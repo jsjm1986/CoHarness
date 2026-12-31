@@ -21,7 +21,7 @@ import type {
   ConnectionHttpHandler,
   ConnectionRequestBoundary,
 } from '@deepseek-ai/dsh-client-connection'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-execution-authority'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { StreamPrincipalLeasePool, type StreamPrincipalRenewalConfig } from './stream-principal-leases.ts'
@@ -1109,6 +1109,25 @@ export class GatewayRuntime extends Service {
     const principal = this.current()
     if (principal === undefined) throw new Error('Gateway request principal is unavailable')
     return principal
+  }
+
+  /**
+   * Check the Gateway's permission for one forwarded change. Directory grants still apply.
+   * @param sessionId - Chat executing the tool.
+   * @param requestId - Inbox receipt from the current user message.
+   * @param content - Original blocks from that message.
+   * @returns Whether this exact delivery may request a workspace file change.
+   */
+  verifyWorkspaceWrite(sessionId: SessionId, requestId: string, content: UserMessage['content']): boolean {
+    const { runtimeId } = this.identity
+    if (!runtimeId || !/^thread-message-NEW_TASK-[0-9a-f]{64}$/u.test(requestId)) return false
+    const [header, body] = content
+    if (content.length !== 2 || header?.type !== 'text' || body?.type !== 'text') return false
+    const proof = /\nWorkspace-Write: ([A-Za-z0-9_-]{86})\nPayload:\n$/u.exec(header.text)
+    if (!proof?.[1]) return false
+    const signature = Buffer.from(proof[1], 'base64url')
+    const binding = ['dsh-workspace-write-v1', this.organization, runtimeId, sessionId, requestId, header.text.slice(0, proof.index), body.text]
+    return signature.toString('base64url') === proof[1] && verifySignature(null, Buffer.from(JSON.stringify(binding)), this.publicKey, signature)
   }
 
   /**

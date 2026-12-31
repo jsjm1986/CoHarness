@@ -1,2 +1,3 @@
 - text: Task from another chat Verify the deployment window
-- text: Message from another agent Approved for Friday
+- text: Reply from another chat Approved for Friday
+Error: A result needs no acknowledgement. Report it to the user and stop.

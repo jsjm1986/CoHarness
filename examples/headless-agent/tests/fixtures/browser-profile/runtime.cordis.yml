@@ -5,7 +5,13 @@
   inject: [sdkAppStartup, loader, browserProfiles]
 
 - insert:
+    - id: user-questions
+      name: '@deepseek-ai/dsh-user-questions'
+    - id: tool-ask-user
+      name: '@deepseek-ai/dsh-tool-ask-user'
     - id: browser-profile-fixture
       name: './plugin.mjs'
+    - id: browser-profile-gateway
+      name: '@deepseek-ai/dsh-browser-profile-gateway'
     - id: tool-browser-profile
       name: '@deepseek-ai/dsh-tool-browser-profile'

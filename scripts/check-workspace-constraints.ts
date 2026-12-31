@@ -19,6 +19,7 @@ import type { DshBundleManifest } from '../packages/util/package-manifest/src/ty
 import { OPTIONAL_BUNDLES, bundlePatchFiles } from '../packages/boot/app-boot/src/profile.ts'
 import { isPrivateWorkspaceDirectory } from './workspace-package-policy.ts'
 import { collectProjectReferenceFaceViolations } from './project-reference-faces.ts'
+import { collectLockOwnershipViolations } from './dependency-locks.ts'
 import { collectDependencyCohortViolations } from './verify-dependency-cohorts.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -696,6 +697,7 @@ export function main(): void {
   const errors = [
     ...checkRepositoryVersion(),
     ...collectDependencyCohortViolations(root),
+    ...collectLockOwnershipViolations(root, manifests),
     ...workspaceManifests().flatMap(checkWorkspaceManifest),
     ...checkWorkspaceProtocol(manifests),
     ...checkExperimentalDependencyIsolation(manifests),

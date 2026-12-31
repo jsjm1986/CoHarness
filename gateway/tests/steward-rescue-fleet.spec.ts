@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,7 +23,7 @@ it('renders three independent platform plans with one declared version and no li
   const plan = renderStewardRescueFleet(fleet)
   expect(plan.nodes.map(node => node.serviceName)).toEqual(['coharness-rescue-linux', 'coharness-rescue-mac', 'coharness-rescue-windows'])
   expect(plan.directoryHtml).toContain('IP 直连')
-  expect(plan.directoryHtml).toContain('隧道备用')
+  expect(plan.directoryHtml).toContain('备用入口 / Backup')
   expect(plan.directoryHtml).not.toContain('<script')
   expect(plan.directoryHtml.match(/rel="noopener noreferrer"/gu)).toHaveLength(4)
   expect(plan.directoryHtml).toContain("default-src 'none'")
@@ -75,4 +76,40 @@ it('runs the public fleet CLI, records its plan, and creates only a fresh owner-
     .toMatchFileSnapshot('./expected/steward-rescue-fleet.json')
   await expect(promisify(execFile)(process.execPath, args, options)).rejects.toThrow()
   expect(await readFile(directory, 'utf8')).toBe(result.directoryHtml)
+})
+
+it('publishes only named primary addresses in the bilingual HTTPS portal and protects existing files', async test => {
+  const root = await mkdtemp(join(tmpdir(), 'rescue-portal-cli-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'fleet.json'), directory = join(root, 'pages'), output = join(directory, 'index.html')
+  const publicName = 'Computer <script>private()</script>'
+  await writeFile(file, JSON.stringify({ ...fleet, nodes: [{ ...fleet.nodes[0], name: publicName }, ...fleet.nodes.slice(1)] }))
+  const run = (url: string) => promisify(execFile)(process.execPath, [
+    '--import', import.meta.resolve('tsx/esm'), join(import.meta.dirname, '../scripts/steward-rescue.ts'), file, '--portal', url, directory,
+  ], { signal: test.signal, env: { ...process.env, TSX_TSCONFIG_PATH: join(import.meta.dirname, '../tsconfig.run.json') } })
+  const portal = 'https://recovery.example.test/'
+  await expect(run(portal + '?token=private')).rejects.toThrow()
+  await expect(run(base.publicUrl)).rejects.toThrow('its own HTTPS origin')
+  await expect(run('https://linux.rescue.example.test/')).rejects.toThrow('its own HTTPS origin')
+  await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await run(portal)).stdout).toBe('')
+  const page = await readFile(output, 'utf8')
+  for (const { deployment } of fleet.nodes) expect(page).toContain(`href="${deployment.publicUrl}"`)
+  for (const value of [base.installationRoot, base.operatorHome, base.stateRoot, 'linux.rescue.example.test', fleet.release,
+    publicName, '<form', 'token=', 'localStorage']) expect(page).not.toContain(value)
+  expect(page).toContain('Computer &lt;script&gt;')
+  expect(page).toContain('救援中心')
+  expect(page).toContain('Recovery center')
+  expect(page).toContain("credentials:'omit'")
+  for (const tag of ['script', 'style']) {
+    const body = page.split(`<${tag}>`)[1]!.split(`</${tag}>`)[0]!
+    expect(page).toContain('sha256-' + createHash('sha256').update(body).digest('base64'))
+  }
+  const outage = await readFile(join(directory, 'unavailable.html'), 'utf8')
+  expect(outage).toContain('主站暂时无法访问')
+  expect(outage).toContain('Main site unavailable')
+  expect(outage).toContain(`href="${portal}" target="_blank" rel="noopener noreferrer"`)
+  expect(outage).not.toMatch(/fetch\(|location\.|http-equiv="refresh"|<form|192\.0\.2\./iu)
+  await expect(run(portal)).rejects.toThrow()
+  expect(await readFile(output, 'utf8')).toBe(page)
 })

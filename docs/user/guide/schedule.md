@@ -4,7 +4,7 @@ English | [中文](schedule.zh.md)
 
 ## Summary
 
-Create reminders in a conversation, then inspect active and inactive tasks and edit an active task's name, instruction, and run time from the Automation tasks page. Daily reminders follow a saved local time and time zone; fixed-rate reminders follow elapsed intervals. Delivered one-shot tasks remain available until you explicitly delete them.
+Create reminders in a conversation, then inspect active and inactive tasks and edit an active task's name, instruction, shared resources and run time from the Automation tasks page. Daily reminders follow a saved local time and time zone; fixed-rate reminders follow elapsed intervals. Delivered one-shot tasks remain available until you explicitly delete them.
 
 ## Table of Contents
 
@@ -24,6 +24,12 @@ The `standard`, `cordis`, and `ptc` presets declare the four reminder tools, so 
 Ask the model to create, list, edit, or delete reminders. It uses `schedule_create`, `schedule_list`, `schedule_update`, and `schedule_delete` (update changes one reminder in place and keeps its id and saved delivery records); the Automation tasks page's New action opens a New Session for a creation instead, with the request already written in its composer. Supported choices are a one-time delay in positive whole seconds, an absolute date and time, a fixed interval of at least one minute, a daily local time with an IANA time zone, a weekly local time with an IANA time zone and ISO weekdays from Monday 1 through Sunday 7, or a five-field cron expression with an explicit IANA time zone, stored in canonical form.
 
 For example, ask: “Remind me every day at 23:00 in Asia/Shanghai to check the weather.” Open Automation tasks and select the created reminder. Check that its frequency shows a daily rule and the requested zone, not Once. A one-time reminder does not become recurring after delivery.
+
+If two conversations use the same phone, ask each to reserve `phone:01` for its task. For existing tasks, enter the same name under **Rules → Shared resources** and save. Use a comma to list everything one task needs, such as `phone:01, camera:02`. Leave the field empty for independent work.
+
+Two tasks controlling different phones directly can use `phone:01` and `phone:02` in parallel. If both click through the same desktop, add `desktop:main` to both lists so they take turns using the mouse and keyboard.
+
+A task waits until it can use all its resources together. After the current turn and its tracked jobs finish, the next task takes over. On the same managed computer, use the same name and execution target across projects. A standalone Host coordinates its own tasks only. Different names, manual actions and detached processes can still interfere. Check the device state on handoff. Waiting and handoff use no chat rounds.
 
 <a id="manage-tasks"></a>
 ## Inspect and delete tasks
@@ -45,7 +51,7 @@ Choose Delete task and confirm to stop future delivery and remove the task from 
 <a id="edit-timing"></a>
 ## Edit an active task
 
-In Automation tasks, select an active task and open Rules to edit its name, instruction, and run time. Inactive tasks are read-only, and edits stay in a local draft until you choose Save changes. Editing keeps the task id, original conversation, latest delivery receipt, and all saved delivery records.
+In Automation tasks, select an active task and open Rules to edit its name, instruction, shared resources and run time. Inactive tasks are read-only, and edits stay in a local draft until you choose Save changes. Editing keeps the task id, original conversation, latest delivery receipt, and all saved delivery records.
 
 - Daily and Weekly: edit Time and Time zone; a weekly rule also toggles Weekday. A clock row shows whole seconds, an untouched row keeps a stored millisecond value for its submit, and the stored IANA zone is kept. A changed rule selects its first future occurrence using the DST rules below.
 - Every: choose Every N hours, Every N minutes, or Every N seconds and enter the quantity in the unit the row states; the smallest accepted interval is 1 hour, 1 minute, or 60 seconds for that unit, and the submitted interval is whole seconds. A changed interval starts from the Host's accepted-save time, with the first target one new interval later. Time zones do not affect this elapsed interval.

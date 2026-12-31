@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-thread-messaging/README.md
 document:
-  en: 16c943de166d9bf4208dd7d6e0d3b904cbc6250d
-  zh: b34da16dc31ecfc64e31c3977351657fedd6af2b
+  en: 1263c156d41e950c5ae86e8a934781c889724978
+  zh: 0dd112f6cb52224b0a94832bd73ff73ad7e5b0e0
 /:
   en: acda22ab0e22f8bf
   zh: 1880a7378b9d7e13
@@ -12,14 +12,14 @@ document:
   en: 19139730c6cae397
   zh: c423f3ab2c43185d
 /deepseek-ai-dsh-client-ui-thread-messaging/summary:
-  en: 8e0081b1fd0b6276
-  zh: 26fd2a49ff8a4afd
+  en: ef294a14a5214e11
+  zh: 8c6105d9af5f947a
 /deepseek-ai-dsh-client-ui-thread-messaging/table-of-contents:
   en: 76368b6b1da79c80
   zh: ddafa933c150c4d1
 /deepseek-ai-dsh-client-ui-thread-messaging/use-this-package:
-  en: d7a3a5e630ec1faf
-  zh: 67c6a3de53c98dad
+  en: a4f408bf7c695fd0
+  zh: 482a7f3dedc370b6
 /deepseek-ai-dsh-client-ui-thread-messaging/understand-the-implementation:
   en: aec69d4d1d6e41e9
   zh: bb4f7dda8163be65
@@ -30,8 +30,8 @@ document:
   en: ec2f7b21826f4323
   zh: d9885599dbfb5144
 /deepseek-ai-dsh-client-ui-thread-messaging/known-limitations-and-deferred-work:
-  en: f246d6c12b67d27a
-  zh: 001ad263b755d9d1
+  en: e1e8664688b6b97b
+  zh: bd4ad1fd7e1198dc
 /deepseek-ai-dsh-client-ui-thread-messaging/known-limitations-and-deferred-work/dev-note:
-  en: 78edba5ff904fee5
-  zh: 688bcb088c36b78d
+  en: 0a1d088db667b79d
+  zh: 6ce6f1199400188b

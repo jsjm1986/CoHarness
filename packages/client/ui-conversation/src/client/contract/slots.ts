@@ -152,11 +152,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       owner: ConversationHeaderLineageOwnerProps
     }
     /**
-     * Session metadata that reads as part of the title unit — the agent-preset
-     * suffix and peers — rendered inside the centered title cluster, after the
-     * breadcrumb strip and before the view tabs. Entries are text-weight by
-     * convention: the title is the header's one heavy element, and interactive
-     * controls belong to `…header.actions` or `…header.utilities`.
+     * Each registration folds as a unit, including text or sibling elements.
+     * To report activity, use a single root element with data-header-status
+     * set to running, approval, waiting (input) or failed. Plugins own
+     * rendering, actions and lifetime. Return null when inactive.
+     * Reserve negative order for activity and identity.
      */
     'conversation.session.header.titleMeta': { kind: 'list'; scope: 'session'; owner: ConversationHeaderActionOwnerProps }
     /**
@@ -967,6 +967,8 @@ export interface ConversationContentInputProps {
   headerLeading?: ReactNode
   /** Whether the shell is using the compact phone presenter. */
   compact?: boolean
+  /** Multiple panes use compact content controls even with a desktop header. */
+  multiplePanes?: boolean
   /** Whether the pane owns focus and global input gestures. */
   active?: boolean
   /** Whether this pane is rendered inside the multi-session Workbench. */
@@ -994,7 +996,7 @@ export type WorkbenchLayoutPreset = 'equal' | 'lead' | 'trail' | 'tabbed'
 export interface ConversationWorkbenchToolbarOwnerProps {
   /** DOM id of the host for the selected Session's header tools. */
   toolsHostId?: string | undefined
-  /** Fit the controls into an existing session title row. */
+  /** Show the selector in a desktop chat. An open workbench keeps its own toolbar at every width. */
   inline?: boolean
   /** Current viewport state, supplied as immutable render data. */
   viewport: ConversationViewportSnapshot

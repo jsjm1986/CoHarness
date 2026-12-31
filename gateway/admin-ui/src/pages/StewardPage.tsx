@@ -1,4 +1,5 @@
 /** Maintenance-space admission management: admin-layered grants, space state, and member table. */
+import { RescueCredentials } from './RescueCredentials.tsx'
 import { usePendingEdits } from '../pending-edits.tsx'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -25,20 +26,6 @@ import { adminLanguage, translateCopy, type CopyTranslate } from '../language.ts
 import { zh, en, type StewardCopyKey } from './steward.copy.ts'
 
 type PendingGrant = { entry: StewardAccessEntry; grant: boolean }
-
-const RUNTIME_TONE: Record<string, 'success' | 'info' | 'neutral' | 'danger'> = {
-  ready: 'success',
-  starting: 'info',
-  stopped: 'neutral',
-  error: 'danger',
-}
-
-const RUNTIME_LABEL: Record<string, StewardCopyKey> = {
-  ready: 'runtimeReady',
-  starting: 'runtimeStarting',
-  stopped: 'runtimeStopped',
-  error: 'runtimeError',
-}
 
 export function StewardPage() {
   const t = useMemo(() => translateCopy(adminLanguage(), { zh, en }), [])
@@ -126,13 +113,17 @@ export function StewardPage() {
               <Definition label={t('spaceName')}><span>{overview.space.name}</span></Definition>
               <Definition label={t('spacePath')}><span className="codeText">{overview.space.path}</span></Definition>
               <Definition label={t('spaceRuntime')}>
-                <StatusBadge tone={RUNTIME_TONE[overview.space.runtime] ?? 'neutral'}>
-                  {runtimeLabel(overview.space.runtime, t)}
+                <StatusBadge tone={overview.space.entryConfigured ? 'info' : 'neutral'}>
+                  {overview.space.entryConfigured ? t('entryConfigured') : t('entryMissing')}
                 </StatusBadge>
               </Definition>
             </dl>
           )}
       </Section>
+
+      {overview?.enabled && overview.space?.entryConfigured && !loading && !error && (
+        <RescueCredentials key={overview.rescue?.nodeId} entry={overview.rescue} t={t} />
+      )}
 
       <Section
         flush
@@ -192,11 +183,6 @@ export function StewardPage() {
       />
     </div>
   )
-}
-
-function runtimeLabel(runtime: string, t: CopyTranslate<StewardCopyKey>) {
-  const key = RUNTIME_LABEL[runtime]
-  return key === undefined ? runtime : t(key)
 }
 
 function admissionBadge(entry: StewardAccessEntry, t: CopyTranslate<StewardCopyKey>) {

@@ -177,6 +177,15 @@ export class GatewayPrincipalSigner {
   }
 
   /**
+   * Sign one password-confirmed operation for a rescue service's current challenge.
+   * @param approval - exact operation, HTTPS destination, local challenge and authenticated administrator.
+   * @returns a one-use assertion for the independent service, with no rescue key or password.
+   */
+  issueRescueApproval(approval: { action: 'view' | 'rotate'; origin: string; challenge: string; userId: number }): string {
+    return signedPayload({ ...approval, audience: 'coharness-rescue-v1', expiresAt: Date.now() + Math.min(this.ttlMs, 30_000) }, this.privateKey)
+  }
+
+  /**
    * Derive a probe-only key reproducible after a Gateway restart. The Ed25519
    * signature covers a separate domain and the unique digest of one launch.
    * @param credentialHash - SHA-256 hex digest of the generation's bearer.
@@ -194,6 +203,20 @@ export class GatewayPrincipalSigner {
    */
   chatReplyProof(binding: string): string {
     return sign(null, Buffer.from(JSON.stringify(['dsh-chat-reply-v1', this.organization, binding])),
+      this.privateKey).toString('base64url')
+  }
+
+  /**
+   * Bind an authorized change to one inbox delivery, including both text blocks.
+   * @param runtimeId - Stable destination Runtime.
+   * @param sessionId - Destination chat.
+   * @param requestId - Durable inbox receipt.
+   * @param instruction - Full routing instructions before the proof.
+   * @param message - Exact task submitted for delivery.
+   * @returns A proof distinct from reply and round permissions.
+   */
+  workspaceWriteProof(runtimeId: RuntimeId, sessionId: string, requestId: string, instruction: string, message: string): string {
+    return sign(null, Buffer.from(JSON.stringify(['dsh-workspace-write-v1', this.organization, runtimeId, sessionId, requestId, instruction, message])),
       this.privateKey).toString('base64url')
   }
 

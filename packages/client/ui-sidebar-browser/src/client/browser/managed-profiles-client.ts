@@ -5,6 +5,8 @@
  * @module
  */
 
+import { parseClientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
+
 /** Browser engine tier selectable for a managed profile. */
 export type ManagedBrowserEngineKind = 'chromium_lite' | 'chromium_headed_vnc' | 'camoucat_vnc' | 'fingerprint_chromium_vnc'
 
@@ -73,7 +75,7 @@ export interface ManagedBrowserLease {
 /** One authorized managed browser profile shown in the right-sidebar switcher. */
 export interface ManagedBrowserProfileItem {
   readonly id: string
-  readonly scope: 'system' | 'user'
+  readonly scope: 'system' | 'user' | 'temporary'
   readonly sourceKind: 'managed' | 'mounted_host_profile'
   readonly engineKind?: ManagedBrowserEngineKind
   readonly policy?: { readonly disableDevtools: boolean }
@@ -93,6 +95,7 @@ export interface ManagedBrowserProfileItem {
   readonly allowAgentUse?: boolean
   readonly callerHoldsLease?: boolean
   readonly callerQueuePosition?: number | null
+  readonly callerAgentQueueId?: string
 }
 
 /** Result of listing authorized managed browser profiles for the active session. */
@@ -100,6 +103,7 @@ export interface ManagedBrowserProfileList {
   readonly items: readonly ManagedBrowserProfileItem[]
   readonly engineAvailable: boolean
   readonly canCreatePersonal: boolean
+  readonly temporaryAvailable?: boolean
 }
 
 /** Result of attempting to acquire or reuse an exclusive lease on a profile. */
@@ -118,7 +122,10 @@ export type ManagedLeaseAcquireResponse =
   }
   | {
     readonly status: 'queued'
+    /** Older Gateways omit ticket ownership. Unmounting then leaves the wait in place. */
+    readonly reused?: boolean
     readonly queueId: string
+    readonly requestedControl: 'human' | 'agent'
     readonly position: number
     readonly aheadCount: number
     readonly holderUsername: string | null
@@ -166,15 +173,24 @@ export function formatFingerprintGeometry(fp: ManagedFingerprintView): string {
     + ` · ${fp.hardwareConcurrency}c / ${fp.deviceMemory}GiB · ${fp.webrtcPolicy}`
 }
 
-function scopedAccountUrl(pathname: string, extraParams: Record<string, string> = {}): string {
+function scopedAccountUrl(pathname: string, sessionKey?: string, list = false): string {
   const params = new URLSearchParams()
   const current = new URLSearchParams(window.location.search)
   for (const key of ['dshTarget', 'dshRuntime', 'dshNode']) {
     const val = current.get(key)
     if (val) params.set(key, val)
   }
-  for (const [k, v] of Object.entries(extraParams)) {
-    params.set(k, v)
+  if (sessionKey !== undefined) {
+    const address = parseClientSessionKey(sessionKey)
+    if (address) {
+      const { runtime } = address
+      params.set('dshTarget', runtime.kind === 'personal' ? 'personal' : 'project:' + String(runtime.projectId))
+      if (runtime.runtimeId) {
+        params.set('dshRuntime', runtime.runtimeId)
+        params.delete('dshNode')
+      }
+    }
+    if (list) params.set('sessionId', address?.sessionId ?? sessionKey)
   }
   const qs = params.toString()
   return qs ? `${pathname}?${qs}` : pathname
@@ -201,7 +217,7 @@ async function fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
       : typeof rec?.error === 'string'
         ? rec.error
         : `HTTP ${response.status}`
-    throw new Error(msg)
+    throw Object.assign(new Error(msg), { status: response.status })
   }
   return parsed as T
 }
@@ -219,7 +235,7 @@ export async function listManagedBrowserProfiles(
 ): Promise<ManagedBrowserProfileList | null> {
   if (isExternalShareView()) return null
   try {
-    const url = scopedAccountUrl('/account/api/browser-profiles', { sessionId })
+    const url = scopedAccountUrl('/account/api/browser-profiles', sessionId, true)
     const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...(signal ? { signal } : {}) })
     if (!res.ok) return null
     const data = await res.json() as Partial<ManagedBrowserProfileList>
@@ -228,6 +244,7 @@ export async function listManagedBrowserProfiles(
       items: data.items,
       engineAvailable: data.engineAvailable === true,
       canCreatePersonal: data.canCreatePersonal === true,
+      temporaryAvailable: data.temporaryAvailable === true,
     }
   } catch {
     return null
@@ -302,27 +319,37 @@ export function deletePersonalBrowserProfile(profileId: string): Promise<{ reado
   })
 }
 
+// Account routes select the Runtime separately. Host tools and the sidebar must send the same durable Session ID.
+function postSession<T>(path: string, sessionKey: string, payload: object): Promise<T> {
+  const sessionId = parseClientSessionKey(sessionKey)?.sessionId ?? sessionKey
+  return fetchJson(scopedAccountUrl(path, sessionKey), {
+    method: 'POST',
+    body: JSON.stringify({ sessionId, ...payload }),
+  })
+}
+
 /**
  * Acquire or reuse the exclusive lease for one profile and obtain a one-time Screencast WS path.
- * @param profileId - target browser profile UUID.
+ * @param profileId - target profile UUID or `temporary` for this session.
  * @param sessionId - active conversation session identifier.
  * @param controlOwner - requested initial control owner.
+ * @param queueId - refresh only this live wait, without joining a replacement queue.
+ * @param leaseId - reconnect only the lease displayed by this viewer, without acquiring a new one.
  * @returns acquired lease with one-time WS stream path or FIFO queue position.
  */
 export function acquireManagedBrowserLease(
   profileId: string,
   sessionId: string,
   controlOwner: 'human' | 'agent' = 'human',
+  queueId?: string,
+  leaseId?: string,
 ): Promise<ManagedLeaseAcquireResponse> {
-  return fetchJson(scopedAccountUrl(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/lease/acquire`), {
-    method: 'POST',
-    body: JSON.stringify({ sessionId, controlOwner }),
-  })
+  return postSession(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/lease/acquire`, sessionId, { controlOwner, queueId, leaseId })
 }
 
 /**
  * Hand off control between human and Agent on an already-held lease.
- * @param profileId - target browser profile UUID.
+ * @param profileId - target profile UUID or `temporary` for this session.
  * @param sessionId - active conversation session identifier.
  * @param controlOwner - next active controller.
  * @param reason - optional handoff explanation.
@@ -336,15 +363,12 @@ export function handoffManagedBrowserLease(
   reason?: string,
   leaseId?: string,
 ): Promise<{ readonly lease: ManagedBrowserLease }> {
-  return fetchJson(scopedAccountUrl(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/lease/handoff`), {
-    method: 'POST',
-    body: JSON.stringify({ sessionId, controlOwner, leaseId, ...(reason ? { reason } : {}) }),
-  })
+  return postSession(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/lease/handoff`, sessionId, { controlOwner, leaseId, ...(reason ? { reason } : {}) })
 }
 
 /**
  * Release the caller's active lease on a managed browser profile.
- * @param profileId - target browser profile UUID.
+ * @param profileId - target profile UUID or `temporary` for this session.
  * @param sessionId - active conversation session identifier.
  * @param leaseId - The lease shown in this window. Omit only when releasing by session.
  * @returns released lease ID or null if not held.
@@ -354,26 +378,20 @@ export function releaseManagedBrowserLease(
   sessionId: string,
   leaseId?: string,
 ): Promise<{ readonly releasedLeaseId: string | null }> {
-  return fetchJson(scopedAccountUrl(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/lease/release`), {
-    method: 'POST',
-    body: JSON.stringify({ sessionId, leaseId }),
-  })
+  return postSession(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/lease/release`, sessionId, { leaseId })
 }
 
 /**
  * Leave the wait queue for a managed browser profile.
- * @param profileId - target browser profile UUID.
+ * @param profileId - target profile UUID or `temporary` for this session.
  * @param sessionId - active conversation session identifier.
  * @param queueId - Limit cancellation to this waiting entry when supplied.
- * @returns Whether cancellation succeeded or the caller already holds the promoted lease.
+ * @returns Whether cancellation succeeded and, on promotion, the active lease of this caller's exact ticket.
  */
 export function cancelManagedBrowserQueue(
   profileId: string,
   sessionId: string,
   queueId?: string,
-): Promise<{ readonly cancelled: boolean; readonly promoted: boolean }> {
-  return fetchJson(scopedAccountUrl(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/queue/cancel`), {
-    method: 'POST',
-    body: JSON.stringify({ sessionId, queueId }),
-  })
+): Promise<{ readonly cancelled: boolean; readonly promoted: boolean; readonly promotedLeaseId?: string }> {
+  return postSession(`/account/api/browser-profiles/${encodeURIComponent(profileId)}/queue/cancel`, sessionId, { queueId })
 }

@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/browser-use.md
 document:
-  en: 6b7c3f759f04a344ac418779b0adbc9c3fb32ed3
-  zh: 7364a4b11d4e874ed0ee72320c608a0a89af905f
+  en: 53d9c3885cf3b5d67a9020bf0b4260d4a6517acc
+  zh: 4992e19bf226268b4a5513e93a3a05aca8076f5e
 /browser-use:
-  en: c4c91e07977a0d7b
-  zh: ae7bf1da6f4019a5
+  en: 199db96cff809546
+  zh: 3379ccfaa3a61682
 /browser-use/choose-a-provider:
   en: 1e8ff2e03064fcff
   zh: d7164f738e5b4c5c

@@ -193,6 +193,7 @@ export interface FilesInjected {
   /** Download one regular file from the Session workspace. */
   readonly downloadFile?: (path: string) => Promise<void>
   /** Open the global Save to My Documents dialog for one file in this workspace. */
+  readonly shareFile?: (path: string) => void
   readonly saveFileToDocuments?: (path: string) => void
   /** Upload one or more local files into a directory in this workspace. */
   readonly uploadFiles?: (directoryPath: string, files: readonly File[], signal: AbortSignal) => Promise<void>
@@ -201,6 +202,9 @@ export interface FilesInjected {
 /** Optional file-transfer callbacks bound per Session. */
 export interface FilesTransferActions {
   readonly downloadFile?: (sessionId: SessionId, path: string) => Promise<void>
+  readonly canDownload?: () => boolean
+  readonly canShare?: () => boolean
+  readonly shareFile?: (sessionId: SessionId, path: string) => void
   readonly saveFileToDocuments?: (sessionId: SessionId, path: string) => void
   readonly uploadFiles?: (sessionId: SessionId, directoryPath: string, files: readonly File[], signal: AbortSignal) => Promise<void>
 }
@@ -283,7 +287,8 @@ export function filesFace(
         else parent?.expand(path, next)
         actions.toggled(tabId, path)
       },
-      ...(downloadFile === undefined ? {} : { downloadFile: path => downloadFile(sessionId, path) }),
+      ...(downloadFile === undefined || transfer?.canDownload?.() === false ? {} : { downloadFile: path => downloadFile(sessionId, path) }),
+      ...(transfer?.canShare?.() ? { shareFile: (path: string) => { transfer.shareFile?.(sessionId, path) } } : {}),
       ...(saveFileToDocuments === undefined
         ? {}
         : { saveFileToDocuments: (path) => { saveFileToDocuments(sessionId, path) } }),

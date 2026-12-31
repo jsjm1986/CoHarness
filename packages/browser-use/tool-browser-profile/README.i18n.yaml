@@ -3,38 +3,53 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/browser-use/tool-browser-profile/README.md
 document:
-  en: 88db317c81865d466bf2ebc78175d1e1ed9ddab8
-  zh: 3a7f79af835ba1da691026a8eaa1e7fbe84d2d6e
+  en: c9915c7ab62beadc4b742be599e60f2c1f9465e6
+  zh: 5560750b600858bee13a20bd49e62ec9d0c845dd
 /:
-  en: fcb146dd62988567
-  zh: 93781f36e9ec81ec
+  en: 96ba2b2579146ee9
+  zh: 2e18f772f46d0ad4
 /deepseek-ai-dsh-tool-browser-profile:
   en: a4cbe1aa7c51fe8d
   zh: 02a9c24239be9969
 /deepseek-ai-dsh-tool-browser-profile/summary:
-  en: 19ca836d2648a427
-  zh: b54e29692f3a478d
+  en: 96c3911a3464712e
+  zh: 2a916f45ea37eee3
 /deepseek-ai-dsh-tool-browser-profile/table-of-contents:
   en: d152484eb41ac6b4
   zh: 1caebc9485c1280c
 /deepseek-ai-dsh-tool-browser-profile/use-this-package:
-  en: af5ff4f69e2c86d7
-  zh: d58773274068ab8c
+  en: 53f1fe48156b8cc2
+  zh: 1b15bbbceae330ec
 /deepseek-ai-dsh-tool-browser-profile/understand-the-implementation:
-  en: 0cff8856fb2cb131
-  zh: 497e50ae9beb93bf
+  en: ac962459f2df46b9
+  zh: 072623bfb1113539
 /deepseek-ai-dsh-tool-browser-profile/further-exploration:
   en: 8c70ff14ecd11aa4
   zh: 9b58e4f8d1e192dd
 /deepseek-ai-dsh-tool-browser-profile/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
+/deepseek-ai-dsh-tool-browser-profile/model-experience/system-prompt:
+  en: cf78b9dd5596495f
+  zh: bd44560f8c2435e8
+/deepseek-ai-dsh-tool-browser-profile/model-experience/system-prompt/what-the-model-sees:
+  en: 8accca4771f1ab78
+  zh: 5fe9b921a2ab1635
+/deepseek-ai-dsh-tool-browser-profile/model-experience/system-prompt/what-the-model-sees/browser-and-desktop-guidance:
+  en: 9144e4f9a29606c9
+  zh: 8c84828cc318b61f
+/deepseek-ai-dsh-tool-browser-profile/model-experience/system-prompt/token-effect:
+  en: 3eddfb1bc47bc534
+  zh: aa5ed6018d79cccc
+/deepseek-ai-dsh-tool-browser-profile/model-experience/system-prompt/kv-cache-effect:
+  en: db4df94e5f97abe9
+  zh: 19a7f1139d48f3dd
 /deepseek-ai-dsh-tool-browser-profile/model-experience/tool-schema:
   en: e4c7376d4f29dbd5
   zh: 6b7a9eaf69c9ea53
 /deepseek-ai-dsh-tool-browser-profile/model-experience/tool-schema/what-the-model-sees:
-  en: 337991ead0faf16f
-  zh: 59668d20fce818c1
+  en: 4981d587878a3cb0
+  zh: ceb8c55be32f6b5f
 /deepseek-ai-dsh-tool-browser-profile/model-experience/tool-schema/token-effect:
   en: c8f2cdc2dca9dc6d
   zh: a6d62e4147c44d23
@@ -45,11 +60,11 @@ document:
   en: 9717b983b6a857e3
   zh: 611a2dadf7c0c706
 /deepseek-ai-dsh-tool-browser-profile/model-experience/tool-call-history-and-result/what-the-model-sees:
-  en: 3c8f94fb7384d0f7
-  zh: 0b3db154dcb49d47
+  en: ff41eca494917419
+  zh: 42f9d878d7d96c56
 /deepseek-ai-dsh-tool-browser-profile/model-experience/tool-call-history-and-result/token-effect:
-  en: f9b5f9351ca1a8f4
-  zh: a9b46e6ec38c0345
+  en: c0ef63b83c4021f6
+  zh: 7037467f7a230c9e
 /deepseek-ai-dsh-tool-browser-profile/model-experience/tool-call-history-and-result/kv-cache-effect:
   en: 7db78c868924d214
   zh: 6fd337fcc9c63487

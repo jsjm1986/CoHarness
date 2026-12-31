@@ -67,6 +67,7 @@ export class PostgresRuntimeCatalog {
   /**
    * @param context - authenticated organization and local Gateway node.
    * @param limits - deployment-validated row and complete-response byte limits.
+   * @param entryNodeId - entry computer for topology filtering.
    */
   constructor(private readonly context: Pick<PostgresRuntimeContext, 'organizationId' | 'nodeId'> & { pool: Queryable },
     private readonly limits: RuntimeCatalogLimits, private readonly entryNodeId?: RuntimeNodeId) {}
@@ -235,10 +236,8 @@ export class PostgresRuntimeCatalog {
         AND ($7::text IS NULL OR (r.owner_kind=$7 AND COALESCE(u.public_id,p.public_id)=$8::bigint))
         AND ($3='admin' OR harness.computer_use_allowed(r.organization_id,a.id,r.node_id))
         AND ((u.id IS NOT NULL AND owner_membership.user_id IS NOT NULL AND ($3='admin' OR u.id=a.id))
-          OR (p.id IS NOT NULL AND ($3='admin' OR (
-            (p.kind<>'steward' AND (a.role='admin' OR pm.user_id IS NOT NULL))
-            OR (p.kind='steward' AND a.role='admin' AND EXISTS(SELECT 1 FROM harness.steward_access_policies sp
-              WHERE sp.organization_id=r.organization_id AND sp.user_id=a.id AND sp.node_id=r.node_id AND sp.enabled))))))
+          OR (p.id IS NOT NULL AND ($3='admin' OR
+            (p.kind<>'steward' AND (a.role='admin' OR pm.user_id IS NOT NULL)))))
       ORDER BY landing_node,landing_storage,landing_created_at,r.id LIMIT $5
     ) SELECT EXISTS(SELECT 1 FROM actor) authorized,
       COALESCE((SELECT jsonb_agg(to_jsonb(entries) ORDER BY landing_node,landing_storage,landing_created_at,id) FROM entries),'[]'::jsonb) entries`,

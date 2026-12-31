@@ -204,7 +204,7 @@ export function apply(ctx: ClientContext): void {
           if (!cwd) throw new Error('Session workspace is unavailable')
           await ctx.workspaces.openPath(resolveWorkspacePath(cwd, workspacePathForResource(cwd, request.path)), null, action)
         },
-        ...(connection === undefined ? {} : {
+        ...(connection === undefined || ctx.get('deploymentContext')?.getSnapshot().context?.allowDownloads === false ? {} : {
           downloadFile: async (request) => {
             const outcome = await downloadWorkspaceFile(connection, request.sessionId, request.path, {
               target: request.runtimeTarget,
@@ -212,6 +212,11 @@ export function apply(ctx: ClientContext): void {
             return outcome.ok
           },
         }),
+        ...(ctx.get('artifactShare')?.available() ? {
+          shareArtifact: (request: WorkspaceResourceOpenRequest) => {
+            ctx.get('artifactShare')?.open({ kind: 'workspace-file', sessionId: request.sessionId, path: request.path, runtimeTarget: request.runtimeTarget })
+          },
+        } : {}),
         ...(ctx.get('userDocSave') === undefined ? {} : {
           saveToDocuments: (request) => {
             ctx.get('userDocSave')?.open({
@@ -510,6 +515,11 @@ export function apply(ctx: ClientContext): void {
           },
         }),
         ...(ctx.get('userDocSave') === undefined ? {} : {
+          ...(ctx.get('artifactShare')?.available() ? {
+            shareWorkspaceFile: (owner: WorkspaceBrowserOwner, entry: import('@deepseek-ai/dsh-api-remotes/client').WorkspaceFileEntry) => {
+              ctx.get('artifactShare')?.open({ kind: 'workspace-file', sessionId: owner.sessionId, path: entry.path, runtimeTarget: owner.runtimeTarget })
+            },
+          } : {}),
           saveWorkspaceFileToDocuments: (owner: WorkspaceBrowserOwner, entry: import('@deepseek-ai/dsh-api-remotes/client').WorkspaceFileEntry) => {
             ctx.get('userDocSave')?.open({
               kind: 'workspace-file',

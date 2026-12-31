@@ -64,6 +64,12 @@ export interface ConnectionRequestBoundary {
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
+     * Bind browser cookies to a local deployment's current credential generation.
+     * @mode bail
+     * @returns a stable generation identifier or undefined for normal cookie lifetime.
+     */
+    'connection/browser-cookie-scope'(): string | undefined
+    /**
      * Wrap an accepted Connection request before any RPC dispatch or event-stream opening.
      * Listeners must call `next()` so later authentication and request-context plugins run.
      * @param request - request kind and immutable-at-entry HTTP headers.
@@ -310,7 +316,8 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
   // silently authorizing its hostname prefix at request time.
   for (const entry of trustedHosts) assertTrustedAuthority(entry)
   assertImageBodyCapacity(ctx, maxRequestBodyBytes)
-  const browserAuth = await BrowserAuth.create(hostLaunchAuthority(ctx), ctx.credentials, cookieMaxAgeDays)
+  const browserAuth = await BrowserAuth.create(hostLaunchAuthority(ctx), ctx.credentials, cookieMaxAgeDays,
+    () => ctx.bail('connection/browser-cookie-scope'))
   // Bind each accepted request's interaction scope before any downstream
   // waterfall listener or dispatch runs: the same propagation point
   // request-context plugins use, so API handlers read the admitted mode

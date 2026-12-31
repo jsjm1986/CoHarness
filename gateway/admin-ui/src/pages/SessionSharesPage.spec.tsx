@@ -16,6 +16,7 @@ vi.mock('../api.ts', async (importOriginal) => {
 
 const samplePolicy: api.AdminSessionSharePolicy = {
   enabled: true,
+  allowDownloads: true,
   allowGuestLinks: true,
   allowPersonalShares: true,
   allowRwShares: true,
@@ -78,11 +79,13 @@ describe('SessionSharesPage', () => {
     expect(await screen.findByText('线上发布检查')).toBeTruthy()
     expect(screen.getByText(/林工/)).toBeTruthy()
 
+    await userEvent.click(screen.getByRole('checkbox', { name: /允许文件下载/ }))
     await userEvent.click(screen.getByRole('checkbox', { name: /允许对话协作/ }))
     await userEvent.click(screen.getByRole('button', { name: '保存策略' }))
     expect(api.updateAdminSessionSharePolicy).toHaveBeenCalledWith(expect.objectContaining({
       enabled: true,
       expectedUpdatedAt: null,
+      allowDownloads: false,
       allowRwShares: false,
     }))
     expect(await screen.findByRole('status')).toBeTruthy()
@@ -91,6 +94,25 @@ describe('SessionSharesPage', () => {
     const dialog = screen.getByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: '确认强制撤销' }))
     expect(api.revokeAdminSessionShare).toHaveBeenCalledWith(sampleShare.id)
+  })
+
+  it('distinguishes conversation entries from file visits and shows each link’s update status', async () => {
+    const file: api.AdminArtifactShare = {
+      id: 'report', filename: 'report.html', revision: 3, publisher: 'lin', recipient: null, audience: 'guest',
+      protected: false, downloadable: false, expiresAt: sampleShare.expiresAt, accessCount: 6,
+      revokedAt: null, active: true, following: true, syncIssue: null,
+    }
+    vi.mocked(api.listAdminSessionShares).mockResolvedValue({
+      policy: samplePolicy, items: [sampleShare],
+      artifacts: [file, { ...file, id: 'approved', following: false }, { ...file, id: 'offline', syncIssue: 'retry' },
+        { ...file, id: 'removed', following: false, syncIssue: 'missing' }],
+    })
+    render(<SessionSharesPage />)
+    expect(await screen.findByText(/进入对话 3 次/)).toBeTruthy()
+    expect(screen.getByText('已登记访客（含口令）')).toBeTruthy()
+    for (const status of ['跟随源文件更新', '固定版本', '同步延迟', '源文件已变更，停止同步']) {
+      expect(screen.getByText(status)).toBeTruthy()
+    }
   })
 
   it('renders the empty state instead of crashing when the wire items key is missing or not an array', async () => {

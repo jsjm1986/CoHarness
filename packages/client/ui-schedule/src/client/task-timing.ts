@@ -40,6 +40,7 @@ export function timingSnapshot(record: ScheduleRecord): ScheduleRecord {
     id: record.id,
     title: record.title,
     prompt: record.prompt,
+    ...record.resources === undefined ? {} : { resources: [...record.resources] },
     scheduledAt: record.scheduledAt,
   }
   switch (record.kind) {

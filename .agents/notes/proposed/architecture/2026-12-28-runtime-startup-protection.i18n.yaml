@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for 2026-12-28-runtime-startup-protection.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-12-28-runtime-startup-protection.md
+document:
+  en: 8f82b27508ba8d554b42ac27379081ea7192db87
+  zh: 262ca54f0d34c9f20a5a0b26324364ce36411778
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes:
+  en: da60295326ef38d7
+  zh: 9a23afe46d73dc64
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/problem:
+  en: bc80900f3f3722f1
+  zh: 760d319ad5591961
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/proposal:
+  en: c3ba6252bf0dc84f
+  zh: d77f25dcc7f66649
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/protection-plugin-and-existing-executors:
+  en: 74e2d4bd9848b14d
+  zh: 63111762bb9d10bb
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/existing-recovery-coverage:
+  en: d2e8588b02604701
+  zh: 1367450e86170d0d
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/minimum-recovery-record:
+  en: 99c40201f6cdb35a
+  zh: 615cbb7fa9207c61
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/from-change-to-confirmation:
+  en: dc868fa8824c7166
+  zh: 25c20d6411c22d80
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/three-integration-points:
+  en: 9ad508250bea87bd
+  zh: fcd637b8edd781a4
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/keeping-working-services-available-under-disk-pressure:
+  en: 06f3876727c852ae
+  zh: bfc74364c5c6691e
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/who-can-undo-which-change:
+  en: 956f1fc39ca21c15
+  zh: 049c405c2bf1da08
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/handling-failures:
+  en: fbf19b6b4c4039aa
+  zh: 346fa8a3221ee7cd
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/from-failure-to-administrator-confirmation:
+  en: 6ca9352e80cae6fc
+  zh: d566095c2e037a35
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/how-steward-assists:
+  en: 1bfcf153348267b6
+  zh: ed1a0fe5437992c6
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/phase-one-delivery-order:
+  en: a78a58bc8bf16742
+  zh: 8227093d70f38b0c
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/alternatives-considered:
+  en: 828dc287b23b297f
+  zh: db01271448ea947c
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/acceptance-criteria:
+  en: 14616245dbe06151
+  zh: e99ffb7067997e3b
+/agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/risks:
+  en: c63171a1280a326f
+  zh: eeacb47ae1593adf

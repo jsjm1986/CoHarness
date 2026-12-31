@@ -15,6 +15,8 @@ export interface ClientDeploymentContext {
   scope: 'local' | 'organization'
   role: 'standalone' | 'primary' | 'computer'
   refreshAfterMs: number
+  allowDownloads?: boolean
+  allowSharing?: boolean
   legacyMigrationRequired: boolean
 }
 /** Stable presentation state; current views survive transient policy-read failures. */
@@ -51,6 +53,8 @@ function parse(value: unknown): ClientDeploymentContext {
   return { mode: row.mode, revision: row.revision, entry: node(row.entry),
     primary: primary === null ? null : { ...primary, origin: primary.origin as string }, scope: row.scope,
     role: row.role as ClientDeploymentContext['role'], refreshAfterMs: row.refreshAfterMs,
+    ...(typeof row.allowDownloads === 'boolean' ? { allowDownloads: row.allowDownloads } : {}),
+    ...(typeof row.allowSharing === 'boolean' ? { allowSharing: row.allowSharing } : {}),
     legacyMigrationRequired: row.legacyMigrationRequired }
 }
 

@@ -3,7 +3,7 @@ import {
   ChartNoAxesCombined,
   Ellipsis,
   Archive,
-  FileText,
+  FileText, FileDown,
   FolderKanban,
   Globe,
   LogOut,
@@ -18,7 +18,7 @@ import {
   Share2,
   ShieldCheck,
   Sparkles,
-  Users,
+  Users, UserRoundCheck,
   Webhook,
   type LucideIcon,
 } from 'lucide-react'
@@ -37,6 +37,8 @@ import { PendingEditsProvider, useProtectedNavigation } from './pending-edits.ts
 import { zh as computerZh, en as computerEn } from './computer.copy.ts'
 
 const ArchivesPage = lazyPage(async () => ({ default: (await import('./pages/ArchivesPage.tsx')).ArchivesPage }))
+const DownloadsPage = lazyPage(async () => ({ default: (await import('./pages/DownloadsPage.tsx')).DownloadsPage }))
+const ExternalUsersPage = lazyPage(async () => ({ default: (await import('./pages/ExternalUsersPage.tsx')).ExternalUsersPage }))
 const SessionSharesPage = lazyPage(async () => ({ default: (await import('./pages/SessionSharesPage.tsx')).SessionSharesPage }))
 const BrowserProfilesPage = lazyPage(async () => ({ default: (await import('./pages/BrowserProfilesPage.tsx')).BrowserProfilesPage }))
 const AuditPage = lazyPage(async () => ({ default: (await import('./pages/AuditPage.tsx')).AuditPage }))
@@ -173,6 +175,8 @@ const ADMIN_PAGES: RouteObject[] = [
   { path: 'usage', element: <UsagePage /> },
   { path: 'documents', element: <DocumentsPage /> },
   { path: 'archives', element: <ArchivesPage /> },
+  { path: 'file-downloads', element: <DownloadsPage /> },
+  { path: 'external-users', element: <ExternalUsersPage /> },
   { path: 'session-shares', element: <SessionSharesPage /> },
   { path: 'browser-profiles', element: <BrowserProfilesPage /> },
   { path: 'terminals', element: <TerminalsPage /> },
@@ -202,6 +206,8 @@ const NAV_ITEMS: Array<{ to: string; labelKey: ChromeCopyKey; icon: LucideIcon; 
   { to: '/usage', labelKey: 'navUsage', icon: ChartNoAxesCombined },
   { to: '/documents', labelKey: 'navDocuments', icon: FileText },
   { to: '/archives', labelKey: 'navArchives', icon: Archive },
+  { to: '/file-downloads', labelKey: 'navDownloads', icon: FileDown },
+  { to: '/external-users', labelKey: 'navExternalUsers', icon: UserRoundCheck },
   { to: '/session-shares', labelKey: 'navSessionShares', icon: Share2 },
   { to: '/browser-profiles', labelKey: 'navBrowserProfiles', icon: Globe },
   { to: '/terminals', labelKey: 'navTerminals', icon: Terminal },

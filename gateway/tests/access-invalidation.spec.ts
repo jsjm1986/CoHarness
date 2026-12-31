@@ -1,3 +1,4 @@
+import { registerVisitor } from './link-visitor.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -348,7 +349,7 @@ describePg('cross-Gateway access invalidation', () => {
       runtimeId: rows[0]!.runtime_id, runtimeKind: 'project', sessionId: randomUUID(), projectId: f.project.id,
       audience: 'guest', mode: 'ro', ttlSeconds: 3600,
     })
-    const guest = await shares.redeemGuest(created.token, { guestName: 'Reviewer' })
+    const guest = await shares.redeemGuest(created.token, { visitor: (await registerVisitor(first.owner)).visitor })
     const cookie = SHARE_COOKIE + '=' + guest.cookieToken
     const selector = '?dshShare=' + created.share.id
     const watching = await f.socket(second, cookie, selector)

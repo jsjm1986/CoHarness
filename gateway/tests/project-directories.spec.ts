@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -37,7 +37,198 @@ function localFixture() {
   return { root, browse, cfg, usersRoot }
 }
 
+function stewardDirectories() {
+  const root = mkdtempSync(join(tmpdir(), 'hgw-steward-paths-'))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const imports = join(root, 'imports')
+  const parent = join(imports, 'team')
+  const source = join(parent, 'checkout')
+  const child = join(source, 'gateway')
+  const sibling = join(parent, 'checkout-copy')
+  const alias = join(parent, 'alias')
+  mkdirSync(child, { recursive: true })
+  mkdirSync(sibling)
+  symlinkSync(source, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const env = {
+    HGW_STEWARD: 'on', HGW_STEWARD_ROOT: join(root, 'steward'),
+    HGW_PROJECT_PATH_ROOTS: imports, HGW_DSH_REPO_ROOT: join(root, 'release'),
+  }
+  return { root, imports, parent, source, child, sibling, alias, env }
+}
+
+describe('explicit project reservations', () => {
+  it.each(['on', 'off'])('reserves the source without Git or a read grant with Steward %s', enabled => {
+    const { root, parent, source, child, alias, sibling, env } = stewardDirectories()
+    const cfg = testConfig(root, {
+      ...env, HGW_STEWARD: enabled, HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([alias]),
+    })
+    expect(cfg.steward.sourcePath).toBe('')
+    expect(cfg.steward.readRoots).toEqual([])
+    const listing = listProjectDirectories(cfg, parent)
+    expect(listing.selectable).toBe(false)
+    expect(listing.entries.map(entry => entry.path)).toEqual([realpathSync(sibling)])
+    for (const path of [source, child, alias]) {
+      expect(() => listProjectDirectories(cfg, path)).toThrow('project-directory-path-reserved')
+    }
+    for (const path of [parent, source, child]) {
+      expect(() => assertProjectImportPathAllowed(cfg, realpathSync(path))).toThrow('project-path-reserved')
+    }
+    expect(listProjectDirectories(cfg, sibling).selectable).toBe(true)
+    expect(validateProjectRuntimePath(cfg, source)).toBe(realpathSync(source))
+  })
+
+  it('matches the host directory spelling without merging distinct case-sensitive projects', () => {
+    const { root, parent, source, env } = stewardDirectories()
+    const variant = join(parent, 'CHECKOUT')
+    const sameDirectory = existsSync(variant)
+    if (!sameDirectory) mkdirSync(variant)
+    for (const settings of [{ HGW_STEWARD_SOURCE: source }, { HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([source]) }]) {
+      const cfg = testConfig(root, { ...env, ...settings })
+      const submit = () => assertProjectImportPathAllowed(cfg, realpathSync(variant))
+      if (sameDirectory) {
+        expect(() => listProjectDirectories(cfg, variant)).toThrow('project-directory-path-reserved')
+        expect(submit).toThrow('project-path-reserved')
+      } else {
+        expect(listProjectDirectories(cfg, variant).selectable).toBe(true)
+        expect(submit).not.toThrow()
+      }
+    }
+  })
+
+  it('reserves the union of the Git source and explicit roots without widening the Steward exception', () => {
+    const { root, source, sibling, env } = stewardDirectories()
+    const cfg = testConfig(root, {
+      ...env, HGW_STEWARD_SOURCE: source, HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([sibling]),
+    })
+    mkdirSync(cfg.steward.workspacePath, { recursive: true })
+    const assigned = { assignedSteward: true }
+    for (const path of [source, sibling, cfg.steward.root]) {
+      expect(() => assertProjectImportPathAllowed(cfg, realpathSync(path), assigned)).toThrow('project-path-reserved')
+    }
+    const workspace = realpathSync(cfg.steward.workspacePath)
+    expect(() => assertProjectImportPathAllowed(cfg, workspace)).toThrow('project-path-reserved')
+    expect(() => assertProjectImportPathAllowed(cfg, workspace, assigned)).not.toThrow()
+    expect(cfg.steward.sourcePath).toBe(source)
+  })
+
+  it('rejects overlapping allocation roots and whole systemd browse roots, including aliases', () => {
+    const { root, source, alias, child, env } = stewardDirectories()
+    const settings = { ...env, HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([alias]) }
+    for (const key of ['HGW_PROJECTS_ROOT', 'HGW_USER_PROJECTS_ROOT', 'HGW_STEWARD_ROOT']) {
+      for (const path of [source, child, join(source, 'uncreated')]) {
+        expect(() => testConfig(root, { ...settings, [key]: path })).toThrow('HGW_PROJECT_RESERVED_ROOTS[0]')
+      }
+    }
+    const systemd = { ...settings, HGW_LAUNCHER: 'systemd' }
+    for (const path of [source, child]) {
+      expect(() => testConfig(root, { ...systemd, HGW_PROJECT_PATH_ROOTS: [join(root, 'other'), path].join(',') }))
+        .toThrow('HGW_PROJECT_RESERVED_ROOTS[0]')
+    }
+  })
+
+  it('refuses a Steward workspace that resolves inside a reservation before directory preparation', () => {
+    const { root, source, env } = stewardDirectories()
+    mkdirSync(env.HGW_STEWARD_ROOT)
+    const workspace = join(env.HGW_STEWARD_ROOT, 'workspace')
+    symlinkSync(source, workspace, process.platform === 'win32' ? 'junction' : 'dir')
+    for (const path of [workspace, join(workspace, 'uncreated')]) {
+      expect(() => testConfig(root, {
+        ...env, HGW_STEWARD_WORKSPACE: path, HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([source]),
+      })).toThrow('HGW_PROJECT_RESERVED_ROOTS[0]')
+    }
+  })
+
+  it('retains the navigation-only systemd root list and outside-root errors for Git-only sources', () => {
+    const { root, imports, env } = stewardDirectories()
+    const settings = { ...env, HGW_LAUNCHER: 'systemd' }
+    mkdirSync(env.HGW_STEWARD_ROOT)
+    const cfg = testConfig(root, { ...settings, HGW_STEWARD_SOURCE: imports })
+    expect(listProjectDirectories(cfg, undefined).entries.map(entry => entry.path)).toContain(realpathSync(imports))
+    expect(() => listProjectDirectories(cfg, imports)).toThrow('project-directory-path-reserved')
+    const loop = join(root, 'loop')
+    symlinkSync(loop, loop, process.platform === 'win32' ? 'junction' : 'dir')
+    const broken = testConfig(root, { ...settings, HGW_STEWARD_SOURCE: loop })
+    expect(() => assertProjectImportPathAllowed(broken, realpathSync(root))).toThrow('project-path-outside-root')
+  })
+
+  // POSIX mode bits cannot revoke access for root or Windows callers.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('fails closed if a reservation loses access', () => {
+    const { root, source, sibling, env } = stewardDirectories()
+    const settings = { ...env, HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([source]) }
+    const cfg = testConfig(root, settings)
+    chmodSync(source, 0)
+    try {
+      expect(() => testConfig(root, settings)).toThrow('HGW_PROJECT_RESERVED_ROOTS[0]')
+      expect(() => listProjectDirectories(cfg, sibling)).toThrow('project-directory-path-inaccessible')
+      expect(() => assertProjectImportPathAllowed(cfg, realpathSync(sibling))).toThrow('project-path-inaccessible')
+    } finally { chmodSync(source, 0o700) }
+    expect(listProjectDirectories(cfg, sibling).selectable).toBe(true)
+  })
+
+  it('rechecks explicit roots for systemd navigation, imports and launches after an alias changes', () => {
+    const { root, source, imports, sibling, alias, env } = stewardDirectories()
+    const cfg = testConfig(root, {
+      ...env, HGW_LAUNCHER: 'systemd', HGW_STEWARD_SOURCE: source,
+      HGW_PROJECT_RESERVED_ROOTS: JSON.stringify([source, alias, source]),
+    })
+    mkdirSync(cfg.steward.workspacePath, { recursive: true })
+    expect(listProjectDirectories(cfg, undefined).entries.map(entry => entry.path)).toContain(realpathSync(imports))
+    expect(() => validateProjectRuntimePath(cfg, source)).toThrow('project-path-reserved')
+    expect(validateProjectRuntimePath(cfg, sibling)).toBe(realpathSync(sibling))
+    const unavailable = () => {
+      expect(() => listProjectDirectories(cfg, undefined)).toThrow('project-directory-path-inaccessible')
+      expect(() => listProjectDirectories(cfg, sibling)).toThrow('project-directory-path-inaccessible')
+      expect(() => assertProjectImportPathAllowed(cfg, realpathSync(sibling))).toThrow('project-path-inaccessible')
+      expect(() => validateProjectRuntimePath(cfg, sibling)).toThrow('project-path-inaccessible')
+    }
+    unlinkSync(alias)
+    unavailable()
+    symlinkSync(sibling, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    unavailable()
+  })
+})
+
 describe('administrator project directory browser', () => {
+  it.each(['on', 'off'])('reserves the Git source for imports with Steward %s', enabled => {
+    const { root, parent, source, child, sibling, alias, env } = stewardDirectories()
+    const cfg = testConfig(root, { ...env, HGW_STEWARD: enabled, HGW_STEWARD_SOURCE: source })
+    const listing = listProjectDirectories(cfg, parent)
+    expect(listing.selectable).toBe(false)
+    expect(listing.entries.map(entry => entry.path)).toEqual([realpathSync(sibling)])
+    expect(listProjectDirectories(cfg, sibling).selectable).toBe(true)
+    expect(() => assertProjectImportPathAllowed(cfg, realpathSync(parent))).toThrow('project-path-reserved')
+    for (const path of [source, child, alias]) {
+      expect(() => listProjectDirectories(cfg, path)).toThrow('project-directory-path-reserved')
+      expect(() => assertProjectImportPathAllowed(cfg, realpathSync(path))).toThrow('project-path-reserved')
+    }
+  })
+
+  it('keeps an ordinary directory selectable with or without a Steward read grant', () => {
+    const { root, source, parent, env } = stewardDirectories()
+    for (const settings of [env, { ...env, HGW_STEWARD_READ_ROOTS: JSON.stringify([source]) }]) {
+      const cfg = testConfig(root, settings)
+      expect(listProjectDirectories(cfg, parent).selectable).toBe(true)
+      expect(listProjectDirectories(cfg, source).selectable).toBe(true)
+      expect(() => assertProjectImportPathAllowed(cfg, realpathSync(source))).not.toThrow()
+    }
+  })
+
+  it('rechecks the Steward source on systemd launches while retaining local checkout projects', () => {
+    const { root, imports, source, sibling, alias, env } = stewardDirectories()
+    const settings = { ...env, HGW_STEWARD_SOURCE: source }
+    const local = testConfig(root, settings)
+    const systemd = testConfig(root, { ...settings, HGW_LAUNCHER: 'systemd' })
+    mkdirSync(systemd.steward.workspacePath, { recursive: true })
+    const roots = listProjectDirectories(systemd, undefined)
+    expect(roots.entries.map(entry => entry.path)).toContain(realpathSync(imports))
+    expect(validateProjectRuntimePath(local, source)).toBe(realpathSync(source))
+    expect(() => validateProjectRuntimePath(systemd, source)).toThrow('project-path-reserved')
+    for (const cfg of [local, systemd]) {
+      expect(validateProjectRuntimePath(cfg, sibling)).toBe(realpathSync(sibling))
+      expect(() => validateProjectRuntimePath(cfg, alias)).toThrow('project-runtime-path-changed')
+    }
+  })
+
   it('revalidates user-managed runtime directories using their stored creation source', () => {
     const { root, cfg, browse } = localFixture()
     onTestFinished(() => rmSync(root, { recursive: true, force: true }))

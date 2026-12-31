@@ -14,6 +14,8 @@ The [resource-budget package](../../packages/context/resource-budget/README.md) 
 
 `ResourceLease.signal` cancels owned execution without releasing its occupation. Awaited `release()` reports proven quiescence; awaited `uncertain()` retains occupation until a later exact completion or confirmed Runtime stop. Reporting uncertainty preserves cancellation from the caller and provider. Losing a connection does not prove execution stopped.
 
+`SharedResourceRequest` carries a scheduled Session, verified scope, local or SSH target, names and cancellation signal. The resulting `SharedResourceLease` reports waiting and contention. Its owner watches for a waiter and releases after tracked work finishes.
+
 `ResourceAdmissionError.reason` retains the admission category. An optional `detailReason` identifies the observed cause. `retryable` applies to a new acquisition after a wait. It never authorizes replaying a turn. An optional `operationId` correlates the provider’s own diagnostics.
 
 The `./wire` entry defines the bounded remote messages and committed policy. The [package reference](../../packages/context/resource-budget/README.md#remote-coordination) documents operation ownership and the Gateway's restricted completion authentication.
@@ -40,6 +42,13 @@ Provider-owned node budget; standalone compositions may omit this service.
  * @throws when admission is refused, canceled, expired or unavailable.
  */
 abstract acquire(request: ResourceRequest): Promise<ResourceLease>
+
+/**
+ * Reserve named resources on the managed computer without spending model or process credits.
+ * @param request - originating Session, scope, execution target and complete set of names.
+ * @returns a grant held through turn and job settlement. Providers without this capability omit it.
+ */
+reserveShared?(request: SharedResourceRequest): Promise<SharedResourceLease>
 ```
 
 Source: [`packages/context/resource-budget/src/index.ts`](../../packages/context/resource-budget/src/index.ts)

@@ -44,6 +44,7 @@ interface Actions {
   setMode: (mode: ConversationViewportMode) => void
   insertWorkspaceFile?: InsertWorkspaceFile
   downloadWorkspaceFile?: DownloadWorkspaceFile
+  shareWorkspaceFile?: SaveWorkspaceFileToDocuments
   saveWorkspaceFileToDocuments?: SaveWorkspaceFileToDocuments
   uploadWorkspaceFile?: UploadWorkspaceFile
   listWorkspaceDirectory?: ListWorkspaceDirectory
@@ -76,7 +77,7 @@ export function WorkbenchToolbar({
   readProjectDisplay, moreComputers, catalogAuthority, catalogUnavailable, setMode, listWorkbenches,
   currentWorkbench, needsCatalogRestore, switchWorkbench, createWorkbench, renameWorkbench,
   duplicateWorkbench, deleteWorkbench,
-  listWorkspaceDirectory, insertWorkspaceFile, downloadWorkspaceFile, saveWorkspaceFileToDocuments,
+  listWorkspaceDirectory, insertWorkspaceFile, downloadWorkspaceFile, shareWorkspaceFile, saveWorkspaceFileToDocuments,
   uploadWorkspaceFile, openWorkspaceResource, filesAvailable, openFiles, t,
 }: Props) {
   const { pickerOpen, replace, browser, workbenchMenuOpen } = useStore(state => state)
@@ -240,7 +241,7 @@ export function WorkbenchToolbar({
     close: t('previewClose'), title: t('files'), root: browserScope ?? t('filesRoot'), up: t('filesUp'),
     loading: t('previewLoading'), empty: t('filesEmpty'), directory: t('filesDirectory'),
     insert: t('filesInsert'), insertFailure: t('filesInsertFailure'),
-    download: t('filesDownload'), saveToDocuments: t('filesSaveToDocuments'),
+    download: t('filesDownload'), downloadFailed: t('previewDownloadFailed'), share: t('shareArtifact'), saveToDocuments: t('filesSaveToDocuments'),
     upload: t('filesUpload'), uploading: t('filesUploading'), uploadFailed: t('filesUploadFailed'),
     truncated: t('filesTruncated'), error: t('createError'), reload: t('previewReload'),
   }
@@ -487,7 +488,8 @@ export function WorkbenchToolbar({
           runtimeTarget={browser.runtimeTarget}
           cwd={browser.cwd}
           insert={insertWorkspaceFile}
-          download={downloadWorkspaceFile}
+          download={deployment.context?.allowDownloads === false ? undefined : downloadWorkspaceFile}
+          share={shareWorkspaceFile}
           saveToDocuments={saveWorkspaceFileToDocuments}
           upload={uploadWorkspaceFile}
           list={listWorkspaceDirectory}

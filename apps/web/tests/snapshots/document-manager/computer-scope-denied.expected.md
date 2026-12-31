@@ -5,10 +5,10 @@
       - img
     - button "Close":
       - img
-  - button "Isolated research":
-    - strong: Isolated research
+  - button "Location unavailable":
+    - strong: Location unavailable
     - img
-  - alert: Project access revoked
+  - alert: This location is unavailable. Check your access or choose another location.
   - navigation "Document path":
     - heading "Root folder" [level=3]
   - group "Document actions":

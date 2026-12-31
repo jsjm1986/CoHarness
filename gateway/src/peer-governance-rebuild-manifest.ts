@@ -4,12 +4,22 @@ import { z } from 'zod'
 import type { ProjectNameKeyring } from './project-name-keyring.ts'
 import { RESOURCE_160, VERIFICATION_160 } from './postgres/migration-160.ts'
 
-export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 166
+export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 176
+const FOLLOW_ARTIFACTS_176_CHECKSUM = 'b5a30c9728205e22b7588071d439a35d6e959e12c615181534f704fc834ee24f'
+const DOWNLOAD_CONTROLS_175_CHECKSUM = '84d5740f6f30e38e8f9ae9c728b74ebd81057373f1689440f5111e807708cf97'
+const EXTERNAL_USERS_174_CHECKSUM = 'e8e742a1af7f8b01bf5f8398bb95a6c8f47dd5a94117727dbcba0200103c3d0c'
+const ARTIFACT_SHARES_173_CHECKSUM = 'ca8446d1115eb18da711393654f5f57fa09ab526ab5a45902791e2d5e4631a99'
+const TEMPORARY_BROWSER_172_CHECKSUM = 'eecc5c3b2a1dbcb266bea519cad6df5a2523f60a61751c95aa82dae5eb3ec815'
 const CODING_VIEW_162_CHECKSUM = '4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
 const THREAD_MESSAGES_163_CHECKSUM = 'ee0deebabf155d9ac7c6ae5d7b63376b30c597244729e0d7b022de6e1b20c50b'
 const DOCUMENT_CATALOG_INVALIDATION_164_CHECKSUM = '61672f32d0da12e0ddbb1fc5dc0652518d4417ff925003677f215edfc4e7cbc9'
 const SESSION_SHARES_165_CHECKSUM = '62f6fbff44c216256ff2cf15828c39f8434ef31622675ca7c6f6f8765379c677'
 const BROWSER_PROFILES_166_CHECKSUM = '3997862588bb3400081ba26d8233c6fa86236a47eb2fa78c4b20085ff8c7d62b'
+const SHARE_POLICY_167_CHECKSUM = '0362e43a5f323d27ecaaee1ea2e5a2f400d4300638e145cb1ed61df8162357f1'
+const SHARED_RESOURCES_168_CHECKSUM = '6580b5f9d81f8825ba87ab325d7f6028a47a0607908068a7af4433a5950b941b'
+const THREAD_POLICY_169_CHECKSUM = '7ac75cbbbff85b7a164fb2a0f4d7df9b844ade2c40c8fd4bd04fb6bfc6108330'
+const BROWSER_QUEUE_171_CHECKSUM = '20d71461b4df9db8ee7af535d7e31a45700c44c2805a5198f476aca690aab6a0'
+const THREAD_WORKSPACE_170_CHECKSUM = '9f297bace55d397c75410b44e6180b1f4a5ede44cdfded1783d807e883b6e499'
 const dispositions = {safe:'restore-safe',reset:'reset-and-review',node:'node-owned',ephemeral:'ephemeral'} as const
 export type GovernanceColumnDisposition = typeof dispositions[keyof typeof dispositions]
 export interface GovernanceRebuildColumn {name:string;disposition:GovernanceColumnDisposition}
@@ -267,7 +277,7 @@ const schema165Tables = {
   session_share_policies: columns({ safe: 'allow_guest_links,allow_personal_shares,allow_rw_shares,default_ttl_seconds,enabled,max_ttl_seconds,organization_id,updated_at,updated_by_user_id' }),
   session_shares: columns({ ephemeral: 'access_count,audience_kind,created_at,expires_at,id,label,last_accessed_at,last_accessor_label,mode,organization_id,owner_user_id,passcode_hash,project_id,revoke_reason,revoked_at,revoked_by_user_id,runtime_id,runtime_kind,session_id,session_title,sharer_user_id,target_user_id,token_hash,token_prefix' }),
 } as const
-export const governanceRebuildTables = {
+const schema166Tables = {
   ...schema165Tables,
   // Managed browser profile disk state, OS-encrypted cookies, and host mount paths
   // are node-owned; leases and queues are ephemeral; profile metadata, plaintext
@@ -281,6 +291,60 @@ export const governanceRebuildTables = {
     node: 'host_profile_directory,host_user_data_dir,last_exit_asn,last_exit_country,last_exit_ip,last_exit_org,last_exit_risk,last_proxy_checked_at,storage_subpath',
     reset: 'status',
   }),
+} as const
+const schema168Tables = {
+  ...schema166Tables,
+  shared_resource_queue: columns({ ephemeral: 'organization_id,node_id,runtime_kind,runtime_public_id,generation,ticket,reservation_id,resource_keys,confirm_by' }),
+} as const
+const schema169Tables = {
+  ...schema168Tables,
+  user_preferences: [
+    ...schema168Tables.user_preferences,
+    ...columns({ safe: 'thread_messages_max_rounds,thread_messages_allow_extension' }),
+  ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+  thread_message_reviews: columns({ safe: 'organization_id,runtime_id,receipt_hash,proposal_hash,generation' }),
+  thread_message_runtime_preferences: columns({ safe: 'organization_id,user_id,runtime_id,enabled,cross_project,collaborators,max_rounds,allow_extension' }),
+  thread_message_project_limits: columns({ safe: 'organization_id,project_id,enabled,cross_project,collaborators,max_rounds,allow_extension' }),
+} as const
+function withColumn(table: readonly GovernanceRebuildColumn[], name: string, disposition: 'safe' | 'ephemeral' = 'safe') {
+  return [...table, ...columns({ [disposition]: name })].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+}
+const schema170Tables = {
+  ...schema169Tables,
+  user_preferences: withColumn(schema169Tables.user_preferences, 'thread_messages_cross_workspace'),
+  thread_message_runtime_preferences: withColumn(schema169Tables.thread_message_runtime_preferences, 'cross_workspace'),
+  thread_message_project_limits: withColumn(schema169Tables.thread_message_project_limits, 'cross_workspace'),
+} as const
+const schema171Tables = {
+  ...schema170Tables,
+  browser_profile_queue: withColumn(schema170Tables.browser_profile_queue, 'requested_control', 'ephemeral'),
+  browser_profile_leases: withColumn(schema170Tables.browser_profile_leases, 'awaiting_return', 'ephemeral'),
+} as const
+const schema172Tables = {
+  ...schema171Tables,
+  browser_profiles: withColumn(schema171Tables.browser_profiles, 'temporary_holder_key', 'ephemeral'),
+} as const
+const schema173Tables = {
+  ...schema172Tables,
+  artifact_shares: columns({ ephemeral: 'id,organization_id,runtime_id,publisher_id,source_hash,token_hash,filename,content,revision,audience,recipient_id,passcode_hash,failures,retry_at,downloadable,created_at,updated_at,expires_at,revoked_at,access_count' }),
+} as const
+const schema174Tables = {
+  ...schema173Tables,
+  external_users: columns({ ephemeral: 'id,organization_id,username,password_hash,created_at,disabled_at' }),
+  external_sessions: columns({ ephemeral: 'id,user_id,token_hash,expires_at' }),
+  external_attempts: columns({ ephemeral: 'organization_id,bucket,username,occurred_at' }),
+  session_share_guests: withColumn(withColumn(schema173Tables.session_share_guests, 'viewer_kind', 'ephemeral'), 'viewer_session', 'ephemeral'),
+  link_visits: columns({ ephemeral: 'id,organization_id,viewer_kind,viewer_id,share_id,action,revision,occurred_at' }),
+} as const
+const schema175Tables = {
+  ...schema174Tables,
+  session_share_policies: withColumn(schema174Tables.session_share_policies, 'allow_downloads', 'safe'),
+  file_downloads: columns({ ephemeral: 'id,organization_id,requested_at,finished_at,viewer_kind,viewer_id,username,source,resource,node_id,runtime_id,scope,session_id,share_id,revision,client_ip,status,http_status' }),
+} as const
+export const governanceRebuildTables = {
+  ...schema175Tables,
+  artifact_shares: [...schema175Tables.artifact_shares, ...columns({ ephemeral: 'follow_source,sync_issue' })],
+  session_share_guests: withColumn(schema175Tables.session_share_guests, 'viewer_disabled', 'ephemeral'),
 } as const
 export type GovernanceRebuildTable = keyof typeof governanceRebuildTables
 type GovernanceInventoryTables = Partial<Record<GovernanceRebuildTable,readonly GovernanceRebuildColumn[]>>
@@ -303,6 +367,15 @@ const schema161Inventory=inventory(schema161Tables)
 const schema162Inventory=inventory(schema162Tables)
 const schema164Inventory=inventory(schema164Tables)
 const schema165Inventory=inventory(schema165Tables)
+const schema166Inventory=inventory(schema166Tables)
+const schema168Inventory=inventory(schema168Tables)
+const schema169Inventory=inventory(schema169Tables)
+const schema170Inventory=inventory(schema170Tables)
+const schema171Inventory=inventory(schema171Tables)
+const schema172Inventory=inventory(schema172Tables)
+const schema173Inventory=inventory(schema173Tables)
+const schema174Inventory=inventory(schema174Tables)
+const schema175Inventory=inventory(schema175Tables)
 const currentInventory=inventory(governanceRebuildTables)
 /** Resolve only reviewed immutable payload inventories; no newer-schema fallback is permitted.
  * @param version - final migration version sealed into the source package.
@@ -326,7 +399,17 @@ export function governanceRebuildInventory(version:number,checksum?:string){
     :version===163&&(checksum===undefined||checksum===THREAD_MESSAGES_163_CHECKSUM)?schema164Inventory
     :version===164&&(checksum===undefined||checksum===DOCUMENT_CATALOG_INVALIDATION_164_CHECKSUM)?schema164Inventory
     :version===165&&(checksum===undefined||checksum===SESSION_SHARES_165_CHECKSUM)?schema165Inventory
-    :version===166&&(checksum===undefined||checksum===BROWSER_PROFILES_166_CHECKSUM)?currentInventory:undefined
+    :version===166&&(checksum===undefined||checksum===BROWSER_PROFILES_166_CHECKSUM)?schema166Inventory
+    :version===167&&(checksum===undefined||checksum===SHARE_POLICY_167_CHECKSUM)?schema166Inventory
+    :version===168&&(checksum===undefined||checksum===SHARED_RESOURCES_168_CHECKSUM)?schema168Inventory
+    :version===169&&(checksum===undefined||checksum===THREAD_POLICY_169_CHECKSUM)?schema169Inventory
+    :version===170&&(checksum===undefined||checksum===THREAD_WORKSPACE_170_CHECKSUM)?schema170Inventory
+    :version===171&&(checksum===undefined||checksum===BROWSER_QUEUE_171_CHECKSUM)?schema171Inventory
+    :version===172&&(checksum===undefined||checksum===TEMPORARY_BROWSER_172_CHECKSUM)?schema172Inventory
+    :version===173&&(checksum===undefined||checksum===ARTIFACT_SHARES_173_CHECKSUM)?schema173Inventory
+    :version===174&&(checksum===undefined||checksum===EXTERNAL_USERS_174_CHECKSUM)?schema174Inventory
+    :version===175&&(checksum===undefined||checksum===DOWNLOAD_CONTROLS_175_CHECKSUM)?schema175Inventory
+    :version===176&&(checksum===undefined||checksum===FOLLOW_ARTIFACTS_176_CHECKSUM)?currentInventory:undefined
 }
 /** Stable per-column decisions also accompany the encrypted package for administrator review. */
 export const governanceRebuildDispositions = currentInventory.dispositions

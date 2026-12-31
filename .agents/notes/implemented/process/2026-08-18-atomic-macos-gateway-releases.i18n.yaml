@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-08-18-atomic-macos-gateway-releases.md
 document:
-  en: 3d1e2c91f1487fcd2b28bd04f3cc2dbb833bf7e1
-  zh: c9d82053b1029bd81f6a8d41ffffc6a225b61a9e
+  en: a7e0ebbbdde670c50ebb07763387c9f9b9dc02b3
+  zh: d45e815b3b14f78197f849ba7273abe961c0b652
 /agent-note-atomic-macos-gateway-release-lifecycle:
   en: d25cec3a8cbaff56
   zh: 00d384b2f405e2f6
@@ -12,8 +12,8 @@ document:
   en: 7a0ca7cb91f24bb5
   zh: 57ce3d1261ffb541
 /agent-note-atomic-macos-gateway-release-lifecycle/decision:
-  en: e199ad2fe81e37c4
-  zh: 9492ba1171df1580
+  en: bc1cc037b34c4fcf
+  zh: 05c287cc3c7a96aa
 /agent-note-atomic-macos-gateway-release-lifecycle/verification:
   en: 3ecec8308cc19099
   zh: 3488b0890bb93941

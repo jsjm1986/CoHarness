@@ -56,6 +56,7 @@ import { AssistantStreamAccumulator, expandAssistantStream, LlmAdapter } from '@
 import type {
   AssistantStreamRecord, LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, RetryPolicyConfig, StreamChunk,
 } from '@deepseek-ai/dsh-llm'
+import { assertProviderEvents, providerRecording } from '../../../scripts/web-replay-providers.ts'
 import type { ReplayHandle } from '@deepseek-ai/dsh-llm-replay'
 import { installLlmReplay, parseSessionLog, prepareSessionSnapshotFixtureForComparison } from '@deepseek-ai/dsh-llm-replay'
 import SessionStore, {
@@ -234,7 +235,7 @@ export interface LaunchOptions {
    * without consuming any recorded script: for scenarios that never call a
    * model but need the real provider/model labels rendered. Requires
    * {@link replayFixture} whose log records no model calls, and rejects
-   * {@link replayOverride} and {@link replayChildFixtures}; the teardown
+   * {@link replayOverride}, {@link replayChildFixtures} and {@link replayChildOverrideFiles}. The teardown
    * consumption check is skipped for this mode. `replayFixture` without this
    * flag keeps the consumption check.
    */
@@ -736,16 +737,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     // replay fixture and never streams. The direct install, unlike the plugin
     // row, returns the ReplayHandle for the teardown consumption check.
     if (options.replayProvidersOnly) {
-      if (options.replayFixture === undefined) {
-        throw new Error('replayProvidersOnly requires replayFixture (its file supplies the header)')
-      }
-      const fixtureText = readFileSync(options.replayFixture, 'utf8')
-      // The consumption check is skipped for this mode, so no script source
-      // may carry callable entries: reject override/child sources outright
-      // and any call-bearing fixture.
-      if (options.replayOverride !== undefined || options.replayChildFixtures !== undefined) {
-        throw new Error('replayProvidersOnly cannot combine with replayOverride or replayChildFixtures')
-      }
+      const fixtureText = readFileSync(providerRecording(options), 'utf8')
       // A fixture without a session header row must not mount the catalog
       // silently: the consumption-skip assumes the header-only shape.
       let headerType: unknown
@@ -757,14 +749,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
       if (headerType !== 'session') {
         throw new Error('replayProvidersOnly fixture must open with a session header row')
       }
-      const recorded = parseSessionLog(fixtureText)
-      const hasModelCall = recorded.some(event => (
-        event.type === 'assistant/message' || event.type === 'assistant/attempt'
-        || event.type === 'request/header' || event.type === 'tool/call'
-      ))
-      if (hasModelCall) {
-        throw new Error('replayProvidersOnly fixture must record no model calls')
-      }
+      assertProviderEvents(parseSessionLog(fixtureText))
     }
     if (mode !== 'record' && options.replayFixture !== undefined) {
       replayHandle = installLlmReplay(ctx, {

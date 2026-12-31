@@ -28,6 +28,15 @@
     },
     {
       "path": "../ui-slots"
+    },
+    {
+      "path": "../ui-conversation"
+    },
+    {
+      "path": "../ui-workspace"
+    },
+    {
+      "path": "../../session/thread-messaging"
     }
   ]
 }

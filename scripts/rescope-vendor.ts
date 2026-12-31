@@ -533,11 +533,30 @@ function skipped(file: string, pattern: Pattern): boolean {
   return GENERIC_SKIPS.some(skip => skip.file === file && skip.upstream.includes(pattern.upstream))
 }
 
-function rewriteLine(line: string, file: string, all: readonly Pattern[]): string {
+function isCordisIdentifier(file: string, previous: string, line: string, offset: number): boolean {
+  const prefix = line.slice(0, offset)
+  switch (file) {
+    case 'packages/client/runtime/tests/personal-directory.client.spec.ts':
+    case 'packages/client/ui-collaboration/tests/plugin.client.spec.ts':
+      return /\bagentPreset:\s*$/u.test(prefix)
+    case 'apps/web/tests/plugin-from-chat.e2e.ts':
+      return /\.agentPreset\)\.toBe\(\s*$/u.test(prefix)
+    case 'plugins/dsh-directory-guard/package-lock.json':
+    case 'plugins/dsh-steward-tools/package-lock.json':
+      return previous.trim() === '"bin": {' && line.trim() === '"cordis": "bin.js"' && prefix.trim() === ''
+    default:
+      return false
+  }
+}
+
+function rewriteLine(line: string, previous: string, file: string, all: readonly Pattern[]): string {
   let out = line
   for (const pattern of all) {
     if (skipped(file, pattern)) continue
-    out = out.replace(pattern.token, (_match, quote: string, subpath: string) => `${quote}${pattern.to}${subpath}${quote}`)
+    out = out.replace(pattern.token, (match, quote: string, subpath: string, offset: number, input: string) => {
+      if (pattern.from === 'cordis' && !subpath && isCordisIdentifier(file, previous, input, offset)) return match
+      return `${quote}${pattern.to}${subpath}${quote}`
+    })
     out = out.replace(pattern.yamlName, (_match, prefix: string, suffix: string) => `${prefix}${pattern.to}${suffix}`)
   }
   return out
@@ -553,13 +572,17 @@ function rewriteLine(line: string, file: string, all: readonly Pattern[]): strin
  * prose is a record of what was true when it was written, and the same spelling
  * can mean something else entirely — the Python SDK's `cordis` option, or the
  * unvendored `@cordisjs/plugin-http`.
+ * @param text - Complete source text.
+ * @param file - Repository-relative path identifying the source.
+ * @param all - Ordered package mappings, scoped by default.
+ * @returns Rewritten text and number of changed lines.
  */
-function rewrite(text: string, file: string, all: readonly Pattern[]): { text: string; lines: number } {
+export function rewriteVendorNames(text: string, file: string, all: readonly Pattern[] = patterns(false)): { text: string; lines: number } {
   const markdown = file.endsWith('.md')
   const prose = markdown && file.startsWith('docs/')
   let insideFence = false
   let lines = 0
-  const out = text.split('\n').map((line) => {
+  const out = text.split('\n').map((line, index, input) => {
     if (markdown) {
       if (/^\s*```/.test(line)) {
         insideFence = !insideFence
@@ -567,7 +590,7 @@ function rewrite(text: string, file: string, all: readonly Pattern[]): { text: s
       }
       if (!insideFence && !prose) return line
     }
-    const next = rewriteLine(line, file, all)
+    const next = rewriteLine(line, input[index - 1] ?? '', file, all)
     if (next !== line) lines += 1
     return next
   })
@@ -670,7 +693,7 @@ function main(): void {
   for (const file of files) {
     const path = resolve(root, file)
     const before = readFileSync(path, 'utf8')
-    const { text: after, lines } = rewrite(before, file, all)
+    const { text: after, lines } = rewriteVendorNames(before, file, all)
     if (after === before) continue
     outstanding.push(file)
     const kind = classify(file)

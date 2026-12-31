@@ -1,0 +1,372 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {
+      "key": "event:project-question/opened",
+      "kind": "event",
+      "event": "project-question/opened",
+      "surface": false,
+      "digest": "2e7e762f9be362a4dccd6703de3158b8a30f287d07b520a680d04d84b5cb7a7f",
+      "schema": {
+        "root": 0,
+        "nodes": [
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "data",
+                "type": 1,
+                "optional": false
+              },
+              {
+                "name": "ignorable",
+                "type": 20,
+                "optional": true
+              },
+              {
+                "name": "seq",
+                "type": 21,
+                "optional": false
+              },
+              {
+                "name": "time",
+                "type": 21,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 22,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "callId",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "choices",
+                "type": 3,
+                "optional": true
+              },
+              {
+                "name": "decisionId",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "questions",
+                "type": 7,
+                "optional": false
+              },
+              {
+                "name": "scopeId",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "primitive",
+            "type": "string"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "kind",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "options",
+                "type": 4,
+                "optional": false
+              },
+              {
+                "name": "questionId",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "array",
+            "element": 5
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "description",
+                "type": 6,
+                "optional": false
+              },
+              {
+                "name": "id",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "label",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "name",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "scope",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "en",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "zh",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "array",
+            "element": 8
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "detail",
+                "type": 2,
+                "optional": true
+              },
+              {
+                "name": "displayQuestion",
+                "type": 9,
+                "optional": true
+              },
+              {
+                "name": "header",
+                "type": 2,
+                "optional": true
+              },
+              {
+                "name": "id",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "intent",
+                "type": 10,
+                "optional": true
+              },
+              {
+                "name": "multiSelect",
+                "type": 17,
+                "optional": true
+              },
+              {
+                "name": "options",
+                "type": 18,
+                "optional": true
+              },
+              {
+                "name": "question",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "en",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": [
+              {
+                "key": 2,
+                "value": 2
+              }
+            ]
+          },
+          {
+            "kind": "union",
+            "types": [
+              11,
+              15
+            ]
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "always",
+                "type": 2,
+                "optional": true
+              },
+              {
+                "name": "approve",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "display",
+                "type": 12,
+                "optional": true
+              },
+              {
+                "name": "kind",
+                "type": 13,
+                "optional": false
+              },
+              {
+                "name": "reject",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "subject",
+                "type": 14,
+                "optional": true
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "approve",
+                "type": 9,
+                "optional": true
+              },
+              {
+                "name": "detail",
+                "type": 9,
+                "optional": true
+              },
+              {
+                "name": "question",
+                "type": 9,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "literal",
+            "value": "approval"
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "icon",
+                "type": 2,
+                "optional": true
+              },
+              {
+                "name": "name",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "approve",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "callId",
+                "type": 2,
+                "optional": true
+              },
+              {
+                "name": "kind",
+                "type": 16,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "literal",
+            "value": "plan-review"
+          },
+          {
+            "kind": "primitive",
+            "type": "boolean"
+          },
+          {
+            "kind": "array",
+            "element": 19
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "description",
+                "type": 2,
+                "optional": true
+              },
+              {
+                "name": "displayDescription",
+                "type": 9,
+                "optional": true
+              },
+              {
+                "name": "label",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "literal",
+            "value": true
+          },
+          {
+            "kind": "primitive",
+            "type": "number"
+          },
+          {
+            "kind": "literal",
+            "value": "project-question/opened"
+          }
+        ]
+      }
+    }
+  ],
+  "types": []
+}

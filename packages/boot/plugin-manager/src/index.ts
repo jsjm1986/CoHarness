@@ -35,7 +35,7 @@ import { checkGithubConnection } from './github-connection.ts'
 import { packageProcessArgv, PackageProcessCleanupError, type PackageProcessSpawn } from './package-process.ts'
 import type {
   BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ManagementError, PackageResult, PluginChange,
-  PluginEntryId, PluginInfo, PluginInspectProblem, PluginInstallCancellation, PluginInstallProgress,
+  PluginEntryId, PluginInfo, PluginInventoryReport, PluginInspectProblem, PluginInstallCancellation, PluginInstallProgress,
   PluginInstallRequestId, PluginInstallFrame, PluginManagementAccess, PluginManagementCapability, PluginRegistries,
   PluginSpecInspection, PluginManagementAuthorization, ParsedInstallSpec, Registry,
   PluginConfigDescription, PluginConfigValue,
@@ -1221,6 +1221,8 @@ export class PluginManager extends TypertRemoteService {
   private stateRevision: string | undefined
   /** Serializes desired-state publishes and inventory reports so they commit in change order. */
   private syncTail: Promise<void> = Promise.resolve()
+  /** Preserve the last restart request across unrelated reloads and inventory refreshes. */
+  private restartNotice: PluginInventoryReport['restartNotice']
   /** Quiet period after which a burst of loader-entry transitions reports one inventory. */
   private static readonly INVENTORY_REPORT_DEBOUNCE_MS = 1000
   /** Pending debounced inventory report; undefined while no report is due. */
@@ -1251,7 +1253,7 @@ export class PluginManager extends TypertRemoteService {
       const bundles = await this.readBundles()
       if (aborted()) return
       const plugins = this.readPlugins()
-      await policy.reportInventory({ bundles, plugins })
+      await policy.reportInventory({ bundles, plugins, ...this.restartNotice && { restartNotice: this.restartNotice } })
     } catch (error) {
       if (!aborted()) this.ownerContext.logger.warn('Could not report the plugin inventory', error)
     }
@@ -1304,8 +1306,14 @@ export class PluginManager extends TypertRemoteService {
       this.ownerContext.emit('plugin-manager/changed', { reason })
       return result
     }, { waitMs: this.lockWaitMs, signal: this.abort.signal })
-    if (result.changed && result.application !== 'failed' && result.application !== 'cancelled') {
-      const sync = this.syncTail.then(() => this.syncDesiredState(result))
+    // Replacing a package can leave both its manifest spec and the selected entries unchanged.
+    if ((result.changed || result.bundle !== undefined) && result.application !== 'failed' && result.application !== 'cancelled') {
+      const sync = this.syncTail.then(async () => {
+        if (result.changed) await this.syncDesiredState(result)
+        if (result.application === 'restart-required') {
+          this.restartNotice = { target: result.bundle ?? result.target, ...result.restartReason && { reason: result.restartReason } }
+        }
+      })
       this.syncTail = sync.then(() => this.reportInventory())
       await sync
     }

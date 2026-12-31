@@ -54,6 +54,7 @@
 
 .topbarEnvironment {
   display: flex;
+  flex: none;
   min-width: 0;
   max-width: 50%;
   align-items: center;
