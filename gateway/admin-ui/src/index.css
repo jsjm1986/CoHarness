@@ -4289,6 +4289,7 @@ summary {
   flex-wrap: wrap;
 }
 
+.projectConfigurationSummary .formActions .button,
 .nodeConfigurationActions .button {
   flex-basis: auto;
 }
