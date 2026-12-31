@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-26-files-upload-cancellation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-26-files-upload-cancellation.md
+document:
+  en: 7d802d5523aba809f99c77021318036e862a6759
+  zh: 658186c42d7808a59df2b01cc2fc1fe72e4337ed
+/agent-note-cancelling-a-files-upload-at-dispatch:
+  en: 1d1b96bfba4a6718
+  zh: be95e85810bee27e
+/agent-note-cancelling-a-files-upload-at-dispatch/problem:
+  en: c3a1d9df8208b18b
+  zh: c12e301c559841e6
+/agent-note-cancelling-a-files-upload-at-dispatch/decision:
+  en: 31753883a5928d5a
+  zh: be153eedd6ef4d27
+/agent-note-cancelling-a-files-upload-at-dispatch/alternatives-considered:
+  en: f706d48f18cb762d
+  zh: 44602fb8f6de9c0a
+/agent-note-cancelling-a-files-upload-at-dispatch/consequences:
+  en: 07de1b4207852d63
+  zh: 24ab296218c7168b

@@ -7,6 +7,7 @@ import {transaction} from '../src/postgres/database.ts'
 import {NodeProjectFiles} from '../src/node-content-files.ts'
 import {NodeContentUnavailable,type NodeContentBinding,type NodeContentStore} from '../src/node-content-store.ts'
 import {PostgresPluginState} from '../src/plugin-state.ts'
+import {PostgresPluginInventory} from '../src/plugin-inventory.ts'
 import {testConfig} from './test-config.ts'
 
 /** Verify local Admin read/write, Runtime publication and startup projection without starting an OS Runtime. */
@@ -62,6 +63,9 @@ export async function verifyNodePluginStorage(context:PostgresRuntimeContext,sto
   await expect(plugins.set(target,{entries:[{id:'unknown-custom',name:'unregistered-test-plugin',disabled:false}],bundles:[]},created.revision,actor)).rejects.toBeInstanceOf(NodeContentUnavailable)
   await expect(plugins.set(target,desired,'0',actor)).rejects.toMatchObject({status:409})
   expect((await plugins.list()).find(row=>row.target.runtimeId===b.runtimeId)).toMatchObject({entries:1,disabled:1,bundles:0})
+  const inventory = new PostgresPluginInventory(context, store)
+  expect((await inventory.list()).find(row => row.target.runtimeId === b.runtimeId)?.diagnosis)
+    .toMatchObject({ savedRevision: created.revision, appliedRevision: created.revision, report: 'missing' })
   await context.pool.query('UPDATE harness.instances SET generation=2 WHERE runtime_id=$1',[b.runtimeId])
   const subject={organizationId:b.organizationId,projectInternalId:b.projectId,generation:2,target}
   const post=await plugins.publishForSubject(subject,{entries:[{id:'memory',disabled:false}],bundles:[]},created.revision)

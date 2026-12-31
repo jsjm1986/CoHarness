@@ -45,14 +45,20 @@ async function boot() {
   const focusRightbar = vi.fn()
   ctx.provide('sidebarRight', { openSessionTab, openTabs: createSnapshotStore([]) } as never)
   ctx.provide('layout', { focusRightbar } as never)
-  ctx.provide('sessions', { list: createSnapshotStore({ byId: {} }) } as never)
-  ctx.provide('connection', { hostDescription: createSnapshotStore(undefined) } as never)
+  const prompt = vi.fn().mockResolvedValue({ ok: true })
+  const subagentAddress = vi.fn().mockReturnValue(undefined)
+  ctx.provide('sessions', {
+    list: createSnapshotStore({ byId: { current: {}, other: {} } }),
+    binding: (id: string) => id === 'current' ? { session: { prompt } } : undefined,
+    subagentAddress,
+  } as never)
+  ctx.provide('connection', { hostDescription: createSnapshotStore({ executionAuthorityRequired: false }) } as never)
   ctx.provide('projectUiPolicy', new ProjectUiPolicyRuntime())
   ctx.provide('slots', slots as never)
   ctx.provide('locale', locale as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, tabs, registered, dictionaries, fiber, openSessionTab, focusRightbar }
+  return { ctx, tabs, registered, dictionaries, fiber, openSessionTab, focusRightbar, prompt, subagentAddress }
 }
 
 describe('ui-sidebar-browser apply', () => {
@@ -78,6 +84,33 @@ describe('ui-sidebar-browser apply', () => {
     const browser = injectFace('session', { replace: vi.fn(), forget: vi.fn() }) as BrowserInjected
     expect(browser.keyedHooks.browserFrame('missing')).toBeUndefined()
     expect(typeof browser.mount).toBe('function')
+  })
+
+  it('restores text only for the original chat and tab, then submits to the bound root session', async () => {
+    const { registered, fiber, prompt, subagentAddress } = await boot()
+    const bind = registered[0]?.inject as (sessionId: string, actions: unknown) => BrowserInjected
+    const here = bind('current', {})
+    const editor = here.browserDraft!('tab' as never)
+    const draft = { text: 'Check the room', scope: 'page' } as const
+    editor.write('west', draft)
+    expect(bind('current', {}).browserDraft!('tab' as never).read('west')).toEqual(draft)
+    expect(bind('other', {}).browserDraft!('tab' as never).read('west')).toBeUndefined()
+    expect(here.browserDraft!('second' as never).read('west')).toBeUndefined()
+    expect(editor.read('east')).toBeUndefined()
+    editor.write('west', undefined)
+    expect(editor.read('west')).toBeUndefined()
+    expect(prompt).not.toHaveBeenCalled()
+    const selection = 'browser.temporary.new.new'
+    expect(await here.sendBrowserTask!('Check the room', selection)).toBe(true)
+    expect(prompt).toHaveBeenCalledWith(
+      [{ type: 'text', text: 'Check the room' }], 'queue', undefined,
+      expect.stringMatching(/^browser-use\.browser\.temporary\.new\.new\.[a-f0-9]{32}$/u),
+    )
+    expect(await bind('other', {}).sendBrowserTask!('No binding', selection)).toBe(false)
+    subagentAddress.mockReturnValue('child')
+    expect(await here.sendBrowserTask!('Child', selection)).toBe(false)
+    expect(prompt).toHaveBeenCalledOnce()
+    await fiber.dispose()
   })
 
   it('opens the session browser tab on web/browser-open and focuses the bar', async () => {

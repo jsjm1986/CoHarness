@@ -33,7 +33,7 @@ it('opens an offline three-node directory and enters direct or tunnel destinatio
   const network: string[] = []
   page.on('request', (request) => { if (/^https?:/u.test(request.url())) network.push(request.url()) })
   await page.goto(pathToFileURL(directory).href)
-  expect(await page.getByRole('heading', { name: '独立维护入口', exact: true }).count()).toBe(1)
+  expect(await page.getByRole('heading', { name: '救援中心 / Recovery center', exact: true, level: 1 }).count()).toBe(1)
   expect(await page.locator('li').count()).toBe(3)
   expect(await page.getByRole('link').count()).toBe(6)
   expect(await page.locator('main').evaluate(element => getComputedStyle(element).paddingTop)).toBe('40px')

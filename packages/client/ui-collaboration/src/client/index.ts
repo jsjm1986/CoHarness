@@ -81,6 +81,54 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
+// One outstanding browser request per tab. Online authority stays with the signed-in Gateway page.
+function independentMaintenance(ctx: ClientContext, managementUrl?: string): StewardChipInjected['maintenance'] {
+  let pending: AbortController | undefined
+  ctx.effect(() => () => pending?.abort(), 'ui-collaboration: close online diagnostic listener')
+  return {
+    ...managementUrl && { managementUrl },
+    read(sessionId) {
+      if (!sessionId || !managementUrl) return
+      const binding = ctx.sessions.binding(sessionId)
+      if (!binding) return
+      const input = ctx.get('conversation')?.input.for(binding.ctx)
+      if (!input) return
+      const t = ctx.locale.bind(NS)
+      const unavailable = () => { input.notify('error', t('steward.unavailable')) }
+      const target = new URL('/admin/steward/diagnostics', managementUrl)
+      target.searchParams.set('origin', location.origin)
+      pending?.abort()
+      const popup = window.open(target, '_blank')
+      if (!popup) { unavailable(); return }
+      const request = pending = new AbortController()
+      window.addEventListener('message', (event: MessageEvent<unknown>) => {
+        if (event.origin !== target.origin || event.source !== popup) return
+        if (ctx.sessions.binding(sessionId) !== binding) { request.abort(); return }
+        if (event.data === 'steward:ready') {
+          popup.postMessage('steward:read', target.origin)
+          return
+        }
+        const data = event.data
+        if (!data || typeof data !== 'object' || !('type' in data)) return
+        if (data.type !== 'steward:report' && data.type !== 'steward:denied') return
+        request.abort()
+        if (data.type !== 'steward:report' || !('report' in data) || !data.report || typeof data.report !== 'object') { unavailable(); return }
+        const { checkedAt, overview, firstAffected } = data.report as Record<string, unknown>
+        if (typeof checkedAt !== 'string' || !Number.isFinite(Date.parse(checkedAt))
+          || !overview || typeof overview !== 'object') { unavailable(); return }
+        const { spaces, currentReports, runtimeIssues, pluginIssues, restartNotices } = overview as Record<string, unknown>
+        if (![spaces, currentReports, runtimeIssues, pluginIssues, restartNotices].every(Number.isSafeInteger)) { unavailable(); return }
+        const previous = input.state.getSnapshot().draft
+        const summary = t('steward.prompt', { time: new Date(checkedAt).toLocaleString(), spaces: String(spaces),
+          current: String(currentReports), runtime: String(runtimeIssues), plugin: String(pluginIssues), restart: String(restartNotices) })
+        const first = typeof firstAffected === 'string' && /^[0-9a-f-]{36}$/iu.test(firstAffected)
+          ? t('steward.first', { id: firstAffected }) : undefined
+        input.setDraft([previous, summary, first].filter(Boolean).join('\n'))
+      }, { signal: request.signal })
+    },
+  }
+}
+
 /** Error raised before a read-only project can create a root session. */
 class ProjectReadOnlyError extends Error {
   constructor() {
@@ -100,6 +148,7 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-collaboration: dictionaries')
 
   const ownerDirectory = ctx.get('gatewayEntryRequests')
+  const independent = (globalThis as { __DSH_INDEPENDENT_STEWARD__?: { managementUrl?: string } }).__DSH_INDEPENDENT_STEWARD__
   const canNavigate = (): boolean => ctx.get('conversation')?.input.hasUnsavedDrafts() !== true
     && ctx.get('conversationIntents')?.hasUnsavedDrafts() !== true
   ctx.on('web/runtime-switch-blocked', () => canNavigate() ? undefined : true)
@@ -128,10 +177,8 @@ export function apply(ctx: ClientContext): void {
     return
   })
   const projectUiPolicy = ctx.get('projectUiPolicy')
-  let resetSummaryKey = (): void => {}
   ctx.effect(() => {
     let loadedSummaryKey: string | undefined
-    resetSummaryKey = (): void => { loadedSummaryKey = undefined }
     if (sessionShares.getSnapshot().isShareView) {
       void sessionShares.loadShareContext()
     } else {
@@ -175,8 +222,12 @@ export function apply(ctx: ClientContext): void {
         const nextSummaryKey = `${String(context.user.id)}:${context.environment?.id ?? (scope?.kind === 'project' ? `project:${String(scope.projectId)}` : 'personal')}`
         if (loadedSummaryKey !== nextSummaryKey) {
           loadedSummaryKey = nextSummaryKey
+          sessionShares.resetAccount(true)
           void sessionShares.loadSummary()
         }
+      } else if (loadedSummaryKey !== undefined) {
+        loadedSummaryKey = undefined
+        sessionShares.resetAccount(false)
       }
       const full = context?.user.role === 'admin' && context.fullAccess === true
       const auto = context?.autoReviewEligible === true
@@ -195,10 +246,17 @@ export function apply(ctx: ClientContext): void {
     }
     const unsubscribe = collaboration.subscribe(syncPolicy)
     const unsubscribeShares = sessionShares.subscribe(syncPolicy)
+    const refreshVisibleShares = (): void => {
+      if (loadedSummaryKey !== undefined && !document.hidden) sessionShares.refreshVisibleSummary()
+    }
+    if (typeof window !== 'undefined') window.addEventListener('focus', refreshVisibleShares)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshVisibleShares)
     syncPolicy()
     return () => {
       unsubscribe()
       unsubscribeShares()
+      if (typeof window !== 'undefined') window.removeEventListener('focus', refreshVisibleShares)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshVisibleShares)
       projectUiPolicy?.set('personal')
       projectUiPolicy?.setVerifiedAccountId(undefined)
       projectUiPolicy?.setAccountPermissions('unknown')
@@ -209,7 +267,6 @@ export function apply(ctx: ClientContext): void {
   }, 'ui-collaboration: account context')
   ctx.on('connection/will-reset', (initialConnection) => {
     if (!initialConnection && !sessionShares.getSnapshot().isShareView) {
-      resetSummaryKey()
       collaboration.invalidateContext()
     }
   })
@@ -222,7 +279,6 @@ export function apply(ctx: ClientContext): void {
       if (!collaboration.getSnapshot().contextVerified) void collaboration.load()
       return
     }
-    resetSummaryKey()
     collaboration.invalidateContext()
     void collaboration.refresh()
   })
@@ -238,6 +294,7 @@ export function apply(ctx: ClientContext): void {
     const mode = snapshot.context?.projects.find(project => project.projectId === id)?.mode
       ?? (snapshot.context?.scope.kind === 'project' && snapshot.context.scope.projectId === id ? snapshot.context.scope.mode : undefined)
     if (mode !== 'rw') throw new ProjectReadOnlyError()
+    if (prepared.visibility === 'private') return prepared
     return { ...prepared, visibility: snapshot.context?.scope.kind === 'project' && snapshot.context.scope.projectId === id
       ? snapshot.stagedVisibility : 'project' }
   })
@@ -329,6 +386,7 @@ export function apply(ctx: ClientContext): void {
   const shareOverlayInjected = (): SessionShareOverlayInjected => ({
     hooks: shareHooks,
     openSharedSession: openSharedSessionSafely,
+    retryShare: () => { void sessionShares.loadShareContext() },
     leaveShare: () => sessionShares.leaveShare(),
     closeDialog: () => { sessionShares.closeDialog() },
     listForSession: (sessionId, signal) => sessionShares.listForSession(sessionId, signal),
@@ -384,10 +442,11 @@ export function apply(ctx: ClientContext): void {
     inject: logoutInjected,
   }, LogoutButton))
 
+  const maintenance = independent && independentMaintenance(ctx, independent.managementUrl)
   ctx.slots.inject('conversation.input.status', () => ctx.slots.register({
     name: 'conversation.input.status',
     locale: NS,
-    inject: (): StewardChipInjected => ({ hooks }),
+    inject: (): StewardChipInjected => ({ hooks, ...maintenance && { maintenance } }),
   }, StewardChip))
 
   ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({

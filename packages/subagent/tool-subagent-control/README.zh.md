@@ -11,11 +11,11 @@ kind: "package-reference"
 
 本工具不执行生命周期路由：驻留、冷恢复与授权都归 subagent 服务所有。`agent` 参数是 `list_agents` 给出的名称：root 为 `lead`，也可以是 `reviewer/checker` 这样的以斜杠分隔的完整路径；与任何成员名称都不匹配的文本会被当作会话 id，因此持久化 id 同样可用。`ctx.subagents.resolveName()` 把该参数映射为会话 id，但不授予权限——随后由 `ctx.subagents.sendMessage()` 执行鉴权：调用方必须是在线的树 root 或驻留的可继续成员，目标必须属于同一棵树。正在执行轮次的目标会经 Steer 在最近的 step 边界收到消息；inactive 目标会经继续执行生命周期开启或恢复轮次，且只有冷目标会在树 root 之下物化，它自己的创建祖先可以保持离线。每条消息都以 `Agent <sender-name> sent a message:` 开头，并记录为 `{ kind: 'agent-message', form: 'relay', senderSessionId: sender.id }`；该归属由服务推导，绝不视为权限。本工具会转发其执行信号，该信号只在 inbox 接受之前掌管准入；目标一旦接受消息，便无法再通过本工具取消。本次调用不会返回回复：通过目标 id 查看其 transcript（文本记录）才是了解它做了什么的真源，回复是另一条显式指定目标的 `send_message`。失败——不受支持的目标、不在调用方树中的目标、未命中的名称、历史不可用或准入被拒——会变为出错的工具结果，并明确说明消息未送达。
 
-启用可选的 [Web 通信插件](../../session/thread-messaging/README.zh.md)后，`subagent/chat-route` 通过 `subagent:identity` 为根智能体提供指引，负责解析 `chat:`、`queue:`、`reply:` 地址。智能体沿用 `send_message(agent, message)` 的参数和审批检查。普通名称和会话 ID 仍按上文的同树规则校验。
+`send_message` 只按当前树内的名称或会话 ID 投递。普通子智能体和 Agent Team 成员沿用这套规则。即使有同名的用户对话，查找或投递失败也不会改投。
 
-加载 Web 对话路由时，同一预设还注册 [`wait_threads`](../../session/thread-messaging/README.zh.md#model-experience)。根智能体只能观察自己已投递的任务。等待工具返回状态，回信仍由收件箱投递。
+启用 [Web 通信插件](../../session/thread-messaging/README.zh.md)后，只有根智能体可以通过 `send_thread_message` 联系用户可见的对话，通过 `wait_threads` 等待已投递的任务。开启 Agent Team 后，主对话仍是根智能体。成员只能使用树内通信。
 
-`interrupt_agent(agent)` 与 `send_message` 以同样方式解析目标，然后把 `exec.agent` 作为 `ctx.subagents.interrupt()` 的确切在线 ancestor 授权传入：目标可以是直接 child 或更深的后代，由服务——而不是本工具——依据目标 Activation 记录的 lineage 校验调用方。只有目标的当前轮次会停止（`keepInbox`）：已排队的消息保持暂停直到之后的 `send_message`，已发布的后代继续运行，child 也仍可接受后续消息。调用在停止请求被接受后立即返回，不等待目标完全停稳；目标不存在或已结算是被接受的 no-op，而 self、sibling、陈旧与非 ancestor 调用方会成为出错结果。
+`interrupt_agent(agent)` 只解析树内名称和会话 ID，然后把 `exec.agent` 作为 `ctx.subagents.interrupt()` 的确切在线 ancestor 授权传入：目标可以是直接 child 或更深的后代，由服务——而不是本工具——依据目标 Activation 记录的 lineage 校验调用方。只有目标的当前轮次会停止（`keepInbox`）：已排队的消息保持暂停直到之后的 `send_message`，已发布的后代继续运行，child 也仍可接受后续消息。调用在停止请求被接受后立即返回，不等待目标完全停稳；目标不存在或已结算是被接受的 no-op，而 self、sibling、陈旧与非 ancestor 调用方会成为出错结果。
 
 `list_agents` 不接受参数，经 `ctx.subagents.rootOf()` 解析调用方在线的 subagent 树 root，并且不使用 cursor 遍历 `ctx.subagents.listDescendants()`，按稳定 pre-order 渲染 root 加每个可达的可继续后代。每行都有 `name` 和 `status`。根节点名为 `lead`。后代使用以斜杠分隔的完整路径。如果该成员或根节点以下的某个祖先没有记录名称，则使用该成员的会话 ID。根节点的 `description` 为 `root agent`，可继续后代的描述为创建时保存的标签。诊断行省略此字段。在线状态为 `running`（正在执行轮次）或 `inactive`（没有轮次在执行，无论该成员已加载还是需恢复；它不描述任务完成或结果）。一次性 child 仍作为其自身后代的遍历节点，但因无法接受 `send_message` 而不作为行输出；不可读取的分支以 `corrupt`、`unsupported` 或 `unavailable` 诊断行呈现，表示该行自身的后代无法被读取，而行本身仍是可寻址的成员。普通的会话 fork 各自引领独立的 subagent 树。
 
@@ -38,7 +38,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-已生成的 [schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-subagent-control)：`send_message` 接受 `agent` 与 `message`；`interrupt_agent` 接受 `agent`；`list_agents` 不接受参数。
+[生成的工具定义](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-subagent-control)中，`send_message` 接受 `agent` 与 `message`，`interrupt_agent` 接受 `agent`，`list_agents` 不接受参数。
 
 #### Token 影响
 
@@ -91,7 +91,7 @@ Use list_agents({}) to find your collaborator agents and their names.
 
 #### 模型看到什么
 
-接受时返回 `message delivered to agent <agent>`，回显 `agent` 参数；规范输出携带被接受的 `messageId`。失败——目标不在调用方树中、名称未命中、历史不可用，或准入被拒——会成为出错的结果，其消息说明该消息未送达。
+接受时返回 `message delivered to agent <agent>`，回显 `agent` 参数并携带已受理的 `messageId`。[跨对话投递](../../session/thread-messaging/README.zh.md#model-experience)还会显示 `roundStatus`，注明剩余轮次或用户已授权不限轮次。失败——目标不在调用方树中、名称未命中、历史不可用，或准入被拒——会成为出错的结果，其消息说明该消息未送达。
 
 #### Token 影响
 
@@ -118,7 +118,7 @@ Use list_agents({}) to find your collaborator agents and their names.
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与暂缓事项
 
-- **已投递的消息没有独立结果**：接受时只返回其 inbox `messageId`；目标之后的工作会落入该目标的持久化会话，绝不会通过本工具收集。回复是另一条显式指定目标的 `send_message`，不是本次调用的结果。
+- **已投递的消息没有独立结果**：回执确认投递，后续工作保存在目标会话中。回复是另一条显式指定目标的 `send_message`，不是本次调用的结果。
 - **消息只在同一棵树内流转**：调用方必须是在线的 root 或驻留的可继续成员，目标必须是同一棵树中的另一个成员。只有冷目标会被物化；其创建祖先保持离线。浏览器提示词保留独立的 Queue 或 Steer 控制路径。
 - **列表是快照，而非投递承诺**：它可能与发布、dispose（资源释放）或后续消息发生竞态，另一个进程也可能激活当前进程报告为 `inactive` 的成员；跨进程准确性需要共享租约。`interrupt_agent` 自己执行权威的在线 lineage 检查，因此过期的发现结果不会授予权限。
 - **没有分页或删除**：系统返回完整且稳定排序的集合；只要成员的会话仍在持久化存储中，它就会继续出现在列表中，服务级上限或删除操作留待后续产品决策。

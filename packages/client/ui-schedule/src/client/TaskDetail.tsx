@@ -15,6 +15,7 @@ import type {
   ScheduleCatalogEntry, ScheduleId, ScheduleRecord, ScheduleTimingChange, ScheduleUpdateContent,
   ScheduleUpdateRequest, ScheduleUpdateResult,
 } from '@deepseek-ai/dsh-schedule/client'
+import { normalizeResources } from '@deepseek-ai/dsh-schedule/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { CatalogFeedback } from './CatalogFeedback.tsx'
 import { IconCalendarOutlineRegular } from './CalendarIcon.tsx'
@@ -90,7 +91,7 @@ const INTERVAL_ERROR_KEYS: Record<IntervalUnit, TaskManagerKey> = {
 
 /** Messages `draftError` can return; each clears as soon as edits fix the draft. */
 const LOCAL_FAILURES: ReadonlySet<TaskManagerKey> = new Set<TaskManagerKey>([
-  'rule.invalidTitle', 'rule.invalidPrompt', 'timing.invalidInterval', 'rule.cronInvalid', 'timing.invalid',
+  'rule.invalidTitle', 'rule.invalidPrompt', 'rule.invalidResources', 'timing.invalidInterval', 'rule.cronInvalid', 'timing.invalid',
 ])
 
 /** Elapsed interval a rule receives when it starts repeating without a stored interval. */
@@ -629,7 +630,7 @@ export function TaskDetail({
   const editDraft = (patch: Partial<TimingDraft>): void => {
     setEdit(current => ({ ...current, shown: { ...current.shown, draft: { ...current.shown.draft, ...patch } } }))
   }
-  const editContent = (patch: Partial<Pick<RuleShown, 'title' | 'prompt'>>): void => {
+  const editContent = (patch: Partial<Pick<RuleShown, 'title' | 'prompt' | 'resources'>>): void => {
     setEdit((current) => {
       const next = { ...current.shown, ...patch }
       return { ...current, shown: next, textBase: ruleTextBase(current, current.stored, next) }
@@ -642,6 +643,7 @@ export function TaskDetail({
     setFailure(undefined)
   }
   const textConflict = edit.textBase.title !== edit.stored.title || edit.textBase.prompt !== edit.stored.prompt
+    || edit.textBase.resources !== edit.stored.resources
   const canSave = !textConflict && dirty && !busy && !pending && !deleted && task.status !== 'inactive'
   const saveDraft = async (): Promise<void> => {
     if (!canSave) return
@@ -853,7 +855,12 @@ export function TaskDetail({
                   local stamp as well. */}
               <span className={css.nextRunRelative}>{nextRun.relative}</span>
             </p>
-            : <p>{t('status.inactive')}</p>}
+            : !task.resourceActivity && <p>{t('status.inactive')}</p>}
+          {task.resourceActivity && <p role="status" className={css.resourceStatus}>
+            {t(task.resourceActivity.state === 'waiting' ? 'resources.waiting' : 'resources.held', {
+              names: task.resourceActivity.resources.join(', '),
+            })}
+          </p>}
         </div>}
         <div role="tabpanel" id={`${id}-rule-panel`} aria-labelledby={`${id}-rule-tab`}
           hidden={tab !== 'rule' || deleted} tabIndex={0}>
@@ -867,6 +874,16 @@ export function TaskDetail({
                 value={shown.prompt}
                 onChange={(event) => { editContent({ prompt: event.target.value }) }}
               />}
+            {task.status === 'active' ? <label className={css.resourceField}>
+              {t('resources.label')}
+              <input
+                className={clsx(css.instruction, css.resourceInput)}
+                disabled={busy || pending}
+                value={shown.resources}
+                placeholder={t('resources.example')}
+                onChange={(event) => { editContent({ resources: event.target.value }) }}
+              />
+            </label> : !task.resourceActivity && shown.resources && <p className={css.resourceStatus}>{t('resources.saved', { names: shown.resources })}</p>}
             <RuleCard
               key={JSON.stringify([task.sessionId, task.id])}
               task={task}
@@ -1150,6 +1167,7 @@ function draftError(shown: RuleShown, unit: IntervalUnit): TaskManagerKey | unde
   const title = shown.title.trim()
   if (title.length === 0 || title.length > RULE_TITLE_MAX_LENGTH) return 'rule.invalidTitle'
   if (shown.prompt.trim().length === 0) return 'rule.invalidPrompt'
+  if (normalizeResources(resourceList(shown.resources)) === undefined) return 'rule.invalidResources'
   if (shown.kind === 'every') {
     return /^\d+$/.test(shown.draft.seconds) && Number(shown.draft.seconds) >= intervalMinimumSeconds(unit)
       ? undefined
@@ -1163,19 +1181,24 @@ function draftError(shown: RuleShown, unit: IntervalUnit): TaskManagerKey | unde
   return undefined
 }
 
+function resourceList(text: string): string[] {
+  return text.trim() === '' ? [] : text.split(/[,，]/u).map(item => item.trim())
+}
+
 /**
- * Name and instruction one staged save replaces, omitting each value the
+ * Content and resources one staged save replaces, omitting each value the
  * authoritative record already stores.
  * @param shown - values the detail edits.
  * @param stored - authoritative values the request carries as its expected record.
  * @returns content fields to submit, empty when both already match that record.
  */
 function contentChange(shown: RuleShown, stored: RuleShown): ScheduleUpdateContent {
-  const content: { title?: string; prompt?: string } = {}
+  const content: { title?: string; prompt?: string; resources?: string[] } = {}
   const title = shown.title.trim()
   const prompt = shown.prompt.trim()
   if (title !== stored.title) content.title = title
   if (prompt !== stored.prompt) content.prompt = prompt
+  if (shown.resources.trim() !== stored.resources) content.resources = resourceList(shown.resources)
   return content
 }
 
@@ -1303,6 +1326,8 @@ interface RuleShown {
   readonly title: string
   /** Reminder instruction the instruction control edits. */
   readonly prompt: string
+  /** Comma-separated resource names, including any unsaved input. */
+  readonly resources: string
   /** Recurrence choice the rows edit. */
   readonly kind: RuleKind
   /** Native time inputs the choice edits. */
@@ -1314,7 +1339,7 @@ interface RuleShown {
 /** One task's staged draft and the authoritative values it is compared against. */
 interface RuleEdit {
   /** Values against which the user began or explicitly accepted each text edit. */
-  readonly textBase: Pick<RuleShown, 'title' | 'prompt'>
+  readonly textBase: Pick<RuleShown, 'title' | 'prompt' | 'resources'>
   /** Key of the task prop this state last reconciled with. */
   readonly propKey: string
   /** Authoritative values the shown draft is compared against. */
@@ -1330,7 +1355,7 @@ interface RuleEdit {
  */
 function ruleValues(record: ScheduleRecord): RuleShown {
   return {
-    title: record.title, prompt: record.prompt,
+    title: record.title, prompt: record.prompt, resources: record.resources?.join(', ') ?? '',
     kind: ruleKind(record), draft: timingDraft(record), weekdays: seedWeekdays(record),
   }
 }
@@ -1347,12 +1372,12 @@ function initialRuleEdit(record: ScheduleRecord): RuleEdit {
 
 /** Keep the original value only while that specific field has an outstanding edit. */
 function ruleTextBase(edit: RuleEdit, stored: RuleShown, shown: RuleShown): RuleEdit['textBase'] {
-  const base = (key: 'title' | 'prompt'): string => (
+  const base = (key: 'title' | 'prompt' | 'resources'): string => (
     edit.shown[key].trim() === edit.stored[key].trim() || shown[key].trim() === stored[key].trim()
       ? stored[key]
       : edit.textBase[key]
   )
-  return { title: base('title'), prompt: base('prompt') }
+  return { title: base('title'), prompt: base('prompt'), resources: base('resources') }
 }
 
 /**
@@ -1374,7 +1399,7 @@ function timingValues(shown: RuleShown): string {
  * @returns key that changes exactly when one shown value changes.
  */
 function shownValues(shown: RuleShown): string {
-  return JSON.stringify([shown.title.trim(), shown.prompt.trim(), timingValues(shown)])
+  return JSON.stringify([shown.title.trim(), shown.prompt.trim(), shown.resources.trim(), timingValues(shown)])
 }
 
 /**
@@ -1452,6 +1477,7 @@ export function mergeRuleDraft(authoritative: RuleShown, draft: RuleShown, store
   const text = {
     title: reseedText(draft.title, stored.title, authoritative.title),
     prompt: reseedText(draft.prompt, stored.prompt, authoritative.prompt),
+    resources: reseedText(draft.resources, stored.resources, authoritative.resources),
   }
   // The merged text wins over the draft's own copies: `draft` carries the title
   // and prompt it was staged with, and spreading it last would put those stale

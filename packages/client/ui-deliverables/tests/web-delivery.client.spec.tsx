@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSnapshotStore, type SessionId } from '@deepseek-ai/dsh-client-runtime/client'
-import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { DownloadToast, type DownloadFeedback } from '../src/client/DownloadToast.tsx'
 import { Deliverables } from '../src/client/Deliverables.tsx'
 import { PresentedFileCard } from '../src/client/PresentedFileCard.tsx'
 import { ProducedFiles } from '../src/client/ProducedFiles.tsx'
@@ -17,6 +19,20 @@ afterEach(() => {
 })
 
 const t = makeTranslate(en)
+
+it('announces the download handoff as a status and a subsequent denial as an alert', () => {
+  const notice = createSnapshotStore<DownloadFeedback | null>(null)
+  const props: Partial<ComponentProps<typeof DownloadToast>> = { useDownload: bindSnapshotSelector(notice), dismiss: vi.fn(), t }
+  render(<DownloadToast {...props as ComponentProps<typeof DownloadToast>} />)
+  expect(screen.queryByRole('status')).toBeNull()
+  act(() => { notice.set({ id: 1, message: 'download.started' }) })
+  expect(screen.getByRole('status').textContent).toContain(en['download.started'])
+  act(() => { notice.set({ id: 2, message: 'download.denied' }) })
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain(en['download.denied'])
+  act(() => { notice.set(null) })
+  expect(screen.queryByRole('alert')).toBeNull()
+})
 
 describe('PresentedFileCard remote Web menu', () => {
   it('enables the dropdown on remote hosts with Download, Save to My Documents, and Copy path', () => {
@@ -61,6 +77,7 @@ describe('PresentedFileCard remote Web menu', () => {
   it('forwards Download, Save to My Documents, and Copy path from Deliverables to PresentedFileCard', () => {
     const sessionId = 's-deliv' as SessionId
     const downloadPresented = vi.fn()
+    const sharePresented = vi.fn()
     const savePresentedToDocuments = vi.fn()
     const writeText = vi.fn(async () => {})
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
@@ -89,6 +106,7 @@ describe('PresentedFileCard remote Web menu', () => {
         openPresented={vi.fn(async () => {})}
         openChanged={vi.fn(async () => {})}
         downloadPresented={downloadPresented}
+        sharePresented={sharePresented}
         savePresentedToDocuments={savePresentedToDocuments}
         t={t}
       />,
@@ -97,6 +115,9 @@ describe('PresentedFileCard remote Web menu', () => {
     fireEvent.click(toggle)
     fireEvent.click(screen.getByText(en['presented.download']))
     expect(downloadPresented).toHaveBeenCalledWith('out/report.md')
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByText(en['presented.share']))
+    expect(sharePresented).toHaveBeenCalledExactlyOnceWith('out/report.md')
     fireEvent.click(toggle)
     fireEvent.click(screen.getByText(en['presented.saveToDocuments']))
     expect(savePresentedToDocuments).toHaveBeenCalledWith('out/report.md')

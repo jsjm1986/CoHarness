@@ -203,10 +203,13 @@ it('refreshes only visible expanded computer sections on page focus without star
   try {
     await page.goto(fixture.url, { waitUntil: 'networkidle' })
     await page.getByRole('button', { name: 'All computers (20)' }).click()
+    const activeRuntime = new URL(fixture.url).searchParams.get('dshRuntime')
     for (const target of personalTargets) {
       const group = page.getByRole('region', { name: target.nodeName, exact: true })
       const button = group.getByRole('button', { name: target.nodeName, exact: true })
-      if (await button.getAttribute('aria-expanded') !== 'true') await button.click()
+      // The active computer expands on restore. A queued click could close it again.
+      if (target.runtimeId !== activeRuntime && await button.getAttribute('aria-expanded') !== 'true') await button.click()
+      await expect.poll(() => button.getAttribute('aria-expanded')).toBe('true')
       await expect.poll(() => fixture.passive.get(target.runtimeId) ?? 0).toBeGreaterThan(0)
     }
     const top = page.getByRole('region', { name: 'Office computer', exact: true }).getByRole('button', { name: 'Office computer', exact: true })
@@ -220,6 +223,7 @@ it('refreshes only visible expanded computer sections on page focus without star
       return first.getBoundingClientRect().bottom > bounds.top && last.getBoundingClientRect().top >= bounds.bottom
     })
     await page.waitForLoadState('networkidle')
+    expect(await top.getAttribute('aria-expanded')).toBe('true')
     const before = new Map(fixture.passive)
     const grants = page.waitForResponse(r => new URL(r.url()).pathname === '/account/api/runtimes')
     const visibleRows = page.waitForResponse((response) => {

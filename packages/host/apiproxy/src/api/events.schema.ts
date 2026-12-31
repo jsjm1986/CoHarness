@@ -17,18 +17,30 @@ import {
 import { taskViewSchema } from './jobs.schema.ts'
 import { workspaceIdSchema, workspaceViewSchema } from './workspace.schema.ts'
 
+const localizedText = z.object({ en: z.string() }).catchall(z.string())
+
 /** Question fields validated strictly against core dsh-user-questions. */
 export const askUserQuestionItemSchema = z.object({
   id: z.string(),
   question: z.string(),
+  displayQuestion: localizedText.optional(),
   header: z.string().optional(),
   detail: z.string().optional(),
-  options: z.array(z.object({ label: z.string(), description: z.string().optional() })).optional(),
+  options: z.array(z.object({
+    label: z.string(), description: z.string().optional(), displayDescription: localizedText.optional(),
+  })).optional(),
   multiSelect: z.boolean().optional(),
   // Presentation intent: a tagged union on the wire, so an unknown tag is a
   // rejected frame rather than a silently generic render.
   intent: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('plan-review'), approve: z.string() }),
+    z.object({
+      kind: z.literal('approval'), approve: z.string(), reject: z.string(), always: z.string().optional(),
+      subject: z.object({ name: z.string(), icon: z.string().optional() }).optional(),
+      display: z.object({
+        question: localizedText, detail: localizedText.optional(), approve: localizedText.optional(),
+      }).optional(),
+    }),
   ]).optional(),
 }) satisfies z.ZodType<Wire<AskUserQuestionItem>>
 
@@ -61,7 +73,7 @@ export const muxFrameSchema = z.discriminatedUnion('type', [
     serverNow: z.number().int().nonnegative().optional(),
     assistantStream: z.unknown().optional(),
   }),
-  z.object({ type: z.literal('approval/requested'), sessionId: sessionIdSchema, approvalId: approvalRequestIdSchema, toolName: z.string(), callId: z.string().optional(), reason: z.string().optional(), displayReason: z.object({ en: z.string() }).catchall(z.string()).optional() }),
+  z.object({ type: z.literal('approval/requested'), sessionId: sessionIdSchema, approvalId: approvalRequestIdSchema, toolName: z.string(), callId: z.string().optional(), reason: z.string().optional(), displayReason: localizedText.optional() }),
   z.object({ type: z.literal('approval/resolved'), sessionId: sessionIdSchema, approvalId: approvalRequestIdSchema, outcome: z.union([z.literal('allowed-once'), z.literal('rejected'), z.literal('cancelled'), z.literal('unavailable')]) }),
   // Non-empty by wire contract: the user-questions service rejects empty
   // batches at ask() (EMPTY_QUESTIONS), so an empty frame is host breakage

@@ -17,12 +17,14 @@ import type { UserRow } from '../src/auth.ts'
 import { PostgresProgressUsage } from '../src/postgres/progress-usage.ts'
 import { PostgresModelGovernanceService } from '../src/postgres/model-governance-service.ts'
 import { OrganizationModelCredentialCipher } from '../src/organization-model-credentials.ts'
-import { NodeResourceBudget, type NodeResourceBudgetConfig, type NodeResourceRequest } from '../src/node-resource-budget.ts'
+import { NodeResourceBudget, type NodeResourceBudgetConfig, type NodeResourceRequest, type SharedReservationId } from '../src/node-resource-budget.ts'
 import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
+import { ensureControl, PostgresMaintenanceService } from '../src/postgres/maintenance-service.ts'
 import { PostgresInstanceRepository } from '../src/postgres/instance-repository.ts'
 import type { RuntimeCredentialSubject } from '../src/runtime-api.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestApplicationUrl, postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
 import { enableFixtureTopology } from './fixtures/topology-fixture.mjs'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
@@ -42,13 +44,15 @@ describePg('durable node resource budget', () => {
   })
   afterAll(async () => { await pool?.end() })
 
-  async function fixture(overrides: Partial<NodeResourceBudgetConfig> = {}) {
+  async function fixture(overrides: Partial<NodeResourceBudgetConfig> = {}, control: 'serving' | 'absent' = 'serving') {
     const root = await mkdtemp(join(tmpdir(), 'hgw-node-resources-'))
     cleanups.push(() => rm(root, { recursive: true, force: true }))
     const slug = 'resources-' + randomUUID()
     const organizationId = (await pool.query<{ id: string }>(
       "INSERT INTO harness.organizations(slug,display_name) VALUES($1,'Resource budget') RETURNING id", [slug],
     )).rows[0]!.id
+    cleanups.push(() => removeFixtureOrganization(pool, organizationId))
+    if (control === 'serving') await ensureControl(pool, organizationId)
     await pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'local')", [organizationId])
     const context = await resolvePostgresRuntimeContext(pool, slug, 'local')
     const users: Array<{ uuid: string; id: number }> = []
@@ -99,6 +103,163 @@ describePg('durable node resource budget', () => {
     }
     return { budget, context, subjects, users, projects, request, config, grant, repository, root }
   }
+
+  it('orders intersecting sets across project and personal Hosts, even after Gateway replacement', async () => {
+    const f = await fixture()
+    const { budget, context, subjects } = f
+    const a = subjects[2]!, b = subjects[3]!, c = subjects[0]!
+    const signal = new AbortController().signal
+    const claim = async (owner: RuntimeCredentialSubject, ...keys: string[]) => {
+      const id = await budget.reserveShared(owner, keys)
+      const state = await budget.observeShared(owner, id, 'confirm', 0, signal)
+      return { id, ...state }
+    }
+    const phone = await claim(a, 'phone')
+    expect(phone).toMatchObject({ held: true, contended: false })
+    const notify = budget.observeShared(a, phone.id, 'held', 30_000, signal)
+    const pair = await claim(b, 'printer', 'phone')
+    expect(pair.held).toBe(false)
+    expect(await notify).toEqual({ held: true, contended: true })
+    const printer = await claim(c, 'printer')
+    expect(printer.held).toBe(false)
+    expect((await claim(c, 'camera')).held).toBe(true)
+    await budget.finishShared(b, phone.id)
+    await expect(budget.observeShared(b, phone.id, 'confirm', 0, signal)).rejects.toMatchObject({ status: 409 })
+    const restarted = new NodeResourceBudget(pool, context.organizationId, context.nodeId, f.config)
+    expect(await restarted.observeShared(b, pair.id, 'confirm', 0, signal)).toEqual({ held: false, contended: true })
+    const handoff = restarted.observeShared(b, pair.id, 'waiting', 30_000, signal)
+    await restarted.finishShared(a, phone.id)
+    expect((await handoff).held).toBe(true)
+    expect((await restarted.observeShared(c, printer.id, 'confirm', 0, signal)).held).toBe(false)
+    await budget.finishShared(b, pair.id)
+    await budget.finishShared(b, pair.id)
+    expect((await restarted.observeShared(c, printer.id, 'confirm', 0, signal)).held).toBe(true)
+  })
+
+  function observeAfterRead(budget: NodeResourceBudget, subject: RuntimeCredentialSubject) {
+    const cancel = new AbortController()
+    const pending: Promise<unknown>[] = []
+    cleanups.push(async () => { cancel.abort(); await Promise.allSettled(pending) })
+    return {
+      cancel,
+      async listen(id: SharedReservationId, phase: 'held' | 'waiting') {
+        // The fixture is idle until this observation releases its first query.
+        let done!: () => void
+        const released = new Promise<void>((resolve) => { done = () => { resolve() } })
+        pool.once('release', done)
+        const observation = budget.observeShared(subject, id, phase, 30_000, cancel.signal)
+        pending.push(observation)
+        try {
+          await Promise.race([released, observation])
+          await new Promise<void>(ready => setImmediate(ready))
+          return { observation }
+        } finally {
+          pool.off('release', done)
+        }
+      },
+    }
+  }
+
+  it.each(['finish', 'stop', 'enqueue', 'refresh', 'missing'] as const)(
+    'refreshes the waiting ticket after %s releases a predecessor', async (action) => {
+      const { budget, subjects } = await fixture()
+      const a = subjects[2]!, b = subjects[0]!
+      const { cancel, listen } = observeAfterRead(budget, b)
+      const confirm = (subject: RuntimeCredentialSubject, id: SharedReservationId) =>
+        budget.observeShared(subject, id, 'confirm', 0, cancel.signal)
+      const older = await budget.reserveShared(a, ['camera', 'phone'])
+      if (action === 'finish' || action === 'stop') expect((await confirm(a, older)).held).toBe(true)
+      const live = await budget.reserveShared(b, ['phone'])
+      expect((await confirm(b, live)).held).toBe(false)
+      const independent = await budget.reserveShared(b, ['printer'])
+      expect((await confirm(b, independent)).held).toBe(true)
+      const waiting = await listen(live, 'waiting')
+      const unrelated = await listen(independent, 'held')
+      if (action === 'finish') await budget.finishShared(a, older)
+      else if (action === 'stop') await budget.stopped(a.target, a.generation, 'retain')
+      else {
+        await pool.query("UPDATE harness.shared_resource_queue SET confirm_by='-infinity' WHERE reservation_id=$1", [older])
+        if (action === 'enqueue') {
+          const extra = await budget.reserveShared(b, ['scanner'])
+          await budget.finishShared(b, extra)
+        } else if (action === 'refresh') {
+          expect((await budget.observeShared(b, independent, 'waiting', 0, cancel.signal)).held).toBe(true)
+        } else {
+          await expect(budget.observeShared(a, older, 'waiting', 0, cancel.signal)).rejects.toMatchObject({ status: 409 })
+        }
+      }
+      expect(await waiting.observation).toEqual({ held: true, contended: false })
+      if (action === 'stop') expect(await unrelated.observation).toEqual({ held: true, contended: false })
+      else {
+        cancel.abort()
+        await expect(unrelated.observation).rejects.toMatchObject({ name: 'AbortError' })
+      }
+      await budget.finishShared(b, independent)
+      await budget.finishShared(b, live)
+    },
+  )
+
+  it('wakes observers for any overlapping key while unrelated holders keep waiting', async () => {
+    const { budget, subjects } = await fixture()
+    const owner = subjects[2]!, other = subjects[0]!
+    const { cancel, listen } = observeAfterRead(budget, owner)
+    const claim = async (keys: string[]) => {
+      const id = await budget.reserveShared(owner, keys)
+      expect(await budget.observeShared(owner, id, 'confirm', 0, cancel.signal)).toEqual({ held: true, contended: false })
+      return id
+    }
+    const pair = await claim(['phone', 'camera'])
+    const printer = await claim(['printer'])
+    const relevant = await listen(pair, 'held')
+    const unrelated = await listen(printer, 'held')
+    const next = await budget.reserveShared(other, ['camera', 'scanner'])
+    expect(await budget.observeShared(other, next, 'confirm', 0, cancel.signal)).toEqual({ held: false, contended: false })
+    expect(await relevant.observation).toEqual({ held: true, contended: true })
+    cancel.abort()
+    await expect(unrelated.observation).rejects.toMatchObject({ name: 'AbortError' })
+    await budget.finishShared(other, next)
+    await budget.finishShared(owner, printer)
+    await budget.finishShared(owner, pair)
+  })
+
+  it('removes all keys on cancellation and keeps confirmed reservations until physical stop', async () => {
+    const { budget, subjects, repository } = await fixture()
+    const a = subjects[2]!, b = subjects[3]!
+    const signal = new AbortController().signal
+    const first = await budget.reserveShared(a, ['phone'])
+    await budget.observeShared(a, first, 'confirm', 0, signal)
+    const second = await budget.reserveShared(b, ['phone', 'camera'])
+    await budget.observeShared(b, second, 'confirm', 0, signal)
+    const camera = await budget.reserveShared(a, ['camera'])
+    expect((await budget.observeShared(a, camera, 'confirm', 0, signal)).held).toBe(false)
+    await budget.finishShared(b, second)
+    expect((await budget.observeShared(a, camera, 'confirm', 0, signal)).held).toBe(true)
+    await repository.touch(a.target, 0)
+    expect(await repository.markIdleStopping(a.target, a.generation, Date.now())).toBe(false)
+    const waiting = await budget.reserveShared(b, ['phone', 'camera'])
+    expect((await budget.observeShared(b, waiting, 'confirm', 0, signal)).held).toBe(false)
+    await budget.stopped(a.target, a.generation, 'retain')
+    expect((await budget.observeShared(b, waiting, 'confirm', 0, signal)).held).toBe(true)
+    await budget.stopped(b.target, b.generation)
+    await expect(budget.observeShared(b, waiting, 'confirm', 0, signal)).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('expires only undelivered receipts, bounds queue size and refuses stale generations', async () => {
+    const { budget, subjects } = await fixture({ maxQueued: 2, maxQueuedPerProject: 2, maxQueuedPerUser: 2 })
+    const a = subjects[2]!, b = subjects[3]!
+    const signal = new AbortController().signal
+    const lost = await budget.reserveShared(a, ['phone'])
+    const live = await budget.reserveShared(b, ['phone'])
+    expect((await budget.observeShared(b, live, 'confirm', 0, signal)).held).toBe(false)
+    await expect(budget.reserveShared(a, ['printer'])).rejects.toMatchObject({ status: 409 })
+    await pool.query("UPDATE harness.shared_resource_queue SET confirm_by='-infinity' WHERE reservation_id=$1", [lost])
+    await expect(budget.observeShared(a, lost, 'confirm', 0, signal)).rejects.toMatchObject({ status: 409 })
+    expect((await budget.observeShared(b, live, 'waiting', 0, signal)).held).toBe(true)
+    await expect(budget.reserveShared({ ...a, generation: a.generation + 1 }, ['usb'])).rejects.toMatchObject({ status: 409 })
+    const [one, two] = await Promise.all([budget.reserveShared(a, ['usb']), budget.finishShared(a, live)])
+    expect(two).toBeUndefined()
+    expect((await budget.observeShared(a, one, 'confirm', 0, signal)).held).toBe(true)
+  })
 
   it.each([0, 2].flatMap(index => (['queued', 'active', 'uncertain'] as const).map(state => ({ index, state }))))
   ('refuses automatic idle stop while a $state operation retains Runtime $index', async ({ index, state }) => {
@@ -197,8 +358,7 @@ describePg('durable node resource budget', () => {
     let calls = 0
     const instrumented = new Proxy(observerPool, { get(actualPool, key) {
       if (key === 'query') return async (sql: string, values?: readonly unknown[]) => {
-        if (sql.includes('SELECT harness.observe_node_resources($1,$2,$3::jsonb,$4,$5::jsonb) AS observed')
-          && sql.includes('COALESCE(control.write_epoch,1)=$6')) {
+        if (sql.includes('harness.observe_node_resources(')) {
           calls++
           await new Promise(resolve => setTimeout(resolve, 150))
         }
@@ -247,7 +407,8 @@ describePg('durable node resource budget', () => {
   }
 
   async function startPool(intercept: (sql: string, execute: () => Promise<QueryResult>) => Promise<QueryResult>, applicationName?: string) {
-    const owned = createPostgresPool(databaseUrl!, { max: 1, ...(applicationName === undefined ? {} : { application_name: applicationName }) })
+    const url = applicationName === undefined ? databaseUrl! : postgresTestApplicationUrl(databaseUrl!, applicationName)
+    const owned = createPostgresPool(url, { max: 1 })
     cleanups.push(() => owned.end())
     return new Proxy(owned, { get(actualPool, key) {
       if (key === 'query') return (sql: string, values?: readonly unknown[]) =>
@@ -322,7 +483,7 @@ describePg('durable node resource budget', () => {
     const budget = new NodeResourceBudget(waitingPool, f.context.organizationId, f.context.nodeId, f.config)
     let finished = 0
     const lease = repository.admitLease(f.subjects[0]!.target, Date.now(), f.subjects[0]!.generation).finally(() => { finished += 1 })
-    const observation = budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 2 })
+    const observation = budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 2 })
       .finally(() => { finished += 1 })
     const joined = Promise.allSettled([lease, observation])
     cleanups.push(async () => { held.release(); await joined })
@@ -351,7 +512,7 @@ describePg('durable node resource budget', () => {
       .rejects.toMatchObject({ code: 'INSTANCE_UNAVAILABLE', cause: { code: '57014' } })
     await expect(repository.touch(f.subjects[0]!.target, Date.now()))
       .rejects.toMatchObject({ code: 'INSTANCE_UNAVAILABLE', cause: { code: '57014' } })
-    await expect(budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 2 }))
+    await expect(budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 2 }))
       .rejects.toMatchObject({ status: 503, reason: 'database-busy', cause: { code: '57014' } })
     await expect(budget.finish(f.subjects[0]!, held.operation, 'quiescent'))
       .rejects.toMatchObject({ status: 503, reason: 'database-busy', cause: { code: '57014' } })
@@ -467,7 +628,7 @@ describePg('durable node resource budget', () => {
     cleanups.push(async () => { cancel.abort(); await pending.catch(() => {}) })
     await expect.poll(() => allocationState(f, subject)).toBe('waiting')
     expect((await f.budget.snapshot()).outcomes.runtime_starts_admitted).toBe(0)
-    await f.budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
     await pending
     expect(await allocationState(f, subject)).toBe('possible')
     expect((await f.budget.snapshot()).outcomes.runtime_starts_admitted).toBe(1)
@@ -481,7 +642,7 @@ describePg('durable node resource budget', () => {
     const delayed = await startPool(async (sql, execute) => {
       statements.push(sql)
       if (sql.includes('harness.lock_node_resources(') || sql.includes('harness.admit_runtime_start(')) {
-        await f.budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+        await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
       }
       const result = await execute()
       // Only this connection simulates acknowledgement latency; PostgreSQL keeps its real expiry clock.
@@ -505,7 +666,7 @@ describePg('durable node resource budget', () => {
       return result
     })
     const budget = new NodeResourceBudget(delayed, f.context.organizationId, f.context.nodeId, f.config)
-    await f.budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
     expect(await budget.request(subject, { ...operation, origin: 'runtime' })).toEqual({ state: 'active' })
     expect(await budget.admissions(subject, [operation])).toEqual([{ status: { state: 'active' }, origin: { kind: 'runtime' } }])
     expect(statements.map(sql => sql.split('(')[0])).toEqual([
@@ -587,7 +748,7 @@ describePg('durable node resource budget', () => {
     const f = await fixture({ maxWaitMs: 50 }), subject = await prepareStart(f, 0)
     await f.grant(1)
     const applicationName = `start-deadline-${randomUUID()}`
-    const waitingPool = createPostgresPool(databaseUrl!, { max: 1, application_name: applicationName, lock_timeout: 20, statement_timeout: 5000 })
+    const waitingPool = createPostgresPool(postgresTestApplicationUrl(databaseUrl!, applicationName), { max: 1, lock_timeout: 20, statement_timeout: 5000 })
     const blocker = await pool.connect()
     let pending: Promise<unknown> | undefined
     try {
@@ -689,7 +850,7 @@ describePg('durable node resource budget', () => {
   it('does not renew pressure observations that expire while waiting for the node lock', async () => {
     const f = await fixture({ sampleMs: 10, staleMs: 50 })
     const applicationName = `pressure-lock-${randomUUID()}`
-    const observerPool = createPostgresPool(databaseUrl!, { max: 1, application_name: applicationName })
+    const observerPool = createPostgresPool(postgresTestApplicationUrl(databaseUrl!, applicationName), { max: 1 })
     const observer = new NodeResourceBudget(observerPool, f.context.organizationId, f.context.nodeId, f.config)
     const blocker = await pool.connect()
     let observing: Promise<unknown> | undefined
@@ -697,7 +858,7 @@ describePg('durable node resource budget', () => {
       await blocker.query('BEGIN')
       await blocker.query('SELECT 1 FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2 FOR UPDATE',
         [f.context.organizationId, f.context.nodeId])
-      const sample = { capturedAt: performance.now(), cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 1 }
+      const sample = { maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 1 }
       observing = observer.observe(sample).then(() => undefined, (error: unknown) => error)
       await expect.poll(async () => (await pool.query<{ waiting: boolean }>(
         "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock') waiting", [applicationName],
@@ -717,27 +878,191 @@ describePg('durable node resource budget', () => {
     }
   })
 
-  it('gates observation credits inside the write statement using the current mode and epoch', async () => {
+  async function availableCredits({ organizationId, nodeId }: Awaited<ReturnType<typeof fixture>>['context']) {
+    return (await pool.query<{ credits: number }>(
+      'SELECT credits FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2', [organizationId, nodeId],
+    )).rows[0]!.credits
+  }
+
+  it.each(['cancel', 'complete', 'runtime'] as const)('leaves queued work pending when maintenance drains a %s request', async phase => {
     const f = await fixture()
-    const sample = () => ({ capturedAt: performance.now(), cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 2 })
+    const other = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, 60_000)
+    const owner = await GatewayModelBudget.open(f.budget, join(f.root, 'locks'))
+    cleanups.push(() => owner.close())
+    const gateway = (await f.budget.gateways())[0]!
+    const first = f.request(0, 1)
+    const second = phase === 'runtime' ? f.request(1, 1) : f.request(0, 2)
+    const origin = phase === 'runtime' ? f.subjects[0]! : gateway
+    const active = phase !== 'cancel'
+    if (active) await f.grant(1)
+    expect((await f.budget.request(origin, first)).state).toBe(active ? 'active' : 'queued')
+    expect((await f.budget.request(gateway, second)).state).toBe('queued')
+    await f.grant(1)
+    await other.grant(1)
+    await maintenance.enterMaintenance(null)
+    expect((await f.budget.snapshot()).kinds.model).toMatchObject({ active: Number(active), queued: active ? 1 : 2 })
+    await f.budget.finish(origin, first, active ? 'quiescent' : 'not-started')
+    const after = await f.budget.snapshot()
+    expect.soft(after.kinds.model).toMatchObject({ active: 0, queued: 1 })
+    expect.soft(after.outcomes.admitted).toBe(Number(active))
+    expect(await availableCredits(other.context)).toBe(1)
+    expect(await availableCredits(f.context)).toBe(0)
+    await expect(f.budget.status(gateway, second)).rejects.toThrow('maintenance')
+    await maintenance.exitMaintenance(null)
+    expect((await f.budget.status(gateway, second)).state).toBe('queued')
+    await f.budget.observe({ maintenanceEpoch: 1n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+    expect((await f.budget.status(gateway, second)).state).toBe('active')
+    await f.budget.finish(gateway, second, 'quiescent')
+  })
+
+  it('does not spend credits left by an earlier release when starting in maintenance', async () => {
+    const f = await fixture()
+    expect((await f.budget.request(f.subjects[0]!, f.request(0, 1))).state).toBe('queued')
+    await f.grant(1)
+    await setGatewayControl(f.context.organizationId, 1, 'maintenance')
+    await f.budget.configure()
+    expect((await f.budget.snapshot()).kinds.model).toMatchObject({ active: 0, queued: 1 })
+    expect(await availableCredits(f.context)).toBe(0)
+  })
+
+  it('discards unused credits from a restored snapshot before returning to maintenance', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, 60_000)
+    await setGatewayControl(f.context.organizationId, 1, 'restoring')
+    await f.grant(2)
+    const result = await maintenance.completeRestore(null, undefined, {})
+    expect(result.mode).toBe('maintenance')
+    expect(BigInt(result.writeEpoch)).toBeGreaterThan(1n)
+    expect(await availableCredits(f.context)).toBe(0)
+  })
+
+  it('requires an initialized control row before publishing pressure', async () => {
+    const f = await fixture({}, 'absent')
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+    expect(await availableCredits(f.context)).toBe(0)
+    const control = await pool.query('SELECT 1 FROM harness.cluster_control WHERE organization_id=$1', [f.context.organizationId])
+    expect(control.rowCount).toBe(0)
+  })
+
+  it.each(['control', 'node'])('charges the wait at the %s lock to the age of a pressure sample', async kind => {
+    const f = await fixture({ sampleMs: 10, staleMs: 50 })
+    const { organizationId, nodeId } = f.context
+    const name = `pressure-order-${randomUUID()}`
+    const url = postgresTestApplicationUrl(databaseUrl!, name)
+    const waiting = createPostgresPool(url, { max: 1, lock_timeout: 2000, statement_timeout: 5000 })
+    cleanups.push(() => waiting.end())
+    const observer = new NodeResourceBudget(waiting, organizationId, nodeId, f.config)
+    let done: Promise<PromiseSettledResult<void>[]> | undefined
+    try {
+      await transaction(pool, async blocker => {
+        if (kind === 'control') {
+          await blocker.query('SELECT 1 FROM harness.cluster_control WHERE organization_id=$1 FOR UPDATE', [organizationId])
+        } else {
+          await blocker.query('SELECT 1 FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2 FOR UPDATE',
+            [organizationId, nodeId])
+        }
+        const sample = { maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 1 }
+        done = Promise.allSettled([observer.observe(sample)])
+        await expect.poll(async () => (await pool.query("SELECT FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock'",
+          [name])).rowCount).toBe(1)
+        if (kind === 'node') {
+          await expect(pool.query('SELECT 1 FROM harness.cluster_control WHERE organization_id=$1 FOR UPDATE NOWAIT', [organizationId]))
+            .rejects.toMatchObject({ code: '55P03' })
+        }
+        await new Promise(resolve => setTimeout(resolve, 120))
+      })
+    } finally { await done }
+    expect(await done).toEqual([{ status: 'fulfilled', value: undefined }])
+    expect(await availableCredits(f.context)).toBe(0)
+  })
+
+  it.each(['checkout', 'maintenance'] as const)('rejects a healthy sample delayed across %s before starting a queued operation', async reason => {
+    const f = await fixture({ sampleMs: 10, staleMs: reason === 'checkout' ? 100 : 10_000 })
+    const { organizationId, nodeId } = f.context
+    const maintenance = new PostgresMaintenanceService(f.context, 60_000)
+    const waiting = createPostgresPool(databaseUrl!, { max: 1 })
+    cleanups.push(() => waiting.end())
+    const observer = new NodeResourceBudget(waiting, organizationId, nodeId, f.config)
+    const request = f.request(0, 1)
+    expect(await f.budget.request(f.subjects[0]!, request)).toEqual({ state: 'queued' })
+    const capture = (maintenanceEpoch: bigint) => ({ maintenanceEpoch, capturedAt: performance.now(), cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 1 })
+    const holder = await waiting.connect()
+    const sample = capture(0n)
+    const observing = Promise.allSettled([observer.observe(sample)])
+    try {
+      await expect.poll(() => waiting.waitingCount).toBe(1)
+      if (reason === 'maintenance') {
+        await maintenance.enterMaintenance(null)
+        const resumed = await maintenance.exitMaintenance(null)
+        expect(resumed).toMatchObject({ mode: 'serving', maintenanceEpoch: '1', writeEpoch: '1' })
+        expect(performance.now() - sample.capturedAt).toBeLessThan(f.config.staleMs)
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 180))
+        expect(performance.now() - sample.capturedAt).toBeGreaterThan(f.config.staleMs)
+      }
+    } finally { holder.release(); await observing }
+    expect(await observing).toEqual([{ status: 'fulfilled', value: undefined }])
+    expect((await f.budget.snapshot()).kinds.model).toMatchObject({ active: 0, queued: 1 })
+    expect(observer.queueDiagnostic()).toMatchObject({ sampleApplied: false })
+    expect(waiting.idleCount).toBe(1)
+    await observer.observe(capture(reason === 'maintenance' ? 1n : 0n))
+    expect((await f.budget.snapshot()).kinds.model).toMatchObject({ active: 1, queued: 0 })
+    await f.budget.finish(f.subjects[0]!, request, 'quiescent')
+  })
+
+  it.each([5000, 0])('bounds control lock waits for pressure by the configured %i ms statement policy', async timeout => {
+    const f = await fixture({ sampleMs: 10, staleMs: 10_000 })
+    const { organizationId, nodeId } = f.context
+    const waiting = createPostgresPool(databaseUrl!, { max: 1, lock_timeout: 40, statement_timeout: timeout })
+    cleanups.push(() => waiting.end())
+    const observer = new NodeResourceBudget(waiting, organizationId, nodeId, f.config)
+    const pid = (await waiting.query<{ pid: number }>('SELECT pg_backend_pid() pid')).rows[0]!.pid
+    let done: Promise<PromiseSettledResult<void>[]> | undefined
+    try {
+      await transaction(pool, async blocker => {
+        await blocker.query('SELECT 1 FROM harness.cluster_control WHERE organization_id=$1 FOR UPDATE', [organizationId])
+        const sample = { maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 1 }
+        done = Promise.allSettled([observer.observe(sample)])
+        if (timeout === 0) {
+          const deadline = AbortSignal.timeout(2000)
+          const limit = new Promise(resolve => deadline.addEventListener('abort', () => resolve('lock timeout missing'), { once: true }))
+          await expect(Promise.race([done, limit])).resolves.toMatchObject([
+            { status: 'rejected', reason: { status: 503, reason: 'database-busy', cause: { code: '55P03' } } },
+          ])
+        } else {
+          await expect.poll(async () => (await pool.query(`SELECT FROM pg_stat_activity WHERE pid=$1 AND wait_event_type='Lock'
+            AND clock_timestamp()-query_start>interval '120 milliseconds'`, [pid])).rowCount, { timeout: 2000 }).toBe(1)
+        }
+      })
+    } finally { await done }
+    if (timeout !== 0) expect(await done).toEqual([{ status: 'fulfilled', value: undefined }])
+    expect(await availableCredits(f.context)).toBe(Number(timeout !== 0))
+    expect((await waiting.query('SHOW lock_timeout')).rows).toEqual([{ lock_timeout: '40ms' }])
+  })
+
+  it('gates observation credits inside the write statement using the current mode and epoch', async () => {
+    const f = await fixture({}, 'absent')
+    const sample = () => ({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 2 })
     const credits = async () => (await pool.query<{ credits: number }>(
       'SELECT credits FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2',
       [f.context.organizationId, f.context.nodeId],
     )).rows[0]!.credits
     await pool.query("INSERT INTO harness.cluster_control(organization_id,mode,write_epoch) VALUES($1,'maintenance',2)", [f.context.organizationId])
+    const current = new NodeResourceBudget(pool, f.context.organizationId, f.context.nodeId, f.config, 2n)
     const before = await credits()
-    await f.budget.observe(sample(), 2n)
+    await current.observe(sample())
     expect(await credits()).toBe(before)
     await pool.query("UPDATE harness.cluster_control SET mode='serving' WHERE organization_id=$1", [f.context.organizationId])
-    await f.budget.observe(sample(), 1n)
+    await f.budget.observe(sample())
     expect(await credits()).toBe(before)
-    await f.budget.observe(sample(), 2n)
+    await current.observe(sample())
     expect(await credits()).toBe(2)
   })
 
   it('publishes only the remaining pressure validity after capture', async () => {
     const f = await fixture({ sampleMs: 10 })
-    const sample = { capturedAt: performance.now() - 1500, cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 1 }
+    const sample = { maintenanceEpoch: 0n, capturedAt: performance.now() - 1500, cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 1 }
     await f.budget.observe(sample)
     const state = (await pool.query<{ remaining: number; age: number }>(`SELECT
       EXTRACT(EPOCH FROM valid_until-clock_timestamp())*1000 remaining,
@@ -753,7 +1078,7 @@ describePg('durable node resource budget', () => {
     await pool.query(`UPDATE harness.node_resource_state SET credits=0,pressure='{"memory":"warning"}'::jsonb,
       sampled_at=clock_timestamp()-interval '100 milliseconds',sampled_before=clock_timestamp()-interval '100 milliseconds',valid_until=clock_timestamp()+interval '1 second'
       WHERE organization_id=$1 AND node_id=$2`, [f.context.organizationId, f.context.nodeId])
-    await f.budget.observe({ capturedAt: performance.now() - 200, cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now() - 200, cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
     expect((await pool.query<{ credits: number; pressure: unknown }>(
       'SELECT credits,pressure FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2',
       [f.context.organizationId, f.context.nodeId],
@@ -763,9 +1088,9 @@ describePg('durable node resource budget', () => {
   it('preserves a newer warning when an older healthy capture follows a delayed observation delivery', async () => {
     const f = await fixture({ sampleMs: 10, staleMs: 10_000 })
     const delayed = await slowDispatch(f)
-    const older = { capturedAt: performance.now(), cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 1 }
-    await delayed.budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'warning', eventLoopMs: 0, parallelism: 1 })
-    expect(delayed.calls()).toBeGreaterThan(0)
+    const older = { maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal' as const, eventLoopMs: 0, parallelism: 1 }
+    await delayed.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'warning', eventLoopMs: 0, parallelism: 1 })
+    expect(delayed.calls()).toBe(1)
     await f.budget.observe(older)
     expect((await pool.query<{ credits: number; pressure: { memory: string } }>(
       'SELECT credits,pressure FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2',
@@ -775,8 +1100,8 @@ describePg('durable node resource budget', () => {
 
   it('applies a fresh warning immediately inside the observation cadence', async () => {
     const f = await fixture({ sampleMs: 60_000, staleMs: 120_000 })
-    await f.budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 8 })
-    await f.budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'warning', eventLoopMs: 0, parallelism: 8 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 8 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'warning', eventLoopMs: 0, parallelism: 8 })
     expect((await pool.query<{ credits: number }>('SELECT credits FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2',
       [f.context.organizationId, f.context.nodeId])).rows[0]!.credits).toBe(0)
   })
@@ -809,9 +1134,9 @@ describePg('durable node resource budget', () => {
       [f.context.organizationId, f.context.nodeId],
     )).rows[0]!
     const previous = await stored()
-    await f.budget.observe({ capturedAt: capturedAt - 100, cpu: 0, memory: 'warning', eventLoopMs: 0, parallelism: 1 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: capturedAt - 100, cpu: 0, memory: 'warning', eventLoopMs: 0, parallelism: 1 })
     expect(await stored()).toEqual(previous)
-    await f.budget.observe({ capturedAt: capturedAt - 50, cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: capturedAt - 50, cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
     expect((await pool.query<{ credits: number }>('SELECT credits FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2',
       [f.context.organizationId, f.context.nodeId])).rows[0]!.credits).toBe(0)
   })
@@ -821,7 +1146,7 @@ describePg('durable node resource budget', () => {
     await pool.query(`UPDATE harness.node_resource_state SET pressure='{"memory":"warning"}'::jsonb,credits=0,
       sampled_at=clock_timestamp()-interval '1 second',sampled_before=clock_timestamp()-interval '1 second',valid_until=clock_timestamp()+interval '9 seconds'
       WHERE organization_id=$1 AND node_id=$2`, [f.context.organizationId, f.context.nodeId])
-    await f.budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
     expect(await f.budget.request(f.subjects[0]!, f.request(0, 1))).toEqual({ state: 'active' })
   })
 
@@ -893,7 +1218,7 @@ describePg('durable node resource budget', () => {
       await pool.query("UPDATE harness.node_resource_state SET valid_until=clock_timestamp()-interval '1 second' WHERE organization_id=$1 AND node_id=$2",
         [f.context.organizationId, f.context.nodeId])
     } else {
-      await f.budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'warning', eventLoopMs: 0, parallelism: 8 })
+      await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'warning', eventLoopMs: 0, parallelism: 8 })
     }
     const cancel = new AbortController()
     const pending = f.budget.admitRuntimeStart(subject.target, subject.generation, cancel.signal)
@@ -907,7 +1232,7 @@ describePg('durable node resource budget', () => {
 
   it('invalidates unused pressure credits when the committed deployment policy changes', async () => {
     const f = await fixture()
-    await f.budget.observe({ capturedAt: performance.now(), cpu: 0.3, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0.3, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
     const stricter = new NodeResourceBudget(pool, f.context.organizationId, f.context.nodeId, { ...f.config, cpuTarget: 0.2 })
     await stricter.configure()
     const state = await pool.query<{ credits: number; valid_until: Date | null }>(
@@ -950,7 +1275,7 @@ describePg('durable node resource budget', () => {
       const f = await completionFixture()
       await f.grant(1)
       const applicationName = `resource-finish-${randomUUID()}`
-      const waitingPool = createPostgresPool(databaseUrl!, { max: 1, application_name: applicationName })
+      const waitingPool = createPostgresPool(postgresTestApplicationUrl(databaseUrl!, applicationName), { max: 1 })
       cleanups.push(() => waitingPool.end())
       const config = policy === 'matching' ? f.config : { ...f.config, maxWaitMs: f.config.maxWaitMs - 1 }
       const budget = new NodeResourceBudget(waitingPool, f.context.organizationId, f.context.nodeId, config)
@@ -1065,7 +1390,7 @@ describePg('durable node resource budget', () => {
         [f.context.organizationId, connection])
       expect(await f.budget.register(subject)).toEqual({ nextSequence: 1, policy: f.config })
     }
-    const waitingPool = createPostgresPool(databaseUrl!, { max: 1, application_name: applicationName })
+    const waitingPool = createPostgresPool(postgresTestApplicationUrl(databaseUrl!, applicationName), { max: 1 })
     const holder = await pool.connect()
     let pending: Promise<unknown> | undefined
     try {
@@ -1129,7 +1454,7 @@ describePg('durable node resource budget', () => {
     const f = await fixture()
     await new NodeResourceBudget(pool, f.context.organizationId, f.context.nodeId,
       { ...f.config, linuxMemoryReserveRatio: 0.2 }).configure()
-    await f.budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 8, memoryAvailableRatio: 0.15 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 8, memoryAvailableRatio: 0.15 })
     expect(await f.budget.request(f.subjects[0]!, f.request(0, 1))).toEqual({ state: 'queued' })
   })
 
@@ -1372,7 +1697,7 @@ describePg('durable node resource budget', () => {
     expect(await f.budget.request(f.subjects[1]!, queued)).toEqual({ state: 'queued' })
     await pool.query("UPDATE harness.compute_nodes SET status='offline' WHERE id=$1", [f.context.nodeId])
     await f.grant(10)
-    await f.budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 8 })
+    await f.budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 8 })
     expect((await f.budget.snapshot()).kinds.model).toMatchObject({ active: 1, queued: 0, uncertain: 0 })
     await expect(f.budget.request(f.subjects[1]!, f.request(1, 2))).rejects.toMatchObject({ reason: 'stale-generation' })
     await f.budget.finish(f.subjects[0]!, active, 'uncertain')
@@ -1509,6 +1834,279 @@ describePg('durable node resource budget', () => {
     expect(offered.filter(item => item.state === 'active')).toHaveLength(2)
     expect(offered.filter(item => item.state === 'queued')).toHaveLength(2)
     expect((await f.budget.snapshot()).kinds.model).toMatchObject({ active: 2, queued: 2 })
+  })
+
+  it.each(['admin', 'port'])('lets maintenance precede assignments waiting for the %s lock', async kind => {
+    const f = await fixture()
+    const { organizationId, nodeId } = f.context
+    const actor = f.users[0]!
+    await setGatewayControl(organizationId, 1, 'serving')
+    await pool.query("UPDATE harness.memberships SET role='admin' WHERE organization_id=$1 AND user_id=$2", [organizationId, actor.uuid])
+    await pool.query("INSERT INTO harness.password_credentials(user_id,password_hash,must_change_password) VALUES($1,'fixture',false)", [actor.uuid])
+    const name = `bootstrap-${randomUUID()}`
+    const waiting = createPostgresPool(postgresTestApplicationUrl(databaseUrl!, name), { max: 1, statement_timeout: 5000 })
+    const control = createPostgresPool(databaseUrl!, { max: 1, lock_timeout: 600, statement_timeout: 5000 })
+    cleanups.push(() => waiting.end(), () => control.end())
+    const repository = new PostgresInstanceRepository({ ...f.context, pool: waiting }, 48000)
+    const service = new PostgresMaintenanceService({ ...f.context, pool: control }, 60_000)
+    let settled: Promise<PromiseSettledResult<void>[]> | undefined
+    try {
+      await transaction(pool, async blocker => {
+        const key = kind === 'admin' ? `gateway-admin:${organizationId}` : `gateway-port:${nodeId}`
+        const held = await blocker.query<{ pid: number }>('SELECT pg_backend_pid() pid,pg_advisory_xact_lock(hashtext($1))', [key])
+        settled = Promise.allSettled([repository.initialize({ writeEpoch: 1n, maintenanceEpoch: 0n })])
+        await expect.poll(async () => (await pool.query(`SELECT FROM pg_stat_activity
+          WHERE application_name=$1 AND $2=ANY(pg_blocking_pids(pid))`, [name, held.rows[0]!.pid])).rowCount).toBe(1)
+        const other = kind === 'admin' ? `gateway-port:${nodeId}` : `gateway-admin:${organizationId}`
+        const probe = await blocker.query<{ free: boolean }>('SELECT pg_try_advisory_xact_lock(hashtext($1)) free', [other])
+        expect(probe.rows[0]!.free).toBe(kind === 'port')
+        expect(await service.enterMaintenance(actor.id)).toMatchObject({ mode: 'maintenance', maintenanceEpoch: '1' })
+        await blocker.query('SELECT id FROM harness.users WHERE organization_id=$1 AND id=$2 FOR UPDATE NOWAIT', [organizationId, actor.uuid])
+      })
+    } finally { await settled }
+    expect(await settled).toEqual([{ status: 'rejected', reason: expect.objectContaining({
+      message: expect.stringContaining('maintenance'), verdict: 'maintenance', maintenanceEpoch: 1n,
+    }) }])
+    await service.exitMaintenance(actor.id)
+    await repository.initialize({ writeEpoch: 1n, maintenanceEpoch: 1n })
+  })
+
+  it.each(['serving', 'maintenance', 'window', 'restoring', 'restored'] as const)(
+    'checks the current control row after an assignment lock timeout in %s', async phase => {
+      const f = await fixture()
+      const { organizationId } = f.context
+      await setGatewayControl(organizationId, phase === 'restored' ? 2 : 1,
+        phase === 'maintenance' || phase === 'restoring' ? phase : 'serving')
+      if (phase === 'window') {
+        await pool.query('UPDATE harness.cluster_control SET maintenance_epoch=1 WHERE organization_id=$1', [organizationId])
+      }
+      const waiting = createPostgresPool(databaseUrl!, { max: 1, lock_timeout: 40, statement_timeout: 5000 })
+      cleanups.push(() => waiting.end())
+      const repository = new PostgresInstanceRepository({ ...f.context, pool: waiting }, 48000)
+      await transaction(pool, async blocker => {
+        await blocker.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`gateway-admin:${organizationId}`])
+        const result = repository.initialize({ writeEpoch: 1n, maintenanceEpoch: 0n })
+        if (phase === 'serving') await expect(result).rejects.toMatchObject({ code: '55P03' })
+        else if (phase === 'restoring' || phase === 'restored') await expect(result).rejects.toMatchObject({ name: 'GatewayWriteEpochError' })
+        else await expect(result).rejects.toMatchObject({
+          message: 'maintenance', status: 503,
+          verdict: phase === 'maintenance' ? 'maintenance' : 'open', maintenanceEpoch: phase === 'maintenance' ? 0n : 1n,
+        })
+      })
+      expect((await waiting.query('SELECT 1')).rowCount).toBe(1)
+    },
+  )
+
+  it.each(['constructor', 'maintenance', 'window', 'restore', 'serving'] as const)(
+    'limits automatic Gateway assignments at %s', async phase => {
+      const f = await fixture()
+      const { organizationId, nodeId } = f.context
+      const user = (await pool.query<{ id: string }>(`INSERT INTO harness.users(organization_id,username,display_name,home_path)
+        VALUES($1,'carol','Carol',$2) RETURNING id`, [organizationId, f.root])).rows[0]!.id
+      await pool.query("INSERT INTO harness.memberships(organization_id,user_id,role) VALUES($1,$2,'member')", [organizationId, user])
+      await pool.query('INSERT INTO harness.computer_use_permissions(organization_id,node_id,user_id,enabled) VALUES($1,$2,$3,true)',
+        [organizationId, nodeId, user])
+      const project = (await pool.query<{ id: string }>(
+        "INSERT INTO harness.projects(organization_id,name) VALUES($1,'startup') RETURNING id", [organizationId])).rows[0]!.id
+      await pool.query(`INSERT INTO harness.project_mounts(organization_id,project_id,node_id,local_path,canonical_path)
+        VALUES($1,$2,$3,$4,$4)`, [organizationId, project, nodeId, join(f.root, 'startup')])
+      const assignments = async () => (await pool.query<{ port: number; user_id: string | null; project_id: string | null }>(
+        `SELECT port,user_id,project_id FROM harness.instances
+          WHERE organization_id=$1 AND assigned_node_id=$2 AND (user_id=$3 OR project_id=$4) ORDER BY port`,
+        [organizationId, nodeId, user, project])).rows
+      await setGatewayControl(organizationId, phase === 'restore' ? 2 : 1,
+        phase === 'maintenance' || phase === 'constructor' ? 'maintenance' : 'serving')
+      if (phase === 'window') {
+        await pool.query('UPDATE harness.cluster_control SET maintenance_epoch=1 WHERE organization_id=$1', [organizationId])
+      }
+      const initialize = () => f.repository.initialize({ writeEpoch: 1n, maintenanceEpoch: 0n })
+      if (phase === 'constructor') {
+        const cfg = loadConfig({ HGW_USERS_ROOT: join(f.root, 'users'), HGW_STATE_ROOT: join(f.root, 'state') })
+        const manager = new InstanceManager(f.repository, cfg, undefined, undefined, f.budget, undefined, 'existing')
+        expect(await manager.generationOf(f.subjects[0]!.target)).toBe(1)
+      } else if (phase === 'serving') {
+        await initialize()
+        const rows = await assignments()
+        expect(rows.map(row => row.user_id ?? row.project_id).sort()).toEqual([user, project].sort())
+        expect(new Set(rows.map(row => row.port)).size).toBe(2)
+        await initialize()
+        expect(await assignments()).toEqual(rows)
+        return
+      } else {
+        await expect(initialize()).rejects.toThrow(phase === 'restore' ? 'write epoch' : 'maintenance')
+      }
+      expect(await assignments()).toEqual([])
+    },
+  )
+
+  it('pins Gateway key publication to the node and epoch, including the first control row', async () => {
+    const f = await fixture({}, 'absent')
+    const { organizationId, nodeId } = f.context
+    const maintenance = new PostgresMaintenanceService(f.context, 60_000)
+    const missing = new PostgresMaintenanceService({ ...f.context, nodeId: randomUUID() }, 60_000)
+    await expect(missing.publishPrincipalKey('missing', 1n)).rejects.toThrow('compute node')
+    expect((await pool.query('SELECT 1 FROM harness.cluster_control WHERE organization_id=$1', [organizationId])).rowCount).toBe(0)
+    await maintenance.publishPrincipalKey('original', 1n)
+    await setGatewayControl(organizationId, 1, 'restoring')
+    await expect(maintenance.publishPrincipalKey('during-restore', 1n)).rejects.toThrow('restor')
+    await setGatewayControl(organizationId, 2, 'maintenance')
+    await expect(maintenance.publishPrincipalKey('stale', 1n)).rejects.toThrow('write epoch')
+    const key = async () => (await pool.query<{ principal_public_key: string }>(
+      'SELECT principal_public_key FROM harness.compute_nodes WHERE organization_id=$1 AND id=$2', [organizationId, nodeId])).rows[0]!.principal_public_key
+    expect(await key()).toBe('original')
+    await maintenance.publishPrincipalKey('current', 2n)
+    expect(await key()).toBe('current')
+  })
+
+  it('allows same-epoch Gateway cleanup in maintenance and rejects stale model admission and cancellation', async () => {
+    const f = await fixture()
+    const { organizationId } = f.context
+    const owner = await GatewayModelBudget.open(f.budget, join(f.root, 'locks'))
+    cleanups.push(() => owner.close())
+    const [processOwner] = await f.budget.gateways()
+    const queued = f.request(0, 1)
+    expect((await f.budget.request(processOwner!, queued)).state).toBe('queued')
+    await setGatewayControl(organizationId, 1, 'maintenance')
+    await expect(f.budget.status(processOwner!, queued)).rejects.toThrow('maintenance')
+    await expect(f.budget.request(processOwner!, f.request(0, 2))).rejects.toThrow('maintenance')
+    await f.budget.finish(processOwner!, queued, 'not-started')
+    expect((await f.budget.snapshot()).kinds.model.queued).toBe(0)
+    await setGatewayControl(organizationId, 2, 'serving')
+    const next = f.request(0, 2)
+    await expect(f.budget.request(processOwner!, next)).rejects.toThrow('write epoch')
+    await expect(f.budget.status(processOwner!, next)).rejects.toThrow('write epoch')
+    await expect(f.budget.finish(processOwner!, next, 'not-started')).rejects.toThrow('write epoch')
+    await owner.close()
+    expect(await f.budget.gateways()).toEqual([processOwner])
+  })
+
+  async function setGatewayControl(organizationId: string, epoch: number, mode: 'serving' | 'maintenance' | 'restoring') {
+    await pool.query(`INSERT INTO harness.cluster_control(organization_id,write_epoch,mode) VALUES($1,$2,$3)
+      ON CONFLICT (organization_id) DO UPDATE SET write_epoch=excluded.write_epoch,mode=excluded.mode`, [organizationId, epoch, mode])
+  }
+
+  it.each(['configure', 'register', 'recover', 'shutdown'] as const)('protects restored Gateway accounting at %s', async phase => {
+    const f = await fixture()
+    const { organizationId, nodeId } = f.context
+    const directory = join(f.root, 'locks')
+    await setGatewayControl(organizationId, 1, 'maintenance')
+    const open = async (budget: NodeResourceBudget) => {
+      const owner = await GatewayModelBudget.open(budget, directory)
+      cleanups.push(() => owner.close())
+      return owner
+    }
+    const prior = phase === 'recover' || phase === 'shutdown' ? await open(f.budget) : undefined
+    if (phase === 'recover') await prior!.abandonStartup()
+    await setGatewayControl(organizationId, 2, 'maintenance')
+    if (phase !== 'recover') {
+      // The restored snapshot predates resource registration on this node.
+      for (const table of ['node_resource_gateways', 'node_resource_runtimes', 'node_resource_state']) {
+        await pool.query(`DELETE FROM harness.${table} WHERE organization_id=$1 AND node_id=$2`, [organizationId, nodeId])
+      }
+    }
+    const before = await f.budget.gateways()
+    const files = prior === undefined ? [] : await readdir(directory)
+    if (phase === 'shutdown') await prior!.close()
+    else await expect(phase === 'configure' ? f.budget.configure() : open(f.budget)).rejects.toThrow('write epoch')
+    expect(await f.budget.gateways()).toEqual(before)
+    if (prior !== undefined) expect(await readdir(directory)).toEqual(files)
+    if (phase === 'register') expect(await readdir(directory)).toEqual([])
+    if (phase !== 'recover') {
+      expect((await pool.query('SELECT 1 FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2',
+        [organizationId, nodeId])).rowCount).toBe(0)
+    } else {
+      const current = new NodeResourceBudget(pool, organizationId, nodeId, f.config, 2n)
+      const next = await open(current)
+      expect(await current.gateways()).toHaveLength(1)
+      expect(await current.gateways()).not.toEqual(before)
+      await next.close()
+      expect(await readdir(directory)).toEqual([])
+    }
+  })
+
+  it('preserves the restored Gateway model debit until the next process owns its exact inode', async () => {
+    const f = await fixture()
+    const { organizationId, nodeId } = f.context
+    const directory = join(f.root, 'locks')
+    const owner = await GatewayModelBudget.open(f.budget, directory)
+    cleanups.push(() => owner.close())
+    const before = await f.budget.gateways()
+    await f.grant(1)
+    const result = owner.run({ actorId: 0, projectId: f.projects[0]!.id, signal: new AbortController().signal }, async () => {
+      await setGatewayControl(organizationId, 2, 'maintenance')
+      return 'finished'
+    })
+    await expect(result).rejects.toThrow('write epoch')
+    await Promise.all([owner.close(), owner.close()])
+    expect(await f.budget.gateways()).toEqual(before)
+    expect((await f.budget.snapshot()).kinds.model.active).toBe(1)
+    const current = new NodeResourceBudget(pool, organizationId, nodeId, f.config, 2n)
+    const next = await GatewayModelBudget.open(current, directory)
+    cleanups.push(() => next.close())
+    expect((await current.snapshot()).kinds.model.active).toBe(0)
+    await next.close()
+    expect(await readdir(directory)).toEqual([])
+  })
+
+  it('holds the Gateway write epoch while configuration waits for the node lock', async () => {
+    const f = await fixture()
+    const { organizationId, nodeId } = f.context
+    const name = `node-policy-${randomUUID()}`
+    const waiting = createPostgresPool(postgresTestApplicationUrl(databaseUrl!, name), { max: 1, statement_timeout: 5000 })
+    cleanups.push(() => waiting.end())
+    await setGatewayControl(organizationId, 1, 'maintenance')
+    const holder = await pool.connect()
+    let done: Promise<PromiseSettledResult<void>[]> | undefined
+    try {
+      await holder.query('BEGIN')
+      await holder.query('SELECT 1 FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2 FOR UPDATE', [organizationId, nodeId])
+      done = Promise.allSettled([new NodeResourceBudget(waiting, organizationId, nodeId, f.config).configure()])
+      await expect.poll(async () => (await pool.query(`SELECT 1 FROM pg_stat_activity
+        WHERE application_name=$1 AND wait_event_type='Lock'`, [name])).rowCount).toBe(1)
+      await expect(pool.query('SELECT 1 FROM harness.cluster_control WHERE organization_id=$1 FOR UPDATE NOWAIT', [organizationId]))
+        .rejects.toMatchObject({ code: '55P03' })
+    } finally {
+      await holder.query('ROLLBACK')
+      holder.release()
+      if (done) expect(await done).toEqual([{ status: 'fulfilled', value: undefined }])
+    }
+    await setGatewayControl(organizationId, 1, 'restoring')
+    await expect(f.budget.configure()).rejects.toThrow('restor')
+  })
+
+  it('leaves restored state untouched when a failed startup releases its model lock', async () => {
+    const f = await fixture()
+    const { organizationId, nodeId } = f.context
+    const owner = await GatewayModelBudget.open(f.budget, join(f.root, 'locks'))
+    cleanups.push(() => owner.close())
+    // Reproduce a restore from a snapshot taken before this node registered any model owner.
+    for (const table of ['node_resource_gateways', 'node_resource_runtimes', 'node_resource_state']) {
+      const dropped = await pool.query(`DELETE FROM harness.${table} WHERE organization_id=$1 AND node_id=$2`, [organizationId, nodeId])
+      expect(dropped.rowCount).toBeGreaterThan(0)
+    }
+    await owner.abandonStartup()
+    const remaining = await pool.query('SELECT 1 FROM harness.node_resource_state WHERE organization_id=$1 AND node_id=$2',
+      [organizationId, nodeId])
+    expect(remaining.rowCount).toBe(0)
+  })
+
+  it('recovers the exact retained model owner on restart after a failed startup', async () => {
+    const f = await fixture()
+    const directory = join(f.root, 'locks')
+    const owner = await GatewayModelBudget.open(f.budget, directory)
+    cleanups.push(() => owner.close())
+    const before = await f.budget.gateways()
+    expect(before).toHaveLength(1)
+    await owner.abandonStartup()
+    expect(await f.budget.gateways()).toEqual(before)
+    await expect(owner.withOwnership(async () => true)).rejects.toThrow('ownership is closed')
+    const next = await GatewayModelBudget.open(f.budget, directory)
+    cleanups.push(() => next.close())
+    const after = await f.budget.gateways()
+    expect(after).toHaveLength(1)
+    expect(after[0]?.ownerId).not.toEqual(before[0]?.ownerId)
+    await next.close()
+    expect(await f.budget.gateways()).toHaveLength(0)
   })
 
   it('queues Gateway inference behind existing Runtime work and retains running callbacks during shutdown', async () => {

@@ -204,3 +204,63 @@ it('releases collected effects even if asynchronous iterator cleanup rejects', a
   await expect(closing).rejects.toThrow(error)
   expect(released).toBe(1)
 })
+
+it('a failed async update must not persist a rejected config', async () => {
+  const ctx = createContext()
+  const commits: number[] = []
+  const fiber = await ctx.plugin({ apply(_ctx: Context, _config: { version: number }) {} }, { version: 1 })
+  ctx.on('internal/commit', (_fiber, config: { version: number }) => {
+    commits.push(config.version)
+  })
+  fiber.ctx.on('internal/update', async () => {
+    await Promise.resolve()
+    throw new Error('rejected')
+  })
+  await expect(fiber.update({ version: 2 })).rejects.toThrow('rejected')
+  expect(fiber.rawConfig).toEqual({ version: 1 })
+  expect(commits).toEqual([])
+})
+
+it('delayed restart cannot overwrite a newer accepted update', async () => {
+  const ctx = createContext()
+  const commits: number[] = []
+  const applied: number[] = []
+  const fiber = await ctx.plugin(
+    {
+      apply(_owner: Context, config: { version: number }) {
+        applied.push(config.version)
+      },
+    },
+    { version: 1 },
+  )
+  ctx.on('internal/commit', (_fiber, config: { version: number }) => {
+    commits.push(config.version)
+  })
+  const pause = Promise.withResolvers<undefined>()
+  fiber.ctx.on('internal/update', async (cfg: { version: number }, next) => {
+    if (cfg.version === 2) await pause.promise
+    await next()
+  })
+  const slow = fiber.update({ version: 2 })
+  await fiber.update({ version: 3 })
+  pause.resolve(undefined)
+  await slow
+  expect(applied).toEqual([1, 3])
+  expect(commits).toEqual([3])
+  expect(fiber.rawConfig).toEqual({ version: 3 })
+})
+
+it('drops an update delegated after its owner was disposed', async () => {
+  const ctx = createContext()
+  const fiber = await ctx.plugin({ apply(_ctx: Context, _config: { version: number }) {} }, { version: 1 })
+  const pause = Promise.withResolvers<undefined>()
+  fiber.ctx.on('internal/update', async (_config, next) => {
+    await pause.promise
+    await next()
+  })
+  const pending = fiber.update({ version: 2 })
+  await fiber.dispose()
+  pause.resolve(undefined)
+  await pending
+  expect(fiber.rawConfig).toEqual({ version: 1 })
+})

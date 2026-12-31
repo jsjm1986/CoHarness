@@ -169,7 +169,7 @@ export class WindowManager {
     if (state.maximized === true) window.maximize()
     window.once('ready-to-show', () => { window.show() })
     this.#serverWindows.set(window.id, { serverId: entry.id, window })
-    wireDownloadHandling(serverSession, () => undefined)
+    wireDownloadHandling(serverSession)
     attachServerGuards(window.webContents, entry.origin, {
       openServerWindow: (url) => { void this.openServer(entry, url) },
     })

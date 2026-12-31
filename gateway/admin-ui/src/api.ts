@@ -864,10 +864,39 @@ export interface StewardAccessEntry {
   revision: string
 }
 
+/** Credential-free routes of the computer selected by the current operator. */
+export interface StewardRescueEntry {
+  nodeId: RuntimeNodeId
+  name: string
+  publicUrl: string
+  fallbackUrl?: string
+}
+
+/**
+ * Request a one-use approval. The computer returns the key directly to the browser.
+ * @param input - target, password and challenge for this operation only.
+ * @param signal - cancelled when the operator closes the dialog.
+ * @returns signed approval with no password or rescue key.
+ */
+export function approveRescueAction(input: {
+  nodeId: RuntimeNodeId; action: 'view' | 'rotate'; password: string; challenge: string; confirm: boolean
+}, signal: AbortSignal): Promise<{ approval: string }> {
+  return request('/admin/api/steward/credentials', { method: 'POST', body: JSON.stringify(input), signal, redirect: 'error' })
+}
+
+/**
+ * @param nodeId - computer whose direct addresses belong in the download.
+ * @returns script-free HTML with no credentials.
+ */
+export function rescueDirectory(nodeId: RuntimeNodeId): Promise<{ directory: string }> {
+  return request('/admin/api/steward/credentials', { method: 'POST', body: JSON.stringify({ nodeId, action: 'download' }) })
+}
+
 /** Steward space overview: provisioning plus every member's qualification state. */
 export interface StewardOverview {
+  rescue?: StewardRescueEntry
   enabled: boolean
-  space: { id: number; name: string; path: string; runtime: string } | null
+  space: { id: number; name: string; path: string; entryConfigured: boolean } | null
   members: StewardAccessEntry[]
 }
 
@@ -1536,6 +1565,8 @@ export interface PluginInventoryPlugin {
 export interface PluginInventoryReport { bundles: PluginInventoryBundle[]; plugins: PluginInventoryPlugin[] }
 /** One space's inventory row as the cross-space list returns it. */
 export interface PluginInventorySpaceRow {
+  /** Absent on nodes that still serve the original inventory. */
+  diagnosis?: import('../../src/plugin-diagnostics.ts').PluginDiagnosis
   target: { kind: 'user' | 'project'; id: number; runtimeId?: import('../../src/runtime-catalog.ts').RuntimeId; label: string; steward: boolean }
   live: boolean
   generation: number | null
@@ -2068,6 +2099,7 @@ export function changeVerificationHost(change: HostChange): Promise<HostIdentity
 /** Organization-wide governance policy for time-bounded external session shares. */
 export interface AdminSessionSharePolicy {
   enabled: boolean
+  allowDownloads: boolean
   allowGuestLinks: boolean
   allowPersonalShares: boolean
   allowRwShares: boolean
@@ -2076,7 +2108,106 @@ export interface AdminSessionSharePolicy {
   updatedAt?: string
 }
 
-/** Sanitized share record shown in the organization governance console. */
+/** Registered link-only identity displayed in the organization directory. */
+export interface VisitorAccount {
+  id: string
+  username: string
+  createdAt: string
+  disabledAt: string | null
+  visits: number
+  lastVisit: string | null
+}
+export interface LinkVisit {
+  id: string
+  kind: 'internal' | 'external'
+  username: string | null
+  action: 'view' | 'download' | 'session'
+  title: string | null
+  shareId: string
+  revision: number | null
+  publisher: string | null
+  occurredAt: string
+}
+export interface DownloadRecord {
+  id: string
+  requestedAt: string
+  finishedAt: string | null
+  kind: 'internal' | 'external'
+  username: string
+  viewerId: string
+  source: 'workspace' | 'document' | 'session' | 'artifact' | 'browser'
+  resource: string
+  nodeId: string | null
+  runtimeId: string | null
+  scope: string | null
+  sessionId: string | null
+  shareId: string | null
+  revision: number | null
+  /** Historical admissions only captured the requested revision, even on a completed response. */
+  revisionAt: 'requested' | 'sent' | null
+  ip: string | null
+  status: 'started' | 'sent' | 'authorized' | 'denied' | 'failed' | 'interrupted'
+  httpStatus: number | null
+}
+
+/** Read the organization's download log without transferring file contents.
+ * @param query - Search, date interval, status and older-record cursor.
+ * @param signal - Cancel a superseded request.
+ * @returns One page of attempts in reverse admission order.
+ */
+export function downloadHistory(query: URLSearchParams, signal: AbortSignal): Promise<{ items: DownloadRecord[]; more: boolean }> {
+  return request('/admin/api/file-downloads?' + query.toString(), { signal, cache: 'no-store' }, 'organization')
+}
+
+export interface VisitorDirectory {
+  users: VisitorAccount[]
+  visits: LinkVisit[]
+  more: boolean
+}
+
+/** Read the organization visitor directory with an optional activity filter.
+ * @param query - Visitor, search text and activity page cursor.
+ * @param signal - Cancel a superseded request.
+ * @returns Accounts and activity without access tokens.
+ */
+export function visitorDirectory(query: URLSearchParams, signal: AbortSignal): Promise<VisitorDirectory> {
+  return request('/admin/api/external-users?' + query.toString(), { signal, cache: 'no-store' }, 'organization')
+}
+
+/** Change sign-in permission for an external account.
+ * @param id - External id.
+ * @param enabled - Whether the user may sign in.
+ * @returns Updated account id.
+ */
+export function setVisitorAccess(id: string, enabled: boolean): Promise<{ id: string }> {
+  return request('/admin/api/external-users', { method: 'POST', body: JSON.stringify({ id,enabled }) }, 'organization')
+}
+
+export interface AdminArtifactShare {
+  following: boolean
+  syncIssue: 'missing' | 'retry' | null
+  id: string
+  filename: string
+  revision: number
+  publisher: string
+  recipient: string | null
+  audience: 'guest' | 'user' | 'members'
+  protected: boolean
+  downloadable: boolean
+  expiresAt: string
+  accessCount: number
+  revokedAt: string | null
+  active: boolean
+}
+
+/** Withdraw a file link and erase its published copy.
+ * @param id - Administrator-visible receipt id.
+ * @returns The invalidated receipt id.
+ */
+export function revokeAdminArtifactShare(id: string): Promise<{ id: string }> {
+  return request('/admin/api/artifact-shares/' + encodeURIComponent(id) + '/revoke', { method: 'POST' })
+}
+
 export interface AdminSessionShareItem {
   id: string
   runtimeId: string
@@ -2117,7 +2248,7 @@ export interface AdminSessionShareItem {
 export function listAdminSessionShares(
   includeInactive = false,
   signal?: AbortSignal,
-): Promise<{ policy: AdminSessionSharePolicy; items: AdminSessionShareItem[] }> {
+): Promise<{ policy: AdminSessionSharePolicy; items: AdminSessionShareItem[]; artifacts?: AdminArtifactShare[] }> {
   const query = includeInactive ? '?includeInactive=1' : ''
   return request(`/admin/api/session-shares${query}`, {
     cache: 'no-store',
@@ -2131,7 +2262,7 @@ export function listAdminSessionShares(
  * @returns persisted policy.
  */
 export function updateAdminSessionSharePolicy(
-  patch: Partial<Omit<AdminSessionSharePolicy, 'updatedAt'>>,
+  patch: Partial<Omit<AdminSessionSharePolicy, 'updatedAt'>> & { expectedUpdatedAt: string | null },
 ): Promise<{ policy: AdminSessionSharePolicy }> {
   return request('/admin/api/session-shares/policy', {
     method: 'PUT',
@@ -2147,5 +2278,391 @@ export function updateAdminSessionSharePolicy(
 export function revokeAdminSessionShare(shareId: string): Promise<{ share: AdminSessionShareItem }> {
   return request(`/admin/api/session-shares/${encodeURIComponent(shareId)}/revoke`, {
     method: 'POST',
+  })
+}
+
+/** Browser engine tier selectable for a managed profile. */
+export type AdminBrowserEngineKind = 'chromium_lite' | 'chromium_headed_vnc' | 'camoucat_vnc' | 'fingerprint_chromium_vnc'
+
+/** Honest fingerprint enforcement level reported by the engine. */
+export type AdminFingerprintEnforcementLevel = 'basic_flags' | 'native_headed' | 'cpp_kernel'
+
+/** Classified proxy exit-IP risk tier. */
+export type AdminProxyExitRiskLevel = 'low_isp_or_residential' | 'high_datacenter' | 'unknown'
+
+/** Result of probing a proxy (or direct exit) for IP, ASN, datacenter risk, and geo suggestions. */
+export interface AdminProxyExitCheckResult {
+  proxyServer: string | null
+  exitIp: string
+  countryCode: string | null
+  colo: string | null
+  asn: string | null
+  org: string | null
+  risk: AdminProxyExitRiskLevel
+  riskSignals: string[]
+  suggestedTimezone: string | null
+  suggestedLocale: string | null
+  checkedAt: string
+}
+
+/** Plaintext persistent browser fingerprint exposed verbatim in Admin UI (proxy password stripped). */
+export interface AdminBrowserFingerprintView {
+  version: 1
+  seed: string
+  platform: 'macOS' | 'Windows' | 'Linux'
+  platformString: string
+  chromeMajorVersion: string
+  chromeFullVersion: string
+  userAgent: string
+  secChUa: string
+  secChUaPlatform: string
+  secChUaArch: 'arm' | 'x86'
+  locale: string
+  acceptLanguage: string
+  timezoneId: string
+  viewport: { width: number; height: number; deviceScaleFactor: number }
+  screen: { width: number; height: number; colorDepth: number }
+  hardwareConcurrency: number
+  deviceMemory: 2 | 4 | 8 | 16 | 32
+  webrtcPolicy: 'default' | 'disable_non_proxied_udp'
+  proxyServer?: string
+  fingerprintSeed?: number
+  webglVendor?: string
+  webglRenderer?: string
+  cpuManufacturer?: 'Apple' | 'Intel' | 'AMD'
+  audioSampleRate?: 44100 | 48000
+  audioMaxChannelCount?: 2 | 6
+  lockedAt: string
+  collisionKey: string
+  enforcementLevel?: AdminFingerprintEnforcementLevel
+}
+
+/** Partial fingerprint update payload when creating or revising a browser profile. */
+export interface AdminBrowserFingerprintInput {
+  platform?: 'macOS' | 'Windows' | 'Linux'
+  chromeMajorVersion?: string
+  chromeFullVersion?: string
+  userAgent?: string
+  locale?: string
+  acceptLanguage?: string
+  timezoneId?: string
+  viewport?: { width: number; height: number; deviceScaleFactor: number }
+  screen?: { width: number; height: number; colorDepth: number }
+  hardwareConcurrency?: number
+  deviceMemory?: 2 | 4 | 8 | 16 | 32
+  webrtcPolicy?: 'default' | 'disable_non_proxied_udp'
+  proxyServer?: string | null
+  fingerprintSeed?: number
+  webglVendor?: string
+  webglRenderer?: string
+  cpuManufacturer?: 'Apple' | 'Intel' | 'AMD'
+  audioSampleRate?: 44100 | 48000
+  audioMaxChannelCount?: 2 | 6
+}
+
+/** Active exclusive lease summary on one managed browser profile. */
+export interface AdminBrowserProfileLease {
+  id: string
+  fencing: number
+  holderKey: string
+  holderKind: 'session' | 'admin_maintenance'
+  runtimeId: string | null
+  rootSessionId: string | null
+  actorUserId: string
+  actorPublicId: number | null
+  actorUsername: string | null
+  controlOwner: 'human' | 'agent'
+  handoffReason: string | null
+  state: 'held' | 'stopping' | 'released'
+  acquiredAt: string
+  heartbeatAt: string
+  lastActivityAt: string
+}
+
+/** Full managed browser profile view returned by Admin API. */
+export interface AdminBrowserProfile {
+  id: string
+  organizationId: string
+  nodeId: string
+  nodeName: string
+  scope: 'system' | 'user'
+  ownerUserId: string | null
+  ownerPublicId: number | null
+  ownerUsername: string | null
+  sourceKind: 'managed' | 'mounted_host_profile'
+  engineKind?: AdminBrowserEngineKind
+  displayName: string
+  siteTags: string[]
+  notes: string | null
+  storageSubpath: string | null
+  hostUserDataDir: string | null
+  hostProfileDirectory: string | null
+  fingerprint: AdminBrowserFingerprintView
+  policy: {
+    disableDevtools: boolean
+    urlPolicyMode: 'denylist' | 'allowlist'
+    allowedDomains: string[]
+    deniedUrlPatterns: string[]
+  }
+  idleReleaseSeconds: number
+  status: 'active' | 'disabled'
+  lastVerifiedLoginAt: string | null
+  lastExitIp?: string | null
+  lastExitCountry?: string | null
+  lastExitAsn?: string | null
+  lastExitOrg?: string | null
+  lastExitRisk?: AdminProxyExitRiskLevel | null
+  lastProxyCheckedAt?: string | null
+  ipCollisions?: Array<{ profileId: string; displayName: string; sharedSiteTags: string[] }>
+  createdAt: string
+  updatedAt: string
+  activeLease: AdminBrowserProfileLease | null
+  queueDepth: number
+}
+
+/** Runtime grant attached to a system browser profile. */
+export interface AdminBrowserProfileGrant {
+  id: string
+  profileId: string
+  targetKind: 'user_runtime' | 'project_runtime'
+  targetUserId: string | null
+  targetPublicUserId: number | null
+  targetUsername: string | null
+  targetProjectId: string | null
+  targetPublicProjectId: number | null
+  targetProjectName: string | null
+  allowAgentUse: boolean
+  allowProjectRoMembers: boolean
+  expiresAt: string | null
+  createdAt: string
+  revokedAt: string | null
+}
+
+/** Wait-queue entry for a managed browser profile. */
+export interface AdminBrowserProfileQueueEntry {
+  id: string
+  profileId: string
+  holderKey: string
+  runtimeId: string
+  rootSessionId: string
+  actorUserId: string
+  actorPublicId: number | null
+  actorUsername: string | null
+  requestedMode: 'human' | 'agent'
+  position: number
+  enqueuedAt: string
+}
+
+/** Audit event row for one managed browser profile. */
+export interface AdminBrowserProfileAuditEvent {
+  id: number
+  profileId: string
+  nodeId: string
+  actorUserId: string | null
+  actorUsername: string | null
+  runtimeId: string | null
+  sessionId: string | null
+  leaseId: string | null
+  actorMode: 'human' | 'agent' | 'admin_maintenance' | 'system'
+  eventType: string
+  targetDomain: string | null
+  targetPath: string | null
+  detail: Record<string, unknown>
+  createdAt: string
+}
+
+/** Node browser-engine probe returned by `/admin/api/browser-profiles/engine`. */
+export interface AdminBrowserProfileEngineInfo {
+  enabled: boolean
+  nodeId: string
+  engine: {
+    available: boolean
+    executablePath: string | null
+    hasXvfb: boolean
+    hasDocker?: boolean
+    dockerImageReady?: boolean
+    resolvedVncBackend?: 'xvfb_native' | 'docker_xvfb' | 'native_headed' | null
+    camoucatPath?: string | null
+    camoucatDockerDir?: string | null
+    fingerprintChromiumPath?: string | null
+    engines?: Record<AdminBrowserEngineKind, { available: boolean; detail: string }>
+  }
+  hostMountAllowedRoots: string[]
+  defaultDeniedUrlPatterns: string[]
+  clashMultiportGuide?: string
+}
+
+/** Probe Chrome/Chromium/Camoucat/VNC engine availability on the selected node. */
+export function getAdminBrowserProfileEngine(signal?: AbortSignal): Promise<AdminBrowserProfileEngineInfo> {
+  return request('/admin/api/browser-profiles/engine', { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
+}
+
+/** Run an ad-hoc proxy exit IP, ASN, and datacenter-risk check (e.g. before creating a profile). */
+export function checkAdminBrowserProxy(proxyServer: string | null): Promise<{ check: AdminProxyExitCheckResult }> {
+  return request('/admin/api/browser-profiles/proxy-check', {
+    method: 'POST',
+    body: JSON.stringify({ proxyServer }),
+  })
+}
+
+/** Probe and persist exit IP, ASN, risk, and same-node IP collisions for one profile. */
+export function checkAdminBrowserProfileProxy(
+  profileId: string,
+  proxyServer?: string | null,
+): Promise<{
+  check: AdminProxyExitCheckResult
+  profile: AdminBrowserProfile
+  collisions: Array<{ profileId: string; displayName: string; sharedSiteTags: string[] }>
+}> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/proxy-check`, {
+    method: 'POST',
+    body: JSON.stringify(proxyServer === undefined ? {} : { proxyServer }),
+  })
+}
+
+/** List managed browser profiles visible to administrators. */
+export function listAdminBrowserProfiles(
+  filter: { scope?: 'system' | 'user' } = {},
+  signal?: AbortSignal,
+): Promise<{ items: AdminBrowserProfile[]; nodeId: string }> {
+  const qs = new URLSearchParams()
+  if (filter.scope) qs.set('scope', filter.scope)
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return request(`/admin/api/browser-profiles${suffix}`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
+}
+
+/** Load one managed browser profile along with its grants, wait queue, and audit events. */
+export function getAdminBrowserProfileDetail(
+  profileId: string,
+  signal?: AbortSignal,
+): Promise<{
+  profile: AdminBrowserProfile
+  grants: AdminBrowserProfileGrant[]
+  queue: AdminBrowserProfileQueueEntry[]
+  audit: AdminBrowserProfileAuditEvent[]
+}> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}`, {
+    cache: 'no-store',
+    ...(signal === undefined ? {} : { signal }),
+  })
+}
+
+/** Create a system-scoped managed or host-mounted browser profile. */
+export function createAdminBrowserProfile(input: {
+  sourceKind: 'managed' | 'mounted_host_profile'
+  engineKind?: AdminBrowserEngineKind
+  displayName: string
+  siteTags?: string[]
+  notes?: string | null
+  hostUserDataDir?: string
+  hostProfileDirectory?: string
+  fingerprint?: AdminBrowserFingerprintInput
+  disableDevtools?: boolean
+  urlPolicyMode?: 'denylist' | 'allowlist'
+  allowedDomains?: string[]
+  deniedUrlPatterns?: string[]
+  idleReleaseSeconds?: number
+}): Promise<{ profile: AdminBrowserProfile }> {
+  return request('/admin/api/browser-profiles', { method: 'POST', body: JSON.stringify(input) })
+}
+
+/** Update metadata, explicit plaintext fingerprint, policy, or active status of a browser profile. */
+export function updateAdminBrowserProfile(
+  profileId: string,
+  patch: {
+    displayName?: string
+    engineKind?: AdminBrowserEngineKind
+    siteTags?: string[]
+    notes?: string | null
+    fingerprint?: AdminBrowserFingerprintInput
+    disableDevtools?: boolean
+    urlPolicyMode?: 'denylist' | 'allowlist'
+    allowedDomains?: string[]
+    deniedUrlPatterns?: string[]
+    idleReleaseSeconds?: number
+    status?: 'active' | 'disabled'
+  },
+): Promise<{ profile: AdminBrowserProfile }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+}
+
+/** Delete a managed profile (or detach a mounted host profile without deleting host files). */
+export function deleteAdminBrowserProfile(profileId: string): Promise<{ deleted: boolean; sourceKind: string }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}`, { method: 'DELETE' })
+}
+
+/** Reset session cookies/storage of a browser profile while preserving its fixed plaintext fingerprint. */
+export function resetAdminBrowserProfile(profileId: string): Promise<{ reset: boolean; profile: AdminBrowserProfile | null }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/reset`, { method: 'POST' })
+}
+
+/** Maintenance session stream descriptor returned by Gateway (Screencast or zero-CDP VNC RFB). */
+export interface AdminMaintenanceSessionResponse {
+  lease: AdminBrowserProfileLease
+  engineKind?: AdminBrowserEngineKind
+  streamMode?: 'screencast' | 'vnc'
+  vncBackend?: 'xvfb_native' | 'docker_xvfb' | 'native_headed'
+  vncPassword?: string
+  vncWsPath?: string
+  streamTicket: string
+  wsPath: string
+}
+
+/** Open an admin maintenance login session returning a one-time interactive Screencast or noVNC WebSocket path. */
+export function startAdminBrowserMaintenanceSession(
+  profileId: string,
+): Promise<AdminMaintenanceSessionResponse> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/maintenance-session`, { method: 'POST' })
+}
+
+/** Gracefully close, flush Cookies + localStorage, and relaunch an admin maintenance session to verify persistence. */
+export function restartAdminBrowserMaintenanceSession(
+  profileId: string,
+): Promise<AdminMaintenanceSessionResponse & { restarted: boolean }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/maintenance-restart`, { method: 'POST' })
+}
+
+/**
+ * Record the administrator's confirmation and finish the maintenance lease.
+ * @param profileId - Browser identity being maintained.
+ * @param leaseId - Lease shown by this window.
+ * @returns Confirmation after the lease is released.
+ */
+export function confirmAdminBrowserLogin(profileId: string, leaseId: string): Promise<{ verified: boolean }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/maintenance-confirm`, {
+    method: 'POST', body: JSON.stringify({ leaseId }),
+  })
+}
+
+/** Force-release any active lease on a browser profile. */
+export function forceReleaseAdminBrowserProfile(profileId: string): Promise<{ releasedLeaseId: string | null; promotedLease: AdminBrowserProfileLease | null }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/force-release`, { method: 'POST' })
+}
+
+/** Grant a system browser profile to a user Runtime or project Runtime. */
+export function createAdminBrowserProfileGrant(
+  profileId: string,
+  input: {
+    targetKind: 'user_runtime' | 'project_runtime'
+    targetPublicUserId?: number
+    targetPublicProjectId?: number
+    allowAgentUse?: boolean
+    allowProjectRoMembers?: boolean
+    expiresAt?: string | null
+  },
+): Promise<{ grant: AdminBrowserProfileGrant }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/grants`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+/** Revoke one Runtime grant and disconnect any active stream for that profile. */
+export function revokeAdminBrowserProfileGrant(profileId: string, grantId: string): Promise<{ revoked: boolean }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/grants/${encodeURIComponent(grantId)}`, {
+    method: 'DELETE',
   })
 }

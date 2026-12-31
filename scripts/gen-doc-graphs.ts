@@ -257,6 +257,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'One provider-owned name per service instance. Providers own their tools and browser resources per live Session; the shared service has no browser operation API.',
   },
   {
+    key: 'browserProfiles',
+    pkg: 'browser-profile',
+    title: 'Managed browser profiles & exclusive leases',
+    mode: 'seam',
+    implementations: ['browser-profile-gateway'],
+    consumers: ['tool-browser-profile'],
+    note: 'Node-owned persistent authenticated browser identities with explicit plaintext fingerprints, Runtime-scoped grants, strict FIFO leases, and lease-gated Filtered CDP endpoints.',
+  },
+  {
     key: 'computerUseEnvironment',
     pkg: 'computer-use',
     title: 'Desktop environment availability',

@@ -138,8 +138,8 @@ export type {
 } from './rpc.ts'
 
 // ---- Errors, ids, and the shared server-request serialization ----
-export { promptInputJson, promptProofJson } from './prompt-wire.ts'
-export { threadMessageKind } from './thread-message.ts'
+export { isPromptRequestId, promptInputJson, promptProofJson } from './prompt-wire.ts'
+export { isConsultation, threadMessageKind } from './thread-message.ts'
 export { RpcId, serverRequestJson, transportError } from './rpc.ts'
 export type { RpcError, RpcErrorCode, RpcErrorDetailsMap, RpcResult } from './rpc.ts'
 export {

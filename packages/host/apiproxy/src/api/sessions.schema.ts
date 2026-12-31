@@ -19,7 +19,7 @@ import type {
 import type { ToolEventView } from './events.ts'
 import type { AttachmentIdType, ImageAttachmentLimits, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { WorkspaceId, WorkspaceView } from './workspace.ts'
-import { imageMediaTypeSchema, promptContentPartSchema } from './prompt-wire.ts'
+import { imageMediaTypeSchema, isPromptRequestId, promptContentPartSchema } from './prompt-wire.ts'
 export { imageMediaTypeSchema, promptContentPartSchema } from './prompt-wire.ts'
 import {
   SESSION_SEARCH_RESULT_LIMIT,
@@ -415,12 +415,13 @@ export const sessionPromptRequestSchema = z.object({
   clientTimeZone: z.string().optional(),
   requestId: rpcIdSchema.optional(),
   durable: z.literal(true).optional(),
-}).refine(input => input.durable !== true || (input.requestId !== undefined && input.requestId.length > 0 && input.requestId.length <= 256),
+  consultFrom: sessionIdSchema.optional(),
+}).refine(input => input.durable !== true || isPromptRequestId(input.requestId),
   { message: 'durable prompt admission requires a bounded requestId' })
 
 /** Receipt lookup for one immutable browser intent in the authenticated Session. */
 export const sessionPromptStatusRequestSchema = z.object({
-  sessionId: sessionIdSchema, requestId: rpcIdSchema.refine(id => id.length > 0 && id.length <= 256),
+  sessionId: sessionIdSchema, requestId: rpcIdSchema.refine(isPromptRequestId),
   confirmInput: z.literal(true).optional(),
   watch: z.strictObject({ timeoutMs: z.int().min(0).max(120_000), afterCursor: z.string().max(128).optional() }).optional(),
 }).refine(value => !value.watch || !value.confirmInput && /^thread-message-NEW_TASK-[a-f0-9]{64}$/u.test(value.requestId)) satisfies z.ZodType<Wire<RequestPayload<'session.promptStatus'>>>

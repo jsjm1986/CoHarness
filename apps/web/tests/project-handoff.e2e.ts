@@ -1,12 +1,13 @@
-/** A historical project question uses the same Gateway form inside an assembled Web conversation. */
+/** Project questions use the shared chat controls and the Gateway decision API in an assembled Web conversation. */
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { Request } from 'playwright'
 import { expect, it, onTestFailed } from 'vitest'
 import { projectHandoffPage, stoppedProjectPage } from '../../../gateway/tests/fixtures/project-handoff-documents.mjs'
 import { openActivitySession } from './activity-responsive-state.ts'
 import { computerBrowser } from './computer-browser.ts'
 import { compareOrRefreshGolden, webSnapshotMode } from './expected.ts'
-import { expandTurnProcesses, launchWebScaffold, rewriteSeedEvents, seedSession } from './scaffold.ts'
+import { launchWebScaffold, rewriteSeedEvents, seedSession } from './scaffold.ts'
 import { saveFailureShot } from './support.ts'
 
 it('opens the original project question in chat, records its receipt and returns it to the project', async () => {
@@ -20,7 +21,8 @@ it('opens the original project question in chat, records its receipt and returns
     const questions = [{ id: 'window', question, options: [{ label: choice }, { label: 'Friday 14:00 UTC' }] }]
     const recording = (await readFile(join(import.meta.dirname, 'snapshots/seeded-history/seed.jsonl'), 'utf8')).replaceAll('DONE', 'RELEASEWINDOWREVIEW')
     const lines = rewriteSeedEvents(recording, events => events).trimEnd().split('\n')
-    const endings = lines.splice(-2).map(line => JSON.parse(line) as { seq: number; time: number })
+    const endings = lines.splice(lines.findIndex(line => (JSON.parse(line) as { type: string }).type === 'step/end'))
+      .map(line => JSON.parse(line) as { seq: number; time: number })
     const first = endings[0]!
     lines.push(JSON.stringify({ seq: first.seq, time: first.time, type: 'project-question/opened',
       data: { callId, decisionId, questions, scopeId: 'original-execution' } }),
@@ -54,19 +56,38 @@ it('opens the original project question in chat, records its receipt and returns
       answer: undefined as RecordedAnswer | undefined,
       historical: false, continuation: 'pending', canWrite: true, canManage: false, canAnswer: true, canVoid: false, canWithdraw: false }
     const addressed: string[] = [], submissions: string[] = []
+    function checkAddress(url: URL) {
+      expect(url.searchParams.getAll('dshRuntime')).toEqual([runtimeId])
+      expect(url.searchParams.getAll('dshTarget')).toEqual(['project:9'])
+      expect(url.searchParams.getAll('dshNode')).toEqual([nodeId])
+      const query = url.searchParams
+      const pageRequest = url.pathname === '/account/project-handoff'
+      if (pageRequest || query.has('dshPrincipal')) expect(query.getAll('dshPrincipal')).toEqual(['7'])
+      if (pageRequest) {
+        expect(query.getAll('dshLang')).toEqual(['en'])
+        if (query.has('sessionId') || query.has('callId') || query.has('decisionId')) {
+          expect(query.getAll('sessionId')).toEqual([sessionId])
+          expect(query.getAll('callId')).toEqual([callId])
+          expect(query.getAll('decisionId')).toEqual([decisionId])
+        }
+      } else if (query.has('sessionId')) expect(query.getAll('sessionId')).toEqual([sessionId])
+      addressed.push(url.href)
+    }
+    function checkApi(request: Request) {
+      expect(request.headers()['x-dsh-expected-principal-id']).toBe('7')
+      const url = new URL(request.url())
+      checkAddress(url)
+      return url
+    }
     await page.route(/\/account\/project-handoff\?/u, async (route) => {
-      addressed.push(route.request().url())
-      const query = new URL(route.request().url()).searchParams
-      expect(query.get('dshPrincipal')).toBe('7')
-      const focused = query.get('sessionId') === sessionId && query.get('callId') === callId && query.get('decisionId') === decisionId
+      const url = new URL(route.request().url())
+      checkAddress(url)
+      const focused = url.searchParams.has('sessionId')
       await route.fulfill({ contentType: 'text/html; charset=utf-8', body: projectHandoffPage('en', 7, focused ? row : undefined) })
     })
     await page.route(/\/account\/api\/project-decisions(?:\/[^?]+)?\?/u, async (route) => {
-      const request = route.request(), url = new URL(request.url())
-      addressed.push(request.url())
-      expect(request.headers()['x-dsh-expected-principal-id']).toBe('7')
+      const request = route.request(), url = checkApi(request)
       if (request.method() === 'GET') {
-        expect([sessionId, null]).toContain(url.searchParams.get('sessionId'))
         await route.fulfill({ json: { decisions: [row] } })
         return
       }
@@ -92,41 +113,53 @@ it('opens the original project question in chat, records its receipt and returns
     await page.goto(host.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
     await openActivitySession(page, 'RELEASEWINDOWREVIEW')
-    await expandTurnProcesses(page)
     const card = page.locator('[data-project-question]')
     await card.getByText(question, { exact: true }).waitFor()
-    expect(await page.locator('[data-question-key]').count()).toBe(0)
-    expect(addressed).toEqual([])
-    await compareOrRefreshGolden(join(import.meta.dirname, 'expected/project-handoff/chat-location.expected.md'), await card.ariaSnapshot(), webSnapshotMode())
-    await card.getByRole('button', { name: 'View or answer decision' }).click()
-    const form = card.frameLocator('iframe')
-    await form.getByRole('radio', { name: choice, exact: true }).check()
+    const option = card.getByRole('radio', { name: choice, exact: true })
+    await option.waitFor()
     expect(addressed).toHaveLength(1)
-    await form.getByRole('button', { name: 'Submit answer' }).click()
-    await form.getByText('Receipt · Version 2 · Rae <review>', { exact: true }).waitFor()
+    await compareOrRefreshGolden(join(import.meta.dirname, 'expected/project-handoff/chat-location.expected.md'), await card.ariaSnapshot(), webSnapshotMode())
+    expect(await card.locator('[data-question-key]').count()).toBe(1)
+    expect(await card.locator('iframe').count()).toBe(0)
+    await option.click()
+    await card.getByRole('button', { name: 'Close decision' }).click()
+    expect(await option.count()).toBe(0)
+    await card.getByRole('button', { name: 'View or answer decision' }).click()
+    await expect.poll(() => option.getAttribute('aria-checked')).toBe('true')
+    expect(addressed).toHaveLength(2)
+    expect(submissions).toEqual([])
+    await card.getByRole('button', { name: 'Submit', exact: true }).click()
+    await card.getByText('Receipt · Version 2 · Rae <review>', { exact: true }).waitFor()
     const evidence = process.env.DSH_WEB_ARTIFACT_DIR
     if (evidence) {
       await mkdir(evidence, { recursive: true })
       await card.screenshot({ path: join(evidence, 'handoff-chat-receipt.png') })
     }
-    await form.getByRole('button', { name: 'Withdraw answer' }).click()
-    await form.getByRole('radio', { name: choice, exact: true }).waitFor()
+    const all = await card.getByRole('link', { name: 'All project decisions' }).getAttribute('href')
+    await card.getByRole('button', { name: 'Withdraw answer' }).click()
+    await card.getByRole('radio', { name: choice, exact: true }).waitFor()
     expect(submissions).toEqual(['answer', 'withdraw'])
-    for (const url of addressed) {
-      const selector = new URL(url).searchParams
-      expect(selector.get('dshRuntime')).toBe(runtimeId)
-      expect(selector.get('dshTarget')).toBe('project:9')
-      expect(selector.get('dshNode')).toBe(nodeId)
-    }
-    const all = await form.getByRole('link', { name: 'All project decisions' }).getAttribute('href')
+    await page.setViewportSize({ width: 390, height: 360 })
+    const inline = card.getByRole('region', { name: question, exact: true })
+    await expect.poll(() => inline.evaluate(node => [
+      node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight,
+    ])).toEqual([0, 0])
+    await page.setViewportSize({ width: 1280, height: 900 })
     await openActivitySession(page, 'SEPARATEPLANNING')
     row = { ...row, version: 4, state: 'adopted', continuation: 'completed', canAnswer: false, canWithdraw: false,
       answer: { version: 4, actorUserId: 7, actorDisplayName: 'Rae <review>', answers: [{ id: 'window', selected: [choice] }] } }
-    await page.route(/\/account\/api\/progress\?/u, route => route.fulfill({ json: { current: null, periods: [] } }))
+    await page.route(/\/account\/api\/progress(?:\?.*)?$/u, async (route) => {
+      const request = route.request()
+      expect(request.method()).toBe('GET')
+      checkApi(request)
+      await route.fulfill({ json: { current: null, periods: [] } })
+    })
     await page.goto(new URL(all!, host.authenticatedUrl).href)
     await page.getByText('Earlier decisions (1)', { exact: true }).click()
+    expect(addressed.some(href => new URL(href).pathname === '/account/api/progress')).toBe(true)
     const source = page.getByRole('link', { name: 'Open original conversation' })
     const hint = new URLSearchParams(new URL((await source.getAttribute('href'))!).hash.slice(1))
+    expect([...hint]).toHaveLength(5)
     expect(Object.fromEntries(hint)).toEqual({
       projectDecisionRoot: sessionId, dshPrincipal: '7', dshTarget: 'project:9', dshRuntime: runtimeId, dshNode: nodeId,
     })
@@ -150,6 +183,23 @@ it('opens the original project question in chat, records its receipt and returns
     await page.getByText('RELEASEWINDOWREVIEW', { exact: true }).waitFor()
     expect(await page.getByText('SEPARATEPLANNING', { exact: true }).count()).toBe(0)
     expect(starts).toBe(1)
+    await card.getByText('Receipt · Version 4 · Rae <review>', { exact: true }).waitFor()
+    const beforeRefresh = addressed.length
+    row = { ...row, historical: true, continuation: 'needs-review', canWrite: false }
+    await card.getByRole('button', { name: 'Refresh' }).click()
+    const status = card.getByRole('status')
+    await expect.poll(() => status.innerText()).toBe('Used in the original conversation · View only')
+    const transcript = [
+      await status.innerText(),
+      await card.getByText(choice, { exact: true }).innerText(),
+      await card.getByText('Receipt · Version 4 · Rae <review>', { exact: true }).innerText(),
+    ]
+    expect(await card.getByRole('radio').count()).toBe(0)
+    expect(await card.getByRole('button', { name: 'Withdraw answer' }).count()).toBe(0)
+    expect(submissions).toEqual(['answer', 'withdraw'])
+    expect(addressed.length).toBeGreaterThan(beforeRefresh)
+    await compareOrRefreshGolden(join(import.meta.dirname, 'expected/project-handoff/historical.expected.md'),
+      transcript.join('\n'), webSnapshotMode())
   } finally {
     try { await context.close(); await browser.close() } finally { await host.close() }
   }
@@ -166,13 +216,18 @@ it('preserves conditional custom choices, reports the first incomplete question 
         { id: 'slot', question: 'Choose a slot', options: [{ label: 'Thursday' }] },
         { id: 'reason', question: 'Why this slot?' },
       ] }
+    let showReview = false
+    const reviewed = { ...decision, state: 'received', version: 2, continuation: 'needs-review', canAnswer: false, canWithdraw: true,
+      answer: { actorUserId: 7, actorDisplayName: 'Rae', version: 2, answers: [
+        { id: 'review', selected: ['Primary'] }, { id: 'slot', selected: ['Thursday'] }, { id: 'reason', selected: [], custom: 'Available' },
+      ] } }
     let posted: unknown
     await page.route('http://handoff.test/**', async (route) => {
       const path = new URL(route.request().url()).pathname
       if (path === '/account/project-handoff') {
         await route.fulfill({ contentType: 'text/html', body: projectHandoffPage('en', 7) })
       } else if (path === '/account/api/project-decisions') {
-        await route.fulfill({ json: { decisions: [decision] } })
+        await route.fulfill({ json: { decisions: [showReview ? reviewed : decision] } })
       } else if (path === '/account/api/project-decisions/approval/answer') {
         posted = route.request().postDataJSON()
         await route.fulfill({ status: 409, json: { error: 'account-changed' } })
@@ -202,5 +257,11 @@ it('preserves conditional custom choices, reports the first incomplete question 
     ] })
     expect(await page.getByText('Who reviews <release>?').count()).toBe(0)
     expect(await page.getByRole('button', { name: 'Refresh' }).isDisabled()).toBe(true)
+    showReview = true
+    await page.reload()
+    const article = page.locator('[data-decision="approval"]')
+    await article.getByText('Continuation needs review', { exact: true }).waitFor()
+    expect(await article.getByRole('button', { name: 'Withdraw answer' }).isEnabled()).toBe(true)
+    await compareOrRefreshGolden(join(import.meta.dirname, 'expected/project-handoff/review.expected.md'), await article.ariaSnapshot(), webSnapshotMode())
   } finally { await browser.close() }
 })

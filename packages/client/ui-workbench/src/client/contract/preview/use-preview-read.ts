@@ -32,6 +32,7 @@ export interface WorkspacePreviewActionLabels {
   download?: string
   downloading?: string
   downloadFailed?: string
+  share?: string
   saveToDocuments?: string
 }
 

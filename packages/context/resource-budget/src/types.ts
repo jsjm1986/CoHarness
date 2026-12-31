@@ -34,3 +34,25 @@ export interface ResourceRequest {
   /** Execution is the Session default; terminals select interactive ownership and maintenance selects infrastructure. */
   readonly origin?: ResourceOriginIntent
 }
+
+/** One scheduled input with its execution target and verified originating scope. */
+export interface SharedResourceRequest {
+  readonly sessionId: Branded<'SessionId'>
+  readonly scopeId: Branded<'ExecutionScopeId'>
+  readonly sshTarget?: number
+  readonly resources: readonly string[]
+  readonly signal: AbortSignal
+}
+
+/** Exclusive ownership of an entire set until the consumer confirms quiescence. */
+export interface SharedResourceLease {
+  readonly waited: boolean
+  readonly contended: boolean
+  /**
+   * @param notify - report the first competing request without disclosing its source.
+   * @returns when notified, released or disconnected permanently.
+   */
+  watch(notify: () => void): Promise<void>
+  /** Confirm quiescence. The provider owns acknowledgment and transient retries. */
+  release(): void
+}

@@ -502,6 +502,8 @@ WorkspaceFilesApi & {
         const headers = new Headers({
           'content-type': mediaTypeForFilename(fileName),
           'content-disposition': attachmentContentDisposition(fileName),
+          'x-dsh-workspace-source': createHash('sha256').update(JSON.stringify([cwd, file.target.targetKey])).digest('hex'),
+          'x-dsh-workspace-version': wireVersion(file.info.version),
           'cache-control': 'private, no-store',
           'x-content-type-options': 'nosniff',
           ...(file.info.size === undefined ? {} : { 'content-length': String(file.info.size) }),

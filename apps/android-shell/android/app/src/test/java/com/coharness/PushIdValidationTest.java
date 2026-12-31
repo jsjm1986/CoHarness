@@ -30,4 +30,14 @@ public class PushIdValidationTest {
         assertFalse(PushIdValidation.validSessionRuntimeIds("session-17", "a1b2c3d4-e5f6-7890-abcd-ef1234567890-extra"));
         assertFalse(PushIdValidation.validSessionRuntimeIds("session-17", "a1b2c3d4-e5f6-7890-abcd-ef123456789"));
     }
+
+    @Test
+    public void onlyTheCurrentRegistrationResolvesToTheSelectedOrigin() {
+        String active = "https://team.example";
+        org.junit.Assert.assertEquals(active, PushIdValidation.boundOrigin(active, "selected", "selected"));
+        org.junit.Assert.assertNull(PushIdValidation.boundOrigin(active, "selected", "old"));
+        org.junit.Assert.assertNull(PushIdValidation.boundOrigin(active, null, null));
+        org.junit.Assert.assertNull(PushIdValidation.boundOrigin(active, "", ""));
+        org.junit.Assert.assertNull(PushIdValidation.boundOrigin(null, "selected", "selected"));
+    }
 }

@@ -29,6 +29,7 @@ interface NativePushStatusResult {
   jpushInitialized: boolean
   notificationsEnabled: boolean
   registrationId: string
+  pushDeviceId?: string
   unifiedpushDistributor?: string
   unifiedpushEndpoint?: string
 }
@@ -39,7 +40,7 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-async function registerToken(token: string, provider: PushProvider): Promise<void> {
+async function registerToken(token: string, provider: PushProvider, deviceId?: string): Promise<void> {
   const storageKey = `${DEVICE_ID_KEY}.${provider}`
   let previousRegistrationId: string | undefined
   try {
@@ -52,7 +53,7 @@ async function registerToken(token: string, provider: PushProvider): Promise<voi
     method: 'POST',
     credentials: 'include',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token, platform: 'android', provider, previousRegistrationId }),
+    body: JSON.stringify({ token, platform: 'android', provider, deviceId, previousRegistrationId }),
   })
   if (!response.ok) throw new Error(`push device registration failed: HTTP ${String(response.status)}`)
   const body: unknown = await response.json()
@@ -80,14 +81,14 @@ function wait(milliseconds: number): Promise<void> {
   return new Promise(resolve => window.setTimeout(resolve, milliseconds))
 }
 
-async function registerJPushDevice(configured: boolean): Promise<void> {
+async function registerJPushDevice(configured: boolean, deviceId?: string): Promise<void> {
   if (!configured) return
   for (let attempt = 0; attempt < 12; attempt += 1) {
     try {
       const result = await NativePushStatus.getJPushRegistrationId()
       const registrationId = stringValue(result.registrationId)
       if (registrationId !== undefined) {
-        await registerToken(registrationId, 'jpush')
+        await registerToken(registrationId, 'jpush', deviceId)
         return
       }
     } catch (error: unknown) {
@@ -202,7 +203,8 @@ export async function setupNativePush(): Promise<void> {
       console.warn('[web] FCM registration failed:', error)
     }
   }
-  if (jpushAvailable && jpushConfigured) void registerJPushDevice(jpushConfigured)
+  const deviceId = stringValue(nativeStatus?.pushDeviceId)
+  if (jpushAvailable && jpushConfigured) void registerJPushDevice(jpushConfigured, deviceId)
 
   // UnifiedPush: only shells new enough to return a status expose the method; a missing
   // distributor or picker cancellation resolves `configured: false` rather than throwing.
@@ -213,13 +215,13 @@ export async function setupNativePush(): Promise<void> {
         await NativePushStatus.addListener('unifiedPushEndpoint', (event: { endpoint?: unknown }) => {
           const endpoint = stringValue(event.endpoint)
           if (endpoint === undefined) return
-          void registerToken(endpoint, 'unifiedpush').catch((error: unknown) => {
+          void registerToken(endpoint, 'unifiedpush', deviceId).catch((error: unknown) => {
             console.warn('[web] UnifiedPush device registration failed:', error)
           })
         })
         const stored = stringValue(nativeStatus.unifiedpushEndpoint)
         if (stored !== undefined) {
-          await registerToken(stored, 'unifiedpush')
+          await registerToken(stored, 'unifiedpush', deviceId)
         }
       }
     } catch (error: unknown) {

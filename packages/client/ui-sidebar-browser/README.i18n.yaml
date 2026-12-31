@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-sidebar-browser/README.md
 document:
-  en: 62823f969d646eea5355b0d4e2453ddedae5b88d
-  zh: 2e008aa4363872282cb5030a92825846685d8748
+  en: fa07b30a60d089a61956357f004dfa7637509b48
+  zh: 7a60ae7002c22eac5a1c03dfb6a156fd1dca8d32
 /:
   en: aceaa4f1e64f54b1
   zh: 0f43a543e01f0778
@@ -12,14 +12,14 @@ document:
   en: 8cb4a489e4fc0b32
   zh: a50ccf1593427b54
 /deepseek-ai-dsh-client-ui-sidebar-browser/summary:
-  en: 3f58942695ed1ad5
-  zh: 3d48a9c2e04fdc2a
+  en: 0df913c99bf5f8a9
+  zh: ff7735eb28df70e1
 /deepseek-ai-dsh-client-ui-sidebar-browser/table-of-contents:
   en: d152484eb41ac6b4
   zh: de4a2a92773d135e
 /deepseek-ai-dsh-client-ui-sidebar-browser/use-this-package:
-  en: 8de464be2c17c7c0
-  zh: 05ddf0da35f5c2bf
+  en: aeb7de66ea055c42
+  zh: 7e6bc1bec4362984
 /deepseek-ai-dsh-client-ui-sidebar-browser/use-this-package/when-to-choose-it:
   en: 6e5b5be3084fcd80
   zh: 42ab0469e3d3eb94
@@ -42,14 +42,14 @@ document:
   en: 66326378347e9a43
   zh: cbd9edd745a4db16
 /deepseek-ai-dsh-client-ui-sidebar-browser/model-experience:
-  en: 69e711858e7d9ebc
-  zh: d84610491e69a35b
+  en: 65ff105d9d1fe849
+  zh: fdb1d645239f670c
 /deepseek-ai-dsh-client-ui-sidebar-browser/model-experience/kv-cache-effect:
-  en: e17a5fd3d5405745
-  zh: 9de97a1394a0fd6d
+  en: 834a0cd4992ab422
+  zh: 5b906c820d307da4
 /deepseek-ai-dsh-client-ui-sidebar-browser/known-limitations-and-deferred-work:
   en: 2b0e698e3b2b34c1
   zh: 1754674aeaa8c5e7
 /deepseek-ai-dsh-client-ui-sidebar-browser/known-limitations-and-deferred-work/dev-note:
-  en: e67f633dc6fe7773
-  zh: e88aeb617ffb74ea
+  en: 476714cd846660ba
+  zh: 66c514fa4ebbf7db

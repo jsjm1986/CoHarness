@@ -7,7 +7,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import type { AgentResult } from '../src/protocol.ts'
 import { ThreadWaits } from '../src/wait.ts'
 
-const settings = { enabled: true, collaborators: false, crossProject: false }
+const settings = { enabled: true, collaborators: false, crossWorkspace: false, crossProject: false, maxRounds: 3, allowExtension: true }
 const running = { settings, progress: { status: 'running' as const, cursor: '1-running' } }
 const completed = { settings, progress: { status: 'completed' as const, cursor: '9-completed' } }
 const input = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'reply' }] })
@@ -37,7 +37,7 @@ async function setup() {
 
 it('takes a single multi-target snapshot without listing, reuses reply routes and reports unchanged cursors', async () => {
   const { a, waits, observe, exec } = await setup()
-  waits.remember(a, 'reply:', 'b', 'followup')
+  waits.remember(a, 'reply:1234567890abcdef', 'b', 'followup')
   observe.mockResolvedValueOnce(running)
   const result = await waits.wait([{ threadId: 'queue:Tests', afterCursor: '1-running' }, { threadId: 'chat:Build' }], 0, exec(a))
   expect(result).toEqual({ reason: 'snapshot', threads: [
@@ -48,6 +48,33 @@ it('takes a single multi-target snapshot without listing, reuses reply routes an
     { action: 'wait', source: 'a', target: 'c', requestId: 'second', timeoutMs: 0, afterCursor: '1-running' },
     { action: 'wait', source: 'a', target: 'b', requestId: 'followup', timeoutMs: 0 },
   ])
+  await waits.wait([{ threadId: 'reply:1234567890abcdef' }], 0, exec(a))
+  expect(observe.mock.lastCall![0]).toMatchObject({ target: 'b', requestId: 'followup' })
+  waits.remember(a, 'reply:fedcba0987654321', 'b', 'another')
+  await expect(waits.wait([{ threadId: 'reply:1234567890abcdef' }], 0, exec(a))).rejects.toThrow('recent task')
+})
+
+it('waits on the sole current receipt across dispatch prefixes without guessing across inputs or cursors', async () => {
+  const { a, waits, observe, exec, wait } = await setup()
+  a.session.append('user/message', input, { surfaceOp: 'append' })
+  waits.remember(a, 'Order API', 'd', 'current', input.id)
+  await wait(a, ['chat:Order API'], 0)
+  expect(observe.mock.lastCall![0]).toMatchObject({ target: 'd', requestId: 'current' })
+  await expect(waits.wait([{ threadId: 'queue:Order API', afterCursor: 'old' }], 0, exec(a))).rejects.toThrow('recent task')
+  await expect(wait(a, ['chat:Other'])).rejects.toThrow('recent task')
+  waits.remember(a, 'queue:Another', 'e', 'parallel', input.id)
+  await expect(wait(a, ['chat:Order API'])).rejects.toThrow('recent task')
+  a.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Next' }] }), { surfaceOp: 'append' })
+  await expect(wait(a, ['Another'])).rejects.toThrow('recent task')
+  expect(observe).toHaveBeenCalledOnce()
+})
+
+it('expires an old follow-up alias even after losing the original contact on restart', async () => {
+  const { a, waits, wait } = await setup()
+  waits.remember(a, 'reply:1111111111111111', 'd', 'first')
+  waits.remember(a, 'reply:2222222222222222', 'd', 'second')
+  await expect(wait(a, ['reply:1111111111111111'])).rejects.toThrow('recent task')
+  await expect(wait(a, ['reply:2222222222222222'])).resolves.toMatchObject({ reason: 'turnCompleted' })
 })
 
 it('wakes on the first action, aborts the remaining requests, then gathers the other result', async () => {

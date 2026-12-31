@@ -17,7 +17,6 @@
     - button "Personal documents Private to you":
       - strong: Personal documents
       - text: Private to you
-    - text: Scopes
     - button "Trash":
       - img
       - text: Trash

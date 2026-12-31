@@ -1,6 +1,7 @@
 /** Durable Host-wide Schedule tasks, independently of Session activation. */
 import { z } from 'zod'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type { ExecutionInputId, ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority'
 import { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { decodeScheduleRecord } from './domain.ts'
@@ -33,10 +34,19 @@ const deliveryHistorySchema = z.object({
   message: 'Delivery history message identities must be unique within a task',
 })
 
-/** Stored task binds one schedule to its original Session; absent status decodes as active. */
+const executionSchema = z.object({
+  scopeId: z.guid().transform(id => id as ExecutionScopeId),
+  inputs: z.array(z.guid().transform(id => id as ExecutionInputId)).nonempty()
+    .refine(ids => new Set(ids).size === ids.length),
+  primaryActorUserId: z.int().positive(),
+  unverifiedHistory: z.boolean(),
+}).strict()
+
+/** Execution references belong to the bound Session. A missing reference never selects a current caller. */
 export const scheduleTaskSchema = z.object({
   sessionId: z.string().min(1).transform(SessionId),
   record: recordSchema,
+  execution: executionSchema.optional(),
   status: z.enum(['active', 'inactive']).default('active'),
   lastDelivery: deliveryReceiptSchema.optional(),
   deliveryHistory: deliveryHistorySchema.optional(),

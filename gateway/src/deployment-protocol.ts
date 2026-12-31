@@ -12,6 +12,7 @@ export const deploymentContextSchema = z.object({
   role: z.enum(['standalone', 'primary', 'computer']),
   refreshAfterMs: z.number().int().positive().max(2_147_483_647),
   legacyMigrationRequired: z.boolean(),
+  allowDownloads: z.boolean().optional(), allowSharing: z.boolean().optional(),
 }).strict()
 /** Read-only browser presentation and request placement policy. */
 export type DeploymentContext = z.infer<typeof deploymentContextSchema>

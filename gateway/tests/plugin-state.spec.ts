@@ -59,6 +59,25 @@ describe('profile desired-state files', () => {
     }
   })
 
+  it('keeps damaged projections unknown in diagnostics without losing storage references', async () => {
+    const dir = await profileFixture({ patch: '[broken', manifest: { dsh: { profile: { bundles: ['reports'] } } } })
+    try {
+      expect(await readObservedState(dir, 'diagnosis')).toBeNull()
+      expect(await readObservedState(dir)).toEqual({ entries: [], bundles: ['reports'] })
+      expect(await readFile(join(dir, 'cordis.patch.yml'), 'utf8')).toBe('[broken')
+      await writeFile(join(dir, 'cordis.patch.yml'), '[]')
+      await writeFile(join(dir, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: [null, 'reports'] } } }))
+      expect(await readObservedState(dir, 'diagnosis')).toBeNull()
+      expect(await readObservedState(dir)).toEqual({ entries: [], bundles: ['reports'] })
+      for (const damaged of [null, [], { dsh: 1 }, { dsh: { profile: 'broken' } }]) {
+        await writeFile(join(dir, 'package.json'), JSON.stringify(damaged))
+        expect(await readObservedState(dir, 'diagnosis')).toBeNull()
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('observes no composition before the first launch materializes the manifest', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'hgw-plugin-state-empty-'))
     try {

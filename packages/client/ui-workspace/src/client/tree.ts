@@ -6,7 +6,7 @@
  */
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import {
-  indexSubagentDescendants, type PendingInteractionStatus, type SessionId, type SessionListState,
+  indexSubagentDescendants, isConsultation, parseClientSessionKey, type PendingInteractionStatus, type SessionId, type SessionListState,
   type SessionSearchResultItem, type SessionSummary, type SubagentDescendantSummary,
   type WorkspaceId, type WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
@@ -325,7 +325,7 @@ function sessionVisible(
   archivedFilter: ArchivedFilter,
   inputDraftSessionIds?: readonly SessionId[],
 ): boolean {
-  if (session.origin === 'subagent') return false
+  if (session.origin === 'subagent' || isConsultation(parseClientSessionKey(session.id)?.sessionId ?? session.id)) return false
   if (session.blank && session.id !== current && inputDraftSessionIds?.includes(session.id) !== true) return false
   switch (archivedFilter) {
     case 'default':
@@ -572,7 +572,7 @@ export function sessionMemberIds(list: SessionListState, inputDraftSessionIds?: 
   return sessionKnownIds(list).filter((id) => {
     const s = summaries[id]
     return s !== undefined
-      && s.origin !== 'subagent'
+      && s.origin !== 'subagent' && !isConsultation(parseClientSessionKey(s.id)?.sessionId ?? s.id)
       && (!s.blank || s.id === list.current || inputDraftSessionIds?.includes(s.id) === true)
   })
 }

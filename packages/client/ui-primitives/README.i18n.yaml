@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-primitives/README.md
 document:
-  en: 68f6541b6c58c1802bc56fbb874dca6d077d245a
-  zh: 884035636d39b1b779885fad790a9c87aa22366b
+  en: 0d8e526d7ef748c2c6883cbd928d809550b9f6b3
+  zh: 80495982a251d42e1a8a883e9839d26a609f2286
 /:
   en: a11297238044f97c
   zh: 0a51af1cad6486b4
 /deepseek-ai-dsh-client-ui-primitives:
-  en: bfa3e49949af22ad
-  zh: 17f020c5577416ea
+  en: bfe285fd616b4445
+  zh: b47e9467e735208f
 /deepseek-ai-dsh-client-ui-primitives/summary:
   en: a05472dce901d64f
   zh: 6747ad81824a5c0d
@@ -21,14 +21,14 @@ document:
   en: 71e92a4f184feae0
   zh: a33a04d328c7fcb7
 /deepseek-ai-dsh-client-ui-primitives/hover-cards:
-  en: 3caa6265e075d860
-  zh: af3a8874382081ea
+  en: 1220964e02d5bc7d
+  zh: d6a10ddb2e4b9699
 /deepseek-ai-dsh-client-ui-primitives/toast:
   en: 425031f2a2e17eda
   zh: a0015510d629e376
 /deepseek-ai-dsh-client-ui-primitives/markdown-rendering:
-  en: 4f95fbd637241833
-  zh: 287bdd60c3ca9178
+  en: 6c9448b83eee6dd2
+  zh: 78e959df28a03862
 /deepseek-ai-dsh-client-ui-primitives/terminal-output:
   en: 8762dca45b0a339b
   zh: 8793b6817bc78976

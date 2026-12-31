@@ -170,7 +170,7 @@ interface PushSendReceipt {
 
 interface PushSender {
   /** Report HTTP acceptance before reading optional provider metadata. */
-  send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt>
+  send(input: PushMessageTarget, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt>
 }
 
 interface AccessTokenClient {
@@ -183,7 +183,17 @@ interface ServiceAccount {
   privateKey: string
 }
 
+interface PushMessageTarget {
+  token: string
+  runtimeId: RuntimeId
+  sessionId: string
+  eventSeq: number
+  /** Opaque Android installation id, rotated when the active server changes. */
+  pushDeviceId?: string
+}
+
 interface DeviceRow {
+  device_id: string | null
   id: string
   token: string
   provider: PushProvider
@@ -290,7 +300,7 @@ export class FcmHttpV1Sender implements PushSender {
     private readonly request: typeof fetch = fetch,
   ) {}
 
-  async send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt> {
+  async send(input: PushMessageTarget, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt> {
     signal?.throwIfAborted()
     const account = await this.loadAccount()
     signal?.throwIfAborted()
@@ -384,7 +394,7 @@ export class JpushRestSender implements PushSender {
     private readonly endpoint = JPUSH_ENDPOINT,
   ) {}
 
-  async send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt> {
+  async send(input: PushMessageTarget, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt> {
     signal?.throwIfAborted()
     const authorization = Buffer.from(`${this.appKey}:${this.masterSecret}`, 'utf8').toString('base64')
     const response = await this.request(this.endpoint, {
@@ -403,6 +413,7 @@ export class JpushRestSender implements PushSender {
             alert: '点击查看回复',
             title: 'AI 回复完成',
             extras: {
+              pushDeviceId: input.pushDeviceId,
               runtimeId: input.runtimeId,
               sessionId: input.sessionId,
               eventSeq: String(input.eventSeq),
@@ -430,7 +441,7 @@ export class UnifiedPushEndpointSender implements PushSender {
     private readonly request: typeof fetch = fetch,
   ) {}
 
-  async send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt> {
+  async send(input: PushMessageTarget, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt> {
     signal?.throwIfAborted()
     let endpoint: URL
     try {
@@ -451,6 +462,7 @@ export class UnifiedPushEndpointSender implements PushSender {
       body: JSON.stringify({
         title: 'AI 回复完成',
         body: '点击查看回复',
+        pushDeviceId: input.pushDeviceId,
         runtimeId: input.runtimeId,
         sessionId: input.sessionId,
         eventSeq: String(input.eventSeq),
@@ -463,7 +475,7 @@ export class UnifiedPushEndpointSender implements PushSender {
 }
 
 class UnconfiguredPushSender implements PushSender {
-  async send(_input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }): Promise<PushSendReceipt> {
+  async send(_input: PushMessageTarget): Promise<PushSendReceipt> {
     throw new PushSendError('Push provider is not configured', false)
   }
 }
@@ -808,7 +820,7 @@ export class PostgresPushService implements GatewayPushService {
             return null
           }
         }
-        const device = (await client.query<DeviceRow>(`SELECT id::text,token,provider FROM harness.push_devices
+        const device = (await client.query<DeviceRow>(`SELECT id::text,token,provider,device_id FROM harness.push_devices
           WHERE organization_id=$1 AND id=$2 AND user_id=$3 FOR UPDATE`, [this.context.organizationId, deviceId, account.id])).rows[0]
         if (device === undefined) return null
         const claimed = await client.query<{ attempts: number }>(`INSERT INTO harness.push_deliveries(
@@ -847,7 +859,11 @@ export class PostgresPushService implements GatewayPushService {
     try {
       return await Promise.race([
         Promise.resolve().then(() => this.senders[device.provider].send(
-          { token: device.token, runtimeId, sessionId, eventSeq }, abort.signal, () => { accepted = true },
+          {
+            token: device.token, runtimeId, sessionId, eventSeq,
+            ...device.provider !== 'fcm' && device.device_id && /^ch-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(device.device_id)
+              ? { pushDeviceId: device.device_id } : {},
+          }, abort.signal, () => { accepted = true },
         )),
         deadline,
       ])

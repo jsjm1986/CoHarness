@@ -682,3 +682,35 @@ it('remounts instead of committing when an ordinary field parses into a fresh cl
   expect(before.live.get()).toBe('old')
   expect((fiber.effectiveConfig as ReturnType<typeof schema>).live.get()).toBe('new')
 })
+
+it('Loader and Include preserve the previous file after an async update fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-456-include-'))
+  const ctx = new Context()
+  onTestFinished(async () => {
+    await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  })
+  ctx.baseUrl = pathToFileURL(root).href + '/'
+  await ctx.plugin(Loader)
+  ctx.loader.builtins.include = Include
+  ctx.loader.builtins['reject-test'] = {
+    apply(owner: Context) {
+      owner.on('internal/update', async () => {
+        await Promise.resolve()
+        throw new Error('rejected')
+      })
+    },
+  }
+  const filename = join(root, 'local.json')
+  await writeFile(filename, JSON.stringify([{ id: 'probe', name: 'cordis:reject-test', config: { version: 1 } }]))
+  const rootId = await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(filename).href } })
+  await ctx.loader.await()
+  const include = ctx.loader.resolve(rootId).subtree as Include
+  const consumer = include.store.probe!
+  await expect(consumer.fiber!.update({ version: 2 })).rejects.toThrow('rejected')
+  await include.flush()
+  const stored: unknown = JSON.parse(await readFile(filename, 'utf-8'))
+  expect(consumer.fiber!.rawConfig).toEqual({ version: 1 })
+  expect(consumer.options.config).toEqual({ version: 1 })
+  expect(stored).toMatchObject([{ id: 'probe', config: { version: 1 } }])
+})

@@ -10,6 +10,7 @@ The setup tutorial takes a new contributor from prerequisites to a checked check
 
 - Node.js supports 22.19+ and 24+. CI covers 22.19, 24, and 26; see the [Node engine floor Agent Note](../.agents/notes/implemented/process/2026-07-06-node-engine-floor.md).
 - Use the pnpm version pinned by `packageManager` in [package.json](../package.json). Run `pnpm --version` from the repo root to check your installation.
+- Run `pnpm run constraints` after changing package dependencies. It checks which workspace owns each local link, both lock formats in Gateway and Admin, and the npm locks for Desktop and the two private deployment plugins. Frozen installs check transitive resolution.
 - Git 2.26 or newer; hook setup enables Git's worktree-specific configuration extension.
 - Optional: a DeepSeek API key for the Web, headless, and ACP automation demos and real-API e2e tests.
 
@@ -110,13 +111,15 @@ lefthook is configured in `lefthook.yml` as a fast local checkpoint:
 
 - `pre-commit` verifies staged pairing records against the staged owner blobs, validates staged files with the project-free `.oxlintrc.staged.json` profile and applies Oxlint fixes with one bounded retry, regenerates `THIRD_PARTY_NOTICES.md` when a staged file is one of its inputs, checks the staged diff for whitespace errors, and runs the vendor manifest guard.
 - `pre-merge-commit` performs the same index-backed pairing check before Git creates an automatic merge commit.
-- `pre-push` runs `pnpm run typecheck`, which completes the Host lib phase, including generated Typert contracts, before the Client TypeScript check.
+- `pre-push` checks private values, runs `pnpm run verify-test-honesty`, checks each outgoing Git tree with `pnpm run verify-release-migrations --pre-push`, then runs `pnpm run typecheck`. Typecheck builds Host with Typert before checking Client.
+
+Run `pnpm run verify-release-migrations` to check [migration history and release entries](../gateway/deploy/postgres/README.md) in the worktree. The PR preflight selects this check when its inputs change. Static CI reads the checked-out commit. The hook takes its target IDs from Git on standard input.
 
 The vendor manifest guard checks that changes under `vendor/*/src` are staged with the matching `vendor/README.md` manifest update. See `vendor/README.md` before editing vendored code.
 
-Apart from the scoped staged-record verification, the hooks intentionally do not run tests, snapshots, documentation checks, builds, or hygiene. Contributors run the [checks relevant to the changed behavior](../AGENTS.md#run-relevant-checks-locally) once; CI owns exhaustive coverage, built-artifact smokes, and the Node 22.19, 24, and 26 compatibility matrix.
+The test check scans worktree source for unexplained coverage directives and unconditional skips. It requires nonempty suite families, including website tests and recorded-session replays. Static inspection cannot follow arbitrary wrappers or evaluate runtime conditions. CI repeats the check on the submitted revision. Contributors run the [checks relevant to the changed behavior](../AGENTS.md#run-relevant-checks-locally) once; CI owns exhaustive coverage, built-artifact smokes, and the Node 22.19, 24, and 26 compatibility matrix.
 
-The pre-push hook also runs `scripts/check-private-values.mjs`, which refuses the push when `HEAD` contains a value from a private list kept outside the repository. `DSH_PRIVATE_VALUES_FILE` names the list, one value per line.
+The pre-push script `scripts/check-private-values.mjs` refuses the push when `HEAD` contains a value from a private list kept outside the repository. `DSH_PRIVATE_VALUES_FILE` names the list, one value per line.
 
 Contributors can opt into the comprehensive local gate set with `pnpm run check:all`. It covers every check except the per-file coverage lane and the platform matrix, which CI owns. The command is independent of the Git hooks and is not an agent instruction.
 
@@ -140,7 +143,7 @@ Batch related repairs and focused verification before pushing. Rerun failed jobs
 
 ### Plugin surfaces and performance
 
-`pnpm run test:web:focused -- --scenarios '<JSON array>'` runs registered scenario keys against an already complete build; the array must include every required smoke scenario. Use `--print-plan` to inspect the selection before execution. Groups and exact scenarios are mutually exclusive. `pnpm run verify:web-fixtures -- --focused --scenarios '<JSON array>'` validates recorded Session inputs before building. Local `DSH_SNAPSHOT=refresh` changes only the selected owners; follow it with the same selection under `DSH_SNAPSHOT=replay`. Keep complete assembly scenarios for shared chrome and capture feature goldens at their owning region without weakening text, state, order, or geometry assertions.
+`pnpm run test:web:focused -- --scenarios '<JSON array>'` runs registered scenario keys against an already complete build; the array must include every required smoke scenario. Use `--print-plan` to inspect the selection before execution. Groups and exact scenarios are mutually exclusive. `pnpm run verify:web-fixtures -- --focused --scenarios '<JSON array>'` validates recorded Session inputs before building. For ACP example recordings, a direct replay checks the named file. `selectedSessionFixture` checks the newest generation of the requested parent or child. A scenario that calls `launchPersonalComputersFixture` also needs the local seed, even for remote replay. Local `seed.jsonl` and `session.jsonl` files named by `join(REPO_ROOT, …)` must exist even when their snapshot directory contains other files. A shared file is decoded once per run. Local `DSH_SNAPSHOT=refresh` changes only the selected owners; follow it with the same selection under `DSH_SNAPSHOT=replay`. Keep complete assembly scenarios for shared chrome and capture feature goldens at their owning region without weakening text, state, order, or geometry assertions.
 
 `pnpm run verify-plugin-surfaces` reports the runtime-plugin, static-client, Bundle, and browser-prefetch partition without adding runtime metadata. Ordinary Web launches deliver plugin roster changes to open pages without polling artifacts; set `DSH_CLIENT_HMR=1` when `pnpm run dev:web` is rebuilding bundles and no-refresh code replacement is required. `pnpm run perf:command -- --label <name> -- <command> [args...]` measures a built command with warm-up and P95 output; keep performance measurements outside correctness tests and compare like-for-like Node, platform, and artifact builds.
 

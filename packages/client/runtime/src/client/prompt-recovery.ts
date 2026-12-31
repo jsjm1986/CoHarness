@@ -2,7 +2,7 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import { promptInputJson, promptProofJson, type RequestPayload, type RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
+import { isPromptRequestId, promptInputJson, promptProofJson, type RequestPayload, type RpcId } from '@deepseek-ai/dsh-host-apiproxy/api'
 
 type Prompt = RequestPayload<'session.prompt'>
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/iu
@@ -36,7 +36,7 @@ function parse(raw: string | null): PendingPrompt | undefined {
   if (!row || typeof row !== 'object'
     || !('node' in row) || !(row.node === null || typeof row.node === 'string' && uuid.test(row.node))
     || !('tab' in row) || typeof row.tab !== 'string' || !uuid.test(row.tab)
-    || !('id' in row) || typeof row.id !== 'string' || !uuid.test(row.id)
+    || !('id' in row) || !isPromptRequestId(row.id)
     || !('proof' in row) || typeof row.proof !== 'string' || !hex.test(row.proof)
     || !('zone' in row) || !(row.zone === null || typeof row.zone === 'string' && row.zone.length <= 128)
     || !('document' in row) || typeof row.document !== 'number' || !Number.isFinite(row.document)
@@ -52,7 +52,7 @@ function hash(input: string): string {
 
 /**
  * Bind an operation identity to the exact message input used for admission.
- * @param id - original random submission identity.
+ * @param id - original submission identity, including any plugin-supplied selection.
  * @param payload - outgoing message, with the original browser time zone on retry.
  * @returns a proof specific to this operation and its exact input.
  */
@@ -244,6 +244,7 @@ export class PromptRecovery {
    * @param node - originating computer, when supplied with the allocation.
    */
   save(id: RpcId, proof: string, zone: string | undefined, node: string | null): void {
+    if (!isPromptRequestId(id)) throw inaccessible()
     const store = this.storage()
     const prior = parse(store.getItem(this.key))
     if (prior && (prior.tab !== this.tab || prior.document !== this.document || prior.id !== id)) {

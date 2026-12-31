@@ -17,7 +17,8 @@ const result = location.extend({
   message: z.object({ toolCallId: z.string(), isError: z.boolean().optional() }),
   error: z.object({ code: z.string() }).optional(),
 })
-const end = z.object({ turn: position, reason: z.object({ kind: z.string() }) })
+const end = z.object({ turn: position, reason: z.object({ kind: z.string(), reason: z.unknown().optional() }) })
+const hookStop = z.object({ kind: z.literal('hook') })
 const coords = 'organization_id=$1 AND runtime_id=$2 AND project_id=$3 AND session_id=$4'
 const events = 'organization_id=$1 AND runtime_namespace=$2::uuid::text AND session_id=$3'
 
@@ -173,6 +174,7 @@ export async function observeDecisionTurn(
     turn,
     linked.rows,
   )
+  const policyStop = reason.kind === 'aborted' && hookStop.safeParse(reason.reason).success
   const hasDispatchedCall = [...evidence.dispatched.values()].some(calls => calls.size > 0)
   const review: string[] = [],
     completed: string[] = []
@@ -183,7 +185,7 @@ export async function observeDecisionTurn(
       review.push(row.decision_id)
     } else if (row.continuation_turn === turn) {
       const retryable = reason.kind === 'interrupted' || reason.kind === 'blocked' || reason.kind === 'aborted' || reason.kind === 'error'
-      if (hasDispatchedCall) review.push(row.decision_id)
+      if (policyStop || hasDispatchedCall) review.push(row.decision_id)
       else if (evidence.complete && (reason.kind === 'completed' || reason.kind === 'interrupted'))
         completed.push(row.decision_id)
       else if (!retryable) review.push(row.decision_id)

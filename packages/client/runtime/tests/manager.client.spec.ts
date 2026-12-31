@@ -1602,3 +1602,30 @@ describe('missing-session reconciliation from live frames', () => {
     manager.dispose()
   })
 })
+
+it('two unseen sessions while a list pull is pending', async () => {
+  const api = new FakeApiClient()
+  const a = 'unseen-a' as SessionId
+  const b = 'unseen-b' as SessionId
+  const responses = [[S1], [S1, a], [S1, a, b]]
+  api.onList = async () => ok({ items: (responses.shift() ?? []).map(id => summary(id)) as never[] })
+  const manager = new SessionManager(api, fakeRemote(api))
+  const receive = (id: SessionId) => {
+    manager.handleMuxEnvelope({
+      rpcId: 'live' as never,
+      payload: { type: 'session/event', sessionId: id, event: ev.user(0, 'prompt') },
+    })
+  }
+  await manager.refreshList()
+  receive(a)
+  receive(b)
+  receive(b)
+  try {
+    await vi.waitFor(() => {
+      expect(manager.getListSnapshot().items.map(row => row.sessionId)).toEqual(expect.arrayContaining([a, b]))
+    })
+    expect(api.callsOf('session.list')).toHaveLength(3)
+  } finally {
+    manager.dispose()
+  }
+})

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-29-project-question-decisions.md
 document:
-  en: 420046c4bd631f05703d1de09b9c9d3e9718c290
-  zh: ef4415887d766cd4639e3253b16e2a8c11627b12
+  en: 55d651051f0bcf9b5331d285a4fb47361d77db61
+  zh: ef05ce93709bd057485f4e2e7d5643faf0e2e4c4
 /agent-note-offline-decisions-belong-to-their-original-project-session:
   en: 067fbe7c939a6b1b
   zh: 2142c329741e07d0
@@ -18,5 +18,5 @@ document:
   en: 29a94819440a4d84
   zh: 92be22a9a4d338e6
 /agent-note-offline-decisions-belong-to-their-original-project-session/consequences:
-  en: f8c02f7b3ef75768
-  zh: ca0a978d0a37a1d0
+  en: 3e51614f4d9f0ea7
+  zh: 49c43650e9025a26

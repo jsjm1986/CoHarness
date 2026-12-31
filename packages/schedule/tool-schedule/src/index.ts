@@ -28,7 +28,13 @@ export const name = 'tool-schedule'
  * composition keeps that service off. */
 export const inject = ['tools']
 
+const RESOURCES = {
+  type: 'array',
+  items: { type: 'string' },
+} as const
+
 const SHARED_VIEW_PROPERTIES = {
+  resources: RESOURCES,
   id: { type: 'string', required: true },
   title: { type: 'string', required: true },
   prompt: { type: 'string', required: true },
@@ -192,8 +198,8 @@ const DELETE_DESCRIPTION =
   'Delete a reminder in the current session, active or inactive. Deletion does not retract a reminder message that is already queued.'
 
 const UPDATE_DESCRIPTION =
-  'Change a reminder in place, keeping its id. Supply a new title, prompt, or at most one timing parameter; '
-  + 'omitted fields keep their stored values. To change a relative delay, create a new reminder.'
+  'Change a reminder in place, keeping its id. Supply a new title, prompt, resources or at most one timing parameter. '
+  + 'Omitted fields keep their stored values. To change a relative delay, create a new reminder.'
 
 const CREATE_TITLE_DESCRIPTION =
   `Concise task name in the user's language, at most ${MAX_TITLE_LENGTH} characters. `
@@ -255,6 +261,7 @@ function invalidInterval(everySeconds: number | undefined): ScheduleToolError | 
 /** Validate selector constraints that the open parameter root cannot express. */
 function validateCreateArgs(args: {
   prompt: string
+  resources?: readonly string[]
   title: string
   after_seconds?: number
   at?: AtInput
@@ -266,6 +273,7 @@ function validateCreateArgs(args: {
   const keys = Object.keys(args)
   if (keys.some(key => key !== 'prompt'
     && key !== 'title'
+    && key !== 'resources'
     && key !== 'after_seconds'
     && key !== 'at'
     && key !== 'every_seconds'
@@ -304,6 +312,7 @@ function validateUpdateArgs(args: {
   id: string
   title?: string
   prompt?: string
+  resources?: readonly string[]
   at?: AtInput
   every_seconds?: number
   daily?: DailyInput
@@ -319,6 +328,7 @@ function validateUpdateArgs(args: {
   ].filter(Boolean).length
   if (Object.keys(args).some(key => key !== 'id'
     && key !== 'title'
+    && key !== 'resources'
     && key !== 'prompt'
     && key !== 'at'
     && key !== 'every_seconds'
@@ -334,10 +344,10 @@ function validateUpdateArgs(args: {
   if (args.id.length === 0 || args.id.trim() !== args.id) {
     return { code: 'invalid_rule', message: 'schedule_update id must be non-empty without surrounding whitespace.' }
   }
-  if (selectors === 0 && args.title === undefined && args.prompt === undefined) {
+  if (selectors === 0 && args.title === undefined && args.prompt === undefined && args.resources === undefined) {
     return {
       code: 'invalid_selector',
-      message: 'schedule_update needs a new title, prompt, or one of at, every_seconds, daily, weekly, or cron.',
+      message: 'schedule_update needs a new title, prompt, resources or one of at, every_seconds, daily, weekly, or cron.',
     }
   }
   if (args.title !== undefined && args.title.trim().length === 0) {
@@ -454,6 +464,12 @@ function registerScheduleTools(ctx: Context): void {
     name: 'schedule_create',
     description: CREATE_DESCRIPTION,
     parameters: {
+      resources: {
+        ...RESOURCES,
+        description: 'For work controlling shared devices or accounts, reserve all of them together. Reuse the same stable name '
+          + 'across chats on this computer, e.g. phone:01, camera:usb2 or account:shop. Ask if the target is ambiguous. '
+          + 'Use up to 16 names of 1–128 letters, digits or . _ : / - starting with a letter or digit. Omit for independent work.',
+      },
       prompt: {
         type: 'string',
         required: true,
@@ -540,6 +556,10 @@ function registerScheduleTools(ctx: Context): void {
     description: UPDATE_DESCRIPTION,
     parameters: {
       id: { type: 'string', required: true, description: 'Schedule id returned by schedule_list.' },
+      resources: {
+        ...RESOURCES,
+        description: 'Replace the shared resources for future deliveries using schedule_create names. An empty list clears them.',
+      },
       title: {
         type: 'string',
         description: 'New task name; follow the schedule_create title rules.',
@@ -577,6 +597,7 @@ function registerScheduleTools(ctx: Context): void {
           id,
           expected,
           ...(change === undefined ? {} : { change }),
+          ...(args.resources === undefined ? {} : { resources: args.resources }),
           ...(args.title === undefined ? {} : { title: args.title }),
           ...(args.prompt === undefined ? {} : { prompt: args.prompt }),
         }, exec.signal)

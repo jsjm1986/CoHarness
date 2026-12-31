@@ -6,6 +6,8 @@
 
 文件补丁和 Office 工具在检查或改动文件前，按文件系统提供方选定的规范路径校验权限。Workspace 文件 RPC 通过 Host 的 `workspace-files/authorize` 事件使用同一份 grants。监听器在读取元数据或内容前检查 canonical provider 路径，路径不属于任何 grant 时返回 `FS_PERMISSION_DENIED`，并在插件卸载时与工具监听器一起移除。这条读取路径独立于模型工具受到保护，不新增第二份授权存储。
 
+请在仓库内开发该私有插件。npm 锁将必需的 Host 同伴依赖指向本地工作区包。部署后由 Host 在运行时提供相应服务。 两个目录选择器均为直接依赖。Gateway 运行时仍为可选同伴依赖。
+
 ## 功能
 
 - 在审批前和最终工具守卫处检查已知工具路径。结构化文件工具在访问文件前复核实际解析出的目标。
@@ -35,6 +37,10 @@
 - 相对路径使用会话工作目录（`ctx.workingDirectory`；无 agent 的调用使用进程 cwd）。每个路径按 `ctx.fs.processPath(await ctx.fs.resolve(path, { cwd }))` 分类，即文件系统后端实际打开的 canonical 目标，因此符号链接与 `..` 的处理顺序与后端完全一致。后端无法解析的路径一律拒绝。
 
 ## 边界（诚实声明）
+
+转发任务可读取已授权文件，用 `send_thread_message` 按签名地址回信，收到回报后还可调用 `wait_threads`。通信插件可以将原始标题解析为签名追问地址。只读咨询分支只能调用回信工具。
+
+同一用户的两个对话之间，修改任务须带有 Gateway 签名。`write`、`edit` 和 `str_replace_editor` 的实际写入路径必须在目标对话工作目录内，并命中读写授权。即使相邻目录也可写，本次任务也不能修改它。未签名任务、普通回信和续聊授权都不授予写权限。执行命令、检索历史和委派工作需要用户直接在目标对话下达指令。
 
 本门覆盖上述**结构化路径 fs 工具**。它有意**不**解析 `bash`（任意 `cd`/命令）与 workspace/host API 面（`workspace.create`、`host.listDirectory`）。这些由以下层兜底：
 

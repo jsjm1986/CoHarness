@@ -1,10 +1,21 @@
 import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
-import type { RuntimeId } from '../src/runtime-catalog.ts'
+import type { AddressInfo } from 'node:net'
+import { PostgresAuditService } from '../src/postgres/audit-service.ts'
+import { PostgresAuthService } from '../src/postgres/auth-service.ts'
+import { PostgresUserService } from '../src/postgres/user-service.ts'
+import { PostgresRuntimeCatalog } from '../src/postgres/runtime-catalog.ts'
+import { InstanceManager } from '../src/instances.ts'
+import { PostgresPluginInventory } from '../src/plugin-inventory.ts'
+import { GatewayPrincipalSigner, verifiedPayload } from '../src/principal.ts'
+import { GatewayPluginManagement } from '../src/plugin-management.ts'
+import { createGatewayServer, type GatewayDeps } from '../src/server.ts'
+import { createAdminApiHandler } from '../src/admin-api.ts'
+import type { RuntimeId, RuntimeNodeId } from '../src/runtime-catalog.ts'
 import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext, type PostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { PostgresProjectService } from '../src/postgres/project-service.ts'
@@ -195,6 +206,110 @@ describePg('PostgreSQL steward space', () => {
       await expect(operation()).rejects.toMatchObject({ code: 'steward-reserved' })
     }
     await projects.rename(standardPublicId, 'Standard renamed')
+  })
+
+  it('uses the independent destination for chat while online diagnostics require current node access and an audited administrator', async () => {
+    const nodeId = context.nodeId as RuntimeNodeId
+    const site = 'https://maintenance.example.test'
+    const cfg = testConfig(root, { HGW_STEWARD: 'on', HGW_STEWARD_ROOT: join(root, 'steward'),
+      HGW_STEWARD_RESCUE_URLS: JSON.stringify({ [nodeId]: site }) })
+    const actor = await addUser('independent-operator', 'admin')
+    const password = randomUUID()
+    const users = new PostgresUserService(context, cfg)
+    await pool.query("INSERT INTO harness.password_credentials(user_id,password_hash,must_change_password) VALUES($1,'fixture',false)", [actor.id])
+    await users.changeOwnPassword(actor.publicId, password)
+    const account = (await users.getById(actor.publicId))!
+    const catalog = new PostgresRuntimeCatalog(context, cfg.runtimeCatalog, nodeId)
+    const manager = new InstanceManager(instances, cfg)
+    const pair = generateKeyPairSync('ed25519')
+    const signer = new GatewayPrincipalSigner(pair.privateKey, 'org', 30_000)
+    const inventory = new PostgresPluginInventory(context)
+    const deps: GatewayDeps = {
+      cfg, users, projects, instances: manager, runtimeCatalog: catalog, stewardAccess, rescueApprovals: signer,
+      collaboration: new PostgresCollaborationService(context, nodeId),
+      auth: new PostgresAuthService(context, cfg), audit: new PostgresAuditService(context),
+      nodeServiceIdentity: { nodeId, organizationId, authorize: async () => { throw new Error('unexpected node hop') } },
+      pluginManagement: new GatewayPluginManagement({ users, projects, instances: manager, cfg, pluginState, pluginInventory: inventory }, signer, nodeId),
+    }
+    const server = createGatewayServer(deps, { admin: createAdminApiHandler(deps) })
+    await new Promise<void>((ready, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', ready) })
+    const base = 'http://127.0.0.1:' + String((server.address() as AddressInfo).port)
+    cfg.publicOrigins.push(base)
+    try {
+      const session = await fetch(base + '/login', { method: 'POST', redirect: 'manual', headers: { origin: base },
+        body: new URLSearchParams({ username: account.username, password }) })
+      expect(session.status).toBe(302)
+      const cookie = session.headers.get('set-cookie')!.split(';')[0]!
+      const report = () => fetch(base + '/admin/api/steward/diagnostics?dshNode=' + nodeId,
+        { method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' }, body: '{}' })
+      const enter = (origin: string) => fetch(base + '/admin/steward/diagnostics?origin=' + encodeURIComponent(origin), { headers: { cookie } })
+      const challenge = randomUUID()
+      const credential = (input: Record<string, unknown>) => fetch(base + '/admin/api/steward/credentials?dshNode=' + nodeId,
+        { method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' },
+          body: JSON.stringify({ nodeId, challenge, action: 'view', password, ...input }) })
+      expect((await enter(site)).status).toBe(403)
+      expect((await report()).status).toBe(403)
+      expect((await credential({})).status).toBe(403)
+      expect(await (await fetch(base + '/admin/api/steward', { headers: { cookie } })).json()).not.toHaveProperty('rescue')
+      await qualify(actor.publicId, true)
+      const overview = await fetch(base + '/admin/api/steward', { headers: { cookie } })
+      expect(await overview.json()).toMatchObject({ space: { entryConfigured: true }, rescue: { nodeId, publicUrl: site + '/' } })
+      expect((await credential({ password: 'wrong-password' })).status).toBe(403)
+      expect((await credential({ nodeId: randomUUID() })).status).toBe(403)
+      expect((await credential({ action: 'rotate' })).status).toBe(400)
+      const rotated = await credential({ action: 'rotate', confirm: true, origin: 'https://other.example.test' })
+      expect(rotated.status).toBe(200)
+      expect(rotated.headers.get('cache-control')).toContain('no-store')
+      const { approval } = await rotated.json() as { approval: string }
+      const claims = verifiedPayload(approval, pair.publicKey, 'rescue') as { expiresAt: number }
+      expect(claims).toEqual({ audience: 'coharness-rescue-v1', origin: site, challenge, userId: account.id, action: 'rotate',
+        expiresAt: expect.any(Number) })
+      expect(claims.expiresAt - Date.now()).toBeLessThanOrEqual(30_000)
+      expect(claims.expiresAt).toBeGreaterThan(Date.now())
+      const directory = await credential({ action: 'download', password: undefined })
+      const html = await directory.text()
+      expect(directory.status).toBe(200)
+      expect(html).toContain(site)
+      for (const value of [password, approval, challenge, '<script']) expect(html).not.toContain(value)
+      const audit = await pool.query(`SELECT action, status_code, detail FROM harness.audit_events
+        WHERE actor_user_id=$1 AND action LIKE 'admin.steward.rescue.%'`, [actor.id])
+      expect(audit.rows).toHaveLength(6)
+      for (const value of [password, 'wrong-password', approval, challenge]) expect(JSON.stringify(audit.rows)).not.toContain(value)
+      expect((await enter('https://unrelated.example.test')).status).toBe(403)
+      const page = await enter(site)
+      expect(page.status).toBe(200)
+      expect(await page.text()).toContain('data-origin="' + site + '"')
+      await expect(catalog.resolveForAccount(account, stewardRuntimeId)).rejects.toMatchObject({ status: 404 })
+      await expect(catalog.resolveForOwner(account, { kind: 'project', id: stewardPublicId })).rejects.toMatchObject({ status: 404 })
+      expect((await catalog.resolveForAccount(account, standardRuntimeId)).owner.id).toBe(standardPublicId)
+      expect((await catalog.resolveForAdministrator(account, stewardRuntimeId)).owner.id).toBe(stewardPublicId)
+      await expect(manager.ensureRunning({ kind: 'project', id: stewardPublicId, name: 'Steward', path: join(root, 'steward-workspace'),
+        runtimeId: stewardRuntimeId }, 'explicit')).rejects.toMatchObject({ code: 'steward-reserved' })
+      const response = await report()
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ scope: 'local-node', overview: { spaces: expect.any(Number) } })
+      expect((await pool.query(`SELECT 1 FROM harness.audit_events WHERE actor_user_id=$1 AND action='admin.steward.diagnostics'
+        AND detail->'detail'->>'nodeId'=$2 AND status_code=200`, [actor.id, nodeId])).rowCount).toBe(1)
+      const list = inventory.list.bind(inventory)
+      vi.spyOn(inventory, 'list').mockImplementationOnce(async () => {
+        const rows = await list()
+        await qualify(actor.publicId, false)
+        return rows
+      })
+      expect((await report()).status).toBe(403)
+      await qualify(actor.publicId, true)
+      const checkPassword = deps.auth.confirmPassword.bind(deps.auth)
+      vi.spyOn(deps.auth, 'confirmPassword').mockImplementationOnce(async (...args) => {
+        const verified = await checkPassword(...args)
+        await qualify(actor.publicId, false)
+        return verified
+      })
+      expect((await credential({})).status).toBe(403)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>(ready => server.close(() => ready()))
+      await manager.stopAll(true)
+    }
   })
 
   it('admits only an administrator holding the qualification', async () => {

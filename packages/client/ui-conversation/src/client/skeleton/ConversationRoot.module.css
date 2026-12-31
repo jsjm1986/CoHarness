@@ -83,16 +83,10 @@
 
 .titleRow {
   order: 0;
-  /* Anonymous inline-size container (CSS modules hash container-names per
-     module, so occupants match the nearest container): header occupants such
-     as the preset label shed their text at row-width breakpoints. The row is
-     a stretch item of the column header, so inline-size containment cannot
-     collapse it. */
   container-type: inline-size;
   display: flex;
-  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--dsw-space-2);
+  gap: var(--dsw-space-1) var(--dsw-space-2);
   min-height: 32px;
   min-width: 0;
 }
@@ -103,14 +97,15 @@
 .workbenchContent .header .sessionDot { display: none; }
 .workbenchContent .header { padding: 0 var(--dsw-space-3) var(--dsw-space-1); }
 .workbenchContent .header::after { background: var(--dsw-alias-border-l1); }
-.workbenchContent .header .titleRow { min-height: 0; flex-wrap: wrap; gap: var(--dsw-space-1) var(--dsw-space-2); }
+.workbenchContent .header .titleRow { min-height: 0; }
+.workbenchContent .header .titleRow,
+.sharedHeader .titleRow { flex-wrap: wrap; }
 .workbenchContent .header .titleCluster { display: contents; }
 .workbenchContent .header .crumbs { max-width: 100%; }
 .workbenchContent .header .headerActions,
 .workbenchContent .header .headerUtilities { min-width: 0; max-width: 100%; flex-wrap: wrap; }
 /* Empty outlets retain a display:contents anchor, even when every plugin
    returns null. Their presence alone must not reserve a tool row. */
-.workbenchContent .header :is(.titleMeta, .headerActions, .headerUtilities, .headerCorner):has(> [data-slot]:empty),
 .workbenchContent .header .crumbs:not(:has(.crumb:not([data-workbench-duplicate-title]), [data-slot]:not(:empty))) { display: none; }
 .workbenchContent .header:not(:has(.tabs, .crumb:not([data-workbench-duplicate-title]), [data-slot]:not(:empty))) { display: none; }
 .workbenchContent .header .tabs { min-height: 24px; padding: 0; border-radius: 0; background: transparent; }
@@ -131,7 +126,6 @@
 .sharedHeader { flex: 1; min-width: 0; padding: 0; border: 0; }
 .sharedHeader[hidden] { display: none; }
 .sharedHeader::after { display: none; }
-.sharedHeader .titleRow { min-height: 32px; flex-wrap: wrap; gap: var(--dsw-space-1) var(--dsw-space-2); }
 .sharedHeader .titleCluster { flex: 1 1 140px; justify-content: flex-start; }
 .sharedHeader .crumbs { flex: 0 1 auto; max-width: 220px; }
 .sharedHeader .crumbSeg { flex: 0 1 auto; }
@@ -139,7 +133,6 @@
 .sharedHeader .crumbCurrent { color: var(--dsw-alias-state-business-primary); }
 .sharedHeader .headerActions,
 .sharedHeader .headerUtilities { flex-wrap: wrap; min-width: 0; }
-.sharedHeader :is(.titleMeta, .headerActions, .headerUtilities, .headerCorner):has(> [data-slot]:empty) { display: none; }
 .sharedHeader .tabs { min-height: 28px; padding: 0; background: transparent; }
 .sharedHeader .headerCorner { margin-left: 0; }
 .toolsContext { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 20px; }
@@ -182,13 +175,12 @@
   --dsh-composer-dock-inset: 8px;
 }
 
-/* The header's one centered group: status dot, breadcrumb strip, and the
-   titleMeta suffix. `leading` (workbench toolbar) anchors the left edge, the
-   view tabs and action groups the right, so identity centers between the
-   controls rather than drifting with their widths. */
+/* Keep the controls at their natural width. The title and status list share
+   the space left between them, independent of the length of either title. */
 .titleCluster {
+  container-type: inline-size;
   display: flex;
-  flex: 1;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
   gap: var(--dsw-space-2);
@@ -212,20 +204,219 @@
 }
 
 .titleMeta {
-  display: flex;
+  position: relative;
   flex: none;
-  align-items: center;
-  min-width: 0;
+  --status-space: max(54%, 100% - 19rem, 2rem);
+  max-width: var(--status-space);
 }
 
-.titleMeta:empty {
+.titleCluster:has(.crumbSeg [data-slot]:not(:empty)) .titleMeta {
+  --status-space: max(2rem, min(54%, 100% - 18rem), 100% - 25rem);
+}
+
+/* Leave uncollapsed controls and their focus rings unclipped. */
+.titleMeta:has(> .statusToggle[data-visible]:not([aria-expanded='true'])) {
+  overflow: clip;
+}
+
+.titleMeta:where([data-empty]):not([data-tools]),
+.titleMeta[data-empty] .statusItems {
   display: none;
 }
 
-/* Title zone keeps the header height stable: the chain never wraps, and
-   when the titles outgrow the available width the strip scrolls
-   horizontally with an invisible scrollbar instead of wrapping or clipping
-   early. */
+.statusItems {
+  display: flex;
+  align-items: center;
+  gap: var(--dsw-space-1) var(--dsw-space-3);
+  width: max-content;
+}
+
+.titleMeta:not([data-panel]):has(> .statusToggle[data-visible]) .statusItems {
+  min-height: 28px;
+}
+
+.titleMeta .statusToggle {
+  inset-inline: var(--status-offset) auto;
+  max-width: calc(100% - var(--status-offset));
+}
+
+.toolsToggle:focus-visible,
+.statusToggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.statusToggle {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 0;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  line-height: 1;
+  white-space: nowrap;
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.statusCounter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  box-sizing: border-box;
+  padding-inline: 8px;
+}
+
+.statusCounter[data-folded-status] {
+  padding-inline: 4px;
+  gap: 3px;
+}
+
+.statusCounter[data-folded-status]::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--status-color);
+}
+
+.statusMark {
+  display: inline-flex;
+  color: var(--status-color);
+}
+
+.statusCounter, .statusMark {
+  --status-color: var(--dsw-alias-state-warn-primary);
+  &[data-folded-status='failed'] { --status-color: var(--dsw-alias-state-error-primary); }
+  &[data-folded-status='running'] { --status-color: var(--dsw-alias-state-business-primary); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .statusMark[data-folded-status='running'] svg { animation: statusSpin 1s linear infinite; }
+}
+
+@keyframes statusSpin {
+  to { transform: rotate(360deg); }
+}
+
+.statusToggle:not([data-visible]),
+.titleMeta:not([data-expanded]) .statusItems > [data-slot] > [data-folded] {
+  visibility: hidden;
+}
+
+.statusPanel {
+  display: contents;
+}
+
+.titleMeta:not([data-tools], [data-panel]) > .statusPanel > :is(.statusHeading, .statusSummary) {
+  position: absolute;
+}
+
+.titleMeta[data-panel] {
+  width: var(--status-space);
+  height: var(--row-height);
+}
+
+.titleMeta[data-panel] .statusPanel,
+.titleMeta[data-tools][data-expanded] .statusPanel {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  z-index: 20;
+  box-sizing: border-box;
+  width: min(300px, calc(100vw - 16px));
+  max-height: min(65dvh, 30rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: var(--dsw-space-2);
+  padding: var(--dsw-space-3);
+  background: var(--dsw-alias-bg-base);
+  box-shadow: var(--dsw-elevation-prominent);
+  border-radius: var(--dsw-radius-lg);
+}
+
+.statusHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+}
+
+.closeStatuses {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  cursor: pointer;
+}
+
+.closeStatuses:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
+.titleMeta[data-panel] .statusItems,
+.titleMeta[data-tools][data-expanded] .statusItems {
+  width: auto;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: none;
+  gap: var(--dsw-space-2) var(--dsw-space-3);
+}
+
+/* Only list anchors get a box. A multi-root plugin stays a single entry. */
+.titleMeta[data-panel] .statusItems > [data-slot] > [data-slot-item]:not(:empty),
+.titleMeta[data-tools][data-expanded] .statusItems > [data-slot] > [data-slot-item]:not(:empty) {
+  display: inline-flex !important;
+  align-items: center;
+  column-gap: var(--dsw-space-3);
+  min-height: 28px;
+  flex: none;
+}
+
+.titleMeta[data-panel] .statusItems > [data-slot] > [data-slot-item]:not([data-folded]) {
+  position: fixed;
+  left: var(--inline-x);
+  top: var(--inline-y);
+  min-height: 0;
+}
+
+/* Ancestors scroll as a strip. A lone title scrolls inside its own cell. */
+.crumbSeg:only-child {
+  max-width: 100%;
+}
+
+.crumbSeg:only-child > [data-slot] > * {
+  flex: none;
+}
+
+.titleText {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.titleText[data-scrolled] {
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, transparent, black 10px, black calc(100% - 10px), var(--title-end, black));
+}
+
+.titleText[data-scrolled][data-clipped] {
+  --title-end: transparent;
+}
+
 .crumbs {
   display: flex;
   align-items: center;
@@ -288,17 +479,42 @@
   cursor: default;
 }
 
+.headerControls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--dsw-space-1) var(--dsw-space-2);
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
 .headerTools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--dsw-space-2);
+}
+
+.workbenchContent .headerControls,
+.workbenchContent .headerTools,
+.sharedHeader .headerControls,
+.sharedHeader .headerTools {
   display: contents;
 }
 
 .headerActions {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: var(--dsw-space-1);
 }
 
+.headerActions:has(> [data-slot]:empty),
+.headerUtilities:has(> [data-slot]:only-child:empty),
+.headerCorner:has(> [data-slot]:empty),
 .headerActions:empty,
 .headerUtilities:empty {
   display: none;
@@ -802,45 +1018,61 @@
 
 :global([data-viewport='compact']) .header {
   flex-direction: row;
-  align-items: stretch;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
   box-sizing: border-box;
-  /* 36px chrome row under the 44px app topbar: the desktop 52px header
-     recipe compressed to a phone strip, not a second page title. */
   min-height: 36px;
-  padding: 0 var(--dsw-space-3);
+  padding: 0 var(--dsw-space-2);
 }
 
 :global([data-viewport-short]) .header {
   min-height: 40px;
 }
 
+/* Keep the pointer target full-height around a slimmer visual track. */
 :global([data-viewport='compact']) .tabs {
-  order: 0;
-  flex: 0 1 auto;
-  grid-auto-columns: minmax(var(--dsw-touch-target), max-content);
-  min-width: min(100%, calc(2 * var(--dsw-touch-target) + 6px));
+  flex-shrink: 1;
+  min-width: 0;
+  grid-auto-columns: max-content;
+  max-width: 100%;
   margin: 0;
-  align-self: center;
+  padding-block: 0;
   overflow-x: auto;
   overflow-y: hidden;
   min-height: var(--dsw-touch-target);
   scrollbar-width: none;
+  background: transparent;
 }
 
 :global([data-viewport='compact']) .tabs::before {
-  display: none;
+  inset: auto 0;
+  align-self: center;
+  height: 30px;
+  width: 100%;
+  border-radius: var(--dsw-radius-card);
+  background: var(--dsw-alias-interactive-bg-hover);
+  box-shadow: none;
+  transform: none;
 }
 
 :global([data-viewport='compact']) .tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: var(--dsw-touch-target);
   min-height: var(--dsw-touch-target);
-  padding: 3px var(--dsw-space-2);
+  padding: 0 var(--dsw-space-2);
   font: var(--dsw-mobile-font-secondary);
 }
 
-:global([data-viewport='compact']) .tabActive {
+:global([data-viewport='compact']) .tabActive::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset-inline: 0;
+  height: 24px;
+  border-radius: var(--dsw-radius-control);
   background: var(--dsw-alias-bg-raised);
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
   box-shadow: var(--dsw-elevation-control);
@@ -858,32 +1090,145 @@
 
 /* The AppFrame owns the phone-level title. Keep non-title breadcrumb segments
    and subagent lineage switchers available, but remove the ordinary current
-   title so it is not painted twice. The status dot and title meta modify that
-   title, so they collapse with it. */
-:global([data-viewport='compact']) .crumbCurrent,
-:global([data-viewport='compact']) .sessionDot,
-:global([data-viewport='compact']) .titleMeta {
+   title so it is not painted twice. */
+:global([data-viewport='compact']) .crumbs:not(:has(.crumb:not([data-workbench-duplicate-title]), [data-slot]:not(:empty))),
+:global([data-viewport='compact']) .crumbSeg > .crumbCurrent {
   display: none;
+}
+
+:global([data-viewport='compact']) .sessionDot {
+  margin-inline-end: var(--dsw-space-2);
+}
+
+/* A narrow header shares one disclosure between statuses and secondary tools. */
+.toolsToggle {
+  order: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dsw-space-2);
+  font: var(--dsw-mobile-font-secondary);
+  min-width: 32px;
+  height: 28px;
+  background: transparent;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.toolsToggle:has(.statusMark) {
+  gap: var(--dsw-space-1);
+  padding-inline: 2px;
+}
+
+.toolsToggle[aria-expanded='true'] {
+  color: var(--dsw-alias-state-business-label);
+}
+
+/* Phone tabs and lineage take their natural width. The remaining lane
+   measures the original plugin controls, including the Session panel. */
+:global([data-viewport='compact']) .titleMeta {
+  order: 1;
+  flex: 1 1 0;
+  min-width: var(--dsw-touch-target);
+  max-width: none;
+  height: var(--dsw-touch-target);
+  margin-inline-start: var(--dsw-space-1);
+}
+
+:global([data-viewport='compact']) .titleMeta:has(> .toolsToggle[data-visible]):not([data-panel]) {
+  overflow: clip;
+}
+
+:global([data-viewport='compact']) .titleMeta:not([data-panel]) .statusItems {
+  margin-inline-start: auto;
+  min-height: var(--dsw-touch-target);
+  column-gap: var(--dsw-space-2);
+}
+
+:global([data-viewport='compact']) .titleMeta:not([data-panel]) .statusItems [data-folded] {
+  order: 1;
+  visibility: hidden;
+}
+
+:global([data-viewport='compact']) .titleMeta:not([data-panel]) :is(.headerTools, .headerActions, .headerUtilities) {
+  display: contents;
+}
+
+:global([data-viewport='compact']) .statusItems [data-slot^='conversation.session.header.'] > [data-slot-item]:not(:empty) {
+  display: inline-flex !important;
+  flex: none;
+  align-items: center;
+  column-gap: var(--dsw-space-1);
+  white-space: nowrap;
+}
+
+:global([data-viewport='compact']) .titleMeta[data-panel] .statusItems :is([data-slot^='conversation.session.header.'] > [data-slot-item], [data-session-panel-toggle]):not([data-folded]) {
+  position: fixed;
+  left: var(--inline-x);
+  top: var(--inline-y);
+}
+
+.statusSummary {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+}
+
+:global([data-viewport='compact']) .closeStatuses {
+  width: var(--dsw-touch-target);
+  height: var(--dsw-touch-target);
 }
 
 :global([data-viewport='compact']) .crumbSeg:has(> .crumbCurrent):not(:has([data-slot]:not(:empty))) > .crumbSep {
   display: none;
 }
 
+:global([data-viewport='compact']) .headerControls,
 :global([data-viewport='compact']) .titleCluster {
   display: contents;
 }
 
+/* The closed desktop menu hides metadata and measures tools for the inline row.
+   Keep the same query container in both positions so folding cannot shrink a
+   tool's label and immediately make it appear to fit again. */
+.titleCluster:has(> .titleMeta[data-tools]:not([data-expanded])) {
+  container-type: normal;
+}
+
+.titleMeta[data-tools]:not([data-expanded]) .statusPanel {
+  display: block;
+  position: absolute;
+  inset-inline-end: 0;
+  visibility: hidden;
+  width: max-content;
+}
+
+.titleMeta[data-tools]:not([data-expanded]) .statusItems {
+  display: none;
+}
+
+:global([data-viewport='compact']) .toolsToggle {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  width: var(--dsw-touch-target);
+  height: var(--dsw-touch-target);
+}
+
+:global([data-viewport='compact']) .toolsToggle:not([data-visible]) {
+  visibility: hidden;
+}
+
+.titleMeta[data-tools][data-expanded] .headerTools,
 :global([data-viewport='compact']) .headerTools {
-  order: 1;
   display: flex;
-  flex: 0 1 auto;
+  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  max-width: 42%;
-  min-width: var(--dsw-touch-target);
-  overflow-x: auto;
+  justify-content: space-between;
   gap: var(--dsw-space-1);
-  scrollbar-width: none;
 }
 
 :global([data-viewport='compact']) .headerTools button,
@@ -893,11 +1238,7 @@
   flex: none;
 }
 
-:global([data-viewport='compact']) .headerTools::-webkit-scrollbar {
-  display: none;
-}
-
-:global([data-viewport='compact']) .headerTools:not(:has([data-slot]:not(:empty), [data-session-panel-toggle])) {
+.headerTools:not(:has([data-slot]:not(:empty), [data-session-panel-toggle])) {
   display: none;
 }
 

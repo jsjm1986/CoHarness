@@ -7,7 +7,11 @@
 - insert:
     - id: experimental-inspector
       name: '@deepseek-ai/dsh-experimental-inspector'
-      disabled: false
+      disabled: !!js >-
+        ['DSH_GATEWAY_CREDENTIAL_FD', 'DSH_GATEWAY_CREDENTIAL_FILE'].some(name => {
+          const launch = ctx.get('launchEnvironment');
+          return launch === undefined ? process.env[name] : launch.getFrom(name, ['process'])?.value;
+        })
       config:
         captureFetch: true
     - id: session-inspector

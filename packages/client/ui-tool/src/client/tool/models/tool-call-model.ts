@@ -108,6 +108,8 @@ const TOOL_TITLE_KEYS: Record<string, ToolTitleKey> = {
   subagent: 'tool.title.subagent',
   list_agents: 'tool.title.listAgents',
   send_message: 'tool.title.sendMessage',
+  send_thread_message: 'tool.title.sendThreadMessage',
+  wait_threads: 'tool.title.waitThreads',
   interrupt_agent: 'tool.title.interruptAgent',
   job_list: 'tool.title.listJobs',
   job_output: 'tool.title.readJob',
@@ -244,8 +246,14 @@ export function relativizeToCwd(text: string, cwd: string | undefined): string {
   return matches ? text.slice(root.length + 1) : text
 }
 
-function deriveSummary(variant: ToolRowVariant, argsRaw: string): string {
+function deriveSummary(toolName: string, variant: ToolRowVariant, argsRaw: string): string {
+  if (toolName === 'wait_threads') return ''
   const parsed = parseArgs(argsRaw)
+  // An omitted chat address leaves the message body as the first string. Keep it out of the collapsed row.
+  if (toolName === 'send_thread_message') {
+    return parsed && typeof parsed === 'object' && 'threadId' in parsed && typeof parsed.threadId === 'string'
+      ? firstLine(parsed.threadId) : ''
+  }
   if (typeof parsed !== 'object' || parsed === null) return firstLine(argsRaw)
   const args = parsed as Record<string, unknown>
   if (variant === 'search' && Array.isArray(args.queries)) {
@@ -319,7 +327,7 @@ export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: strin
       : block.isError ? 'error' : 'ok'
   const base = argsRaw === null ? ''
     : argsRaw === '' ? block.callId
-      : abbreviateHomePath(relativizeToCwd(deriveSummary(variant, argsRaw), cwd), home)
+      : abbreviateHomePath(relativizeToCwd(deriveSummary(toolName, variant, argsRaw), cwd), home)
   const toolKey = TOOL_TITLE_KEYS[toolName]
   // Others keeps the static generic title; the real tool name rides the
   // mutable summary slot unless the tool owns a specific title.

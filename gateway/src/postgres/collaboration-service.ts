@@ -2,6 +2,7 @@ import {requireNodeContentRelations,type NodeContentCheckInput} from '../node-co
 import { getProjectContentBinding, NodeContentUnavailable, type NodeContentBinding, type NodeContentStore } from '../node-content-store.ts'
 import { NodeContentCollaboration, type CollaborationContentStore } from '../node-content-collaboration.ts'
 import { notifyProjectQuestions } from '../access-invalidation.ts'
+import { directoryTitleJoin } from './directory-title.ts'
 import { changeProjectDecision, readAccountDecisions, type ProjectDecisionMutation, type ProjectDecisionReceipt, type ProjectDecisionView } from '../project-decisions.ts'
 import { decisionAccount, decisionParticipant, decisionWriterEligibility } from '../project-decision-account.ts'
 import { escapeLiteral, type PoolClient } from 'pg'
@@ -527,7 +528,7 @@ export class PostgresCollaborationService {
       last_prompt_at_ms: string | null
       can_write: boolean
     }>(`${page === undefined ? '' : 'WITH visible AS ('}SELECT r.id session_id,r.runtime_id,environment.node_id,node.name::text node_name,p.public_id::text project_public_id,p.name::text project_name,
-      COALESCE(to_json(harness.human_session_title(r.title)), (SELECT harness.conversation_search_text(search.content,search.content_nul_parts,80) FROM harness.conversation_search search
+      COALESCE(to_json(latest.title),to_json(harness.human_session_title(r.title)), (SELECT harness.conversation_search_text(search.content,search.content_nul_parts,80) FROM harness.conversation_search search
         WHERE search.organization_id=r.organization_id AND search.runtime_namespace=r.runtime_namespace AND search.session_id=r.id AND search.role='user'
           AND harness.human_session_title(search.content) IS NOT NULL
         ORDER BY search.occurred_at,search.event_seq LIMIT 1)) title,
@@ -541,6 +542,7 @@ export class PostgresCollaborationService {
         WHEN membership.role='admin' THEN true
         ELSE member.access_mode='rw' END can_write
       FROM harness.conversation_sessions r
+      ${directoryTitleJoin('harness', 'r')}
       JOIN harness.conversation_sessions root ON root.id=r.root_session_id
         AND root.organization_id=r.organization_id AND root.runtime_namespace=r.runtime_namespace
       LEFT JOIN harness.runtime_environments environment ON environment.organization_id=r.organization_id AND environment.id=r.runtime_id

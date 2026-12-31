@@ -1,3 +1,18 @@
 - region "Project decision":
-  - paragraph: Which release window should we use?
-  - button "View or answer decision"
+  - region "Which release window should we use?":
+    - heading "Which release window should we use?" [level=2]
+    - button "Collapse the question card" [expanded]:
+      - img
+    - button "Close decision":
+      - img
+    - radiogroup:
+      - radio "Thursday 09:00 UTC": 1 Thursday 09:00 UTC
+      - radio "Friday 14:00 UTC": 2 Friday 14:00 UTC
+      - textbox "Type your answer"
+    - button "Previous question" [disabled]:
+      - img
+    - text: 1 / 1
+    - button "Next question" [disabled]:
+      - img
+    - status
+    - button "Submit" [disabled]

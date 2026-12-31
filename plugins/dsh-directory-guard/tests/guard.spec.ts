@@ -254,11 +254,12 @@ describe('mounted tools/pre-execute guard', () => {
       await ctx.plugin(ToolRuntime)
       await ctx.plugin(LocalFileSystem, { cwd: root })
       ctx.provide('workingDirectory', { ensure: async () => home } as never)
-      registerGuard(ctx, () => grants)
+      const dispose = registerGuard(ctx, () => grants)
+      let rpcId = 'human'
       const exec = (name: string, args: Record<string, unknown>) => ({
         name,
         arguments: args,
-        agent: { session: { header: { cwd: outside } } },
+        agent: { session: { header: { cwd: outside }, deriveMessages: () => [{ role: 'user', source: { kind: 'user', rpcId } }] } },
         signal: new AbortController().signal,
       })
       const run = (name: string, args: Record<string, unknown>) =>
@@ -274,6 +275,54 @@ describe('mounted tools/pre-execute guard', () => {
       grants[0] = { path: home, mode: 'ro' }
       await expect(ctx.tools.checkGuards({ ...exec('write', { file_path: join(home, 'a.txt') }), agent: undefined } as never))
         .resolves.toMatchObject({ reason: expect.stringContaining('outside your read-write directories') })
+      for (const kind of ['NEW_TASK', 'MESSAGE']) {
+        rpcId = 'thread-message-' + kind + '-' + '0'.repeat(64)
+        for (const name of ['bash', 'session_search', 'userdoc_list', 'send_message']) {
+          await expect(run(name, { agent: 'chat:another' })).resolves.toMatchObject({ kind: 'deny' })
+          await expect(ctx.tools.checkGuards(exec(name, { agent: 'chat:another' }) as never)).resolves.toHaveProperty('reason')
+        }
+        expect(await run('read', { file_path: 'a.txt' })).toBe(allow)
+        expect(await run('read', { file_path: '../private.txt' })).toMatchObject({ kind: 'deny' })
+        expect(await run('str_replace_editor', { command: 'view', path: 'a.txt' })).toBe(allow)
+        expect(await run('str_replace_editor', { command: 'view', path: '../private.txt' })).toMatchObject({ kind: 'deny' })
+        expect(await run('str_replace_editor', { command: 'insert', path: 'a.txt' })).toMatchObject({ kind: 'deny' })
+        expect(await run('send_message', { agent: 'reply:123' })).toMatchObject({ kind: 'deny' })
+        expect(await run('send_message', { agent: 'reviewer' })).toMatchObject({ kind: 'deny' })
+        expect(await run('send_thread_message', { threadId: 'reply:123' })).toBe(allow)
+        expect(await run('send_thread_message', { message: 'Done' })).toMatchObject({ kind: kind === 'NEW_TASK' ? 'allow' : 'deny' })
+        for (const threadId of ['chat:another', 'queue:another']) {
+          expect(await run('send_thread_message', { threadId })).toMatchObject({ kind: 'deny' })
+        }
+        expect(await run('send_thread_message', { threadId: 'Original' })).toMatchObject({ kind: kind === 'MESSAGE' ? 'allow' : 'deny' })
+        expect(await run('wait_threads', {})).toMatchObject({ kind: kind === 'MESSAGE' ? 'allow' : 'deny' })
+      }
+      grants[0] = { path: root, mode: 'rw' }
+      rpcId = 'thread-message-NEW_TASK-' + '0'.repeat(64)
+      expect(await run('write', { file_path: 'ok.txt' })).toMatchObject({ kind: 'deny' })
+      ctx.provide('gatewayRuntime', { verifyWorkspaceWrite: () => true } as never)
+      for (const name of ['write', 'edit']) {
+        expect(await run(name, { file_path: 'ok.txt' })).toBe(allow)
+        await expect(ctx.tools.checkGuards(exec(name, { file_path: 'ok.txt' }) as never)).resolves.toBeUndefined()
+        for (const file_path of ['../outside/secret.png', 'link/../secret.png', join(outside, 'secret.png')]) {
+          expect(await run(name, { file_path })).toMatchObject({ kind: 'deny' })
+          await expect(ctx.tools.checkGuards(exec(name, { file_path }) as never)).resolves.toHaveProperty('reason')
+        }
+      }
+      expect(await run('str_replace_editor', { command: 'insert', path: 'a.txt' })).toBe(allow)
+      expect(await run('str_replace_editor', { command: 'create', path: 'link/file' })).toMatchObject({ kind: 'deny' })
+      for (const name of ['bash', 'spawn_agent', 'send_message', 'apply_patch']) {
+        expect(await run(name, {})).toMatchObject({ kind: 'deny' })
+      }
+      rpcId = 'thread-message-MESSAGE-' + '0'.repeat(64)
+      expect(await run('write', { file_path: 'ok.txt' })).toMatchObject({ kind: 'deny' })
+      rpcId = 'thread-message-NEW_TASK-' + '0'.repeat(64)
+      grants.unshift({ path: home, mode: 'ro' })
+      expect(await run('write', { file_path: 'ok.txt' })).toMatchObject({ kind: 'deny' })
+      rpcId = 'human-again'
+      expect(await run('bash', {})).toBe(allow)
+      rpcId = 'thread-message-NEW_TASK-' + '0'.repeat(64)
+      dispose()
+      await expect(ctx.tools.checkGuards(exec('bash', {}) as never)).resolves.toBeUndefined()
     } finally {
       await ctx.fiber.dispose()
     }

@@ -7,11 +7,14 @@ import { projectHandoffBrowserFixture } from '../../../gateway/tests/project-han
 import { computerBrowser } from './computer-browser.ts'
 import { compareOrRefreshGolden, webSnapshotMode } from './expected.ts'
 
-const database = process.env.HGW_TEST_DATABASE_URL
+const ci = Boolean(process.env.CI || process.env.GITHUB_ACTIONS)
+const database = ci ? process.env.DSH_WEB_HANDOFF_DATABASE_URL : process.env.HGW_TEST_DATABASE_URL
 const directory = join(import.meta.dirname, 'expected/project-handoff')
 
-it.skipIf(!database)('keeps two writers, a read-only member and a manually stopped workbench on one project decision', async () => {
-  const f = await projectHandoffBrowserFixture(database!)
+it.skipIf(!ci && !database)('keeps two writers, a read-only member and a manually stopped workbench on one project decision', async ({ onTestFinished }) => {
+  if (!database) throw new Error('Project handoff requires the Web runner’s private PostgreSQL database')
+  const f = await projectHandoffBrowserFixture(database)
+  onTestFinished(f.close)
   const browser = await computerBrowser()
   const contexts: BrowserContext[] = []
   const faults: string[] = []
@@ -130,6 +133,6 @@ it.skipIf(!database)('keeps two writers, a read-only member and a manually stopp
     expect(faults).toEqual([])
   } finally {
     try { await Promise.all(contexts.map(context => context.close())) }
-    finally { try { await browser.close() } finally { await f.close() } }
+    finally { await browser.close() }
   }
 }, 60_000)

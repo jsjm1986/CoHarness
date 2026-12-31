@@ -22,7 +22,7 @@ Every terminal call outcome is first committed as a UUID-named JSON file by same
 
 The admin SPA exposes Models and Usage pages for catalog, role defaults, user exceptions, prices, user quotas, and natural-month summaries. Project detail reuses the same usage presentation for project totals; its quota dialog restores the stored limits and their independent or inherited source, and GET project includes the stored quota source with the limits currently in force. Authenticated users read only their personal summary through `/account/api/usage`; project usage remains an admin view because one total is shared by every member. A client plugin contributes durable personal threshold alerts to `shell.overlay` without recomputing quota policy in the browser.
 
-Model prices cross the HTTP API as non-negative safe integer micro-units. The price editor and PostgreSQL storage share decimal conversion, so saving an unchanged price preserves every stored micro-unit, including a nonzero amount smaller than four decimal places.
+Model prices cross the HTTP API as non-negative safe integer micro-units. The Gateway cannot recover the original decimal text from those integers. The editor supplies the leading zero for shorthand prices before using the same [decimal conversion](../../../../gateway/src/money.ts) as PostgreSQL storage. This preserves every stored micro-unit on an unchanged save and gives `.0001245` and `0.0001245` the same value of 125. Quota forms retain their own input rules.
 
 ## Testing
 

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-26-managed-browser-profiles.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-26-managed-browser-profiles.md
+document:
+  en: eba868ad130b84f24d03e2cf3636aff993fbb680
+  zh: 37a83da91b0dd3448409e4ba6e42cc074020af65
+/agent-note-managed-browser-profiles-with-plaintext-persistent-fingerprints:
+  en: 5e9746a60085df0c
+  zh: d07ed5c704021771
+/agent-note-managed-browser-profiles-with-plaintext-persistent-fingerprints/problem:
+  en: fcef22462044552b
+  zh: 608c355b5bf59b63
+/agent-note-managed-browser-profiles-with-plaintext-persistent-fingerprints/decision:
+  en: 7cb56c24ffb3b96a
+  zh: 0bfebf49fb03e214
+/agent-note-managed-browser-profiles-with-plaintext-persistent-fingerprints/alternatives-considered:
+  en: bf89cc520edbe6c2
+  zh: fe6d75f5074072eb
+/agent-note-managed-browser-profiles-with-plaintext-persistent-fingerprints/consequences:
+  en: 36e09f7f1477408e
+  zh: 03525511a709f082

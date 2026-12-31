@@ -331,6 +331,15 @@ describe('web e2e: document interaction coverage', () => {
     await toolbarAction('Trash')
     await manager.getByRole('heading', { name: 'Trash', exact: true }).waitFor()
     await fit(manager)
+    const back = manager.locator('aside [data-documents-trash-toggle]')
+    if (await back.isVisible()) {
+      expect(await back.evaluate((el) => {
+        const label = document.createRange()
+        label.selectNodeContents(el)
+        return label.getBoundingClientRect().height <= el.clientHeight + 1
+      })).toBe(true)
+    }
+    await shot('trash')
     await manager.getByRole('button', { name: `Delete permanently ${documentName}`, exact: true }).click()
     const purge = page.getByRole('dialog', { name: 'Delete permanently', exact: true })
     await fit(purge)

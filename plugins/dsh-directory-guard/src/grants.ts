@@ -38,8 +38,12 @@ export function loadGrants(file: string): Grant[] {
   return grants.sort((a, b) => b.path.length - a.path.length)
 }
 
-/** True when `target` is `root` itself or a descendant of it (segment-aware). */
-function contains(root: string, target: string): boolean {
+/**
+ * @param root - Canonical directory.
+ * @param target - Canonical filesystem path.
+ * @returns Whether the target is the directory itself or one of its descendants.
+ */
+export function contains(root: string, target: string): boolean {
   if (target === root) return true
   const prefix = root.endsWith(sep) ? root : root + sep
   return target.startsWith(prefix)

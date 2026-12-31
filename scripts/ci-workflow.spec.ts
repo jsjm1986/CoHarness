@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as yaml from 'js-yaml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resolveCiPrScopePlans } from './ci-pr-scope.ts'
 import { gatesForMode } from './run-gates.ts'
 import { masterReleaseJobs } from './verify-coharness-ci.ts'
 
@@ -20,6 +21,18 @@ describe('CI workflow', () => {
     expect(step?.run).toContain('--commit "$head" --event push --limit 1')
     expect(step?.run).not.toContain('--status success')
     expect(step?.run).toContain('node scripts/verify-coharness-ci.ts "$head"')
+    expect(step?.run).toContain('verifyReleaseMigrations(readReleaseInputs(process.cwd()))')
+    const pack = workflowJob(loadWorkflow('.github/workflows/coharness-release.yml'), 'pack')
+    const draft = workflowJob(loadWorkflow('.github/workflows/coharness-release.yml'), 'draft')
+    if (!Array.isArray(pack.steps) || !Array.isArray(draft.steps)) throw new TypeError('Missing release stages')
+    const trial = pack.steps.filter(isRecord).map(entry => entry.run).join('\n')
+    expect(trial).toContain('coharness-release.ts stage-ci $manifest')
+    const download = draft.steps.filter(isRecord).find(entry => String(entry.uses).startsWith('actions/download-artifact@'))
+    expect(download?.with).toMatchObject({ 'merge-multiple': false })
+    const assemble = draft.steps.filter(isRecord).map(entry => entry.run).join('\n')
+    expect(assemble).toContain('"$RELEASE_TAG" "$RELEASE_COMMIT" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"')
+    expect(assemble).not.toContain('/*.tar.gz')
+    expect(assemble).toContain('[.assets[].name] | sort')
   })
 
   it('requires the root-locked plugin suites through both runtime consumer branches', () => {
@@ -400,6 +413,7 @@ describe('CI workflow', () => {
       run: 'pnpm run check:ci:web:focused',
       env: {
         DSH_WEB_GROUPS: '${{ needs.pr-scope.outputs.web_groups }}',
+        DSH_WEB_SCENARIOS: "${{ needs.pr-scope.outputs.web_scenarios != '[]' && needs.pr-scope.outputs.web_scenarios || '' }}",
         DSH_WEB_SNAPSHOT_WORKERS: '2',
       },
     })
@@ -424,7 +438,55 @@ describe('CI workflow', () => {
       run_expensive: '${{ steps.scope.outputs.run_expensive }}',
       reason: '${{ steps.scope.outputs.reason }}',
       web_groups: '${{ steps.scope.outputs.web_groups }}',
+      web_scenarios: '${{ steps.scope.outputs.web_scenarios }}',
+      web_admin_build: '${{ steps.scope.outputs.web_admin_build }}',
     })
+  })
+
+  it.each([
+    ['apps/web/tests/gateway-entry-pages.e2e.ts', 'gateway-browser-typecheck'],
+    ['apps/web/tests/project-handoff-postgres.e2e.ts', 'gateway-browser-typecheck'],
+    ['apps/web/tests/runtime-start-feedback.e2e.ts', 'admin-build'],
+    ['apps/web/tests/plugin-administration.e2e.ts', 'admin-build'],
+    ['apps/web/tests/admin-responsive-pages.e2e.ts', 'admin-build'],
+    ['apps/web/tests/project-handoff.e2e.ts', undefined],
+    ['apps/web/tests/toolbar-buttons.e2e.ts', undefined],
+    ['packages/client/ui-workspace/src/index.ts', 'admin-build'],
+    ['packages/client/ui-agent-preset/src/index.ts', 'admin-build'],
+    ['packages/client/ui-attachment/src/index.ts', undefined],
+  ] as const)('prepares the browser compiler and page assets selected by %s', (path, prerequisite) => {
+    const plan = resolveCiPrScopePlans([path], '', root, {})
+    const { snapshotMode, webGroups, webScenarios } = plan.execution
+    expect(snapshotMode).toBe('focused')
+    if (path.startsWith('apps/web/tests/')) {
+      expect(webScenarios).toContain(path.slice('apps/web/tests/'.length))
+      expect(webGroups).toEqual([])
+    } else {
+      expect(webGroups.length).toBeGreaterThan(0)
+      expect(webScenarios).toEqual([])
+    }
+    vi.stubEnv('npm_execpath', '/private/pnpm.cjs')
+    vi.stubEnv('DSH_WEB_GROUPS', webGroups.join(','))
+    vi.stubEnv('DSH_WEB_SCENARIOS', webScenarios.length ? JSON.stringify(webScenarios) : '')
+    vi.stubEnv('DSH_WEB_SHARD', undefined)
+    const gates = gatesForMode('ci-web-focused')
+    const extra = prerequisite === undefined ? [] : [prerequisite]
+    expect(gates.map(gate => gate.id)).toEqual(['web-fixtures', 'build', ...extra, 'web-snapshot-focused'])
+    expect(gates.at(-1)?.needs).toEqual(['build', ...extra])
+    expect(plan.webAdminBuild).toBe(prerequisite === 'admin-build')
+  })
+
+  it('checks Gateway browser types once before building the Admin pages', () => {
+    const workspace = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+    const gateway = JSON.parse(readFileSync(resolve(root, 'gateway/package.json'), 'utf8')) as { scripts: Record<string, string> }
+    expect(workspace.scripts['check:ci:web:focused']).toBe('tsx scripts/run-gates.ts ci-web-focused')
+    expect(workspace.scripts['check:ci:web:full']).toBe('tsx scripts/run-gates.ts ci-web-full')
+    expect(workspace.scripts['build:admin']?.split(/\s*&&\s*/u)).toEqual([
+      'npm --prefix gateway run typecheck:browser',
+      'npm --prefix gateway/admin-ui run typecheck',
+      'npm --prefix gateway/admin-ui run build',
+    ])
+    expect(gateway.scripts['typecheck:browser']).toBe('tsc --noEmit -p tsconfig.browser.json')
   })
 
   it('verifies dependency cohorts after classifier install and before scope classification', () => {
@@ -733,9 +795,10 @@ describe('CI workflow', () => {
 
     const adminInstall = (webVerification.steps as unknown[]).filter(isRecord)
       .find(step => step.name === 'Install Admin browser dependencies')
-    expect(String(adminInstall?.if)).toContain("contains(needs.pr-scope.outputs.web_groups, 'settings')")
-    expect(String(adminInstall?.if)).toContain("contains(needs.pr-scope.outputs.web_scenarios, 'admin-')")
-    expect(String(adminInstall?.if)).toContain("contains(needs.pr-scope.outputs.web_scenarios, 'plugin-administration.e2e.ts')")
+    expect(adminInstall?.run).toBe('npm ci --prefix gateway/admin-ui')
+    expect(String(adminInstall?.if).replace(/\s+/gu, ' ').trim()).toBe(
+      "needs.pr-scope.outputs.snapshot_mode == 'full' || (needs.pr-scope.outputs.snapshot_mode == 'focused' && needs.pr-scope.outputs.web_admin_build == 'true')",
+    )
 
     expect(isRecord(fullAudit.env) ? fullAudit.env.DSH_ADMIN_VIEWPORTS : undefined).toBeUndefined()
     expect(isRecord(sweep.env) ? sweep.env.DSH_ADMIN_VIEWPORTS : undefined).toBeUndefined()
@@ -839,7 +902,7 @@ describe('CI workflow', () => {
     })
     const manifest = JSON.parse(readFileSync(resolve(root, 'gateway/package.json'), 'utf8')) as { scripts: Record<string, string> }
     expect(manifest.scripts['test:postgres']).toContain('--no-file-parallelism')
-    for (const suite of ['postgres', 'access-invalidation', 'execution', 'ssh', 'webhook', 'maintenance', 'deployment-restore']) {
+    for (const suite of ['postgres', 'browser-profiles-postgres', 'access-invalidation', 'execution', 'ssh', 'webhook', 'maintenance', 'deployment-restore']) {
       expect(manifest.scripts['test:postgres']).toContain(`tests/${suite}.spec.ts`)
       expect(manifest.scripts.test).toContain(`--exclude tests/${suite}.spec.ts`)
     }

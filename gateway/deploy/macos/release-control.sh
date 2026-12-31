@@ -15,6 +15,32 @@ canonical_directory() {
   (cd "$path" >/dev/null && pwd -P)
 }
 
+managed_release() {
+  local release="$1" file
+  [[ -n "${HGW_RELEASE_AUTHORITY+x}" || "${release##*/}" == coharness-v* ]] && return 0
+  for file in coharness-release.json coharness-compiler.json coharness-installation.json; do
+    [[ -e "$release/$file" || -L "$release/$file" ]] && return 0
+  done
+  return 1
+}
+
+host_release_check() (
+  local action="$1" release="$2" tools
+  tools="$(canonical_directory "${HGW_RELEASE_TOOLS:-}" || true)"
+  [[ -n "$tools" && "$tools" != "$RELEASES_ROOT" && "$tools" != "$RELEASES_ROOT/"* \
+    && -s "$tools/scripts/coharness-release.ts" && -n "${HGW_RELEASE_AUTHORITY:-}" ]] \
+    || fail 'managed installation requires trusted release tools and host approval'
+  cd "$tools" || exit 1
+  unset NODE_OPTIONS NODE_PATH
+  "$NODE" --import tsx/esm scripts/coharness-release.ts "$action" "$release"
+)
+
+guard_release() {
+  if managed_release "$1"; then
+    host_release_check guard "$1" || fail 'managed release admission failed'
+  fi
+}
+
 load_environment() {
   local env_file="${HGW_GATEWAY_ENV_FILE:-$HOME/.config/harness-gateway/launch.env}"
   [[ -f "$env_file" ]] || fail "environment file not found: $env_file"
@@ -38,6 +64,7 @@ load_environment() {
     || fail "HGW_ACTIVATION_TIMEOUT_SECONDS must be a positive integer"
   local current=''
   current="$(canonical_directory "$RELEASES_ROOT/current" || true)"
+  if [[ -n "$current" ]]; then guard_release "$current"; fi
   if [[ -n "$current" && -s "$current/gateway/lib/node-config-cli.js" ]]; then
     PORT="$("$NODE" "$current/gateway/lib/node-config-cli.js" port)" \
       || fail 'managed node configuration could not be read; use the local node-config recovery command'
@@ -96,6 +123,8 @@ assert_direct_release() {
 validate_release() {
   local release="$1"
   local allow_legacy="${2:-false}"
+  guard_release "$release"
+  if managed_release "$release"; then allow_legacy=false; fi
   local required
   local manifest="$release/gateway/deploy/required-release-files.txt"
   if [[ -f "$release/gateway/lib/launch-stamp.js" ]] \
@@ -108,6 +137,7 @@ validate_release() {
     [[ -f "$manifest" && -s "$manifest" ]] || fail "release manifest is missing or invalid: $manifest"
     local has_supervisor=false
     while IFS= read -r required || [[ -n "$required" ]]; do
+      required="${required%$'\r'}"
       [[ "$required" =~ ^[A-Za-z0-9_-][A-Za-z0-9_./-]*$ && "/$required/" != *'/../'* && "/$required/" != *'/./'* && "$required" != *'//'* && "$required" != */ ]] \
         || fail "release manifest contains an invalid path: $manifest"
       [[ -f "$release/$required" && -s "$release/$required" ]] || fail "release payload is missing or empty: $release/$required"
@@ -418,12 +448,28 @@ run_gateway() {
   exec "$NODE" --import tsx/esm "$release/gateway/src/index.ts"
 }
 
+run_node_agent() {
+  local gateway release
+  gateway="$(pwd -P)"
+  release="$(dirname "$gateway")"
+  [[ "$gateway" == "$release/gateway" ]] || fail 'node agent requires the release Gateway directory'
+  NODE=/opt/homebrew/bin/node
+  if managed_release "$release"; then
+    load_environment
+    assert_direct_release "$release"
+    [[ "$(current_release)" == "$release" ]] || fail 'selected release changed during node agent launch'
+    guard_release "$release"
+  fi
+  exec "$NODE" "$gateway/lib/node-agent-main.js"
+}
+
 run_node_config() {
   [[ $# -eq 1 ]] || fail 'usage: release-control.sh config <watch|status|apply|recover>'
   case "$1" in watch|status|apply|recover) ;; *) fail 'invalid node configuration action' ;; esac
   load_environment
   local release
   release="$(current_release)" || fail 'no active release'
+  guard_release "$release"
   [[ -s "$release/gateway/lib/node-config-cli.js" ]] || fail 'active release has no node configuration applier'
   export HGW_RELEASE_ROOT="$release"
   unset HGW_DSH_COMMAND HGW_DSH_REPO_ROOT HGW_MODEL_GOVERNANCE_PACKAGE HGW_GATEWAY_DIR
@@ -450,13 +496,33 @@ activate_release() {
 
   local previous=''
   previous="$(current_release || true)"
-  if [[ -z "$rollback" && "$previous" != "$release" ]]; then rollback="$previous"; fi
+  local approved=''
+  if managed_release "$release"; then
+    approved="$(host_release_check pair "$release")" || fail 'candidate and rollback approval could not be verified'
+    [[ -n "$approved" && ( -z "$rollback" || "$approved" == "$rollback" ) ]] || fail 'rollback target differs from the rehearsed directory'
+    rollback="$approved"
+    assert_direct_release "$rollback"
+  elif [[ -z "$rollback" && "$previous" != "$release" ]]; then
+    rollback="$previous"
+  fi
+  if [[ -z "$approved" && -n "$rollback" ]] && managed_release "$rollback"; then
+    fail 'an unmanaged activation cannot select a managed rollback target'
+  fi
   assert_stopped_deployment
   local checker
-  checker="$(release_schema_checker "$release" "$previous" "$rollback")" \
-    || fail 'no installed release schema checker is available; stage a release that provides it'
-  check_release_schema "$checker" activate "$release" "$release" \
-    || fail "activation refused because database schema compatibility for $(basename "$release") could not be proved"
+  if [[ -n "$approved" ]]; then
+    checker="$(canonical_directory "$HGW_RELEASE_TOOLS")/gateway/lib/release-schema-check.js"
+    [[ -s "$checker" ]] || fail 'trusted schema checker is unavailable'
+    check_release_schema "$checker" activate "${previous:-$release}" "$release" || fail 'managed activation schema check failed'
+    check_release_schema "$checker" rollback "$release" "$rollback" || fail 'managed standby schema check failed'
+    [[ "$(host_release_check pair "$release")" == "$rollback" ]] || fail 'approved installation changed before activation'
+    [[ "$(current_release || true)" == "$previous" ]] || fail 'current changed before activation'
+  else
+    checker="$(release_schema_checker "$release" "$previous" "$rollback")" \
+      || fail 'no installed release schema checker is available; stage a release that provides it'
+    check_release_schema "$checker" activate "$release" "$release" \
+      || fail "activation refused because database schema compatibility for $(basename "$release") could not be proved"
+  fi
   assert_stopped_deployment
   switch_current "$release"
 
@@ -478,12 +544,20 @@ activate_release() {
   # launchd can retry a failed KeepAlive job while the database is being checked.
   launchctl disable "$DOMAIN/$LABEL" \
     || fail "release $(basename "$release") failed health verification; rollback refused because automatic Gateway launch could not be paused"
+  if [[ -n "$approved" ]]; then
+    [[ "$(host_release_check pair "$release")" == "$rollback" ]] || fail 'rollback evidence changed; automatic launch remains paused'
+  fi
   if ! (assert_direct_release "$rollback" && validate_release "$rollback" true \
     && check_release_schema "$checker" rollback "$release" "$rollback"); then
     fail "release $(basename "$release") failed health verification; rollback $(basename "$rollback") refused because compatibility with the installed database schemas could not be proved; current remains selected and automatic Gateway launch is paused"
   fi
   assert_stopped_deployment
   [[ "$(current_release || true)" == "$release" ]] || fail 'current changed during database schema verification; rollback refused'
+  if [[ -n "$approved" ]]; then
+    [[ "$(host_release_check pair "$release")" == "$rollback" ]] || fail 'approved rollback changed; automatic launch remains paused'
+    assert_stopped_deployment
+    [[ "$(current_release || true)" == "$release" ]] || fail 'current changed before rollback'
+  fi
   switch_current "$rollback"
   if launchctl enable "$DOMAIN/$LABEL" && launchctl kickstart "$DOMAIN/$LABEL" && wait_for_release "$rollback" ''; then
     fail "release $(basename "$release") failed health verification; restored $(basename "$rollback")"
@@ -501,6 +575,9 @@ prune_release() {
 
   local current=''
   current="$(current_release || true)"
+  if managed_release "$release" || [[ "${release##*/}" == .coharness-* ]]; then
+    fail 'managed releases and staging directories require separate retirement'
+  fi
   [[ "$release" != "$current" ]] || fail "refusing to delete current release: $release"
 
   local pid=''
@@ -544,10 +621,11 @@ status() {
 
 case "${1:-}" in
   run) shift; [[ $# -eq 0 ]] || fail 'run accepts no arguments'; run_gateway ;;
+  agent) shift; [[ $# -eq 0 ]] || fail 'agent accepts no arguments'; run_node_agent ;;
   config) shift; run_node_config "$@" ;;
   activate) shift; activate_release "$@" ;;
   prune) shift; prune_release "$@" ;;
   status) shift; [[ $# -eq 0 ]] || fail 'status accepts no arguments'; status ;;
   preflight) shift; [[ $# -eq 0 ]] || fail 'preflight accepts no arguments'; preflight ;;
-  *) fail 'usage: release-control.sh {run|config <watch|status|apply|recover>|activate <release> [--rollback-target <release>]|prune <release>|status|preflight}' ;;
+  *) fail 'usage: release-control.sh {run|agent|config <watch|status|apply|recover>|activate <release> [--rollback-target <release>]|prune <release>|status|preflight}' ;;
 esac

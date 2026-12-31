@@ -155,6 +155,14 @@ const homeAndGuide = pairedPages([
     order: 5,
   },
   {
+    source: 'docs/user/guide/cross-chat.md',
+    route: 'guide/cross-chat.md',
+    label: { root: '跨对话通信', en: 'Cross-chat messaging' },
+    sidebar: { root: 'zh-guide', en: 'en-guide' },
+    section: { root: '入门', en: 'Guide' },
+    order: 6,
+  },
+  {
     source: 'docs/user/guide/python-sdk.md',
     route: 'guide/python-sdk.md',
     label: { root: 'Python', en: 'Python' },

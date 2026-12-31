@@ -82,6 +82,7 @@ export function shareSnapshot(overrides: Partial<SessionSharesSnapshot> = {}): S
         soonestExpiresAt: new Date(NOW + 45 * 60_000).toISOString(),
         latestExpiresAt: new Date(NOW + 45 * 60_000).toISOString(),
         hasGuest: true,
+        canRevokeAll: true,
         hasNamedUser: false,
       },
     },
@@ -120,6 +121,7 @@ export function sampleShare(overrides: Partial<SessionShareView> = {}): SessionS
     accessCount: 2,
     lastAccessorLabel: '访客 A',
     active: true,
+    canRevoke: true,
     ...overrides,
   }
 }

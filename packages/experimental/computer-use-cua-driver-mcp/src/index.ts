@@ -4,9 +4,14 @@
  * @module
  */
 
+import { createHash } from 'node:crypto'
+import { lstat, mkdir } from 'node:fs/promises'
+import { userInfo } from 'node:os'
+import { join } from 'node:path'
 import type { Context, Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/brand'
+import { launchedByGateway, launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import * as McpClient from '@deepseek-ai/dsh-mcp-client'
 import { inspectDesktopEnvironment } from '@deepseek-ai/dsh-native-command'
 import type {} from '@deepseek-ai/dsh-computer-use'
@@ -57,6 +62,25 @@ export const Config: z<Partial<Config>, Config> = z.object({
   previewMaxFileBytes: z.number().min(1).step(1).default(64 * 1024 * 1024),
 })
 
+// Darwin reserves 104 bytes for sun_path including the terminator. Discovery,
+// serving and reconnects must all reach the same per-Runtime daemon.
+async function driverEnvironment(ctx: Context, args: string[]): Promise<Record<string, string>> {
+  if (process.platform !== 'darwin' || args.length !== 1 || args[0] !== 'mcp') return {}
+  const launch = launchEnvironmentOf(ctx)
+  const home = launch.getFrom('HOME', ['process'])?.value
+  if (!home || !launchedByGateway(launch) || Buffer.byteLength(join(home, 'Library/Caches/cua-driver/cua-driver.sock')) < 104) return {}
+  const runtime = launch.getFrom('DSH_HOME', ['process'])?.value || home
+  const key = createHash('sha256').update(runtime).digest('hex').slice(0, 24)
+  const uid = userInfo().uid
+  const directory = `/tmp/dsh-cua-mcp-${uid}-${key}`
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  const stat = await lstat(directory)
+  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o777) !== 0o700) {
+    throw new Error('Cua Driver requires a private directory owned by the current user.')
+  }
+  return { HOME: directory }
+}
+
 /**
  * Reserve computer use and activate the installed Cua Driver's MCP tools.
  * Initial connection or discovery failure rejects activation and rolls back.
@@ -85,6 +109,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
     return
   }
+  const env = await driverEnvironment(ctx, config.args)
+  lifetime.signal.throwIfAborted()
   const observed = config.preview ? new ObservedWindows(ctx, config.previewMaxEdgePx, config.previewMaxFileBytes) : undefined
   ctx.on('mcp/tool-call', async (serverName, invocation, next) => {
     if (serverName !== 'cua-driver-mcp') return next()
@@ -99,6 +125,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const connection = McpClient.Config({
     command: config.command,
     args: config.args,
+    env,
     ...config.toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs: config.toolCallTimeoutMs },
     reconnect: config.reconnect,
     transport: 'stdio',

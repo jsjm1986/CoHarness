@@ -6,6 +6,8 @@
 
 import {
   addressRuntimeUrl,
+  parseClientSessionKey,
+  runtimeTargetKey,
   type ClientRuntimeTarget,
   type WorkspaceFileUploadResult,
 } from '@deepseek-ai/dsh-host-apiproxy/api'
@@ -51,13 +53,23 @@ export function canOpenNativeWorkspacePath(
 
 function buildApiRouteUrl(
   route: string,
+  sessionId: SessionId,
   params: Readonly<Record<string, string>>,
   connection: Pick<ConnectionHandle, 'privateResourceUrl'>,
   target?: WorkspaceTransferTarget,
 ): string {
+  const address = parseClientSessionKey(sessionId)
+  // The base connection can itself serve a managed Runtime. Its Session key
+  // still identifies the allocation, independently of the active tab.
+  const explicit = target?.kind === 'base' ? undefined : target
+  if (address !== undefined && explicit !== undefined && runtimeTargetKey(explicit) !== runtimeTargetKey(address.runtime)) {
+    throw new Error('Session address belongs to another runtime')
+  }
+  const owner = address?.runtime ?? explicit
   const url = new URL(route, 'http://dsh.internal/')
+  url.searchParams.set('sessionId', address?.sessionId ?? sessionId)
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
-  if (target !== undefined && target.kind !== 'base') addressRuntimeUrl(url, target)
+  if (owner !== undefined) addressRuntimeUrl(url, owner)
   const relative = `${url.pathname.slice(1)}${url.search}`
   return connection.privateResourceUrl?.(relative) ?? relative
 }
@@ -78,7 +90,8 @@ export function workspaceFileDownloadUrl(
 ): string {
   return buildApiRouteUrl(
     'api/workspaceFiles.download',
-    { sessionId: String(sessionId), path: relativePath },
+    sessionId,
+    { path: relativePath },
     connection,
     target,
   )
@@ -102,7 +115,8 @@ export function workspaceFileUploadUrl(
 ): string {
   return buildApiRouteUrl(
     'api/workspaceFiles.upload',
-    { sessionId: String(sessionId), directory, name },
+    sessionId,
+    { directory, name },
     connection,
     target,
   )
@@ -114,14 +128,33 @@ export function workspaceFileUploadUrl(
  * @param fileName - optional suggested download filename.
  */
 export function triggerBrowserDownload(url: string, fileName?: string): void {
+  const authorize = browserExport
+  if (authorize === undefined) { dispatchDownload(url, fileName); return }
+  void authorize(fileName ?? 'download').then((allowed) => {
+    if (allowed && browserExport === authorize) dispatchDownload(url, fileName)
+  })
+}
+
+type BrowserExport = (name: string) => Promise<boolean>
+let browserExport: BrowserExport | undefined
+
+/** Install the active browser document's export admission. Native attachment routes have their own GET admission.
+ * @param authorize - Ask the Gateway before creating a local file from already rendered content.
+ * @returns A disposer for the originating document.
+ */
+export function bindBrowserExport(authorize: BrowserExport): () => void {
+  browserExport = authorize
+  return () => { if (browserExport === authorize) browserExport = undefined }
+}
+
+function dispatchDownload(url: string, fileName?: string): void {
   const anchor = document.createElement('a')
   anchor.href = url
   anchor.download = fileName ?? ''
   anchor.rel = 'noopener'
   anchor.style.display = 'none'
   document.body.append(anchor)
-  anchor.click()
-  anchor.remove()
+  try { anchor.click() } finally { anchor.remove() }
 }
 
 /**
@@ -130,9 +163,17 @@ export function triggerBrowserDownload(url: string, fileName?: string): void {
  * @param fileName - suggested filename.
  */
 export function downloadBlob(blob: Blob, fileName: string): void {
+  const authorize = browserExport
+  if (authorize === undefined) { saveBlob(blob, fileName); return }
+  void authorize(fileName).then((allowed) => {
+    if (allowed && browserExport === authorize) saveBlob(blob, fileName)
+  })
+}
+
+function saveBlob(blob: Blob, fileName: string): void {
   const objectUrl = URL.createObjectURL(blob)
   try {
-    triggerBrowserDownload(objectUrl, fileName)
+    dispatchDownload(objectUrl, fileName)
   } finally {
     setTimeout(() => { URL.revokeObjectURL(objectUrl) }, 60_000)
   }
@@ -170,9 +211,74 @@ export function downloadTextFile(text: string, fileName: string, mediaType = 'te
   downloadBlob(new Blob([text], { type: mediaType }), fileName)
 }
 
+interface BrowserDownloadOptions {
+  readonly fileName?: string
+  readonly signal?: AbortSignal
+  readonly fetcher?: FetchLike
+  readonly trigger?: (url: string, fileName?: string) => void
+}
+
 /**
- * Preflight a Workspace file download with `HEAD` (waking a cold Gateway runtime
- * before handing off to native browser download) and start the download when ready.
+ * Check the disposition token before passing a file to the browser or document library.
+ * @param response - attachment endpoint response, including a HEAD preflight.
+ * @returns whether the server supplied a downloadable file.
+ */
+export function isAttachmentResponse(response: Response): boolean {
+  return response.ok && /^attachment\s*(?:;|$)/iu.test(response.headers.get('content-disposition') ?? '')
+}
+
+/**
+ * Select the notice for a browser download. Each surface supplies its own localized copy.
+ * @param outcome - result of attempting to start the download.
+ * @returns the notice key for the requesting surface.
+ */
+export function browserDownloadNotice(
+  outcome: WorkspaceFileDownloadOutcome,
+): 'download.started' | 'download.denied' | 'download.missing' | 'download.failed' {
+  if (outcome.ok) return 'download.started'
+  if (outcome.status === 401 || outcome.status === 403) return 'download.denied'
+  if (outcome.status === 404) return 'download.missing'
+  return 'download.failed'
+}
+
+/**
+ * Check the selected file without buffering its contents or opening a new tab.
+ * The browser issues its own authorized GET. Success means dispatch, not completion.
+ * @param resolveUrl - build the account-pinned, same-origin attachment URL once.
+ * @param options - suggested name, request lifetime and browser adapters.
+ * @returns whether the attachment was handed to the browser.
+ */
+export async function downloadBrowserFile(
+  resolveUrl: () => string,
+  options: BrowserDownloadOptions = {},
+): Promise<WorkspaceFileDownloadOutcome> {
+  const runFetch = options.fetcher ?? globalThis.fetch
+  try {
+    const url = resolveUrl()
+    const response = await runFetch(url, {
+      method: 'HEAD',
+      mode: 'same-origin',
+      credentials: 'same-origin',
+      redirect: 'error',
+      headers: { accept: 'application/octet-stream' },
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    })
+    if (!response.ok) {
+      return { ok: false, status: response.status, message: `HTTP ${String(response.status)}` }
+    }
+    if (!isAttachmentResponse(response)) {
+      return { ok: false, status: response.status, message: 'Download endpoint returned an unexpected response.' }
+    }
+    options.signal?.throwIfAborted()
+    ;(options.trigger ?? dispatchDownload)(url, options.fileName)
+    return { ok: true }
+  } catch (error: unknown) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/**
+ * Download a file from its owning Session and Runtime, resolving browser keys before transfer.
  * @param connection - active connection handle.
  * @param sessionId - owning Session id.
  * @param relativePath - Workspace-relative file path.
@@ -183,36 +289,12 @@ export async function downloadWorkspaceFile(
   connection: Pick<ConnectionHandle, 'privateResourceUrl'>,
   sessionId: SessionId,
   relativePath: string,
-  options: {
-    readonly target?: WorkspaceTransferTarget
-    readonly fileName?: string
-    readonly signal?: AbortSignal
-    readonly fetcher?: FetchLike
-    readonly trigger?: (url: string, fileName?: string) => void
-  } = {},
+  options: BrowserDownloadOptions & { readonly target?: WorkspaceTransferTarget } = {},
 ): Promise<WorkspaceFileDownloadOutcome> {
-  const url = workspaceFileDownloadUrl(connection, sessionId, relativePath, options.target)
-  const runFetch = options.fetcher ?? globalThis.fetch
-  const fileName = options.fileName ?? relativePath.split('/').at(-1) ?? 'download'
-  try {
-    const response = await runFetch(url, {
-      method: 'HEAD',
-      credentials: 'same-origin',
-      headers: { accept: 'application/octet-stream' },
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-    })
-    if (!response.ok) {
-      return { ok: false, status: response.status, message: `HTTP ${String(response.status)}` }
-    }
-    const disposition = response.headers.get('content-disposition') ?? ''
-    if (!disposition.toLowerCase().includes('attachment')) {
-      return { ok: false, status: response.status, message: 'Download endpoint returned an unexpected response.' }
-    }
-    ;(options.trigger ?? triggerBrowserDownload)(url, fileName)
-    return { ok: true }
-  } catch (error: unknown) {
-    return { ok: false, message: error instanceof Error ? error.message : String(error) }
-  }
+  return downloadBrowserFile(
+    () => workspaceFileDownloadUrl(connection, sessionId, relativePath, options.target),
+    { ...options, fileName: options.fileName ?? relativePath.split('/').at(-1) ?? 'download' },
+  )
 }
 
 /**
@@ -241,7 +323,9 @@ export async function uploadWorkspaceFile(
   const runFetch = options.fetcher ?? globalThis.fetch
   const response = await runFetch(url, {
     method: 'POST',
+    mode: 'same-origin',
     credentials: 'same-origin',
+    redirect: 'error',
     headers: { 'content-type': 'application/octet-stream' },
     body: file,
     ...(options.signal === undefined ? {} : { signal: options.signal }),

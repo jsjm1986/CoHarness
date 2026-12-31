@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for 2026-12-27-scheduled-shared-resources.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-27-scheduled-shared-resources.md
+document:
+  en: df211cd5972bc65275be22e460be7830df5186f1
+  zh: de97823bcd0e752d035a6033629d1228a6f7e57b
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-27-scheduled-shared-resources:
+  en: afa2fd8f7052e24d
+  zh: a43dc2a94ed790dd
+/2026-12-27-scheduled-shared-resources/summary:
+  en: 5e7b1981fab5a29d
+  zh: 63eeefa4fceb6867
+/2026-12-27-scheduled-shared-resources/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-27-scheduled-shared-resources/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-27-scheduled-shared-resources/compatibility:
+  en: f7418a8dc44dd745
+  zh: df78994d4f961576
+/2026-12-27-scheduled-shared-resources/verification:
+  en: ecb6e2c2854949ec
+  zh: dfa4cc75d983887a
+/2026-12-27-scheduled-shared-resources/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

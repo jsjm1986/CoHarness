@@ -26,7 +26,7 @@ function cardDescription(description: string | undefined, extension: string, fal
  * @returns the file card and its anchored action menu.
  */
 export function PresentedFileCard({
-  file, cwd, phase, apps, host, onPreview, onLoadApps, onAction, onDownload, onSaveToDocuments, onCopyPath, t,
+  file, cwd, phase, apps, host, onPreview, onLoadApps, onAction, onDownload, onShare, onSaveToDocuments, onCopyPath, t,
 }: {
   file: PresentedPath
   cwd: string | undefined
@@ -37,6 +37,7 @@ export function PresentedFileCard({
   onLoadApps: () => void
   onAction: (action: PresentedAction, application?: string) => void
   onDownload?: (() => void) | undefined
+  onShare?: (() => void) | undefined
   onSaveToDocuments?: (() => void) | undefined
   onCopyPath?: (() => void) | undefined
 } & PropsLocale<typeof NS>) {
@@ -44,7 +45,7 @@ export function PresentedFileCard({
   const previewRef = useRef<HTMLButtonElement>(null)
   const pending = phase === 'opening' || phase === 'revealing'
   const hasNative = host !== null && host.available
-  const hasWebActions = onDownload !== undefined || onSaveToDocuments !== undefined || onCopyPath !== undefined
+  const hasWebActions = onDownload !== undefined || onShare !== undefined || onSaveToDocuments !== undefined || onCopyPath !== undefined
   const menuDisabled = pending || (!hasNative && !hasWebActions)
   if (menuDisabled && menuOpen) setMenuOpen(false)
   const reveal = host?.fileManager ?? 'directory'
@@ -79,7 +80,7 @@ export function PresentedFileCard({
           onClick={onPreview}>{t('presented.action')}</button>
         <NativeOpenMenu className={css.menuAnchor} open={menuOpen && !menuDisabled} apps={apps} host={host} t={t}
           onClose={() => { setMenuOpen(false) }} onAction={act}
-          onDownload={onDownload} onSaveToDocuments={onSaveToDocuments} onCopyPath={onCopyPath}
+          onDownload={onDownload} onShare={onShare} onSaveToDocuments={onSaveToDocuments} onCopyPath={onCopyPath}
           anchor={<button type="button" className={css.chevron} disabled={menuDisabled}
             aria-haspopup="menu" aria-expanded={menuOpen && !menuDisabled}
             aria-label={t('presented.more', { name: file.path })}

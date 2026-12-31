@@ -53,6 +53,11 @@
   line-height: 20px;
 }
 
+/* A panel opened from the status dropdown must sit above it (layer 20). */
+.panel[data-from-menu] {
+  z-index: 21;
+}
+
 .panel[data-session-panel="docked"] {
   inset-inline-end: -316px;
   inset-block-end: var(--dsh-composer-height, 152px);

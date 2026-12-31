@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/schedule/schedule/README.md
 document:
-  en: d4b4e26941be6bce0e82224b0a305362842a940d
-  zh: 0a66924286e68f2a125250829ce98ee2cfbcbefc
+  en: ae450c5da8514618011bf1ccb16373e82acb0f72
+  zh: a6080b6eca754672ca79b201eb1fa33ca869fb2e
 /:
   en: 1fc7b2d7d5139f74
   zh: 195be90460ef9e44
@@ -18,11 +18,11 @@ document:
   en: 23386452a66b2fbd
   zh: 4a8d91b2f313fead
 /deepseek-ai-dsh-schedule/use-this-package:
-  en: ba615e9af1ed1f44
-  zh: 91bb257b04db9015
+  en: ff0edb16c71606bc
+  zh: 4891448d6c37e761
 /deepseek-ai-dsh-schedule/understand-the-implementation:
-  en: cc0235d69e16d75a
-  zh: 48cdbe0cf1d7192b
+  en: b686e90376c3970d
+  zh: dc71562c7badd055
 /deepseek-ai-dsh-schedule/further-exploration:
   en: d4404aa2dd7b3a94
   zh: 2dcd3d98cf281c32
@@ -57,8 +57,8 @@ document:
   en: 39a747e5d135e241
   zh: ad505b3d5bc27acf
 /deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-original-session/what-the-model-sees:
-  en: cdb4f0d0fe43bfe8
-  zh: 156c9db0652684ca
+  en: e98086e0efc15a85
+  zh: 650b5e7887ade4dd
 /deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-original-session/what-the-model-sees/one-shot-framing:
   en: d8635e0075bacc3f
   zh: 685e16d812319f85
@@ -66,14 +66,14 @@ document:
   en: 400bfbaf7808ff3c
   zh: ea984dc90b3ff5dd
 /deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-original-session/token-effect:
-  en: cee966cc62db0b77
-  zh: 3ff87d41d7a2caac
+  en: c0f08238b0240a55
+  zh: 4501cc9eb2360880
 /deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-original-session/kv-cache-effect:
   en: 1006325fa610366d
   zh: 476215d8a3c70fe4
 /deepseek-ai-dsh-schedule/known-limitations-and-deferred-work:
-  en: 3afbc1abe99697d8
-  zh: 7e0aa5eaaad4de59
+  en: 65051b9756eb33af
+  zh: 073166b63c06a40d
 /deepseek-ai-dsh-schedule/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/browser-use/browser-profile-gateway/README.md
+document:
+  en: 9547becd70a0a65165128c6a78c78737828d625f
+  zh: 11327c9d5f56100e269048a72164bf4f39a508ff
+/:
+  en: 4d1d9588f00b228b
+  zh: cb7a751da58484da
+/deepseek-ai-dsh-browser-profile-gateway:
+  en: ad137b258fa7b4ed
+  zh: 36551fb4ba8d2dbf
+/deepseek-ai-dsh-browser-profile-gateway/summary:
+  en: 6afd4ae865d2ffd6
+  zh: 26adf12438e505d1
+/deepseek-ai-dsh-browser-profile-gateway/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 1caebc9485c1280c
+/deepseek-ai-dsh-browser-profile-gateway/use-this-package:
+  en: 52e61b78d7bff7f5
+  zh: bff2f3e0227be4e9
+/deepseek-ai-dsh-browser-profile-gateway/understand-the-implementation:
+  en: b92c3073c3f649d2
+  zh: 661ea10c9990e18c
+/deepseek-ai-dsh-browser-profile-gateway/further-exploration:
+  en: c13b65ee00b3c1e9
+  zh: 995f75038202778a
+/deepseek-ai-dsh-browser-profile-gateway/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-browser-profile-gateway/model-experience/authorization-results:
+  en: 0060c553ee6b9877
+  zh: 2eaf1a427ac89b24
+/deepseek-ai-dsh-browser-profile-gateway/model-experience/authorization-results/what-the-model-sees:
+  en: 6d42d963396d72b3
+  zh: a3af00ba852463e2
+/deepseek-ai-dsh-browser-profile-gateway/model-experience/authorization-results/token-effect:
+  en: d4340812560a0f72
+  zh: c3bf1283a708ea6a
+/deepseek-ai-dsh-browser-profile-gateway/model-experience/authorization-results/kv-cache-effect:
+  en: 1b0d8d008e47014c
+  zh: 3f99f7d9efc57012
+/deepseek-ai-dsh-browser-profile-gateway/known-limitations-and-deferred-work:
+  en: ff2a2f5b69aebfc3
+  zh: 913c95182dd742c2
+/deepseek-ai-dsh-browser-profile-gateway/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

@@ -28,6 +28,7 @@ const summary = {
   soonestExpiresAt: new Date(NOW + 45 * 60_000).toISOString(),
   latestExpiresAt: new Date(NOW + 45 * 60_000).toISOString(),
   hasGuest: true,
+  canRevokeAll: true,
   hasNamedUser: false,
 } as const
 const unshared = shareSnapshot({ summaryBySession: {} })
@@ -160,6 +161,20 @@ describe('sharer warning dock', () => {
     expect(props.openShareDialog).toHaveBeenCalledExactlyOnceWith(SESSION_ID)
   })
 
+  it('keeps the warning visible to a reader without offering revocation', () => {
+    const shares = shareSnapshot({ summaryBySession: { [SESSION_ID]: { ...summary, canRevokeAll: false } } })
+    render(<SharerSessionWarningDock {...dockProps(shares)} />)
+    expect(screen.getByRole('status')).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('never announces a successful revoke when another window already revoked the grant', async () => {
+    const props = dockProps(shareSnapshot(), { revokeAllForSession: async () => 0 })
+    render(<SharerSessionWarningDock {...props} />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '立即撤销' })) })
+    expect(props.showToast).toHaveBeenCalledExactlyOnceWith(t('share.toast.noneActive'), 'error')
+  })
+
   it('locks both actions while revoking and reports a failure', async () => {
     const request = deferred<number>()
     const props = dockProps(shareSnapshot(), { revokeAllForSession: vi.fn(() => request.promise) })
@@ -200,9 +215,10 @@ describe('share overlay', () => {
     return {
       ...storeProps(shares, collaboration),
       openSharedSession: vi.fn(),
+      retryShare: vi.fn(),
       leaveShare: vi.fn(async () => {}),
       closeDialog: vi.fn(),
-      listForSession: async () => ({ policy, items: [] }),
+      listForSession: async () => ({ canCreate: true, policy, items: [] }),
       createShare: vi.fn(),
       revokeShare: vi.fn(),
       listUsers: async () => [{ id: 7, username: 'lin', displayName: '林工' }],
@@ -256,12 +272,24 @@ describe('share overlay', () => {
     expect(document.documentElement.dataset.dshShareView).toBeUndefined()
   })
 
+  it.each([
+    ['viewer-disabled', '外部账号已停用'], ['revoked', '该会话分享已被撤销'], ['expired', '该会话分享已过期'],
+  ] as const)('explains why the open view ended for %s', (denial, name) => {
+    const props = overlayProps(shareSnapshot({ isShareView: true, shareViewStatus:'expired', denial, shareContext:context }))
+    render(<SessionShareOverlay {...props} />)
+    expect(screen.getByRole('dialog', { name })).toBeTruthy()
+  })
+
   it.each(['expired', 'error'] as const)('blocks the page in the %s state and leaves once', async (shareViewStatus) => {
     const request = deferred<undefined>()
     const leaveShare = vi.fn(() => request.promise)
     const props = overlayProps(shareSnapshot({ isShareView: true, shareViewStatus, shareContext: context }), { leaveShare })
     render(<SessionShareOverlay {...props} />)
-    expect(screen.getByRole('dialog', { name: '协作分享已失效' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: shareViewStatus === 'expired' ? '协作分享已失效' : '暂时无法确认分享状态' })).toBeTruthy()
+    if (shareViewStatus === 'error') {
+      fireEvent.click(screen.getByRole('button', { name: '重试' }))
+      expect(props.retryShare).toHaveBeenCalledOnce()
+    }
     expect(screen.queryByRole('region')).toBeNull()
     expect(props.openSharedSession).not.toHaveBeenCalled()
 

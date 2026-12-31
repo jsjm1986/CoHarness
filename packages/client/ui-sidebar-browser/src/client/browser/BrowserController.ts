@@ -118,8 +118,21 @@ export class BrowserController {
   }
 }
 
+/** Unsent instructions keep their chosen access scope across a sidebar reconnect. */
+export interface BrowserInstructionDraft {
+  readonly text: string
+  readonly scope: 'browser' | 'page'
+}
+
 /** Browser commands and keyed frame state injected into the tab body. */
 export interface BrowserInjected {
+  /** Queue a user instruction on the owning conversation without editing its main draft. */
+  readonly sendBrowserTask?: (text: string, selection: string) => Promise<boolean>
+  /** One in-memory editor, scoped to the verified owner and the exact tab during reconnects. */
+  readonly browserDraft?: (tabId: TabId) => {
+    read: (view: string) => BrowserInstructionDraft | undefined
+    write: (view: string, value: BrowserInstructionDraft | undefined) => void
+  }
   readonly keyedHooks: {
     readonly browserFrame: (key: string) => HostObservable<BrowserFrameState> | undefined
   }

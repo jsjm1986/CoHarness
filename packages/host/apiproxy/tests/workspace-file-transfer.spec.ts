@@ -154,6 +154,22 @@ describe('workspaceFiles.download', () => {
     expect((await handler.fetch(new Request(`http://host/api/workspaceFiles.download?sessionId=${session.id}&path=nosize.txt`))).status).toBe(500)
   })
 
+  it('binds HEAD and GET to the same canonical source and detects saved changes', async () => {
+    const { handler, root, session } = await createHarness()
+    const file = join(root, 'plan.html')
+    const url = `http://host/api/workspaceFiles.download?sessionId=${session.id}&path=plan.html`
+    writeFileSync(file, 'first')
+    const head = await handler.fetch(new Request(url, { method: 'HEAD' }))
+    const before = await handler.fetch(new Request(url))
+    expect(await before.text()).toBe('first')
+    expect(before.headers.get('x-dsh-workspace-source')).toMatch(/^[a-f0-9]{64}$/u)
+    expect(before.headers.get('x-dsh-workspace-version')).toBe(head.headers.get('x-dsh-workspace-version'))
+    writeFileSync(file, 'second')
+    const after = await handler.fetch(new Request(url, { method: 'HEAD' }))
+    expect(after.headers.get('x-dsh-workspace-source')).toBe(head.headers.get('x-dsh-workspace-source'))
+    expect(after.headers.get('x-dsh-workspace-version')).not.toBe(head.headers.get('x-dsh-workspace-version'))
+  })
+
   it('rejects bad queries, directories, missing files, traversal escapes, and symlinks', async () => {
     const { handler, root, base, session } = await createHarness()
     mkdirSync(join(root, 'dir'))

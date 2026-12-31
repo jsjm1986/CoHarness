@@ -20,7 +20,15 @@ Persist a runtime-reported **observed inventory** per space and render it in the
 
 **Presentation.** `SpacesInventory` renders one expandable card per space: running/stopped, report time, bundle/entry/failed counts, bundle cards with localized titles and install-source badges (built-in, npm, git, local/self-developed, archive), declared rows joined to live fiber phases, and a `SavedComposition` fallback clearly labeled as saved-not-observed. A filter matches space names, bundle and module names, and localized titles, answering "who installed X" in v1. The manage button binds the existing target picker; steward rows stay read-only through the existing policy.
 
+**Read-only diagnosis.** The node joins the inventory generation with the instance state, stop reason, saved revision and projection marker. A stopped instance or generation mismatch makes a report historical. A recorded Runtime failure takes precedence over plugin errors. Only a current report can identify a failing entry. A projected revision alone cannot prove successful activation.
+
+The [Steward plugin](../../../../plugins/dsh-steward-tools/README.md) answers in the conversation using the same inventory and single-target reads as Admin. Gateway verifies one current operator and the node grant again before releasing bounded evidence. The inventory never walks profiles. The tool automatically checks one failed ordinary Runtime per page and can select another by exact ID. A failed read or concurrent revision change prevents a match.
+
+The [instance manager](../../../../gateway/src/instances.ts) retains only the latest failed attempt per target in memory. It reuses startup milestones even with performance timing disabled. A successful launch clears the failure. A different generation or Gateway restart removes the association. The durable allocation state and ready generation remain available. The tool reports the latest node sample separately and never attributes a past failure to current pressure.
+
 ## Alternatives considered
+
+- **Query through the SQL tool.** This would expose more data than diagnosis needs and leave generation comparisons to the model.
 
 - **Live fan-out over the management invoke channel** — rejected: it only covers online runtimes, performs N lease-bound calls per page load, and uses the write channel for a read-only question. Persisted observation answers for stopped and never-managed spaces at one query cost.
 - **Extend `plugin_states` with an observed payload** — rejected: that table is an administrator-edited document under optimistic revision where clearing a row deletes it ([desired-state projection](../architecture/2026-10-03-plugin-desired-state-projection.md)); mixing a runtime-owned observation would tie its lifecycle to admin edits and confuse "desired" with "actual".
@@ -36,6 +44,8 @@ Persist a runtime-reported **observed inventory** per space and render it in the
 - Stale-generation or mismatched publications reject with 409 inside the owner-resolution check; payload size stays bounded at the wire parser and the 1 MiB request-body limit.
 
 ## Verification
+
+- Check an unavailable Runtime with a historical report, an active Runtime with a failed entry and a revoked grant while reading. Verify that profile files and Runtime generations stay unchanged.
 
 - `gateway/tests/plugin-inventory.spec.ts` covers wire validation, report/list round-trip, stale-generation rejection, and the saved-state fallback for an unreported project (PostgreSQL suite).
 - `packages/boot/plugin-manager/tests/manager.spec.ts` covers the startup report, the post-change report, and unreachable-store degradation.

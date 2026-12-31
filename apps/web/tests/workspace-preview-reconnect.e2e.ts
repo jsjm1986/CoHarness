@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { type Browser, type Page, type WebSocketRoute } from 'playwright'
 import { afterEach, expect, it, onTestFailed } from 'vitest'
 import { acknowledgeReloadConnectionLoss, captureStableAria, compareOrRefreshGolden, launchWebScaffold, seedSession, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
-import { saveFailureShot } from './support.ts'
+import { openDefaultWorkbench, saveFailureShot } from './support.ts'
 
 const SEED = fileURLToPath(new URL('./snapshots/seeded-history/seed.jsonl', import.meta.url))
 const EXPECTED = new URL('./expected/workspace-preview-reconnect/', import.meta.url)
@@ -97,9 +97,7 @@ it.skipIf(MODE === 'record').each([
     if (window === window.top) localStorage.setItem('dsh.sessions.current', JSON.stringify({ sessionId: id }))
   }, sessionId)
   await target.goto(host.authenticatedUrl, { waitUntil: 'load' })
-  const toolbar = target.locator('[data-workbench-toolbar]')
-  await toolbar.getByRole('button', { name: labels.select, exact: true }).click()
-  await target.getByRole('menuitem').filter({ hasText: labels.workbench }).click()
+  const toolbar = await openDefaultWorkbench(target, labels)
   await toolbar.getByRole('button', { name: labels.add, exact: true }).click()
   const picker = target.getByRole('dialog', { name: labels.add, exact: true })
   await picker.getByRole('button', { name: 'Continuity CSV', exact: true }).click()

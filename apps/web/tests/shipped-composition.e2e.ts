@@ -57,6 +57,7 @@ const EXPECTED_TOOLS = [
   'read',
   'read_image',
   'send_message',
+  'send_thread_message',
   'session_event_read',
   'session_event_search',
   'session_event_trace',

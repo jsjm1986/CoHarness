@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/computer-use-cua-driver-mcp/README.md
 document:
-  en: 4e0ee3b8351f6a2faf750db15ebffc4fe733478e
-  zh: 98bba81d688377f5226e28545bbaacd8ccf129a7
+  en: 29ccbffb604f2c8f4bf7cb1803cd2c89ed436ac6
+  zh: ab5c73c4e7f208bbfeef3baa3315597609a00f7d
 /:
   en: 9402e76135b1a640
   zh: 13645ec9b9fe38de
@@ -24,8 +24,8 @@ document:
   en: 73123050f85b7f99
   zh: 3142c2d9166daf75
 /deepseek-ai-dsh-experimental-computer-use-cua-driver-mcp/use-this-package/activation-and-ownership:
-  en: 6571ffe6d9b38aa6
-  zh: ed0e76c030551703
+  en: 7affe44f03f0710c
+  zh: 2a8f2331e74baa48
 /deepseek-ai-dsh-experimental-computer-use-cua-driver-mcp/understand-the-implementation:
   en: 939982b6189273fa
   zh: 49701f4fb41c15a6

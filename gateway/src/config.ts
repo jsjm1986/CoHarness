@@ -18,6 +18,7 @@ import { defaultPgConnectionCommand } from './pg-client-protocol.ts'
 import { validTrustedProxy } from './login-source.ts'
 import { DEFAULT_SYSTEMD_PROJECT_SUPERVISOR } from './systemd-project-supervisor.ts'
 import { parseStewardRescueUrls } from './steward-rescue-url.ts'
+import { resolveProjectReservations } from './project-directories.ts'
 
 const windowDriver = z.strictObject({
   helperPath: z.string().refine(value => hostPath.isAbsolute(value) && !/[\x00-\x1f]/u.test(value)),
@@ -68,6 +69,8 @@ export interface GatewayConfig {
   projectRuntimesRoot: string
   /** Host directory roots hidden from every systemd unit before authorized project paths are re-bound. */
   projectPathRoots: string[]
+  /** Declared project exclusions mapped to their required real paths. A Git-only source resolves on use. */
+  projectReservedRoots: ReadonlyMap<string, string | undefined>
   /** Root under which user-created project directories are allocated. */
   userProjectsRoot: string
   /** Root under which name-only admin project creation makes managed directories. */
@@ -82,6 +85,8 @@ export interface GatewayConfig {
   streamPrincipalRenewal: { enabled: boolean; intervalMs: number; requestTimeoutMs: number; maxBatchSize: number }
   /** Maximum time an HTTP/WebSocket proxy waits on one runtime upstream operation. */
   upstreamTimeoutMs: number
+  /** Delay between bounded source checks and between visible preview checks. */
+  artifactRefreshMs: number
   /** Deadline for browser model discovery, including preparation and provider HTTP. */
   modelDiscoveryTimeoutMs: number
   /** Loopback resource-accounting request deadline for managed Runtime plugins. */
@@ -152,6 +157,22 @@ export interface GatewayConfig {
   remoteDesktopDir: string
   /** Mount the managed VNC provider in newly launched Runtimes (HGW_REMOTE_DESKTOP=on|off). */
   remoteDesktopEnabled: boolean
+  /** Managed browser profiles configuration (HGW_BROWSER_PROFILES, HGW_BROWSER_PROFILES_ROOT, HGW_BROWSER_CHROME_PATH, HGW_BROWSER_CAMOUCAT_PATH, HGW_BROWSER_FINGERPRINT_CHROMIUM_PATH, HGW_BROWSER_VNC_BACKEND, HGW_BROWSER_VNC_DOCKER_IMAGE, HGW_BROWSER_HOST_MOUNT_ROOTS). */
+  browserProfiles: {
+    readonly enabled: boolean
+    readonly profilesRoot: string
+    readonly temporaryIdleSeconds: number
+    readonly chromeExecutablePath?: string
+    readonly camoucatExecutablePath?: string
+    readonly camoucatDockerDir?: string
+    readonly fingerprintChromiumExecutablePath?: string
+    readonly vncDisplayBackend: 'auto' | 'xvfb_native' | 'docker_xvfb' | 'native_headed'
+    readonly vncDockerImage: string
+    readonly nativeVncHost?: string
+    readonly nativeVncPort?: number
+    readonly nativeVncPassword?: string
+    readonly hostMountAllowedRoots: readonly string[]
+  }
   /** Register new business questions for handoff in standard projects. Existing decisions remain recoverable. */
   projectQuestionsEnabled: boolean
   /** Stable private node-configuration file selected by the launcher. */
@@ -324,15 +345,15 @@ export interface GatewayConfig {
   desktopDriverArgs?: string[]
   /** Show the operator the window screenshots their Agent observes through the MCP driver (HGW_DESKTOP_PREVIEW). */
   desktopPreview: boolean
-  /** Resident steward space provisioning and launch identity (HGW_STEWARD_*). */
+  /** Online maintenance registration, entry discovery and legacy managed settings (HGW_STEWARD_*). */
   steward: StewardSpaceConfig
   /** Human-facing project progress digest gates and model-call bounds (HGW_PROGRESS_*). */
   progress: ProgressConfig
 }
 
-/** Resident steward space configuration; disabled unless HGW_STEWARD=on. */
+/** Online maintenance configuration. The computer owns the independent service lifecycle. */
 export interface StewardSpaceConfig {
-  /** Independent credential-free node entries (HGW_STEWARD_RESCUE_URLS); absent advertises managed entries only. */
+  /** Credential-free independent entries. Missing nodes have no browser maintenance destination. */
   rescueUrls?: ReturnType<typeof parseStewardRescueUrls>
   /** Reserved steward space toggle; postgres deployments only (HGW_STEWARD). */
   enabled: boolean
@@ -347,12 +368,12 @@ export interface StewardSpaceConfig {
    * (HGW_STEWARD_ROOT).
    */
   root: string
-  /** Steward workspace directory — the resident runtime's cwd (HGW_STEWARD_WORKSPACE). */
+  /** Gateway worktree for the reserved project (HGW_STEWARD_WORKSPACE). */
   workspacePath: string
   /**
    * Git repository used for the separate steward worktree
-   * (HGW_STEWARD_SOURCE). Empty keeps a plain directory: the agent still has
-   * shell and file tools, just no repository checkout.
+   * (HGW_STEWARD_SOURCE). Omission or an empty string skips Git preparation
+   * and leaves any existing checkout intact. Explicit project exclusions still apply.
    */
   sourcePath: string
   /** Total Git workspace preparation deadline (HGW_STEWARD_PREPARE_TIMEOUT_MS). */
@@ -410,6 +431,30 @@ export const DEFAULT_EXECUTION_WATCH_HEARTBEAT_MS = 15_000
 export const DEFAULT_UPSTREAM_RESPONSE_LIMIT_BYTES = 64 * 1024 * 1024
 /** Maximum delay accepted by Node's timer-backed APIs (setTimeout/setInterval). */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647
+
+function projectDirectoryPath(value: unknown, key: string): string {
+  if (typeof value !== 'string' || !hostPath.isAbsolute(value) || /[\u0000-\u001f\u007f]/u.test(value)
+    || (process.platform === 'win32' && hostPath.parse(value).root.length === 1)) {
+    throw new Error(`${key} must be an absolute directory path without control characters`)
+  }
+  const path = hostPath.resolve(value)
+  if (path === hostPath.parse(path).root) throw new Error(`${key} must not be a filesystem root`)
+  return path
+}
+
+function projectReservationPaths(value: string | undefined): string[] {
+  if (value === undefined) return []
+  let paths: unknown
+  try {
+    paths = JSON.parse(value)
+  } catch (error) {
+    throw new Error('HGW_PROJECT_RESERVED_ROOTS must be a JSON array of directory paths', { cause: error })
+  }
+  if (!Array.isArray(paths) || paths.length === 0 || paths.length > 64) {
+    throw new Error('HGW_PROJECT_RESERVED_ROOTS must contain 1 to 64 directory paths')
+  }
+  return paths.map((path, index) => projectDirectoryPath(path, `HGW_PROJECT_RESERVED_ROOTS[${index}]`))
+}
 
 function projectPathRoots(value: string | undefined): string[] {
   if (value === undefined) return []
@@ -997,7 +1042,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   const stewardEnabled = env.HGW_STEWARD === 'on'
   const stewardRoot = normalizedAbsolutePath(env.HGW_STEWARD_ROOT ?? join(homedir(), 'harness-steward'))
   const stewardWorkspacePath = normalizedAbsolutePath(env.HGW_STEWARD_WORKSPACE ?? join(stewardRoot, 'workspace'))
-  const stewardSourcePath = env.HGW_STEWARD_SOURCE === undefined ? '' : normalizedAbsolutePath(env.HGW_STEWARD_SOURCE)
+  const stewardSourcePath = env.HGW_STEWARD_SOURCE === undefined || env.HGW_STEWARD_SOURCE === ''
+    ? '' : projectDirectoryPath(env.HGW_STEWARD_SOURCE, 'HGW_STEWARD_SOURCE')
+  const projectReservedRoots = resolveProjectReservations(
+    projectReservationPaths(env.HGW_PROJECT_RESERVED_ROOTS), stewardSourcePath,
+    [stewardRoot, stewardWorkspacePath, projectsRoot, userProjectsRoot],
+    launcher === 'systemd' ? configuredProjectPathRoots : [],
+  )
   const stewardReadRoots = env.HGW_STEWARD_READ_ROOTS === undefined ? [] : parseStewardReadRoots(env.HGW_STEWARD_READ_ROOTS)
   const stewardReaderFile = env.HGW_STEWARD_READ_DATABASE_URL_FILE?.trim()
   if (stewardReaderFile !== undefined && (!hostPath.isAbsolute(stewardReaderFile)
@@ -1103,6 +1154,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     // project units cannot see the maintenance workspace while the
     // privileged steward unit passes the same containment validation.
     projectPathRoots: stewardEnabled ? [...configuredProjectPathRoots, stewardRoot] : configuredProjectPathRoots,
+    projectReservedRoots,
     userProjectsRoot,
     projectsRoot,
     projectRuntimeUser,
@@ -1110,6 +1162,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     principalAssertionTtlMs,
     streamPrincipalRenewal,
     upstreamTimeoutMs,
+    artifactRefreshMs: timerDelay(env.HGW_ARTIFACT_REFRESH_MS, 5000, 'HGW_ARTIFACT_REFRESH_MS'),
     runtimeRequestTimeoutMs,
     modelDiscoveryTimeoutMs: timerDelay(env.HGW_MODEL_DISCOVERY_TIMEOUT_MS, 30_000, 'HGW_MODEL_DISCOVERY_TIMEOUT_MS'),
     documentOverviewDeadlineMs,
@@ -1162,6 +1215,45 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
       const value = env.HGW_REMOTE_DESKTOP ?? 'on'
       if (value !== 'on' && value !== 'off') throw new Error('HGW_REMOTE_DESKTOP must be on or off')
       return value === 'on'
+    })(),
+    browserProfiles: (() => {
+      const enabledRaw = env.HGW_BROWSER_PROFILES ?? 'on'
+      if (enabledRaw !== 'on' && enabledRaw !== 'off') throw new Error('HGW_BROWSER_PROFILES must be on or off')
+      const temporaryIdleSeconds = positiveSafeInteger(env.HGW_TEMPORARY_BROWSER_IDLE_SECONDS, 300, 'HGW_TEMPORARY_BROWSER_IDLE_SECONDS')
+      if (temporaryIdleSeconds < 60 || temporaryIdleSeconds > 86400) throw new Error('HGW_TEMPORARY_BROWSER_IDLE_SECONDS must be between 60 and 86400')
+      const chromePath = env.HGW_BROWSER_CHROME_PATH?.trim()
+      const camoucatPath = env.HGW_BROWSER_CAMOUCAT_PATH?.trim()
+      const camoucatDockerDir = env.HGW_BROWSER_CAMOUCAT_DOCKER_DIR?.trim()
+      const fpChromiumPath = env.HGW_BROWSER_FINGERPRINT_CHROMIUM_PATH?.trim()
+      const backendRaw = (env.HGW_BROWSER_VNC_BACKEND ?? 'auto').trim()
+      if (backendRaw !== 'auto' && backendRaw !== 'xvfb_native' && backendRaw !== 'docker_xvfb' && backendRaw !== 'native_headed') {
+        throw new Error('HGW_BROWSER_VNC_BACKEND must be auto, xvfb_native, docker_xvfb, or native_headed')
+      }
+      const vncDockerImage = env.HGW_BROWSER_VNC_DOCKER_IMAGE?.trim() || 'coharness-browser-xvfb:poc'
+      const nativeVncHost = env.HGW_BROWSER_NATIVE_VNC_HOST?.trim()
+      const nativeVncPortRaw = env.HGW_BROWSER_NATIVE_VNC_PORT?.trim()
+      const nativeVncPort = nativeVncPortRaw ? positiveSafeInteger(nativeVncPortRaw, 5900, 'HGW_BROWSER_NATIVE_VNC_PORT') : undefined
+      const nativeVncPassword = env.HGW_BROWSER_NATIVE_VNC_PASSWORD?.trim()
+      const mountRoots = (env.HGW_BROWSER_HOST_MOUNT_ROOTS ?? '')
+        .split(process.platform === 'win32' ? ';' : ':')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .map(p => resolve(p))
+      return {
+        enabled: enabledRaw === 'on',
+        temporaryIdleSeconds,
+        profilesRoot: resolve(env.HGW_BROWSER_PROFILES_ROOT?.trim() || join(stateRoot, 'browser-profiles')),
+        ...(chromePath ? { chromeExecutablePath: resolve(chromePath) } : {}),
+        ...(camoucatPath ? { camoucatExecutablePath: resolve(camoucatPath) } : {}),
+        ...(camoucatDockerDir ? { camoucatDockerDir: resolve(camoucatDockerDir) } : {}),
+        ...(fpChromiumPath ? { fingerprintChromiumExecutablePath: resolve(fpChromiumPath) } : {}),
+        vncDisplayBackend: backendRaw,
+        vncDockerImage,
+        ...(nativeVncHost ? { nativeVncHost } : {}),
+        ...(nativeVncPort !== undefined ? { nativeVncPort } : {}),
+        ...(nativeVncPassword ? { nativeVncPassword } : {}),
+        hostMountAllowedRoots: mountRoots,
+      }
     })(),
     projectQuestionsEnabled: (() => {
       const value = env.HGW_PROJECT_QUESTIONS ?? 'on'

@@ -2,9 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
+import { clientSessionKey, type ClientRuntimeId } from '@deepseek-ai/dsh-host-apiproxy/api'
 import {
+  bindBrowserExport,
+  browserDownloadNotice,
   canOpenNativeWorkspacePath,
   downloadBlob,
+  downloadBrowserFile,
   downloadTextFile,
   downloadWorkspaceFile,
   safeDownloadFilename,
@@ -38,6 +42,40 @@ describe('canOpenNativeWorkspacePath', () => {
 })
 
 describe('workspace file transfer URLs', () => {
+  const runtimeId = 'c0d3a7d0-044b-46c6-85f2-ca5893b0beef' as ClientRuntimeId
+  const project = { kind: 'project', projectId: 7, runtimeId } as const
+  it.each([{ kind: 'personal', runtimeId } as const, project])('routes a $kind browser key to the original Session for both directions', (owner) => {
+    const key = clientSessionKey(owner, sid)
+    const connection = { privateResourceUrl: (path: string) => path + '&dshPrincipal=9' }
+    for (const url of [
+      workspaceFileDownloadUrl(connection, key, '资料/a #1.txt'),
+      workspaceFileDownloadUrl(connection, key, '资料/a #1.txt', { kind: 'base' }),
+      workspaceFileUploadUrl(connection, key, '资料', 'a #1.txt', owner),
+      workspaceFileUploadUrl(connection, key, '资料', 'a #1.txt', { kind: 'base' }),
+    ]) {
+      const params = new URL(url, 'https://test.invalid').searchParams
+      expect(params.get('sessionId')).toBe(sid)
+      expect(params.get('dshTarget')).toBe(owner.kind === 'personal' ? 'personal' : 'project:7')
+      expect(params.get('dshRuntime')).toBe(runtimeId)
+      expect(params.get('dshPrincipal')).toBe('9')
+    }
+    const legacy = clientSessionKey({ kind: 'personal' }, sid)
+    expect(workspaceFileDownloadUrl({}, legacy, 'a.txt')).toBe('api/workspaceFiles.download?sessionId=sess-1&path=a.txt&dshTarget=personal')
+  })
+
+  it('refuses another scope or allocation before transferring a byte', async () => {
+    const key = clientSessionKey(project, sid)
+    const fetcher = vi.fn()
+    for (const target of [
+      { kind: 'personal', runtimeId }, { ...project, projectId: 8 },
+      { ...project, runtimeId: '00000000-0000-4000-8000-000000000001' as ClientRuntimeId },
+    ] as const) {
+      expect(await downloadWorkspaceFile({}, key, 'a', { target, fetcher })).toMatchObject({ ok: false })
+      await expect(uploadWorkspaceFile({}, key, '.', new Blob(), { target, fetcher })).rejects.toThrow('another runtime')
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
   it('builds runtime-addressed and principal-pinned download and upload URLs', () => {
     const pinned = {
       privateResourceUrl: (url: string) => `${url}&dshPrincipal=acc-7`,
@@ -59,6 +97,41 @@ describe('workspace file transfer URLs', () => {
 })
 
 describe('downloadWorkspaceFile and blob downloads', () => {
+  it('rejects inline names containing attachment and a transfer canceled during preflight', async () => {
+    const trigger = vi.fn()
+    const controller = new AbortController()
+    const run = (disposition: string) => downloadBrowserFile(() => '/api/documents/content', {
+      fetcher: async () => new Response(null, { headers: { 'content-disposition': disposition } }),
+      signal: controller.signal, trigger,
+    })
+    expect((await run('inline; filename="attachment.txt"')).ok).toBe(false)
+    const pending = run('attachment')
+    controller.abort()
+    expect((await pending).ok).toBe(false)
+    expect(trigger).not.toHaveBeenCalled()
+  })
+
+  it('waits for export permission before dispatch and drops stale approvals after a document switch', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const authorization = Promise.withResolvers<boolean>()
+    const check = vi.fn(() => authorization.promise)
+    const dispose = bindBrowserExport(check)
+    triggerBrowserDownload('blob:earlier', 'notes.md')
+    expect(check).toHaveBeenCalledWith('notes.md')
+    expect(click).not.toHaveBeenCalled()
+    dispose()
+    authorization.resolve(true)
+    await authorization.promise
+    expect(click).not.toHaveBeenCalled()
+    const unbind = bindBrowserExport(async name => name === 'allowed.csv')
+    try {
+      triggerBrowserDownload('blob:blocked', 'blocked.csv')
+      triggerBrowserDownload('blob:permitted', 'allowed.csv')
+      await Promise.resolve()
+      expect(click).toHaveBeenCalledTimes(1)
+    } finally { unbind() }
+  })
+
   it('runs HEAD preflight and triggers browser download on valid attachment headers', async () => {
     const trigger = vi.fn()
     const fetcher = vi.fn(async () => new Response(null, {
@@ -120,6 +193,15 @@ describe('downloadWorkspaceFile and blob downloads', () => {
   })
 })
 
+it('distinguishes browser handoff from access, missing file and transport failures', () => {
+  expect(browserDownloadNotice({ ok: true })).toBe('download.started')
+  for (const status of [401, 403]) {
+    expect(browserDownloadNotice({ ok: false, status, message: '' })).toBe('download.denied')
+  }
+  expect(browserDownloadNotice({ ok: false, status: 404, message: '' })).toBe('download.missing')
+  expect(browserDownloadNotice({ ok: false, message: '' })).toBe('download.failed')
+})
+
 describe('uploadWorkspaceFile', () => {
   it('posts raw bytes with application/octet-stream and parses 201 JSON metadata', async () => {
     const fetcher = vi.fn(async () => Response.json({ path: 'docs/a.txt', name: 'a.txt', bytes: 5, version: 'v1' }, { status: 201 }))
@@ -131,6 +213,8 @@ describe('uploadWorkspaceFile', () => {
       'api/workspaceFiles.upload?sessionId=sess-1&directory=docs&name=a.txt',
       expect.objectContaining({
         method: 'POST',
+        mode: 'same-origin',
+        redirect: 'error',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/octet-stream' },
         signal,

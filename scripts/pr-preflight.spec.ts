@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { gatesForMode } from './run-gates.ts'
 import { planPrPreflight, runPrPreflight, type PrPreflightReport } from './pr-preflight.ts'
 
 const repository = resolve(import.meta.dirname, '..')
@@ -66,7 +67,7 @@ function fixture(): { root: string; base: string } {
     'scripts/gen-plugin-packages.ts', 'scripts/gen-dependency-catalog.ts', 'scripts/gen-workflow-guest.ts',
     'scripts/gen-doc-graphs.ts', 'scripts/gen-module-graph.ts', 'scripts/run-oxlint.ts',
     'scripts/verify-no-unknown-casts.ts', 'scripts/verify-export-jsdoc.ts', 'scripts/check-workspace-constraints.ts',
-    'scripts/verify-coverage-exclusions.ts', 'scripts/verify-test-honesty.ts',
+    'scripts/verify-coverage-exclusions.ts', 'scripts/verify-test-honesty.ts', 'scripts/verify-release-migrations.ts',
     'scripts/verify-agent-note-format.ts', 'scripts/verify-agent-note-classification.ts',
   ]) {
     write(root, path, "process.stdout.write('mechanical check\\n')\n")
@@ -75,7 +76,7 @@ function fixture(): { root: string; base: string } {
     scenarios: { 'smoke.e2e.ts': 'smoke', 'subject.e2e.ts': 'conversation' }, packages: {}, sharedInputs: {}, fullPrefixes: [], webInfraPrefixes: [],
     smokeScenarios: ['smoke.e2e.ts'], unknown: 'full' })
   write(root, 'apps/web/tests/smoke.e2e.ts', '// smoke\n')
-  write(root, 'apps/web/tests/subject.e2e.ts', "const golden = 'snapshots/subject'\n")
+  write(root, 'apps/web/tests/subject.e2e.ts', "const golden = 'snapshots/subject'; const aria = 'expected/subject/screen.aria.md'\n")
   write(root, 'scripts/translation-pairing.manifest.json', { excluded: [] })
   write(root, 'docs/guide.md', '# Guide\n')
   write(root, 'docs/guide.zh.md', '# 指南\n')
@@ -85,7 +86,8 @@ function fixture(): { root: string; base: string } {
 }
 
 function invoke(root: string, args: string[]) {
-  return spawnSync(process.execPath, [tsx, cli, ...args], { cwd: root, encoding: 'utf8', timeout: 30_000,
+  // The fixture owns the Git state. The CLI imports workspace sources even before a Host build.
+  return spawnSync(process.execPath, [tsx, '--tsconfig', join(repository, 'tsconfig.json'), cli, ...args], { cwd: root, encoding: 'utf8', timeout: 30_000,
     env: { ...process.env }, maxBuffer: 8 * 1024 * 1024 })
 }
 function plan(base: string, root: string): PrPreflightReport {
@@ -96,6 +98,30 @@ function state(root: string): { head: string; index: string; status: string } {
 }
 
 describe('local PR preflight', () => {
+  it('selects one migration check for a deleted SQL file and an untracked replacement', { timeout: 60_000 }, () => {
+    const { root } = fixture()
+    symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+    const old = 'gateway/deploy/postgres/migrations/001_old.sql'
+    write(root, old, 'SELECT 1;\n')
+    const base = commit(root)
+    rmSync(join(root, old))
+    for (const replacement of [false, true]) {
+      if (replacement) write(root, 'gateway/deploy/node-content/migrations/001_new.sql', 'SELECT 2;\n')
+      const { report } = runPrPreflight(['--base', base, '--check'], root)
+      expect(report.diagnostics).toEqual([])
+      expect(report.executedChecks.filter(check => check.id === 'release-migrations')).toHaveLength(1)
+    }
+  })
+
+  it('selects test honesty for the replay corpus without a conventional test suffix', { timeout: 60_000 }, () => {
+    const { root, base } = fixture()
+    symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+    write(root, 'scripts/session-snapshot-corpus.corpus.ts', 'it.skip("case", fn)')
+    const { report } = runPrPreflight(['--base', base, '--check'], root)
+    expect(report.diagnostics).toEqual([])
+    expect(report.executedChecks.map(check => check.id)).toContain('test-honesty')
+  })
+
   it('identifies untracked keyless smoke tests that would land in the provider suite', () => {
     const { root, base } = fixture()
     const path = 'apps/cli/tests/alternate/keyless-smoke.e2e.ts'
@@ -130,9 +156,72 @@ describe('local PR preflight', () => {
     expect(report.scope.paths).toMatchObject({ committed: ['committed-runtime.unknown'], staged: ['staged-runtime.unknown'], unstaged: ['docs/guide.md'], untracked: ['untracked-runtime.unknown'] })
     expect(report.paths).toEqual(['committed-runtime.unknown', 'docs/guide.md', 'staged-runtime.unknown', 'untracked-runtime.unknown'])
     expect(report.runtimeSelection).toMatchObject({ reason: 'full', coverageMode: 'full' })
+    const coverage = report.requiredCommands.find(command => command.id === 'coverage')
+    expect(coverage?.args).toEqual(['run', 'check:ci:coverage'])
+    expect(coverage?.env).toEqual({})
     expect(report.validation).toEqual({ mechanical: 'not-run', productChecks: 'not-run' })
     expect(report.localEvidence.reusable).toBe(false)
     expect(state(root)).toEqual(before)
+  })
+
+  it('feeds the scoped coverage planner the resolved base and only runtime packages', () => {
+    const { root, base: mergeBase } = fixture()
+    const base = git(root, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'divergent base')
+    git(root, 'branch', 'preflight-base', base)
+    write(root, 'packages/util/timeout/src/index.ts', 'export const limit = 1\r\n')
+    for (const name of ['docs/testing', 'packages/util/other/tests/guide']) {
+      write(root, name + '.md', '# Guide\n')
+      write(root, name + '.zh.md', '# 指南\n')
+      write(root, name + '.i18n.yaml', 'fixture record\n')
+    }
+    commit(root)
+    const report = planPrPreflight('refs/heads/preflight-base', root, { DSH_INCREMENTAL_BASE: 'wrong', DSH_SCOPED_PACKAGES: 'wrong' })
+    expect(report.scope.resolved).toMatchObject({ baseSha: base, mergeBaseSha: mergeBase })
+    expect(report.diagnostics).toEqual([])
+    const command = report.requiredCommands.find(item => item.id === 'coverage')
+    expect(command?.args).toEqual(['run', 'check:ci:coverage:scoped'])
+    expect(command?.env.DSH_SCOPED_PACKAGES).toBe('["util/timeout"]')
+    try {
+      vi.stubEnv('npm_execpath', '/fixture/pnpm.cjs')
+      vi.stubEnv('DSH_INCREMENTAL_BASE', undefined)
+      vi.stubEnv('DSH_SCOPED_PACKAGES', command?.env.DSH_SCOPED_PACKAGES)
+      expect(() => gatesForMode('ci-coverage-scoped')).toThrow('DSH_INCREMENTAL_BASE')
+      vi.stubEnv('DSH_INCREMENTAL_BASE', command?.env.DSH_INCREMENTAL_BASE)
+      const gates = gatesForMode('ci-coverage-scoped')
+      expect(gates.find(gate => gate.id === 'coverage')?.args).toContain('packages/util/timeout/tests')
+      expect(gates.find(gate => gate.id === 'coverage-incremental')?.args.at(-1)).toBe(base)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect(existsSync(join(root, '.product-check-ran'))).toBe(false)
+  })
+
+  it('distinguishes uncommitted inputs from committed test-only scoped coverage', () => {
+    const { root, base } = fixture()
+    write(root, 'packages/util/timeout/tests/index.spec.ts', 'export {}\n')
+    const dirty = plan(base, root)
+    expect(dirty.scope.paths.committed).toEqual([])
+    const command = dirty.requiredCommands.find(item => item.id === 'coverage')
+    expect(command?.env).toEqual({ DSH_INCREMENTAL_BASE: base, DSH_SCOPED_PACKAGES: '["util/timeout"]' })
+    expect(command?.reason).toContain('Uncommitted')
+    commit(root)
+    const clean = plan(base, root)
+    expect(clean.runtimeSelection?.changedSourceFiles).toEqual([])
+    const coverage = clean.requiredCommands.find(item => item.id === 'coverage')
+    expect(coverage?.env).toEqual({ DSH_INCREMENTAL_BASE: base, DSH_SCOPED_PACKAGES: '["util/timeout"]' })
+    expect(coverage?.reason).toContain('base...HEAD')
+    expect(coverage?.reason).not.toContain('Uncommitted')
+    expect(clean.validation.productChecks).toBe('not-run')
+
+    const source = 'packages/util/brand/src/index.ts'
+    write(root, source, 'export const brand = 1\n')
+    git(root, 'add', source)
+    write(root, source, 'export const brand = 2\n')
+    const mixed = plan(base, root)
+    expect(mixed.scope.paths).toMatchObject({ staged: [source], unstaged: [source] })
+    const selected = mixed.requiredCommands.find(item => item.id === 'coverage')
+    expect(selected?.reason).toContain('Uncommitted')
+    expect(selected?.env.DSH_SCOPED_PACKAGES).toBe('["util/brand","util/timeout"]')
   })
 
   it('keeps documentation-only paths narrow and reports complete named pairs', () => {
@@ -188,6 +277,32 @@ describe('local PR preflight', () => {
       expect.objectContaining({ code: 'missing-entry', path: 'scripts/verify-translation-pairing.ts' }),
     ]))
     expect(existsSync(join(root, '.product-check-ran'))).toBe(false)
+  })
+
+  it('keeps browser-only expectations out of the consumer plan until runtime inputs change', () => {
+    const { root, base } = fixture()
+    write(root, 'apps/web/tests/expected/subject/screen.aria.md', 'changed\n')
+    const report = plan(base, root)
+    expect(report.runtimeSelection).toMatchObject({ runExpensive: false, snapshotMode: 'focused' })
+    const web = report.requiredCommands.find(command => command.id === 'web')
+    expect(JSON.parse(web?.env.DSH_WEB_SCENARIOS ?? 'null')).toEqual(['smoke.e2e.ts', 'subject.e2e.ts'])
+    expect(report.requiredCommands.map(command => command.id)).not.toContain('consumers')
+    write(root, 'apps/web/src/main.ts', 'export {}\n')
+    const runtime = plan(base, root)
+    expect(runtime.runtimeSelection?.runExpensive).toBe(true)
+    expect(runtime.requiredCommands.map(command => command.id)).toContain('consumers')
+  })
+
+  it('prints the literal Web expectation path and its owner in a real Git summary', { timeout: 30_000 }, () => {
+    const { root, base } = fixture()
+    const file = 'apps/web/tests/expected/subject/中文.aria.md'
+    git(root, 'config', 'core.quotePath', 'true')
+    write(root, file, 'updated\n')
+    commit(root)
+    const result = execFileSync(process.execPath, [tsx, resolve(import.meta.dirname, 'summarize-expected-changes.ts'), '--base', base], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' },
+    })
+    expect(result).toContain(`| ${file} | subject.e2e.ts |`)
   })
 
   it('uses exact browser owners and smoke scenarios from the shared selector', () => {

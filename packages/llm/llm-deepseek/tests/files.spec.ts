@@ -130,7 +130,7 @@ describe('Messages Files requests', () => {
     expect(h.readImageRequest).toHaveBeenCalledTimes(1)
     expect(h.ensureUploaded).toHaveBeenCalledWith(
       expect.anything(), { baseURL: 'https://gateway.example/custom', headers: { 'x-api-key': 'test-key' } },
-      expect.anything(), expect.any(AbortSignal), expect.any(Object),
+      expect.anything(), expect.any(AbortSignal), expect.any(Object), undefined,
     )
     const [url, init] = fetchImpl.mock.calls[0]!
     expect(url).toBe('https://gateway.example/custom/v1/messages')

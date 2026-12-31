@@ -29,7 +29,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import { AgentPresetLabel } from './AgentPresetLabel.tsx'
 import type { AgentPresetLabelInjected } from './AgentPresetLabel.tsx'
-import { CreatePluginMenuItem } from './CreatePluginMenuItem.tsx'
+import { CreatePluginMenuItem, PluginFromChat } from './CreatePluginMenuItem.tsx'
 import type { CreatePluginMenuItemInjected } from './CreatePluginMenuItem.tsx'
 import { AgentPresetRow } from './AgentPresetRow.tsx'
 import type { AgentPresetRowInjected } from './AgentPresetRow.tsx'
@@ -58,6 +58,49 @@ export { presetDisplayText } from '@deepseek-ai/dsh-agent-preset-registry/displa
 export type { PresetDisplaySource, PresetDisplayText } from '@deepseek-ai/dsh-agent-preset-registry/display'
 
 type Presets = ClientRemote['agentPresets']
+
+/** A new root uses its own preset and permissions. Only its authorized mention enters the unsent draft. */
+async function pluginDraftFromChat(ctx: ClientContext, source: SessionId, lifetime: AbortSignal): Promise<void | 'unavailable'> {
+  const { sessions, workspaces } = ctx
+  const row = sessions.list.getSnapshot().byId[source]
+  const unavailable = () => new Error(ctx.locale.bind('settings.agentPreset')('pluginDraftFailed'))
+  if (!row || row.blank || row.origin === 'subagent' || row.executionRestriction) throw unavailable()
+  const workspace = workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(source))
+  const runtimeTarget = sessions.runtimeIdentityFor?.(source) ?? row.runtime
+  if (!runtimeTarget || !sessions.usingRuntime || !workspaces.createRuntimeSession) throw unavailable()
+  const project = runtimeTarget.kind === 'project' || row.projectId !== undefined || row.visibility !== undefined
+  const options = { agentPreset: 'cordis', ...project && { visibility: 'private' as const } }
+  const navigation = sessions.beginNavigation()
+  const signal = AbortSignal.any([navigation, lifetime])
+  const create = workspaces.createRuntimeSession.bind(workspaces)
+  try {
+    return await sessions.usingRuntime(runtimeTarget, signal, async (active) => {
+      const roster = await ctx.remote.$forTarget(sessions.runtimeTargetFor?.(source)).agentPresets.list()
+      active.throwIfAborted()
+      if (!roster.ok) throw unavailable()
+      if (!roster.value.modeSelectionEnabled || !roster.value.presets.some(item => item.id === 'cordis')) return 'unavailable'
+      const target = await create(runtimeTarget, workspace?.workspaceId, active, undefined, options)
+      active.throwIfAborted()
+      await sessions.using(target, { source: 'controllerOperation', signal: active }, async ({ binding }) => {
+        const citation = await ctx.bail('conversation/reference-session', { source, target, signal: active })
+        active.throwIfAborted()
+        const destination = sessions.list.getSnapshot().byId[target]
+        if (!citation || !destination?.blank || destination.agentPreset !== 'cordis'
+          || destination.visibility === 'project') throw unavailable()
+        const input = ctx.conversation.input.for(binding.ctx)
+        if (input.state.getSnapshot().draft) throw unavailable()
+        const { label, mention } = citation
+        input.setDraft(ctx.locale.bind('settings.agentPreset')('pluginDraftPrompt'))
+        if (!input.insertReference({
+          source: 'reference', appearance: 'session', label, ref: mention, clipboardText: mention,
+        }, { start: 0, end: 0, draftRev: input.state.getSnapshot().draftRev })) throw unavailable()
+        ctx.uiWorkspace.openSession(target)
+      })
+    })
+  } finally {
+    sessions.finishNavigation(navigation)
+  }
+}
 
 /** The provider stays stable across reads although Cordis traces each call through its owning Session. */
 function rosterSource(value: Presets | undefined): Presets | undefined {
@@ -167,6 +210,14 @@ export function apply(ctx: ClientContext): void {
   // staged choice belongs to the flow rather than to any one session.
   ctx.inject(['slots', 'conversation', 'sessions', 'workspaces'], (scope: ClientContext) => {
     const sessions = scope.sessions
+    scope.inject(['uiWorkspace', 'remote.sessionReferenceResolver', 'pluginNavigation'], (draft) => {
+      const lifetime = new AbortController()
+      draft.effect(() => () => { lifetime.abort() }, 'ui-agent-preset: reference lifetime')
+      draft.slots.inject('sidebar.workspaces.session.menu.item', () => draft.slots.register({
+        name: 'sidebar.workspaces.session.menu.item', id: 'plugin-from-chat', order: 325, locale: 'settings.agentPreset',
+        inject: () => ({ createDraft: (id: SessionId) => pluginDraftFromChat(draft, id, lifetime.signal) }),
+      }, PluginFromChat))
+    })
     const seat = new AgentPresetSeatController(scope.remote, (): SeatSessionSummary | undefined => {
       const state = (sessions.currentScopeList ?? sessions.list).getSnapshot()
       const summary = state.current === undefined ? undefined : state.byId[state.current]

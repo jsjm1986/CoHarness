@@ -14,20 +14,48 @@ import org.json.JSONObject;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Exercises the ordinary variant's notification Intent on a real Android runtime. */
 @RunWith(AndroidJUnit4.class)
 public class NativePushBridgeTest {
+    private static final String TEST_ORIGIN = "http://127.0.0.1:38761";
+    private String deviceId;
+
+    @org.junit.Before
+    public void selectTestGateway() {
+        ServerStore store = new ServerStore(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        store.setActive(TEST_ORIGIN);
+        deviceId = store.pushDeviceId(TEST_ORIGIN);
+        assertNotNull(deviceId);
+    }
+
+    @Test
+    public void previousServerNotificationCannotOpenAfterSwitch() throws Exception {
+        android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        ServerStore store = new ServerStore(context);
+        NotificationMessage message = notification("opened-session", "43");
+        assertNotNull(CoHarnessPushReceiver.launchIntent(context, message));
+        store.setActive("https://second.example.org");
+        assertNull(store.pushOrigin(deviceId));
+        assertNull(CoHarnessPushReceiver.launchIntent(context, message));
+        assertNull(store.pushDeviceId(TEST_ORIGIN));
+        store.setActive(TEST_ORIGIN);
+        assertNull(store.pushOrigin(deviceId));
+    }
+
     @Test
     public void realActivityDeliversLaunchIntentThroughTheWebViewBridge() throws Exception {
         String session = UUID.randomUUID().toString();
-        Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), MainActivity.class)
-            .putExtra(NativePushStatusPlugin.EXTRA_SESSION_ID, session)
-            .putExtra(NativePushStatusPlugin.EXTRA_RUNTIME_ID, "a1b2c3d4-e5f6-7890-abcd-ef1234567890")
-            .putExtra(NativePushStatusPlugin.EXTRA_EVENT_SEQ, "42");
+        android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        NotificationMessage message = notification(session, "42");
+        message.notificationExtras = new JSONObject(message.notificationExtras)
+            .put("runtimeId", "a1b2c3d4-e5f6-7890-abcd-ef1234567890").toString();
+        Intent intent = CoHarnessPushReceiver.launchIntent(context, message);
+        assertNotNull(intent);
+        assertEquals(MainActivity.class.getName(), intent.getComponent().getClassName());
         try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(intent)) {
             long deadline = SystemClock.elapsedRealtime() + 20_000;
             JSONObject observed = null;
@@ -144,9 +172,10 @@ public class NativePushBridgeTest {
         return captured;
     }
 
-    private static NotificationMessage notification(String sessionId, String eventSeq) throws Exception {
+    private NotificationMessage notification(String sessionId, String eventSeq) throws Exception {
         NotificationMessage message = new NotificationMessage();
         message.notificationExtras = new JSONObject()
+            .put("pushDeviceId", deviceId)
             .put("sessionId", sessionId)
             .put("runtimeId", UUID.randomUUID().toString())
             .put("eventSeq", eventSeq)
@@ -157,8 +186,8 @@ public class NativePushBridgeTest {
     @Test
     public void arrivalReportsThroughTheReceiptSink() throws Exception {
         assertTrue("diagnostic APKs cannot supply native proof", BuildConfig.NATIVE_PUSH_ENABLED);
-        List<JSONObject> captured = new ArrayList<>();
-        PushReceiptReporter.setSink(captured::add);
+        List<JSONObject> captured = new CopyOnWriteArrayList<>();
+        PushReceiptReporter.setSink((origin, payload) -> { if (TEST_ORIGIN.equals(origin)) captured.add(payload); });
         PushReceiptReporter.setRegistrationIdLookup(context -> "test-jpush-registration");
         try {
             new CoHarnessPushReceiver().onNotifyMessageArrived(
@@ -180,8 +209,8 @@ public class NativePushBridgeTest {
 
     @Test
     public void openedReportsThroughTheReceiptSink() throws Exception {
-        List<JSONObject> captured = new ArrayList<>();
-        PushReceiptReporter.setSink(captured::add);
+        List<JSONObject> captured = new CopyOnWriteArrayList<>();
+        PushReceiptReporter.setSink((origin, payload) -> { if (TEST_ORIGIN.equals(origin)) captured.add(payload); });
         PushReceiptReporter.setRegistrationIdLookup(context -> "test-jpush-registration");
         try {
             PushReceiptReporter.reportMessage(
@@ -203,14 +232,14 @@ public class NativePushBridgeTest {
         String endpoint = "https://ntfy.example.com/upTESTTOKEN";
         context.getSharedPreferences(CoHarnessPushService.UP_PREFERENCES, android.content.Context.MODE_PRIVATE)
             .edit().putString(CoHarnessPushService.UP_ENDPOINT, endpoint).apply();
-        List<JSONObject> captured = new ArrayList<>();
-        PushReceiptReporter.setSink(captured::add);
+        List<JSONObject> captured = new CopyOnWriteArrayList<>();
+        PushReceiptReporter.setSink((origin, payload) -> { if (TEST_ORIGIN.equals(origin)) captured.add(payload); });
         try {
             String runtimeId = UUID.randomUUID().toString();
             CoHarnessPushService.handleUpMessage(context, new JSONObject()
                 .put("title", "AI 回复完成").put("body", "点击查看回复")
                 .put("sessionId", "up-arrival-session").put("runtimeId", runtimeId)
-                .put("eventSeq", "77").toString());
+                .put("pushDeviceId", deviceId).put("eventSeq", "77").toString());
             List<JSONObject> receipts = awaitReceipt(captured);
             assertEquals(1, receipts.size());
             JSONObject payload = receipts.get(0);
@@ -240,10 +269,11 @@ public class NativePushBridgeTest {
         String endpoint = "https://ntfy.example.com/upTESTTOKEN";
         context.getSharedPreferences(CoHarnessPushService.UP_PREFERENCES, android.content.Context.MODE_PRIVATE)
             .edit().putString(CoHarnessPushService.UP_ENDPOINT, endpoint).apply();
-        List<JSONObject> captured = new ArrayList<>();
-        PushReceiptReporter.setSink(captured::add);
+        List<JSONObject> captured = new CopyOnWriteArrayList<>();
+        PushReceiptReporter.setSink((origin, payload) -> { if (TEST_ORIGIN.equals(origin)) captured.add(payload); });
         try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(
             new Intent(context, MainActivity.class)
+                .putExtra(NativePushStatusPlugin.EXTRA_PUSH_DEVICE, deviceId)
                 .putExtra(NativePushStatusPlugin.EXTRA_SESSION_ID, "up-opened-session")
                 .putExtra(NativePushStatusPlugin.EXTRA_RUNTIME_ID, "a1b2c3d4-e5f6-7890-abcd-ef1234567890")
                 .putExtra(NativePushStatusPlugin.EXTRA_EVENT_SEQ, "88")
@@ -280,14 +310,14 @@ public class NativePushBridgeTest {
                 else SystemClock.sleep(100);
             }
             assertNotNull("distributor must issue an endpoint", endpoint);
-            List<JSONObject> captured = new ArrayList<>();
-            PushReceiptReporter.setSink(captured::add);
+            List<JSONObject> captured = new CopyOnWriteArrayList<>();
+            PushReceiptReporter.setSink((origin, payload) -> { if (TEST_ORIGIN.equals(origin)) captured.add(payload); });
             try {
                 String runtimeId = UUID.randomUUID().toString();
                 String payload = new JSONObject()
                     .put("title", "AI 回复完成").put("body", "点击查看回复")
                     .put("sessionId", "up-e2e-session").put("runtimeId", runtimeId)
-                    .put("eventSeq", "99").toString();
+                    .put("pushDeviceId", deviceId).put("eventSeq", "99").toString();
                 String deliveryEndpoint = endpoint;
                 Exception[] postFailure = new Exception[1];
                 Thread poster = new Thread(() -> {
@@ -327,8 +357,8 @@ public class NativePushBridgeTest {
 
     @Test
     public void malformedExtrasAndBadSequencesReportNothing() throws Exception {
-        List<JSONObject> captured = new ArrayList<>();
-        PushReceiptReporter.setSink(captured::add);
+        List<JSONObject> captured = new CopyOnWriteArrayList<>();
+        PushReceiptReporter.setSink((origin, payload) -> { if (TEST_ORIGIN.equals(origin)) captured.add(payload); });
         try {
             android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
             NotificationMessage malformed = new NotificationMessage();

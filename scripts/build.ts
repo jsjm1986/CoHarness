@@ -4,9 +4,8 @@
  * `--scope artifacts` emits every artifact and binds the client outputs to their public environment;
  * `--scope check` type-checks only the Host and Client aggregate programs against the package
  * declarations already on disk; the default runs both step sets as one dependency graph, so the
- * aggregate checks overlap the remaining artifact steps. `--scope typecheck` (`pnpm run typecheck`)
- * type-checks every package project and both aggregate programs; beside Host compilation it writes
- * the Typert declarations that Client compilation imports, without bundling.
+ * aggregate checks overlap the remaining artifact steps. `--scope typecheck` checks the package projects and
+ * aggregates. Like `pnpm run typecheck`, it bundles Host to generate Typert declarations for Client.
  */
 
 import { rmSync } from 'node:fs'
@@ -75,12 +74,11 @@ export function parseBuildArguments(args: readonly string[]): BuildArguments {
 
 /**
  * Construct the build steps of one scope as a gate dependency graph.
- * Artifact steps keep the serial order native, Host compilation, Host bundle (Typert),
- * Desktop bundle, Client compilation, Client bundle, then Web. The typecheck scope runs Host
- * compilation beside the bundle-free Typert pass, which reads only source, and then Client
- * compilation, which needs both outputs; it writes no bundle. In the complete and typecheck
- * scopes each aggregate check waits only for its own face's package compilation; alone, the
- * checks have no predecessors and read whatever declarations already exist. The typecheck scope
+ * Artifact steps run in order from the native addon through Host compilation and bundling,
+ * Client compilation and bundling, then Web. The typecheck scope follows the same Host and
+ * Client dependency through Client compilation, without native, Client bundle or Web steps.
+ * In complete and typecheck scopes each aggregate waits only for its own package compilation.
+ * Standalone checks read existing declarations without prerequisites. The typecheck scope
  * checks aggregates in build mode, which skips a program whose tsbuildinfo is current; the other
  * scopes use project mode, which compiles no reference.
  * @param root - Repository root containing the compiler and bundle configurations.

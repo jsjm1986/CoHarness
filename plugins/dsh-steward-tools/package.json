@@ -20,6 +20,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-execution-authority": "*",
     "@deepseek-ai/dsh-gateway-runtime": "*",
     "@deepseek-ai/dsh-session": "*",
     "@deepseek-ai/dsh-system-prompt": "*",
@@ -28,6 +29,14 @@
     "@deepseek-ai/dsh-user-approval": "*"
   },
   "devDependencies": {
+    "@deepseek-ai/cordis": "file:../../vendor/cordis",
+    "@deepseek-ai/dsh-execution-authority": "file:../../packages/context/execution-authority",
+    "@deepseek-ai/dsh-gateway-runtime": "file:../../packages/context/gateway-runtime",
+    "@deepseek-ai/dsh-session": "file:../../packages/core/session",
+    "@deepseek-ai/dsh-system-prompt": "file:../../packages/core/system-prompt",
+    "@deepseek-ai/dsh-tool-executor-native": "file:../../packages/core/tool-executor-native",
+    "@deepseek-ai/dsh-tools": "file:../../packages/core/tools",
+    "@deepseek-ai/dsh-user-approval": "file:../../packages/interaction/user-approval",
     "@types/node": "^22.20.0",
     "tsx": "^4.22.4",
     "typescript": "^5.9.2",

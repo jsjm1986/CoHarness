@@ -42,7 +42,7 @@ it.skipIf(process.platform === 'win32')('joins a pressure helper that ignores SI
   Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
   const published: unknown[] = [], failed: unknown[] = []
   const sampler = new NodeResourcePressure({ sampleMs: 2000, staleMs: 10_000, cpuTarget: 0.85,
-    eventLoopTargetMs: 100, linuxMemoryReserveRatio: 0.1 }, async sample => { published.push(sample) }, error => { failed.push(error) }, () => true)
+    eventLoopTargetMs: 100, linuxMemoryReserveRatio: 0.1 }, async sample => { published.push(sample) }, error => { failed.push(error) }, () => 0n)
   let marker: { url: string; token: string } | undefined, closing: Promise<void> | undefined, timer: NodeJS.Timeout | undefined
   sampler.start()
   try {

@@ -158,7 +158,7 @@
   border-inline-end: 0;
 }
 
-/* One line of controls, never wrapped; the fold rules after `.tool` move controls into the More menu as it narrows. */
+/* Fold secondary controls into More before allowing a second line. */
 .toolbarMain {
   display: flex;
   flex: 1;
@@ -321,9 +321,13 @@
   display: none;
 }
 
-/* With every control folded, the file list entry shortens its label before the row overflows. */
+/* At the deepest fold, keep the file menu and the review lens independently reachable. */
+.toolbarMain[data-fold='3'] {
+  flex-wrap: wrap;
+}
+
 .toolbarMain[data-fold='3'] .filesSlot {
-  flex-shrink: 1;
+  max-width: 100%;
 }
 
 .toolbarMain:is([data-fold='1'], [data-fold='2'], [data-fold='3']) .more {

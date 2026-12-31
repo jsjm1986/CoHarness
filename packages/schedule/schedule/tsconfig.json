@@ -21,6 +21,15 @@
       "path": "../../util/brand"
     },
     {
+      "path": "../../context/execution-authority"
+    },
+    {
+      "path": "../../context/resource-budget"
+    },
+    {
+      "path": "../../jobs/jobs"
+    },
+    {
       "path": "../../llm/llm"
     },
     {

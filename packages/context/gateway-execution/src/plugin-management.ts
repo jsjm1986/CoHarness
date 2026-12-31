@@ -35,6 +35,8 @@ const protectedModules = new Set([
   '@deepseek-ai/dsh-steward-tools',
   '@deepseek-ai/dsh-archive-gateway',
   '@deepseek-ai/dsh-project-questions-gateway',
+  '@deepseek-ai/dsh-browser-profile-gateway',
+  '@deepseek-ai/dsh-tool-browser-profile',
 ])
 
 /** Admit the effective on-disk project profile before hot reload can import or stop a plugin.

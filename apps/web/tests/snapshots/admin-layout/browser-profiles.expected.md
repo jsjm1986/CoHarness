@@ -1,0 +1,36 @@
+- table:
+  - rowgroup:
+    - row "身份名称 作用域 / 来源 独立指纹摘要 占用与排队 操作":
+      - columnheader "身份名称"
+      - columnheader "作用域 / 来源"
+      - columnheader "独立指纹摘要"
+      - columnheader "占用与排队"
+      - columnheader "操作"
+  - rowgroup:
+    - row "身份名称 LongOrganizationProfileLongOrganizationProfileLongOrganizationProfileLongOrganizationProfile collaboration.example.org 作用域 / 来源 组织 隔离托管 L1 Chrome 轻量 独立指纹摘要 linux · Chrome 140 · zh-CN · Asia/Shanghai 1280×720@1x · 8c/8G · direct 占用与排队 空闲 排队 1 人 管理详情":
+      - cell "身份名称 LongOrganizationProfileLongOrganizationProfileLongOrganizationProfileLongOrganizationProfile collaboration.example.org"
+      - cell "作用域 / 来源 组织 隔离托管 L1 Chrome 轻量"
+      - cell "独立指纹摘要 linux · Chrome 140 · zh-CN · Asia/Shanghai 1280×720@1x · 8c/8G · direct"
+      - cell "占用与排队 空闲 排队 1 人"
+      - cell "管理详情":
+        - button "管理详情"
+- status: 已复制明文指纹 JSON
+- alert: 复制失败，请检查浏览器的剪贴板权限后重试
+- alert: 项目目录加载失败，已暂停新增用户和项目授权
+- button "重试项目目录"
+- combobox "选择项目" [disabled]:
+  - option "暂无可选项目" [selected]
+- text: 空闲自动释放
+- textbox "空闲自动释放": 1:30
+- text: 1 至 1440 分钟。可输入分钟或分:秒，例如 1.5 或 1:30。
+- alert: 请输入范围内的时长，精确到整秒。
+- text: 草稿代理（临时体检）
+- button "体检出口 IP 与机房风险"
+- button "一键按出口地区对齐时区与语言"
+- status: 未知 ASN 类型 192.0.2.77 · FR · —
+- status: 已应用出口地区建议，保存后生效
+- text: 草稿代理（临时体检）
+- button "体检出口 IP 与机房风险"
+- textbox "独立代理地址（可选，支持 http/https/socks5）":
+  - /placeholder: http://user:pass@proxy.example:8080
+  - text: http://new.invalid:8080

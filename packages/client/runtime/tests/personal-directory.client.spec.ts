@@ -91,12 +91,12 @@ it('computer creation attaches the exact foreign Workspace even when Host worksp
       f.workspaces.runtimeForWorkspace(item.workspaceId)?.runtimeId === target(2).runtimeId)!
     f.remoteApi.onCreate = async () => ok({ sessionId: raw })
     const id = await f.sessions.usingRuntime(target(2), new AbortController().signal, async (signal) => {
-      const created = await f.workspaces.createRuntimeSession(target(2), foreign.workspaceId, signal)
+      const created = await f.workspaces.createRuntimeSession(target(2), foreign.workspaceId, signal, undefined, { agentPreset: 'cordis' })
       expect(f.sessions.list.getSnapshot().byId[created]?.workspaceId).toBe(foreign.workspaceId)
       return created
     })
     expect(id).toBe(clientSessionKey(target(2), raw))
-    expect(f.remoteApi.callsOf('session.create')).toEqual([{ workspaceId: workspace.workspaceId }])
+    expect(f.remoteApi.callsOf('session.create')).toEqual([{ workspaceId: workspace.workspaceId, agentPreset: 'cordis' }])
     expect(f.api.callsOf('session.create')).toEqual([])
     await expect(f.workspaces.createRuntimeSession(target(3), foreign.workspaceId)).rejects.toThrow('another Runtime')
     expect(f.remoteApi.callsOf('session.create')).toHaveLength(1)

@@ -156,6 +156,10 @@ export async function gatewayControlSaturationTranscript(databaseUrl: string): P
 
     deployed = startGateway({ ...env, HGW_TEST_STREAM_PORT: String(port) })
     const entry = await deployed.ready
+    const startup = await pool.query(
+      `SELECT last_heartbeat_at IS NOT NULL AS reported FROM harness.compute_nodes
+        WHERE organization_id=$1 AND id=$2`, [context.organizationId, context.nodeId])
+    expect(startup.rows).toEqual([{ reported: true }])
     const fetchDeadline = (path: string, init?: RequestInit) => fetch(entry + path, {
       ...init, signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(8000)]),
     })

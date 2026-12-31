@@ -49,6 +49,7 @@ Environment=HGW_BOOTSTRAP_ADMIN_PASSWORD_FILE=/srv/harness/gateway-data/bootstra
 # (for example in a root-readable EnvironmentFile with mode 0600):
 # Environment=HGW_JPUSH_APP_KEY=<jpush-app-key>
 # Environment=HGW_JPUSH_MASTER_SECRET=<jpush-master-secret>
+ExecStartPre=/usr/local/libexec/harness-gateway/verify-installed.sh
 ExecStart=/usr/local/bin/node lib/index.js
 Restart=always
 RestartSec=3

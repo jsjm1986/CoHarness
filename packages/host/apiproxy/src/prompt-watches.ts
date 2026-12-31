@@ -1,6 +1,6 @@
 /** Progress of recently delivered chat tasks, scoped to resident Sessions. */
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PromptProgress, RpcId } from './api/index.ts'
 
@@ -13,16 +13,35 @@ interface Task {
 
 type Pending = ReadonlyMap<RpcId, { sessionId: SessionId; userId?: number }>
 
+function operator({ source }: UserMessage): number | undefined | false {
+  return source.kind === 'user' && 'rpcId' in source && !source.rpcId.startsWith('thread-message-NEW_TASK-')
+    ? source.participant?.userId : false
+}
+
 /** No transcript, approval payload or background polling is retained. */
 export class PromptWatches {
   private readonly tasks = new WeakMap<Session, Map<string, Task>>()
+  private readonly operators = new WeakMap<Session, number | undefined | false>()
   private readonly subscribers = new Map<SessionId, Set<() => void>>()
 
   constructor(private readonly approvals: Pending, private readonly questions: Pending, private readonly lifetime: AbortSignal) {}
 
+  /**
+   * Interrupt a wait only while the same sender owns the whole turn. Incoming tasks own separate turns.
+   * @param session - recipient under its admission lock.
+   * @param pending - unclaimed inputs for the next step.
+   * @param actor - verified sender, omitted for a personal owner.
+   * @returns whether this turn can process the result at its next step.
+   */
+  canSteerResult(session: Session, pending: readonly UserMessage[], actor: number | undefined): boolean {
+    return this.operators.has(session) && this.operators.get(session) === actor
+      && pending.every(input => input.source.kind !== 'user' || operator(input) === actor)
+  }
+
   private enqueue(session: Session, key: string, input: MessageId, seq: number): void {
     const tasks = this.tasks.get(session) ?? new Map<string, Task>()
-    if (tasks.has(key)) return
+    const previous = tasks.get(key)
+    if (previous && (previous.status !== 'interrupted' || previous.input === input)) return
     tasks.set(key, { input, confirmed: false, status: 'queued', seq })
     this.tasks.set(session, tasks)
     // Keep at most one wait_threads window of recent receipts per target.
@@ -51,6 +70,7 @@ export class PromptWatches {
    * @param event - committed Session event.
    */
   accept(session: Session, event: SessionEvent): void {
+    if (event.type === 'turn/start' || event.type === 'turn/end') this.operators.delete(session)
     if (event.type === 'agent/inbox/spliced') {
       for (const { id, source } of event.data.inserted) {
         if (source.kind === 'user' && 'admission' in source
@@ -60,7 +80,10 @@ export class PromptWatches {
     }
     if (event.type === 'user/message') {
       const { source } = event.data
-      if (source.kind !== 'user' || !('admission' in source)) return
+      if (source.kind !== 'user') return
+      const actor = operator(event.data)
+      this.operators.set(session, this.operators.has(session) && this.operators.get(session) !== actor ? false : actor)
+      if (!('admission' in source)) return
       const task = this.tasks.get(session)?.get(source.admission.key)
       if (!task || task.status !== 'queued') return
       task.status = 'running'
@@ -79,9 +102,9 @@ export class PromptWatches {
   }
 
   /**
-   * Resolve a task removed from the inbox before consumption without waking unrelated queued tasks.
+   * Resolve tasks removed before their user message was recorded, including an aborted claim.
    * @param session - recipient.
-   * @param items - current inbox after a cancellation.
+   * @param items - current inbox after a cancellation or turn abort.
    */
   cancelMissing(session: Session, items: readonly { id: MessageId }[]): void {
     const tasks = this.tasks.get(session)
@@ -99,6 +122,7 @@ export class PromptWatches {
    * @param session - Session leaving the store.
    */
   remove(session: Session): void {
+    this.operators.delete(session)
     if (this.tasks.delete(session)) this.notify(session.id)
   }
 

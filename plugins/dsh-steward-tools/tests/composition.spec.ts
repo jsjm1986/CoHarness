@@ -45,11 +45,26 @@ describe('dsh-steward-tools composition', () => {
     })
   })
 
+  it('refuses diagnostics without a verified execution before Gateway dispatch', async () => {
+    const { ctx, request } = await setup()
+    const { results } = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: ToolCallId('no-scope'), name: 'steward_diagnostics', arguments: '{}' }],
+      signal: new AbortController().signal,
+    })
+    expect(results[0]!.result.isError).toBe(true)
+    expect(JSON.stringify(results[0]!.result)).toContain('需要已验证的运维对话')
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('registers the steward channel section and the audited SQL tool', async () => {
     const { ctx } = await setup()
     const prompt = renderPrompt(await ctx.systemPrompt.assemble())
     expect(prompt).toContain('resident maintenance channel')
     expect(prompt).toContain('steward_query')
+    expect(prompt).toContain('steward_diagnostics')
+    expect(prompt).toContain('lastCompleted')
+    expect(prompt).toContain('Diagnosis is read-only')
+    expect(prompt).not.toContain('release a hold')
     expect(ctx.tools.schemas().map(schema => schema.name)).toContain('steward_query')
   })
 
@@ -75,5 +90,6 @@ describe('dsh-steward-tools composition', () => {
     await fiber.dispose()
     expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('resident maintenance channel')
     expect(ctx.tools.schemas().map(schema => schema.name)).not.toContain('steward_query')
+    expect(ctx.tools.schemas().map(schema => schema.name)).not.toContain('steward_diagnostics')
   })
 })

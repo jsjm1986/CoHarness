@@ -89,6 +89,7 @@ const inputState: InputState = {
  *  the composed props type mandates delivery of the rest (framework hooks are
  *  plain stubs per the client testing discipline). */
 const kitBase: Omit<QuestionComposerProps, 'matched' | 'useStore' | 'useQuestionCard' | 'actions'> = {
+  resolveText: text => text.zh ?? text.en,
   appendToDraft: () => false,
   renderSlot: () => null,
   SessionProvider: () => null,
@@ -174,6 +175,71 @@ function wait(questions: PendingQuestion['questions'] = QUESTIONS, deadline?: nu
 const answerBatch = (answers: object[]) => ({ answers })
 
 describe('QuestionComposer', () => {
+  const grant = {
+    id: 'extend', question: 'Continue?', detail: 'One task',
+    options: [{ label: 'stop' }, { label: 'continue (Recommended)' }, { label: 'persist' }],
+    intent: {
+      kind: 'approval' as const, reject: 'stop', approve: 'continue (Recommended)', always: 'persist',
+      display: {
+        question: { en: 'Continue with Build?', zh: '继续与构建对话协作吗？' },
+        detail: { en: 'One task only.', zh: '限本次任务。' },
+        approve: { en: 'Continue', zh: '继续' },
+      },
+    },
+  }
+
+  it('switches a choice heading without formatting the preview or preselecting a recipient', () => {
+    const { carrier } = wait([{
+      id: 'target', question: 'Choose a chat', displayQuestion: { en: 'Choose a chat', zh: '选择对话' },
+      detail: '**Hello**', options: [{ label: 'Release · “Build”' }],
+    }])
+    const view = render(<QuestionComposer matched={carrier} {...kit} />)
+    expect(screen.getByText('选择对话')).toBeTruthy()
+    expect(screen.getByText('**Hello**')).toBeTruthy()
+    expect(screen.getByRole('radio').getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(screen.getByRole('radio'))
+    view.rerender(<QuestionComposer matched={carrier} {...kit} t={seatOver(en, commonEn)} resolveText={text => text.en} />)
+    expect(screen.getByText('Choose a chat')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: /Build/ }).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('switches approval copy in place and submits the original action label', () => {
+    const { carrier, answer } = wait([grant])
+    const view = render(<QuestionComposer matched={carrier} {...kit} />)
+    expect(screen.getByText('限本次任务。')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: '始终允许' })).toBeTruthy()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.getByRole('button', { name: '提交' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: '继续' }))
+    view.rerender(<QuestionComposer matched={carrier} {...kit} t={seatOver(en, commonEn)} resolveText={text => text.en} />)
+    expect(screen.getByRole('heading', { name: 'Continue with Build?' })).toBeTruthy()
+    expect(screen.getByText('One task only.')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Continue', checked: true })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Decline' })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Always allow' })).toBeTruthy()
+    expect(answer).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    expect(answer).toHaveBeenCalledExactlyOnceWith(answerBatch([{ id: grant.id, selected: [grant.intent.approve] }]))
+  })
+
+  it('keeps literal approval text when no translations are supplied and drops withdrawn choices', () => {
+    const item = { ...grant, intent: { kind: 'approval' as const, reject: 'stop', approve: 'continue (Recommended)' },
+      options: grant.options.slice(0, 2) }
+    const carrier = new PendingQuestion(SID, [item])
+    const controller = new AbortController()
+    const request = createWaterfallRequest(undefined, controller.signal,
+      (channel, withdrawn) => { carrier.detachWaterfall(channel, withdrawn) })
+    void request.result.catch(() => {})
+    carrier.attachWaterfall(request.channel)
+    const view = render(<QuestionComposer matched={carrier} {...kit} />)
+    expect(screen.getByText('Continue?')).toBeTruthy()
+    expect(screen.getByText('One task')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: item.intent.approve }))
+    act(() => { controller.abort(); carrier.close() })
+    view.unmount()
+    expect(kit.appendToDraft).not.toHaveBeenCalled()
+  })
+
   it('recovers unsent responses once after the Host withdraws a question shown in two places', () => {
     const carrier = new PendingQuestion(SID, QUESTIONS)
     const controller = new AbortController()

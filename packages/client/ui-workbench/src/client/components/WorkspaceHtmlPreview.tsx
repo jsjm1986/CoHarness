@@ -67,7 +67,9 @@ function HtmlFrame({ data, read, request, lifetime, renderHtml, t, onFrameUrl }:
  * @param props - preview metadata/callbacks, authorized complete-file reader, and localized actions.
  * @returns source changes, failures, and the isolated HTML document.
  */
-export function WorkspaceHtmlPreview({ request, resource, read, htmlT, renderHtml, close, onDownload, onSaveToDocuments, labels }: {
+export function WorkspaceHtmlPreview({
+  request, resource, read, htmlT, renderHtml, close, onDownload, onShare, onSaveToDocuments, labels,
+}: {
   request: WorkspaceResourceOpenRequest
   resource: WorkspacePreviewResource
   read: ReadWorkspaceFileData
@@ -75,6 +77,7 @@ export function WorkspaceHtmlPreview({ request, resource, read, htmlT, renderHtm
   htmlT: PropsLocale<'sidebarHtml'>['t']
   close: () => void
   onDownload?: (() => Promise<boolean>) | undefined
+  onShare?: (() => void) | undefined
   onSaveToDocuments?: (() => void) | undefined
   labels: WorkspacePreviewActionLabels & { changed: string; openNewTab?: string }
 }) {
@@ -94,7 +97,7 @@ export function WorkspaceHtmlPreview({ request, resource, read, htmlT, renderHtm
   ) : undefined
   return <WorkspacePreviewChrome request={request} resource={resource} state={state}
     className={css.filePreview} message={failure?.message} hasContent={data !== undefined}
-    close={close} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments} toolbarActions={openNewTabButton}
+    close={close} onDownload={onDownload} onShare={onShare} onSaveToDocuments={onSaveToDocuments} toolbarActions={openNewTabButton}
     labels={{ ...labels, loading: htmlT('loading') }}>
     {!denied && data !== undefined && (
       <HtmlFrame

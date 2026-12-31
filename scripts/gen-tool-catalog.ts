@@ -45,13 +45,15 @@ import LlmRuntime from '@deepseek-ai/dsh-llm'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentProvider } from '@deepseek-ai/dsh-subagent'
 import { registerListSubagentModels } from '../packages/subagent/tool-subagent/src/list-models.ts'
-import { ThreadWaits } from '../packages/session/thread-messaging/src/wait.ts'
+import { chatRoute } from '../packages/session/thread-messaging/src/tool.ts'
 import * as ToolSubagentControl from '@deepseek-ai/dsh-tool-subagent-control'
 import * as ToolSubagentListAgents from '@deepseek-ai/dsh-tool-subagent-control/list-agents'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as SkillFileSystem from '@deepseek-ai/dsh-skill-filesystem'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import * as ToolAskUser from '@deepseek-ai/dsh-tool-ask-user'
+import type { BrowserProfiles } from '@deepseek-ai/dsh-browser-profile'
+import * as ToolBrowserProfile from '@deepseek-ai/dsh-tool-browser-profile'
 import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
 import * as ToolPwsh from '@deepseek-ai/dsh-tool-pwsh'
 import * as ToolBashPersistent from '@deepseek-ai/dsh-tool-bash-persistent'
@@ -505,6 +507,20 @@ const TOOL_PACKAGES: ToolPackage[] = [
       + 'Management uses the Host storage domain; due messages resume the original Session.',
   },
   {
+    pkg: '@deepseek-ai/dsh-tool-browser-profile',
+    dir: 'tool-browser-profile',
+    source: 'packages/browser-use/tool-browser-profile/src/index.ts',
+    requires: ['ctx.tools', 'ctx.browserProfiles', 'an owning Agent session'],
+    writes: ['tool/call', 'tool/result'],
+    async mount(ctx) {
+      ctx.provide('browserProfiles', {} as BrowserProfiles)
+      await ctx.plugin(ToolBrowserProfile)
+    },
+    note:
+      'Exposes browser_profile_list, browser_profile_use, browser_action and browser_profile_handoff over ctx.browserProfiles. '
+      + 'Only the sidebar can return control after a human takeover. The Gateway keeps the driver connection private.',
+  },
+  {
     pkg: '@deepseek-ai/dsh-tool-lsp',
     dir: 'tool-lsp',
     source: 'packages/lsp/tool-lsp/src/index.ts',
@@ -650,14 +666,17 @@ const TOOL_PACKAGES: ToolPackage[] = [
   {
     pkg: '@deepseek-ai/dsh-thread-messaging',
     dir: 'thread-messaging',
-    source: 'packages/session/thread-messaging/src/wait.ts',
-    requires: ['ctx.tools', 'ctx.apiProxy', 'send_message in the same preset'],
+    source: {
+      send_thread_message: 'packages/session/thread-messaging/src/tool.ts',
+      wait_threads: 'packages/session/thread-messaging/src/wait.ts',
+    },
+    requires: ['ctx.tools', 'ctx.apiProxy', 'ctx.threadMessages'],
     writes: ['tool/call', 'tool/result'],
     mount(ctx) {
-      new ThreadWaits(ctx, () => { throw new Error('schema only') }, 10000).install(ctx)
+      chatRoute(ctx, () => { throw new Error('schema only') }, 3, 10000, new AbortController().signal).install(ctx)
       return Promise.resolve()
     },
-    note: 'The Web bundle mounts this tool alongside send_message. Only root Agents can wait on their own admitted chat tasks.',
+    note: 'Root Agents use send_thread_message for independent conversations and wait_threads for their own admitted requests. Subagents and Agent Team members use send_message within their tree.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-jobs',

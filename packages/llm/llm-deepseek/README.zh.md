@@ -98,9 +98,11 @@ Messages 以内容块发送文本、思考、工具调用和工具结果，以 `
 
 支持图片的路由为每个持久引用选定请求目标，再把它解析为确定性请求版本。省略 `imagePixelBudget` 时按官方公布的视觉 token 网格定目标，即 14 px patch、3:1 降采样、单图最多 1024 token，因此正方形图片最多保留 1302×1302 像素，16:9 图片以 1708×961 发送、对应提供方 1708×966 的网格；正整数会用总像素预算取代网格，`low` 使用总计 512×512 像素。每张请求图片单边最多 4096 像素，这是提供方对包含 15 张及以上图片的请求的限制；`imageTargetBytes` 默认为 2 MiB。带 alpha 的图片使用 effort 0 的 WebP，不透明图片使用 JPEG，并采用 85/75/60 质量阶梯；全部候选都超过目标时保留最小输出。每张保留图片前都有文本，注明完整附件 id 与实际请求尺寸。当前文件系统可以映射附件提供方的宿主对象时，该文本还携带只读执行世界路径与可写副本使用的扩展名。纯文本与未列出路由接收稳定附件占位符，而持久历史继续保留图片引用。 旧字段 `imageMaxBytes` 仍可配置同一目标，读取时按 32 MiB 封顶且不改写已存配置，两者不能同时使用。若最小编码结果仍超过 32 MiB 硬上限，编码器会缩小图片尺寸再试。
 
-适配器通常通过 `/v1/files` 上传这些确切请求字节，并发送 file-id 引用。Files 请求与包含 file id 的模型请求均携带 `anthropic-beta: files-api-2025-04-14`。全部请求拒绝重定向，确保凭据仅发送到配置的源。允许的重试结束后，文件上传失败或超时会按内联预算，用内联 base64 重建整份模型请求；一次请求绝不混用 file id 与内联图片。调用方取消会停止请求。 调用被拒绝或凭据被撤销时也会停止请求，禁止内联回退。
+适配器通常通过 `/v1/files` 上传这些确切请求字节，并发送 file-id 引用。Files 请求与包含 file id 的模型请求均携带 `anthropic-beta: files-api-2025-04-14`。全部请求拒绝重定向，确保凭据仅发送到配置的源。允许的重试结束后，文件上传失败或超时会按内联预算，用内联 base64 重建整份模型请求；一次请求绝不混用 file id 与内联图片。单个调用方取消时只结束自己的等待。最后一个调用方取消时，适配器会立即中止上传，即使 HTTP 客户端刚开始读取[多部分表单正文](../../../.agents/notes/implemented/bug-fix/2026-12-26-files-upload-cancellation.zh.md)。调用被拒绝或凭据被撤销时也会停止请求，禁止内联回退。
 
 缓存 id 按端点与凭据限定作用域，在到期前刷新，根据提供方的陈旧文件错误失效，并通过带等待方局部取消的 singleflight 解析。上传通过 `expires_after[anchor]=created_at` 与 `expires_after[seconds]` 请求过期。Messages 文件元数据不含远端过期时间，因此本地复用期限使用原始上传时间加 `fileExpiresAfterSeconds`；这不保证远端文件删除。配额失败会先删除一批配置数量的最旧 harness 文件，再重试一次上传。
+
+回收配额时，即使清理中途停止，适配器也会一次性从索引中移除提供方已确认删除的 ID。后续查找会读到这次更新，本次请求中已经选好 ID 的图片仍沿用该 ID。模型因 ID 失效而拒绝请求时，适配器最多重试一次。
 
 Files 模式通过 `maxRequestFilesBytes` 与 `maxImagesPerRequest` 限制保留请求版本；内联回退有独立 base64 预算。两种模式都按配置的字节或数量量子移除最旧前缀。每张省略图片都有自己的模型可见占位符，包含显示名或附件 id，以及可用时的规范化尺寸、媒体类型与当前只读路径。分阶高水位策略避免每新增一张图片都改写旧请求前缀。
 
@@ -147,6 +149,8 @@ Files 模式通过 `maxRequestFilesBytes` 与 `maxImagesPerRequest` 限制保留
 ### 源码导航
 
 [`src/index.ts`](src/index.ts) 导出协议库；[`src/host.ts`](src/host.ts) 为 provider 插件绑定共享 Host 服务。[`src/adapter.ts`](src/adapter.ts) 管理请求生命周期；[`src/serialize.ts`](src/serialize.ts) 和 [`src/translate.ts`](src/translate.ts) 映射模型输入与流式输出。[`src/file-store.ts`](src/file-store.ts) 通过 [`src/files-api.ts`](src/files-api.ts) 管理上传复用与恢复。
+
+处理多张图片时，[请求中的并发任务](src/request-files.ts)仅在同一次解析中共享已校验的[上传索引](src/upload-index.ts)。每次查询都会重新打开文件、核对版本，并按当前图片的截止时间和刷新余量判断。索引被替换或请求重试时，任务会重新读取索引。
 
 ### 协议流程
 

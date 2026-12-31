@@ -166,6 +166,7 @@ it('preserves stored values through built forms and keeps every mobile destinati
       modifiedAt: 1, owner: { id: admin.id, username: 'admin', displayName: 'Admin fixture' }, ownerSource: 'upload',
       state: 'active', legacy: false, lineageRootId: null }
     const adminReads = new Map<string, number>()
+    let modelWrites = 0
     const adminHandler = createAdminApiHandler(deps)
     const proxy = createProxyHandlers(deps)
     cleanup.push(() => { proxy.close() })
@@ -181,6 +182,7 @@ it('preserves stored values through built forms and keeps every mobile destinati
         internal: async () => false,
       },
       admin: async (req, res, user, path, body) => {
+        if (req.method === 'PUT' && path === '/admin/api/models') modelWrites++
         if (req.method === 'GET') {
           const owner = typeof req.headers.referer === 'string' ? new URL(req.headers.referer).pathname : ''
           const key = `${owner} ${path}`
@@ -423,11 +425,42 @@ it('preserves stored values through built forms and keeps every mobile destinati
     await page.getByRole('button', { name: '配置模型治理', exact: true }).first().click()
     const priceDialog = page.getByRole('dialog', { name: '配置模型治理', exact: true })
     expect(await priceDialog.getByLabel('缓存读取', { exact: true }).inputValue()).toBe('0.000001')
-    if (!matrix) await compareOrRefreshGolden(join(DIRECTORY, 'model-price.expected.md'), await priceDialog.ariaSnapshot(), webSnapshotMode())
+    const storedPrices = await priceDialog.ariaSnapshot()
     await auditAdminState(page, 'form-model-price', priceDialog)
-    await priceDialog.getByRole('button', { name: '保存治理配置', exact: true }).click()
+    const savePrices = priceDialog.getByRole('button', { name: '保存治理配置', exact: true })
+    await savePrices.click()
     await priceDialog.waitFor({ state: 'hidden' })
     expect(governance.listModels().find(row => row.model === 'model-a')).toEqual(model)
+    expect(modelWrites).toBe(1)
+
+    await page.getByRole('button', { name: '配置模型治理', exact: true }).first().click()
+    await page.setViewportSize({ width: 390, height: 600 })
+    await priceDialog.getByLabel('输入', { exact: true }).fill('.0001245')
+    await priceDialog.getByLabel('输出', { exact: true }).fill('0.0001245')
+    await priceDialog.getByLabel('缓存读取', { exact: true }).fill('.5')
+    const cacheWrite = priceDialog.getByLabel('缓存写入', { exact: true })
+    await cacheWrite.fill('1e3')
+    await cacheWrite.scrollIntoViewIfNeeded()
+    await savePrices.click()
+    const priceError = priceDialog.getByRole('alert')
+    await priceError.waitFor({ state: 'visible' })
+    expect(modelWrites).toBe(1)
+    expect(await cacheWrite.inputValue()).toBe('1e3')
+    expect(await priceError.evaluate((error) => {
+      const rect = error.getBoundingClientRect()
+      return error.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    }), 'The price error is visible without scrolling back up').toBe(true)
+    await auditAdminState(page, 'form-model-price-error', priceDialog)
+    if (!matrix) await compareOrRefreshGolden(join(DIRECTORY, 'model-price.expected.md'),
+      [storedPrices, await priceError.ariaSnapshot()].join('\n\n'), webSnapshotMode())
+    await cacheWrite.fill('.9999995')
+    await savePrices.click()
+    await priceDialog.waitFor({ state: 'hidden' })
+    expect(modelWrites).toBe(2)
+    expect(governance.listModels().find(row => row.model === 'model-a')).toEqual({
+      ...model, inputMicrosPerMillion: 125, outputMicrosPerMillion: 125,
+      cacheReadMicrosPerMillion: 500_000, cacheWriteMicrosPerMillion: 1_000_000,
+    })
 
     await page.setViewportSize({ width: 390, height: 844 })
     await page.locator('.mobileList .priceSummary').last().waitFor({ state: 'visible' })
@@ -445,7 +478,11 @@ it('preserves stored values through built forms and keeps every mobile destinati
       if (await trigger.isVisible() && !await more.isVisible()) await trigger.click()
     })
     if (!await more.isVisible()) await page.getByRole('button', { name: '更多管理功能', exact: true }).click()
-    expect(await more.getByRole('link').count()).toBe(12)
+    expect(await more.getByRole('link').count()).toBe(15)
+    expect(await more.getByRole('link', { name: '下载记录', exact: true }).getAttribute('href')).toBe('/admin/file-downloads')
+    expect(await more.getByRole('link', { name: '外部用户', exact: true }).getAttribute('href')).toBe('/admin/external-users')
+    expect(await more.getByRole('link', { name: '下载与分享', exact: true }).getAttribute('href')).toBe('/admin/session-shares')
+    expect(await more.getByRole('link', { name: '浏览器身份', exact: true }).getAttribute('href')).toBe('/admin/browser-profiles')
     expect(await more.getByRole('link', { name: '验证机', exact: true }).getAttribute('href')).toBe('/admin/verification-hosts')
     expect(await more.getByRole('link', { name: 'SSH', exact: true }).getAttribute('href')).toBe('/admin/ssh')
     await page.keyboard.press('Escape')

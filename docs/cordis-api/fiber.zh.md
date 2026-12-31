@@ -320,7 +320,7 @@ dispose 此插件，并立即使用其当前配置重新加载。
 
 ```ts cordis-catalog
 /**
- * Resolve a candidate, retain its raw config and apply it through the update waterfall.
+ * Retain the candidate on delegation or in-place acceptance. Notify persistence only after the current update succeeds.
  * @param config Raw config; pending fibers defer resolution until activation.
  * @param noSave Suppress the persistence notification when true.
  * @returns The awaited update/restart result, or undefined when a synchronous listener handles it.
@@ -329,7 +329,7 @@ dispose 此插件，并立即使用其当前配置重新加载。
 update(config: any, noSave = false): Awaitable<void>
 ```
 
-求值候选配置，保留原始输入，并通过更新 waterfall 应用结果。
+委托重启或原地接受更新时保留候选配置。当前更新成功后才通知持久化。
 
 - `config` — 原始配置；pending fiber 将求值推迟到激活时。
 - `noSave` — 为 true 时不发出持久化通知。

@@ -1,4 +1,4 @@
-- status: This turn failed Gateway execution authority was revoked or could not be verified. Remaining queued input is kept. Send a new message to continue.
+- status: This turn failed Access was revoked or could not be verified. Queued messages were kept. Check your permissions and task progress, then send a new message to continue.
 - list:
   - listitem:
     - text: Queue item preserved after stop

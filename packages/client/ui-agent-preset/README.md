@@ -45,6 +45,8 @@ A session's preset is fixed when the session is created — the host refuses to 
 
 The *Allow switching Agent modes* preference controls the new-session picker. While it is off, unnamed sessions use the deployment default, and the settings default selector and Creator entry are disabled; the saved default remains available when the picker is enabled again. Choosing a healthy default while selection is enabled also synchronizes the current blank session. Creator starts a new task using the `cordis` preset; the Plugins page's **Add plugin** menu offers the same entry.
 
+In a conversation’s **…** menu, **Create plugin from chat** opens a separate Creator draft in the same Runtime. Edit the request or send it to start writing. The inserted reference uses the source ID. Sending resolves a bounded, read-only snapshot of saved messages. Long conversations can omit earlier details. The source keeps its draft and running task. A project draft requests private visibility. Files saved in a shared directory still follow its permissions. This action grants no installation or publishing rights.
+
 A second surface, beside the workspace picker on the new-session screen. It sits there rather than in the composer because that is where the choice is still open: a control that spends most of its life disabled belongs on the screen where it still works.
 
 The chip opens on the deployment default and its pick is *staged* — the screen precedes the session it would apply to. The stage reaches a session when one becomes current and is still blank, which covers both the session the workspace connect created and the blank one it reused; riding along on `sessions.create` would miss the second. It is spent on first use, so the next new session opens on the default again, exactly like the workspace picker beside it. Changing *Show coding view* preserves the staged pick.
@@ -56,7 +58,7 @@ Each chip serializes selections. Settings waits for the active selection and rec
 <a id="the-session-header-label"></a>
 ## The session-header label
 
-A third surface, beside the session title: the preset THIS session runs, as static chrome. A control there would promise a switch the host refuses outright. It reads the preset from the session's own summary and resolves the display name against the same roster the General row reads. Forwarded `agent-preset/selected` owner events fold committed blank-session switches into that shared summary in every tab; the initiating tab may already have applied the RPC echo, and the merge is idempotent.
+The header reports the active preset as a status. Look under **+N** when space is tight or **…** on phones. The preset stays fixed for this session. It reads the preset from the session's own summary and resolves the display name against the same roster the General row reads. Forwarded `agent-preset/selected` owner events fold committed blank-session switches into that shared summary in every tab; the initiating tab may already have applied the RPC echo, and the merge is idempotent.
 
 <a id="what-it-reads-and-writes"></a>
 ## What it reads and writes

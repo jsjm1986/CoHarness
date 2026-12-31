@@ -1,4 +1,13 @@
 /**
+ * Identify consultation branches when filtering the directory and applying Host restrictions.
+ * @param id - Session identifier assigned by the delivery service.
+ * @returns Whether this is a reserved read-only branch identity.
+ */
+export function isConsultation(id: string): boolean {
+  return /^consult-[0-9a-f]{64}$/u.test(id)
+}
+
+/**
  * Identify the two text blocks of a forwarded prompt for display and preview.
  * The first block identifies the sender to the model. The second is the body.
  * This distinction grants no permissions and cannot replace sender authorization.

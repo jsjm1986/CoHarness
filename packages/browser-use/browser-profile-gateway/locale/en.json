@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Gateway Managed Browser Profiles",
+    "description": "Provides ctx.browserProfiles over the authenticated node Gateway loopback API."
+  }
+}

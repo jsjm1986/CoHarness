@@ -15,6 +15,18 @@
     },
     {
       "path": "../../core/session"
+    },
+    {
+      "path": "../../goal/goal"
+    },
+    {
+      "path": "../../plan/plan-mode"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../todo/tool-todo"
     }
   ]
 }

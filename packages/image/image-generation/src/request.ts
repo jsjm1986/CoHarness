@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { sniffImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type { StoredImageAttachment } from '@deepseek-ai/dsh-attachment/types'
 import {
-  attributionHeaders, isEndpointContentTypeMismatch, isQuotaExceededError, LlmError, providerErrorDetail, QUOTA_EXCEEDED_CODE,
+  attributionHeaders, isQuotaExceededError, LlmError, providerErrorDetail, QUOTA_EXCEEDED_CODE,
 } from '@deepseek-ai/dsh-llm'
 import type { LlmImageApi, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { readWebResponseBytes } from '@deepseek-ai/dsh-web'
@@ -152,13 +152,16 @@ async function send(
       signal?.throwIfAborted()
       throw new LlmError(`The image request to ${endpoint} could not be sent: ${networkReason(error)}`, 'NETWORK', { cause: error })
     }
-    const metadata = { status: response.status, headers: Object.fromEntries(response.headers) }
-    const missing = response.status === 404 || response.status === 405 || isEndpointContentTypeMismatch(metadata, 'application/json')
-    if (missing && index + 1 < request.endpoints.length) {
+    const hasAlternative = index + 1 < request.endpoints.length
+    if (hasAlternative && (response.status === 404 || response.status === 405)) {
       await response.body?.cancel()
       continue
     }
-    return { endpoint, payload: await readPayload(exchange, response, endpoint) }
+    const text = await readReply(exchange, response, endpoint)
+    // A successful POST may already be billable, even with a generic media type.
+    if (hasAlternative && response.status === 200 && /^text\/html(?:;|$)/iu.test(response.headers.get('content-type') ?? '')
+      && /^\s*(?:<!doctype\s+html\b|<html\b)/iu.test(text)) continue
+    return { endpoint, payload: parsePayload(exchange, response, endpoint, text) }
   }
   /* v8 ignore next -- the last candidate always returns or throws above. */
   throw new LlmError('The image route has no endpoint.', 'INVALID_CONFIG')
@@ -187,7 +190,7 @@ async function finish(
       await delay(intervalMs, undefined, signal === undefined ? {} : { signal })
       try {
         const response = await fetch(address, { redirect: 'error', headers, ...signal === undefined ? {} : { signal } })
-        payload = await readPayload(exchange, response, address)
+        payload = parsePayload(exchange, response, address, await readReply(exchange, response, address))
         failures = 0
         break
       } catch (error: unknown) {
@@ -210,15 +213,16 @@ function pollAddress(source: string, endpoint: string): string {
   return target.toString()
 }
 
-/** Read a JSON object, turning an error status into a diagnostic that names what the user can change. */
-async function readPayload({ model, limit, apiKey, signal }: Exchange, response: Response, endpoint: string): Promise<JsonObject> {
-  let text: string
+async function readReply({ limit, signal }: Exchange, response: Response, endpoint: string): Promise<string> {
   try {
-    text = new TextDecoder().decode(await readWebResponseBytes(response, limit))
+    return new TextDecoder().decode(await readWebResponseBytes(response, limit))
   } catch (error: unknown) {
     signal?.throwIfAborted()
     throw new LlmError(`The image reply from ${endpoint} could not be read: ${networkReason(error)}`, 'INVALID_RESPONSE', { cause: error })
   }
+}
+
+function parsePayload({ model, apiKey }: Exchange, response: Response, endpoint: string, text: string): JsonObject {
   if (!response.ok) throw statusError(response.status, endpoint, model, providerErrorDetail(text, apiKey))
   let payload: unknown
   try {

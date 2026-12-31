@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.4/steward-source-path/guide.md
+document:
+  en: 5c2ce06ed85aba625a63a5d004a0b7416eef423b
+  zh: 3b9f7dcb68bb9614ae92039787031ab785b84d0a
+/:
+  en: 50ce96b925e91d15
+  zh: c99538a71fe4acfe
+/steward-git-sources-require-absolute-directory-paths:
+  en: ea3088b1b9960f54
+  zh: 19f4cb50d3eb46aa
+/steward-git-sources-require-absolute-directory-paths/change:
+  en: 3a3dd6e4a96c5d5d
+  zh: 1f5d5872a67a63cf
+/steward-git-sources-require-absolute-directory-paths/migration:
+  en: 474bc38ac125c7bd
+  zh: d8f491b8129f9f60

@@ -1040,6 +1040,59 @@ it('waits from an acknowledged memory receipt and wakes on queue cancellation wi
   } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) }
 })
 
+it.each([false, true])('ends a watch on an aborted claim and rechecks intervening activity during retry (changed=%s)', async (changed) => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-reclaimed-task-'))
+  const { ctx, agent, sessionId } = await harness(undefined, { withRegistry: true, persistenceRoot: root })
+  try {
+    const writer = await ctx.sessionPersistence.create(agent.session.header)
+    ctx.effect(() => () => writer.close())
+    const inbox = sessionBackedInbox(agent)
+    Object.assign(agent, { status: 'idle', followup: (message: UserMessage) => { inbox.append('next-turn', message) } })
+    const stamp = vi.fn(async (session: Agent['session'], message: UserMessage) => {
+      if (changed && session.seq > 0) {
+        session.append('turn/start', { turn: 2 })
+        session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+      }
+      return { ...message, source: { ...message.source, gatewayExecutionInput: 'attested' } }
+    })
+    ctx.provide('executionAuthority', { stamp } as never)
+    const api = createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: root })
+    const first = RpcId('thread-message-NEW_TASK-' + 'a'.repeat(64))
+    const other = RpcId('thread-message-NEW_TASK-' + 'b'.repeat(64))
+    const send = async (requestId: RpcId) => expectValue(await api.sessions.prompt(request({
+      sessionId, requestId, mode: 'queue', durable: true, content: [{ type: 'text', text: 'review' }],
+    })))
+    const status = async (requestId: RpcId) => expectValue(await api.sessions.promptStatus(request({
+      sessionId, requestId, watch: { timeoutMs: 0 },
+    })))
+    const abort = (turn: number) => {
+      agent.session.append('turn/start', { turn })
+      expect(inbox.claim('next-turn', turn)).toHaveLength(1)
+      agent.session.append('turn/end', { turn, reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'lost watch' } } })
+    }
+    await send(first)
+    const initial = inbox.nextTurn[0]!.id
+    abort(1)
+    expect(await status(first)).toMatchObject({ progress: { status: 'interrupted' } })
+    await Promise.all([send(first), send(first)])
+    expect(stamp).toHaveBeenCalledTimes(2)
+    if (changed) {
+      expect(inbox.nextTurn).toHaveLength(0)
+      expect(await status(first)).toMatchObject({ progress: { status: 'interrupted' } })
+      return
+    }
+    expect(inbox.nextTurn).toHaveLength(1)
+    expect(inbox.nextTurn[0]!.id).not.toBe(initial)
+    expect(await status(first)).toMatchObject({ progress: { status: 'queued' } })
+    await send(other)
+    abort(2)
+    expect(await status(first)).toMatchObject({ progress: { status: 'interrupted' } })
+    expect(await status(other)).toMatchObject({ progress: { status: 'queued' } })
+    await send(first)
+    expect(inbox.nextTurn).toHaveLength(1)
+  } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) }
+})
+
 it('keeps a cancellation during durable confirmation and never recreates a queued status on an evicted retry', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-watched-receipt-'))
   const { ctx, agent, sessionId } = await harness(undefined, { withRegistry: true, persistenceRoot: root })

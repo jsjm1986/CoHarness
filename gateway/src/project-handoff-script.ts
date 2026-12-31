@@ -1,4 +1,4 @@
-/** Browser module embedded in both the standalone Gateway page and an expanded question in chat. */
+/** Standalone project decisions and links from the original chat. */
 export const projectHandoffScript = String.raw`
 const root = document.querySelector('.handoff')
 const refreshButton = document.querySelector('#refresh')
@@ -23,6 +23,7 @@ if (single) {
   const all = document.createElement('a')
   const link = new URLSearchParams(selectors)
   link.set('dshPrincipal', root.dataset.principal)
+  if (source.searchParams.has('dshLang')) link.set('dshLang', document.documentElement.lang === 'en' ? 'en' : 'zh')
   all.href = source.pathname + '?' + link
   all.target = '_blank'
   all.rel = 'noopener'
@@ -157,7 +158,10 @@ function decisionCard(row) {
   article.dataset.decision = row.decisionId
   const headline = node('h3', row.historical ? t.history : t[row.state])
   article.append(headline, node('p', t.session + ' · ' + row.sessionId, 'source muted'))
-  if (!row.historical && row.state === 'received') article.append(node('p', t.awaitingUse, 'status'))
+  if (!row.historical && row.state !== 'adopted') {
+    if (row.continuation === 'needs-review') article.append(node('p', t['needs-review'], 'status'))
+    else if (row.state === 'received') article.append(node('p', t.awaitingUse, 'status'))
+  }
   if (!row.historical && row.state === 'adopted') {
     article.append(node('p', t[row.continuation], 'status'))
     if (!single && selectors.has('dshNode')) {

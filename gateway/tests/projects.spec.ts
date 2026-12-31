@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -276,6 +276,29 @@ describe('ProjectService', () => {
       .toThrow('project-path-reserved')
     expect(() => projects.create({ name: 'Dsh', path: join(cfg.usersRoot, 'alice', 'dsh'), createdBy: alice.id }))
       .toThrow('project-path-reserved')
+  })
+
+  it('rejects SQLite imports overlapping the Steward checkout source, including aliases', async () => {
+    const { db, root, alice, shared, docs } = await setup()
+    try {
+      const source = join(shared, 'source')
+      const nested = join(source, 'gateway')
+      const alias = join(docs, 'linked')
+      const sibling = join(shared, 'source-copy')
+      mkdirSync(nested, { recursive: true })
+      mkdirSync(sibling)
+      symlinkSync(source, alias, process.platform === 'win32' ? 'junction' : 'dir')
+      const cfg = testConfig(root, {
+        HGW_STEWARD: 'on', HGW_STEWARD_ROOT: join(root, 'steward'), HGW_STEWARD_SOURCE: source,
+      })
+      const projects = new ProjectService(db, cfg)
+      const create = (path: string) => projects.create({ name: 'Checkout', path, createdBy: alice.id })
+      for (const path of [shared, source, nested, alias]) {
+        expect(() => create(path)).toThrow('project-path-reserved')
+      }
+      expect(projects.list()).toEqual([])
+      expect(create(sibling).path).toBe(realpathSync(sibling))
+    } finally { db.close(); rmSync(root, { recursive: true, force: true }) }
   })
 
   it('rejects project paths nested inside another project or reserved runtime data', async () => {

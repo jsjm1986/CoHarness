@@ -43,7 +43,9 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 
 | Package | Config | Description |
 |---|---|---|
+| `@deepseek-ai/dsh-browser-profile-gateway` | yes | Gateway-backed provider for ctx.browserProfiles calling authenticated /internal/runtime/browser-profiles routes with fail-closed share isolation |
 | `@deepseek-ai/dsh-browser-use` | no | Exclusive named browser-use provider registration |
+| `@deepseek-ai/dsh-tool-browser-profile` | no | Model-facing browser_profile_list, browser_profile_use, browser_action, and browser_profile_handoff tools for authenticated shared browser sessions |
 
 ## bundle
 
@@ -68,7 +70,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-client-ui-agent-preset` | no | Agent-preset surfaces: the default for later sessions, this session's seat, and the composition editor |
 | `@deepseek-ai/dsh-client-ui-attachment` | no | Dynamic attachment presentation plugin for conversation input, message-image, and trajectory image slots |
 | `@deepseek-ai/dsh-client-ui-brand-official` | no | Official DeepSeek Harness brand occupants for the Web client's sidebar and conversation Hero slots |
-| `@deepseek-ai/dsh-client-ui-collaboration` | no | Project scope, shared-conversation visibility, and read-only collaboration UI |
+| `@deepseek-ai/dsh-client-ui-collaboration` | yes | Project scope, shared-conversation visibility, and read-only collaboration UI |
 | `@deepseek-ai/dsh-client-ui-commands` | no | Client command surface: global directory cache, '/' source, three command UI kinds, popupSelect registry |
 | `@deepseek-ai/dsh-client-ui-compaction-threshold` | no | Automatic-compaction position control in the composer's context panel |
 | `@deepseek-ai/dsh-client-ui-conversation` | no | Conversation domain: skeleton, ordered chat flow, account-backed composer/display preferences, and details host |

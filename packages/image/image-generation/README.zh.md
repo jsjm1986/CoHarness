@@ -68,7 +68,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-`generate()` 准备 `image-generation` 模型操作，把不含密钥的请求以 `image/generation-request` 写入会话，然后执行。模型适配器负责接口地址和密钥，`prepareImageRequest()` 负责传输。图片请求从不重发，因为服务商可能按次收费。只有路径不存在（404、405 或返回网页）时才尝试下一个 base URL。查询状态和下载不收费，会重试几次。
+`generate()` 准备 `image-generation` 模型操作，把不含密钥的请求以 `image/generation-request` 写入会话，然后执行。模型适配器负责接口地址和密钥，`prepareImageRequest()` 负责传输。图片请求从不重发，因为服务商可能按次收费。只有 HTTP 404、405 或同时具有 HTML 媒体类型和 HTML 文档开头的 HTTP 200 响应，才会触发尝试下一个 base URL。仅返回通用媒体类型不会触发重新提交。查询状态和下载不收费，会重试几次。
 
 服务商可能把成品图放在别处。下载该文件时不带密钥，并且只接受公网地址或接口自身的来源。本地代理工具用 `198.18.0.0/15` 应答 DNS 时，仅对 HTTPS 放行，因为证书可以证明对方主机。FLUX 任务只向接受任务的来源或 FLUX 自有域名下的其他 HTTPS 主机领取。
 

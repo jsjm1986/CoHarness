@@ -1,0 +1,67 @@
+# Bilingual-pair consistency record for cross-chat.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/user/guide/cross-chat.md
+document:
+  en: 2dc566d7fa43a7cc72655044288deeb533c73a3b
+  zh: 7f16e5a11917264f625fb0b7765b63fd37d9ff41
+/cross-chat-messaging:
+  en: 6c4e9096281d4405
+  zh: 35d501da2e48dc35
+/cross-chat-messaging/ask-a-question-or-request-a-change:
+  en: c07efe2ffbcb9403
+  zh: 905c829869084054
+/cross-chat-messaging/improve-a-plugin-you-use:
+  en: e4d3a70fb67c0c55
+  zh: 4f690692a6b3b2e9
+/cross-chat-messaging/check-another-project-s-progress:
+  en: 68fc3d22c6b306de
+  zh: 02c0080497c3d5a7
+/cross-chat-messaging/test-both-sides-together:
+  en: de43604032c3aafe
+  zh: 9ffab09f49d62a41
+/cross-chat-messaging/test-both-sides-together/agree-on-behavior-and-the-api-before-building:
+  en: 63198fcd8e22cbff
+  zh: a0dc622bcdd512ad
+/cross-chat-messaging/test-both-sides-together/reproduce-a-problem-with-the-same-test-record:
+  en: b2fa346b2be11616
+  zh: d10abfdf17761588
+/cross-chat-messaging/use-data-from-another-workspace:
+  en: a3a991b0722365d0
+  zh: 0b60ad2ed13483aa
+/cross-chat-messaging/use-data-from-another-workspace/when-two-tasks-just-need-to-take-turns:
+  en: 228692c1ba1519e6
+  zh: 0a226280b5118aad
+/cross-chat-messaging/try-it-yourself:
+  en: b97bad6e0b817904
+  zh: e8b329ad7d20c882
+/cross-chat-messaging/try-it-yourself/1-prepare-two-chats:
+  en: 0366b5af7f23189b
+  zh: f75c723cfa6170d2
+/cross-chat-messaging/try-it-yourself/2-ask-where-you-need-the-answer:
+  en: ab66ec1bd962f71b
+  zh: ae46437253d57e7f
+/cross-chat-messaging/try-it-yourself/3-see-who-s-working-together:
+  en: b103cc101be00ecb
+  zh: 573f5c8b2edf1700
+/cross-chat-messaging/try-it-yourself/4-read-the-answer-in-the-original-chat:
+  en: 887287b17055b279
+  zh: 8e676725845d38ca
+/cross-chat-messaging/if-you-forget-the-title:
+  en: c4ecd6cb1af3fbc4
+  zh: 0c455f4394d94f8f
+/cross-chat-messaging/which-switch-to-use:
+  en: b2c54814207a0c9e
+  zh: 149778b14dac352b
+/cross-chat-messaging/which-switch-to-use/who-does-a-change-affect:
+  en: c245ef9b85353b8b
+  zh: 0d135fa13599a512
+/cross-chat-messaging/when-rounds-run-out:
+  en: 671d6536615058d5
+  zh: 9b93d953a371e3ab
+/cross-chat-messaging/who-can-see-the-messages:
+  en: be65ff8156dfca0a
+  zh: 77a57b91f4ffd7a1
+/cross-chat-messaging/if-no-reply-arrives:
+  en: 47b6598a862a351f
+  zh: ef82a55b06160479

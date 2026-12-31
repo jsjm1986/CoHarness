@@ -51,6 +51,8 @@ export interface PluginInventoryReport {
   bundles: BundleInfo[]
   /** The profile's runtime entries exactly as `listPlugins` returns them, including fiber phases. */
   plugins: PluginInfo[]
+  /** Latest change that explicitly requested restart during this Host lifetime. */
+  restartNotice?: { target: string; reason?: RestartReason }
 }
 
 /** The outcome of publishing the profile's observed composition to the store. */

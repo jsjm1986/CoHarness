@@ -17,9 +17,13 @@
 
 `VERSION` 为发布标签、Gateway 构建标识和通用设置中的「当前版本」提供 CoHarness 产品版本。发版 PR 更新它，并在 `gateway/deploy/releases/<version>.md` 添加发布说明。目标提交在 `master` 上最新一次推送触发的 `ci.yml` 通过全部必需的 Gateway、浏览器和 Windows 任务后，创建并推送带注释的标签 `coharness-v<version>`。[CoHarness Release 工作流](../../.github/workflows/coharness-release.yml) 验证标签，为 macOS arm64、Linux x64 和 Windows x64 构建，在空目录暂存并验证每个包。GitHub Release 草稿包含同一批包和 `release-manifest.json`。核对草稿产物并完成发布验收后，从草稿发布。
 
-下载与节点平台和架构匹配的包及发布清单。在已安装依赖的工具 checkout 中运行 `pnpm exec tsx scripts/coharness-release.ts stage <manifest> <archive> <releases> <rollback-record> <rollback-archive> <evidence>`。暂存会校验压缩包、安装锁定的依赖、验证完整 Runtime 和 Gateway 产物，并写入安装回执。暂存期间现有服务继续运行。`status <release-directory>` 输出暂存构建及安装回执。
+在发行父目录外准备可信工具检出目录，将 `HGW_RELEASE_TOOLS` 指向该目录，`HGW_RELEASE_AUTHORITY` 指向另一个独立的主机规范目录。禁止包内脚本和服务账号修改这两处，只有登记账号可以创建完成记录。启用任一 Linux 服务前，将[启动检查脚本](verify-installed.sh)安装到 `/usr/local/libexec/harness-gateway/verify-installed.sh`。Gateway 的 `HGW_RELEASE_ROOT` 应指向真实发行目录。Windows 任务同样需要工具和授权目录设置。未带构建标识的旧部署保留原启动器，直到单独批准过渡方案。
 
-发布文件清单包含治理库和节点内容库的全部 SQL 迁移。回退版本须支持候选版本迁移后的完整台账。回退记录固定目标的发布标识、版本、来源、归档包及演练摘要。演练 JSON 绑定新旧两个归档包的摘要、已安装回退包的 Gateway 与 Runtime 摘要，以及治理库台账、节点内容台账、历史 Session 和文档任务的通过结果。候选包应用迁移后，在目标数据的隔离副本上演练。激活时指定已验证的回退目录，服务重启后核对实际运行的发布标识。
+在 `HGW_RELEASE_AUTHORITY/<releaseId>/` 下保留原始三平台 `release-manifest.json`、所选 `<releaseId>.tar.gz` 及独立核准的 `approval.json`。[批准记录格式](../src/release-admission.ts)要求 `version` 为 1，包含完整 `package` 记录、按原始清单字节计算的 `manifestSha256`、已评审标签的 `inputsSha256`、目标 `host`、`rollback` 和 `accounts`。将 `accounts.stage` 和 `accounts.register` 设为不同的主机用户名。固定组织和节点 ID、数据库名，启用内容库时还须固定卷、集群、数据库及数据目录。仅未配置内容库时使用 `content: null`。通过独立可信渠道核准。用主机权限限制暂存账号，只读访问批准材料和工具，禁止读取服务凭据或改写其他版本。Windows 还须独立验证 ACL。
+
+暂存账号在可信工具目录运行 `pnpm exec tsx scripts/coharness-release.ts stage <manifest> <archive> <releases>`。先以 `rollback: null` 暂存并登记备用版本，再准备以独立提交为来源、回退记录绑定该备用版本的候选。将 `rehearsal.json` 和 `rehearsal.log` 保存在候选批准记录旁。[暂存命令](../../scripts/coharness-release.ts)检查双包及输入摘要、发行身份、组织和节点、备用 Gateway 与 Runtime 摘要、日志摘要、时间及治理、内容、历史 Session、文档任务的演练结果。只有未配置内容库的主机可以报告 `unconfigured`。核准前在隔离数据上完成演练。CI 单平台试装不生成安装收据。
+
+同一工具的 `verify <release-directory>` 将安装结果与保留的归档逐项核对，`pair <release-directory>` 复验完整候选和备用版本。正式暂存只写本地 `coharness-installation.json`。停止暂存账号及其子进程的写入，收回目录写权限，保持最终路径和文件身份。由登记账号从可信工具目录执行 `register <release-directory>`，复核包、目录和回退材料后独占创建外部 `installed.json`。向服务和校验账号授予所需的只读访问。记录缺失或不一致即拒绝启动。受管目录保留到另行退役。切换前确认停写并排除并行部署。受管激活和回退要求目标节点为 active、在途写入为零、Runtime 全部停止，并在控制行最近更新后确认当前维护轮次。心跳须在两个版本的有效期内，时间不能晚于数据库当前时间。对应发行记录必须带有当前写入代次和维护轮次。普通心跳或缺少上述信息的历史记录不能作为切换依据。离线同伴未确认本轮停写时，其心跳须在两个版本下均已过期。恢复后须重新上报。切换期间还须独立核实获准进程身份并持续禁止并行启动。在候选批准记录旁提供 `switch.json`，包含原始字节的 `approvalSha256`、实时 `maintenanceEpoch` 字符串和有期限的 ISO 时间 `expiresAt`。持续保持排他，直至健康确认或恢复结束。单次事务的迁移锁会在进程切换前释放。
 
 管理后台的**部署与迁移**显示各个 Gateway 实际报告的版本。详情包含完整提交、构建记录、已安装包和已演练的回退包。旧 Gateway 发来心跳或节点离线时，保留上一次报告及其观察时间。
 
@@ -189,7 +193,9 @@ LaunchAgent 只使用稳定路径。替换 `ACCOUNT`，通过 `launchctl bootstr
 </plist>
 ```
 
-先进入维护模式，确认所有个人与项目 Runtime、长任务、定时任务和后台写入已经停止，再暂停 launchd 自动启动并停止 Gateway；浏览器空闲不能证明已经停止。保留已注册任务，用 `launchctl disable gui/$(id -u)/com.maycran.harness-gateway` 暂停自动启动，并且只在完成上述确认后停止进程。控制器不会停止 Gateway 或 Runtime。完整构建 release 后，通过控制器激活：
+进入一次维护模式。受管 Gateway 停机前须等待上次控制更新后的新发行上报，核对其与节点心跳一致，确认写入代次和维护轮次。先核对当前版和候选版的心跳时限，再核对候选版和获批备用版的心跳时限。备用版可能与当前版不同。仅有安装登记或管理页可见的版本号无法授权切换。若运行版本无法上报两个代次，保持维护状态，另行审批过渡方案并确保只有获准进程可启动。禁止用当前控制数据回填历史上报。
+
+保持同一维护窗口。若重复请求过维护，须重新核对新的上报后再停止受管 Gateway。确认所有个人与项目 Runtime、长任务、定时任务和后台写入已经停止，再暂停 launchd 自动启动并停止 Gateway；浏览器空闲不能证明已经停止。保留已注册任务，用 `launchctl disable gui/$(id -u)/com.maycran.harness-gateway` 暂停自动启动，并且只在完成上述确认后停止进程。控制器不会停止 Gateway 或 Runtime。完整构建 release 后，通过控制器激活：
 
 ```sh
 CONTROL="$HOME/.local/libexec/harness-gateway/release-control.sh"
@@ -205,15 +211,15 @@ RELEASE_NAME=coharness-REVISION
 
 升级会保留已删除账户中没有归属的数据，不将其分配给任何 Runtime。无法确认所属计算机的归档清理保持暂停。活跃账户或项目缺少归属时仍会阻止升级。治理迁移 158 将个人文档摘要的时区固定为 UTC。若既有批准使用其他时区，请在原时区执行迁移，以便逐份核对保留的来源。校验失败时升级会停止，原批准保持不变。
 
-激活会拒绝仍在运行的 Gateway、留存的 release Runtime 进程或无法读取的进程清单。控制器持有激活锁，对照候选携带的迁移文件核对治理库的实时版本和校验和，再切换 `current`。已应用的记录与迁移序列前缀一致时，候选可在启动时执行后续向前迁移。配置的[节点内容卷](node-content/README.zh.md)须事先与其单独的迁移序列完全一致。通过检查后启用并启动已注册的 Gateway，再核对精确 release、PID 和 cwd。
+激活会拒绝仍在运行的 Gateway、留存的 release Runtime 进程或无法读取的进程清单。控制器持有激活锁，对照候选携带的迁移文件核对治理库的实时版本和校验和，再切换 `current`。受管激活和启动要求治理台账完整匹配已核准的 1–176。旧部署只能在其独立升级流程中按兼容前缀继续向前迁移。配置的[节点内容卷](node-content/README.zh.md)须事先与其单独的迁移序列完全一致。通过检查后启用并启动已注册的 Gateway，再核对精确 release、PID 和 cwd。
 
-治理库停在任一版本的 160 时，激活前须在[维护窗口内显式升级](postgres/README.zh.md)。回退包也必须能核验相同的 163 账本。
+治理库停在任一版本的 160 时，激活前须在[维护窗口内显式升级](postgres/README.zh.md)。安装受管备用版本前需核对完整的已批准台账。
 
 使用[仅含推送迁移的治理库](../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/push-migration-lineage/guide.zh.md)的部署须在激活前完成协调迁移。
 
-保留能运行在升级后数据库上的备用版本。通过 `--rollback-target <directory>` 指定备用版本，也可以由控制器检查上一个已选版本。候选失败并确认其 Gateway 和 Runtime 均已退出后，控制器暂停自动启动，核对备用版本实际使用的是同一组数据库，并逐个比较实时迁移名称、校验和与备用版本携带的文件。通过后才启动备用版本。旧版本不兼容或证据不可用时，仍选择候选并暂停自动启动。在维护期间准备与现有数据库兼容的版本，再运行 `activate`。检查只读取迁移记录，已提交的迁移继续保留。候选仍持有工作或状态无法确认时，控制器保留其选择，不发送信号。
+受管激活只能使用批准的备用版本。显式 `--rollback-target <directory>` 须与它一致。只有旧版过渡流程可默认检查上一版本。候选失败并确认其 Gateway 和 Runtime 均已退出后，控制器暂停自动启动，核对备用版本实际使用的是同一组数据库，并逐个比较实时迁移名称、校验和与备用版本携带的文件。通过后才启动备用版本。旧版本不兼容或证据不可用时，仍选择候选并暂停自动启动。在维护期间准备与现有数据库兼容的版本。若候选只发送过启动心跳，或上一次合格的上报已过期，继续暂停自动启动。通过单独批准的恢复流程确保只有获准进程能启动，由已确认身份的写者重新上报。仅在证据和切换许可均有效时重试受管 `activate`。检查只读取迁移记录，已提交的迁移继续保留。候选仍持有工作或状态无法确认时，控制器保留其选择，不发送信号。
 
-安装更新后的稳定控制器。候选、上一个已选版本或显式备用版本须有一份提供 `gateway/lib/release-schema-check.js`。只要已安装代码和迁移文件能够证明兼容性，这份程序也可检查旧编译版本和作为隐式备用的源码版本。
+受管版本使用可信工具目录中的已编译数据库检查程序。下列检查器选择方式仅用于旧版本。安装更新后的稳定控制器。候选、上一个已选版本或显式备用版本须有一份提供 `gateway/lib/release-schema-check.js`。只要已安装代码和迁移文件能够证明兼容性，这份程序也可检查旧编译版本和作为隐式备用的源码版本。
 
 复制 Windows 发布目录后，重新创建指向待发布目录的安装包目录链接。以待发布的 CLI 包清单为安装基准，通过 `createRuntimeResolution` 解析受管 Web profile。启用前根据待发布根目录核对安装包的真实路径。Gateway 报告就绪时，继承自旧发布目录的链接仍可能加载旧版 Host 或浏览器包。
 

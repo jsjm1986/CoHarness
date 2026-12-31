@@ -14,7 +14,7 @@ function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEn
 const { values } = parseArgs({ options: { connected: { type: 'boolean' }, from: { type: 'string' } }, allowPositionals: false })
 const root = resolve(import.meta.dirname, '..')
 const shell = resolve(root, 'apps/android-shell')
-const env: NodeJS.ProcessEnv = { ...process.env, DSH_ANDROID_WEB_URL: 'http://127.0.0.1:38761/' }
+const env: NodeJS.ProcessEnv = { ...process.env }
 if (values.connected && !/^emulator-\d+$/.test(env.DSH_ANDROID_TEST_SERIAL ?? '')) {
   throw new Error('check-android: connected tests require DSH_ANDROID_TEST_SERIAL=emulator-<port>; attached personal devices are never selected')
 }

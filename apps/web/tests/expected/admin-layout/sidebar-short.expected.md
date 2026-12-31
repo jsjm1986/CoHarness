@@ -16,8 +16,14 @@
       - /url: /admin/documents
     - link "归档":
       - /url: /admin/archives
-    - link "会话分享":
+    - link "下载记录":
+      - /url: /admin/file-downloads
+    - link "外部用户":
+      - /url: /admin/external-users
+    - link "下载与分享":
       - /url: /admin/session-shares
+    - link "浏览器身份":
+      - /url: /admin/browser-profiles
     - link "终端":
       - /url: /admin/terminals
     - link "SSH":

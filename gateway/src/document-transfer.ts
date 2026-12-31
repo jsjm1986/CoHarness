@@ -937,7 +937,11 @@ function identityMetadata(value: Record<string, unknown>): { readonly identity?:
   return { identity }
 }
 
-function contentIdentity(response: Response): UserDocIdentity | undefined {
+/** Read the verified document incarnation and revision from an owning node's response.
+ * @param response - Authenticated document content response.
+ * @returns Identity where the store supports managed versions.
+ */
+export function contentIdentity(response: Response): UserDocIdentity | undefined {
   const encoded = response.headers.get(USERDOC_IDENTITY_HEADER)
   if (encoded === null) return undefined
   let value: unknown
@@ -2206,6 +2210,10 @@ export function createGatewayDocumentScopeHandler(
       if (operation === 'content' && response.ok) {
         const mediaType = (response.headers.get('content-type') ?? '').split(';', 1)[0] ?? ''
         const inline = incoming.searchParams.get('inline') === '1' && inlinePreviewMedia(mediaType)
+        if (incoming.searchParams.get('inline') === '1' && !inline) {
+          await response.body?.cancel()
+          return new Response(null, { status: 415, headers: { 'cache-control': 'no-store' } })
+        }
         const frameAncestors = inline && mediaType === 'application/pdf' ? "'self'" : "'none'"
         const contentDisposition = response.headers.get('content-disposition')
         const outputHeaders = new Headers(response.headers)

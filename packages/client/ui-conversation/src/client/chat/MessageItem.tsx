@@ -116,6 +116,10 @@ function ModelRetryItem({ node, active, t }: {
   )
 }
 
+// Recorded hook stops carry only a reason string. Translate these two exact Gateway notices for display only.
+const gatewayStop = 'Gateway execution authority was revoked or could not be verified.'
+const gatewayStopWithQueue = gatewayStop + ' Remaining queued input is kept. Send a new message to continue.'
+
 /** Persistent, turn-positioned feedback for a terminal failure. */
 function TurnErrorItem({ node, t }: {
   node: TurnErrorNode
@@ -123,8 +127,11 @@ function TurnErrorItem({ node, t }: {
 }) {
   const persistenceFailure = isSessionPersistenceFailureMessage(node.message)
   const interrupted = node.code === 'INTERRUPTED'
-  const message = persistenceFailure ? t('message.turnError.persistence')
-    : interrupted ? t('message.failure.interrupted') : node.message
+  let message = node.message
+  if (persistenceFailure) message = t('message.turnError.persistence')
+  else if (interrupted) message = t('message.failure.interrupted')
+  else if (node.code === undefined && message === gatewayStop) message = t('message.failure.access')
+  else if (node.code === undefined && message === gatewayStopWithQueue) message = t('message.failure.accessQueued')
   const code = node.code === 'UNKNOWN' || persistenceFailure ? undefined : node.code
   return (
     <div className={css.turnErrorRow} role="status">

@@ -530,13 +530,32 @@ export type Config = LocalConfig
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-bash-sandbox -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-browser-profile-gateway -->
+<a id="deepseek-aidsh-browser-profile-gateway"></a>
+
+## `@deepseek-ai/dsh-browser-profile-gateway`
+
+- `inject`: `gatewayRuntime`
+- `source`: [`packages/browser-use/browser-profile-gateway/src/index.ts:36`](../packages/browser-use/browser-profile-gateway/src/index.ts)
+
+```ts config-catalog
+/** Configuration for the Gateway-backed managed browser profile provider. */
+export interface Config {
+  /** Maximum milliseconds allowed for one Gateway loopback request. */
+  timeoutMs: number
+  /** Poll only while a tool is waiting for its own queue entry or an explicit return. */
+  waitIntervalMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-browser-profile-gateway -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-connection -->
 <a id="deepseek-aidsh-client-connection"></a>
 
 ## `@deepseek-ai/dsh-client-connection`
 
 - `inject`: `credentials`
-- `source`: [`packages/client/connection/src/index.ts:120`](../packages/client/connection/src/index.ts)
+- `source`: [`packages/client/connection/src/index.ts:126`](../packages/client/connection/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the deployment's non-loopback serving authorities. */
@@ -655,6 +674,25 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-shortcuts -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-collaboration -->
+<a id="deepseek-aidsh-client-ui-collaboration"></a>
+
+## `@deepseek-ai/dsh-client-ui-collaboration`
+
+- `inject`: `webServer` · `connection`
+- `source`: [`packages/client/ui-collaboration/src/index.ts:8`](../packages/client/ui-collaboration/src/index.ts)
+
+```ts config-catalog
+/** Browser entry and optional online administration origin for a node-owned Host. */
+export interface Config {
+  /** Enable the local rescue sign-in on an independent maintenance Host. */
+  independentSteward?: boolean
+  /** Optional credential-free HTTPS origin for online administration in the independent profile. */
+  managementUrl?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-collaboration -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-plugin-manager -->
 <a id="deepseek-aidsh-client-ui-plugin-manager"></a>
@@ -1139,7 +1177,7 @@ export interface Config {
 
 - `inject`: `computerUse` · `tools`
 - `refs`: [`McpClient`](../packages/mcp/mcp-client/src/index.ts)
-- `source`: [`packages/experimental/computer-use-cua-driver-mcp/src/index.ts:23`](../packages/experimental/computer-use-cua-driver-mcp/src/index.ts)
+- `source`: [`packages/experimental/computer-use-cua-driver-mcp/src/index.ts:28`](../packages/experimental/computer-use-cua-driver-mcp/src/index.ts)
 
 ```ts config-catalog
 /** Installed executable and MCP connection overrides. */
@@ -2954,7 +2992,7 @@ export type PiAiChatTemplateVar = Extract<ChatTemplateKwargValue, object>['$var'
 
 - `inject`: `llm`
 - `refs`: [`ModelModality`](../packages/llm/llm/src/index.ts) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · [`SystemPromptUpdate`](../packages/llm/llm/src/index.ts) · [`ToolUpdate`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/test-support/llm-replay/src/index.ts:1306`](../packages/test-support/llm-replay/src/index.ts)
+- `source`: [`packages/test-support/llm-replay/src/index.ts:1312`](../packages/test-support/llm-replay/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the {@link ReplayConfig} inputs, each defaulting to its `DSH_SNAPSHOT_*` env var in `apply`. */
@@ -3946,7 +3984,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionController` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:78`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:80`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -5103,12 +5141,12 @@ export type ShellDialect = 'bash' | 'pwsh'
 ## `@deepseek-ai/dsh-thread-messaging`
 
 - `inject`: `apiProxy` · `settings` · `workspaceRegistry` · `sessionProjections` · `sessionReferenceResolver`
-- `source`: [`packages/session/thread-messaging/src/index.ts:77`](../packages/session/thread-messaging/src/index.ts)
+- `source`: [`packages/session/thread-messaging/src/index.ts:106`](../packages/session/thread-messaging/src/index.ts)
 
 ```ts config-catalog
 /** Limits automatic exchanges between two root Agents for one task. */
 export interface Config {
-  /** Maximum task and response pairs before a fresh user instruction is needed. */
+  /** Maximum automatic request and response pairs before an explicit human decision is needed. */
   maxRounds: number
   /** Maximum interval between authority checks while the model is actively waiting. */
   waitCheckMs: number
@@ -6326,7 +6364,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-agent-preset` | — | [`packages/client/ui-agent-preset/src/index.ts`](../packages/client/ui-agent-preset/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-attachment` | — | [`packages/client/ui-attachment/src/index.ts`](../packages/client/ui-attachment/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-brand-official` | — | [`packages/client/ui-brand-official/src/index.ts`](../packages/client/ui-brand-official/src/index.ts) |
-| `@deepseek-ai/dsh-client-ui-collaboration` | — | [`packages/client/ui-collaboration/src/index.ts`](../packages/client/ui-collaboration/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-commands` | — | [`packages/client/ui-commands/src/index.ts`](../packages/client/ui-commands/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-compaction-threshold` | — | [`packages/client/ui-compaction-threshold/src/index.ts`](../packages/client/ui-compaction-threshold/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-conversation` | — | [`packages/client/ui-conversation/src/index.ts`](../packages/client/ui-conversation/src/index.ts) |
@@ -6413,6 +6450,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-subprocess-local` | — | [`packages/subprocess/subprocess-local/src/index.ts`](../packages/subprocess/subprocess-local/src/index.ts) |
 | `@deepseek-ai/dsh-subprocess-ssh` | `ssh` | [`packages/ssh/subprocess-ssh/src/index.ts`](../packages/ssh/subprocess-ssh/src/index.ts) |
 | `@deepseek-ai/dsh-terminal` | — | [`packages/terminal/terminal/src/index.ts`](../packages/terminal/terminal/src/index.ts) |
+| `@deepseek-ai/dsh-tool-browser-profile` | `tools` · `browserProfiles` · `systemPrompt` | [`packages/browser-use/tool-browser-profile/src/index.ts`](../packages/browser-use/tool-browser-profile/src/index.ts) |
 | `@deepseek-ai/dsh-tool-call-timeout-policy` | `tools` | [`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts) |
 | `@deepseek-ai/dsh-tool-cordis` | `tools` · `systemPrompt` · `dynamicCordisRunner` · `cordisInspect` | [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts) |
 | `@deepseek-ai/dsh-tool-memory` | `memory` · `tools` · `systemPrompt` | [`packages/memory/tool-memory/src/index.ts`](../packages/memory/tool-memory/src/index.ts) |
@@ -6471,6 +6509,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-atomic-write` | — | [`packages/util/atomic-write/src/index.ts`](../packages/util/atomic-write/src/index.ts) |
 | `@deepseek-ai/dsh-base` | — | [`packages/bundle/base/src/index.ts`](../packages/bundle/base/src/index.ts) |
 | `@deepseek-ai/dsh-brand` | — | [`packages/util/brand/src/index.ts`](../packages/util/brand/src/index.ts) |
+| `@deepseek-ai/dsh-browser-profile` | — | [`packages/browser-use/browser-profile/src/index.ts`](../packages/browser-use/browser-profile/src/index.ts) |
 | `@deepseek-ai/dsh-chunked-list` | — | [`packages/util/chunked-list/src/index.ts`](../packages/util/chunked-list/src/index.ts) |
 | `@deepseek-ai/dsh-client-test-runtime` | — | [`packages/test-support/client-runtime/src/index.ts`](../packages/test-support/client-runtime/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-dockkit` | — | [`packages/client/ui-dockkit/src/index.ts`](../packages/client/ui-dockkit/src/index.ts) |

@@ -6,6 +6,8 @@ import {
   darwinMemoryPressure, NodeResourcePressure, pressureCredits, type NodePressureConfig, type NodePressureSample, type NodePressureObservation,
 } from '../src/node-resource-pressure.ts'
 
+const interval = vi.hoisted((): { times?: { user: number; idle: number } } => ({}))
+
 // Fake timers advance instantly while the sampler derives CPU utilization from
 // real os.cpus() jiffies; on fast Linux CI hosts consecutive samples can total
 // zero jiffies and the observation never completes. Pin deterministic, strictly
@@ -15,10 +17,11 @@ vi.mock('node:os', async (importOriginal) => {
   let tick = 0
   return {
     ...actual,
-    cpus: () => actual.cpus().map(cpu => ({
-      ...cpu,
-      times: { ...cpu.times, user: ++tick * 100, sys: tick * 50, idle: tick * 1000 },
-    })),
+    cpus: () => interval.times ? [{ model: 'interval', speed: 1000, times: { ...interval.times, nice: 0, sys: 0, irq: 0 } }]
+      : actual.cpus().map(cpu => ({
+        ...cpu,
+        times: { ...cpu.times, user: ++tick * 100, sys: tick * 50, idle: tick * 1000 },
+      })),
   }
 })
 
@@ -57,6 +60,7 @@ it('classifies every local queueDiagnostic reason, records observation failures,
   let failObserve = false
   const client = Object.assign({} as PoolClient, {
     query: vi.fn(async (sql: string) => {
+      if (sql.includes('FROM harness.cluster_control')) return { rows: [{ mode: 'serving', write_epoch: '1', maintenance_epoch: '0' }] }
       if (sql.includes('lock_node_resources')) return { rows: [{ limits: budgetConfig }] }
       return { rows: [] }
     }),
@@ -73,35 +77,35 @@ it('classifies every local queueDiagnostic reason, records observation failures,
   expect(budget.queueDiagnostic()).toEqual({ reason: 'no-local-observation' })
 
   failObserve = true
-  await expect(budget.observe({ ...healthy, capturedAt: performance.now() })).rejects.toThrow(/busy/u)
+  await expect(budget.observe({ ...healthy, maintenanceEpoch: 0n, capturedAt: performance.now() })).rejects.toThrow(/busy/u)
   expect(budget.queueDiagnostic()).toMatchObject({ reason: 'observation-failed', lastErrorAgeMs: expect.any(Number) })
 
   failObserve = false
-  await budget.observe({ ...healthy, memory: 'warning', capturedAt: performance.now() })
+  await budget.observe({ ...healthy, maintenanceEpoch: 0n, memory: 'warning', capturedAt: performance.now() })
   expect(budget.queueDiagnostic()).toMatchObject({ reason: 'pressure-memory', memory: 'warning', sampleCredits: 0 })
 
-  await budget.observe({ ...healthy, memoryAvailableRatio: 0.05, capturedAt: performance.now() })
+  await budget.observe({ ...healthy, maintenanceEpoch: 0n, memoryAvailableRatio: 0.05, capturedAt: performance.now() })
   expect(budget.queueDiagnostic()).toMatchObject({ reason: 'pressure-memory', memoryAvailableRatio: 0.05, sampleCredits: 0 })
 
-  await budget.observe({ ...healthy, cpu: 0.9, capturedAt: performance.now() })
+  await budget.observe({ ...healthy, maintenanceEpoch: 0n, cpu: 0.9, capturedAt: performance.now() })
   expect(budget.queueDiagnostic()).toMatchObject({ reason: 'pressure-cpu', cpu: 0.9, sampleCredits: 0 })
 
-  await budget.observe({ ...healthy, eventLoopMs: 120, capturedAt: performance.now() })
+  await budget.observe({ ...healthy, maintenanceEpoch: 0n, eventLoopMs: 120, capturedAt: performance.now() })
   expect(budget.queueDiagnostic()).toMatchObject({ reason: 'pressure-event-loop', eventLoopMs: 120, sampleCredits: 0 })
 
   applied = false
-  await budget.observe({ ...healthy, capturedAt: performance.now() })
+  await budget.observe({ ...healthy, maintenanceEpoch: 0n, capturedAt: performance.now() })
   expect(budget.queueDiagnostic()).toMatchObject({ reason: 'observation-unapplied', sampleApplied: false, sampleCredits: 6 })
 
   applied = true
-  await budget.observe({ ...healthy, capturedAt: performance.now() })
+  await budget.observe({ ...healthy, maintenanceEpoch: 0n, capturedAt: performance.now() })
   expect(budget.queueDiagnostic()).toMatchObject({ reason: 'credits-or-unregistered', sampleApplied: true, sampleCredits: 6 })
 
-  await budget.observe({ ...healthy, capturedAt: performance.now() - budgetConfig.staleMs - 50 })
+  await budget.observe({ ...healthy, maintenanceEpoch: 0n, capturedAt: performance.now() - budgetConfig.staleMs - 50 })
   expect(budget.queueDiagnostic()).toMatchObject({ reason: 'observation-stale' })
 
   failObserve = true
-  await expect(budget.observe({ ...healthy, capturedAt: performance.now() })).rejects.toThrow(/busy/u)
+  await expect(budget.observe({ ...healthy, maintenanceEpoch: 0n, capturedAt: performance.now() })).rejects.toThrow(/busy/u)
   expect(budget.queueDiagnostic()).toMatchObject({ reason: 'observation-failed', lastErrorAgeMs: expect.any(Number) })
 
   await budget.configure()
@@ -109,10 +113,36 @@ it('classifies every local queueDiagnostic reason, records observation failures,
 })
 
 describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('native node pressure observations', () => {
+  it.each(['observed', 'between ticks'] as const)('discards idle CPU time from maintenance %s', async mode => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const times = { user: 0, idle: 0 }
+    interval.times = times
+    let epoch: bigint | undefined = 0n
+    const samples: NodePressureObservation[] = []
+    const errors: unknown[] = []
+    const sampler = new NodeResourcePressure(config, async sample => { samples.push(sample) }, error => { errors.push(error) }, () => epoch)
+    try {
+      sampler.start()
+      if (mode === 'observed') {
+        epoch = undefined
+        await vi.advanceTimersByTimeAsync(config.sampleMs)
+      }
+      times.idle = 10_000
+      epoch = 1n
+      await vi.advanceTimersByTimeAsync(config.sampleMs)
+      times.user = 100
+      await vi.advanceTimersByTimeAsync(config.sampleMs)
+    } finally {
+      try { await sampler.dispose() } finally { interval.times = undefined; vi.useRealTimers() }
+    }
+    expect(errors).toEqual([])
+    expect(samples).toMatchObject([{ maintenanceEpoch: 1n, cpu: 1 }])
+  })
+
   it('pauses captures while maintenance is closed and resumes after reopening', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    let enabled = false
-    const permission = vi.fn(() => enabled)
+    let epoch: bigint | undefined
+    const permission = vi.fn(() => epoch)
     let published!: () => void, failed!: (error: unknown) => void
     const publication = new Promise<void>((resolve, reject) => { published = resolve; failed = reject })
     const publish = vi.fn(async () => { published() })
@@ -120,12 +150,15 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     try {
       sampler.start()
       await vi.advanceTimersByTimeAsync(config.sampleMs * 3)
-      expect(permission).toHaveBeenCalledTimes(3)
+      expect(permission).toHaveBeenCalledTimes(4)
       expect(publish).not.toHaveBeenCalled()
-      enabled = true
+      epoch = 0n
+      await vi.advanceTimersByTimeAsync(config.sampleMs)
+      expect(publish).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(config.sampleMs)
       await publication
       expect(publish).toHaveBeenCalledTimes(1)
+      expect(publish).toHaveBeenCalledWith(expect.objectContaining({ maintenanceEpoch: 0n }))
     } finally {
       await sampler.dispose()
       vi.useRealTimers()
@@ -141,11 +174,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       publications += 1
       started(sample)
       await publication
-    }, failed, () => true)
+    }, failed, () => 6n)
     const startedAt = performance.now()
     sampler.start()
     try {
       const sample = await observing
+      expect(sample.maintenanceEpoch).toBe(6n)
       expect(sample.capturedAt).toBeGreaterThanOrEqual(startedAt)
       expect(sample.capturedAt).toBeLessThanOrEqual(performance.now())
       expect(Number.isFinite(sample.cpu)).toBe(true)

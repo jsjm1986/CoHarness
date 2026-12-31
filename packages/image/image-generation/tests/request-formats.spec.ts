@@ -16,12 +16,12 @@ const REF: ImageAttachmentRef = { attachmentId: AttachmentId(`sha256:${'a'.repea
 
 interface Received { method: string; path: string; headers: Record<string, string | string[] | undefined>; json: unknown }
 /** A scripted answer; `drop` closes the connection instead. */
-type Reply = { status?: number; json: unknown; drop?: boolean }
+type Reply = { status?: number; type?: string; drop?: boolean } & ({ json: unknown } | { text: string })
 
 /** Serve scripted replies and send one request in the given format. */
 async function exchange(
   api: LlmImageApi, basePath: string, replies: (origin: string) => Reply[],
-  options: Partial<ImageGenerationParameters> & { model?: string; signal?: AbortSignal; anonymous?: boolean } = {},
+  options: Partial<ImageGenerationParameters> & { model?: string; signal?: AbortSignal; anonymous?: boolean; alternative?: string } = {},
 ) {
   const received: Received[] = []
   let queue: Reply[] = []
@@ -34,16 +34,18 @@ async function exchange(
       received.push({ method: request.method!, path: request.url!, headers: request.headers, json: body })
       const reply = queue.shift() ?? { status: 500, json: { message: 'no scripted reply' } }
       if (reply.drop === true) { request.socket.destroy(); return }
-      response.writeHead(reply.status ?? 200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify(reply.json))
+      response.writeHead(reply.status ?? 200, { 'content-type': reply.type ?? 'application/json' })
+      response.end('text' in reply ? reply.text : JSON.stringify(reply.json))
     })()
   })
   onTestFinished(async () => { server.closeAllConnections(); await new Promise<void>((resolve) => { server.close(() => { resolve() }) }) })
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
   const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
   queue = replies(origin)
-  const { model = 'painter', signal, anonymous = false, ...parameters } = options
-  const prepared = prepareImageRequest({ baseURLs: [`${origin}${basePath}`], model, protocol: 'openai-completions', api }, {
+  const { model = 'painter', signal, anonymous = false, alternative, ...parameters } = options
+  const baseURLs = [origin + basePath]
+  if (alternative !== undefined) baseURLs.push(origin + alternative)
+  const prepared = prepareImageRequest({ baseURLs, model, protocol: 'openai-completions', api }, {
     prompt: 'a red kite', references: [], readReference: async ref => ({ ref, data: PNG }), maxResponseBytes: 1_000_000, pollIntervalMs: 5, ...parameters,
   })
   const usage: TokenUsage[] = []
@@ -299,6 +301,7 @@ describe('image request transport', () => {
     ['an error without a reason', { json: { error: {} } }, {}, 'IMAGE_GENERATION_FAILED', 'the provider gave no reason'],
     ['a missing endpoint', { status: 404, json: {} }, {}, 'ENDPOINT_NOT_FOUND', 'is not available (HTTP 404). Check the image request format configured for "painter"'],
     ['an unpaid account', { status: 402, json: {} }, {}, 'QUOTA', 'failed (HTTP 402)'],
+    ['a rate limit', { status: 429, json: {} }, {}, 'RATE_LIMIT', 'failed (HTTP 429)'],
   ])('reports %s after one request', async (_case, reply, options, code, message) => {
     const { run, received } = await exchange('openai-images', '/v1', () => [reply], options)
     await expect(run()).rejects.toMatchObject({ code, message: expect.stringContaining(message) as string })
@@ -400,5 +403,43 @@ describe('image size', () => {
     expect(nearestRatio({ tier: '2K' }, ['1:1'])).toBeUndefined()
     expect(nearestTier(parseSize('1536x1024')!, ['1K', '2K'])).toBe('1K')
     expect(nearestTier(wide, ['1K'])).toBeUndefined()
+  })
+})
+
+describe('candidate image endpoints', () => {
+  const image = { data: [{ b64_json: B64 }] }
+  it('does not submit a second generation when the hosted file is not an image', async () => {
+    const { received, run } = await exchange('openai-images', '', () => [
+      { json: { data: [{ url: '/generated.png' }] } },
+      { type: 'text/plain', text: 'expired' },
+    ], { alternative: '/v1' })
+    await expect(run()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(received.map(row => [row.method, row.path])).toEqual([
+      ['POST', '/images/generations'], ['GET', '/generated.png'],
+    ])
+    expect(received[1]!.headers.authorization).toBeUndefined()
+  })
+
+  it.each([
+    { status: 200, type: 'text/plain', json: image },
+    { status: 200, type: 'text/html', json: image },
+    { status: 200, type: 'text/plain', text: 'unreadable result' },
+    { status: 202, type: 'text/html', text: '<html>Task accepted</html>' },
+  ])('submits only once on HTTP $status $type', async (first) => {
+    const { received, run } = await exchange('openai-images', '', () => [first, { json: image }], { alternative: '/v1' })
+    if ('json' in first) await expect(run()).resolves.toBeDefined()
+    else await expect(run()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+    expect(received.map(row => row.path)).toEqual(['/images/generations'])
+  })
+
+  it.each([
+    { status: 404, json: {} },
+    { status: 405, json: {} },
+    { status: 200, type: 'text/html', text: '<!doctype html><title>Home</title>' },
+  ])('continues past an unsupported HTTP $status endpoint for an edit', async (first) => {
+    const { received, run } = await exchange('openai-images', '', () => [first, { json: image, type: 'text/plain' }],
+      { alternative: '/v1', references: [REF] })
+    await run()
+    expect(received.map(row => row.path)).toEqual(['/images/edits', '/v1/images/edits'])
   })
 })

@@ -1723,18 +1723,22 @@ summary {
   padding-bottom: 16px;
 }
 
-.verificationHosts {
+.stackedTable {
   container-type: inline-size;
 }
 
+.stackedTable .dataTable td {
+  overflow-wrap: anywhere;
+}
+
 @container (max-width: 860px) {
-  .verificationHosts .dataTable,
-  .verificationHosts tbody,
-  .verificationHosts tr {
+  .stackedTable .dataTable,
+  .stackedTable tbody,
+  .stackedTable tr {
     display: block;
   }
 
-  .verificationHosts thead {
+  .stackedTable thead {
     position: absolute;
     clip-path: inset(50%);
     width: 1px;
@@ -1742,20 +1746,19 @@ summary {
     overflow: hidden;
   }
 
-  .verificationHosts tr {
+  .stackedTable tr {
     border-block-start: 1px solid var(--border);
     padding-block: 10px;
   }
 
-  .verificationHosts .dataTable td {
+  .stackedTable .dataTable td {
     display: block;
     padding: 5px 0;
     border: 0;
     max-width: none;
-    overflow-wrap: anywhere;
   }
 
-  .verificationHosts td[data-label]::before {
+  .stackedTable td[data-label]::before {
     content: attr(data-label);
     display: block;
     color: var(--text-secondary);
@@ -1763,7 +1766,7 @@ summary {
     margin-bottom: 3px;
   }
 
-  .verificationHosts .dataTable .tableActionCell {
+  .stackedTable .dataTable .tableActionCell {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -2242,6 +2245,28 @@ summary {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+.rescuePanel { display: grid; gap: 12px; min-width: 0; }
+.rescuePanel p { margin: 0; }
+.rescueLinks, .rescueActions, .rescueCheck { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rescueLinks { gap: 8px 18px; overflow-wrap: anywhere; }
+.rescueLinks a { display: inline-flex; gap: 5px; align-items: center; color: var(--accent-ink); }
+.rescueCheck { flex-wrap: nowrap; }
+.rescueKey {
+  display: block;
+  padding: 14px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  background: var(--surface-subtle);
+  border-radius: var(--radius-md);
+}
+
+@media (max-width: 540px) {
+  .rescueActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rescueActions .button { min-height: 44px; padding: 0 6px; }
+  .rescueActions .button:last-child { grid-column: 1 / -1; }
+  .rescueLinks a { min-height: 36px; }
 }
 
 .ruleList {
@@ -4264,6 +4289,11 @@ summary {
   flex-wrap: wrap;
 }
 
+.nodeConfigurationActions .button {
+  flex-basis: auto;
+}
+
+.nodeConfigurationActions .button,
 .runtimeActions .button,
 .runtimePolicyActions .button {
   flex-shrink: 0;
@@ -4719,9 +4749,48 @@ summary {
 }
 
 /* Cross-space plugin inventory cards. */
+.spaceControls, .spaceFacts, .spaceControls label, .spaceSignals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.spaceControls {
+  margin-bottom: 12px;
+}
+
 .spaceFilter {
   max-width: 320px;
-  margin-bottom: 12px;
+}
+
+.spaceControls label {
+  gap: 6px;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .spaceControls label {
+    min-width: var(--dsw-touch-target);
+    min-height: var(--dsw-touch-target);
+  }
+}
+
+.spaceDiagnosis {
+  display: grid;
+  gap: 6px;
+  line-height: 1.5;
+  font-size: 0.875rem;
+}
+
+.spaceFacts {
+  font-size: 0.8125rem;
+}
+
+.spaceDifference {
+  color: var(--warning-ink);
+  font-weight: 600;
 }
 
 .spaceList {
@@ -4786,6 +4855,39 @@ summary {
 .spaceCardSummary {
   flex: 1 1 9rem;
   min-width: 0;
+}
+
+.spaceSignals {
+  gap: 6px 8px;
+}
+
+@media (max-width: 640px) {
+  .spaceCardHeader {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 4px;
+  }
+
+  .spaceCardHeader > .button {
+    position: absolute;
+    inset-inline-end: 4px;
+    top: 4px;
+  }
+
+  .spaceCardToggle {
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .spaceCardTitle {
+    padding-inline-end: 76px;
+    gap: 2px 6px;
+  }
+
+  .spaceCardSummary, .spaceSignals {
+    grid-column: 1 / -1;
+  }
 }
 
 .spaceCardTime {

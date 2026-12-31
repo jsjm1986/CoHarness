@@ -820,7 +820,7 @@ export class Fiber {
   }
 
   /**
-   * Resolve a candidate, retain its raw config and apply it through the update waterfall.
+   * Retain the candidate on delegation or in-place acceptance. Notify persistence only after the current update succeeds.
    * @param config Raw config; pending fibers defer resolution until activation.
    * @param noSave Suppress the persistence notification when true.
    * @returns The awaited update/restart result, or undefined when a synchronous listener handles it.
@@ -831,55 +831,39 @@ export class Fiber {
     fiber.assertActive()
     const loaded = fiber._runner.epoch !== INACTIVE
     const resolved = loaded ? fiber.resolveConfig(config) : undefined
-    const previousConfig = fiber.config
-    const previousError = fiber._error
     const configRevision = ++fiber._configRevision
     const epoch = fiber._runner.epoch
     const committed = fiber.committed
+    const current = () => fiber.uid !== null && fiber._configRevision === configRevision
+    const sameActivation = () => current() && fiber._runner.epoch === epoch && fiber.committed === committed
     let restarted = false
-    const restart = () => {
-      restarted = true
-      if (!noSave) fiber.context.emit('internal/commit', fiber, config)
+    const accept = () => {
       fiber.config = config
       fiber._error = undefined
+    }
+    const restart = () => {
+      if (restarted || !sameActivation()) return
+      restarted = true
+      accept()
       return fiber.restart()
     }
     const publish = () => {
-      if (!restarted && fiber.uid !== null && fiber._configRevision === configRevision
-        && fiber._runner.epoch === epoch && fiber.committed === committed) {
+      if (!current()) return
+      if (!restarted) {
+        if (!sameActivation()) return
+        accept()
         fiber._effectiveConfig = resolved
       }
-    }
-    if (!loaded) {
-      return restart()
-    }
-    let result: Awaitable<void>
-    try {
-      result = fiber.context.waterfall(fiber, 'internal/update', resolved, restart)
-    } catch (error) {
-      if (fiber._configRevision === configRevision) {
-        fiber.config = previousConfig
-        fiber._error = previousError
-      }
-      throw error
-    }
-    if (!restarted) {
       if (!noSave) fiber.context.emit('internal/commit', fiber, config)
-      fiber.config = config
-      fiber._error = undefined
     }
-    // a listener may handle the update in place without restarting, in which case there is nothing to await
+    // A listener can await work before delegating. Only the settled waterfall
+    // distinguishes an in-place update from a deferred restart.
+    const result = loaded ? fiber.context.waterfall(fiber, 'internal/update', resolved, restart) : restart()
     if (result === undefined) {
       publish()
       return
     }
-    const task = Promise.resolve(result).then(publish, (error) => {
-      if (!restarted && fiber._configRevision === configRevision) {
-        fiber.config = previousConfig
-        fiber._error = previousError
-      }
-      throw error
-    })
+    const task = Promise.resolve(result).then(publish)
     // the failure is already reported by the fiber, so mark it handled here:
     // a caller that drops the result cannot turn it into an unhandled
     // rejection, while `await update()` still observes it

@@ -20,7 +20,7 @@ const t = makeTranslate(zh, commonZh) as ConversationRootProps['t']
 afterEach(() => { cleanup() })
 
 /** Render the root in workbench mode over a writable viewport store. */
-function grid(paneIds: SessionId[] = [A, B], collapsed: SessionId[] = [], available = true) {
+function grid(paneIds: SessionId[] = [A, B], collapsed: SessionId[] = [], available = true, compact = false) {
   const store = createConversationViewportStore().create()
   store.actions.replace({
     mode: 'workbench', paneIds, paneRatios: paneIds.map(() => 1 / paneIds.length),
@@ -49,6 +49,7 @@ function grid(paneIds: SessionId[] = [A, B], collapsed: SessionId[] = [], availa
   const intents = createSnapshotStore<ConversationIntentsSnapshot>({ saved: [] })
   const retry = vi.fn()
   const view = render(<ConversationRoot
+    compact={compact}
     SessionProvider={({ sessionId, children }) => <>{children(sessionId as SessionId)}</>}
     useStore={bindSnapshotSelector(store)}
     actions={store.actions}
@@ -79,6 +80,14 @@ function grid(paneIds: SessionId[] = [A, B], collapsed: SessionId[] = [], availa
 }
 
 describe('workbench grid', () => {
+  it('keeps the active workbench toolbar on phones and omits the selector after exit', () => {
+    const { store, view, lastContent } = grid([A, B], [], true, true)
+    expect(view.getByTestId('wb-toolbar')).toBeTruthy()
+    act(() => { store.actions.replace({ mode: 'single', paneIds: [], paneRatios: [], collapsedIds: [] }) })
+    expect(view.queryByTestId('wb-toolbar')).toBeNull()
+    expect(lastContent()).toMatchObject({ compact: true, headerLeading: undefined })
+  })
+
   it.each([true, false])('retains interrupted drafts in single mode with toolbar availability %s', (available) => {
     const { intents, store, view, retry, toolbarOwner } = grid([A], [], available)
     act(() => {

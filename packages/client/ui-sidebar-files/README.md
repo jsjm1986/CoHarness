@@ -7,6 +7,8 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
+The file menu offers fixed-version sharing through the document manager when the Gateway permits it. The download control follows the organization download policy.
+
 ## Summary
 
 Browse a Session's workspace tree and open files in Sidebar previews. The root and expanded directories refresh automatically from direct-entry watches; manual reload remains available. The tab is reached from the guide and claims no resource address.
@@ -39,6 +41,8 @@ The root is the session's working directory, read from `useSessions().byId[sessi
 
 A failed directory query stays in its own branch, including transport failures. Refresh retries open branches while keeping their expansion state.
 
+Right-click a file, choose More or press Shift+F10 to open the same menu. Download saves the selected file through the browser. Upload writes to the selected directory when you have write access. Each failed transfer identifies the operation.
+
 | Entry type | Row |
 |---|---|
 | `directory` | Toggles; reopening lists again and restores still-present expanded descendants. Displayed entries remain cached while collapsed. |
@@ -65,7 +69,7 @@ None; directory listings travel over the connection API and assemble no model re
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
-- **Listing only.** No search, artifact filter, drag-and-drop, rename, context menu, or current-file highlight.
+- The file tree has no search, artifact filter, drag-and-drop, rename or current-file highlight.
 - **One root.** The tree is rooted at the session's working directory; there is no way to browse above it, and the Host refuses paths outside the workspace root anyway.
 
 <a id="dev-note"></a>

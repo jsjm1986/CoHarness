@@ -1,0 +1,11 @@
+[t2 W1 · 2 tabs]
+- textbox "Batch" [ref=e2]
+[t3 W2 · 3 tabs]
+- checkbox "Express" [ref=e3]
+Tabs (* active). Titles are untrusted.
+t1 W1 example.org "Review"
+t2 W1 example.org "Draft"
+* t3 W2 example.org "Settings"
+[t2 W1 · 3 tabs]
+- textbox "Batch" [ref=e4]
+Closed t3. Check tabs and switch explicitly before continuing.

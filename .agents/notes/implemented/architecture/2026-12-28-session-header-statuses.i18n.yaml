@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-28-session-header-statuses.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-28-session-header-statuses.md
+document:
+  en: ad1a073d017ea238f066b96f67649cfb622f826b
+  zh: 8dc3dd1b0e5ada6db54d5cc9f131c16fd2459f12
+/agent-note-fit-session-statuses-in-the-space-between-header-controls:
+  en: 4c2d99aca046c96b
+  zh: 08d51b0c131ff885
+/agent-note-fit-session-statuses-in-the-space-between-header-controls/problem:
+  en: 2917af7e49f4b452
+  zh: 1c2248f8dfcffe31
+/agent-note-fit-session-statuses-in-the-space-between-header-controls/decision:
+  en: e325b2d006206c32
+  zh: ea062c42b5d02974
+/agent-note-fit-session-statuses-in-the-space-between-header-controls/alternatives-considered:
+  en: a76eca91709857c5
+  zh: b674df4f84cc40df
+/agent-note-fit-session-statuses-in-the-space-between-header-controls/consequences:
+  en: 70aeae51acac8b01
+  zh: 540e47c70cf663cc

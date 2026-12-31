@@ -10,6 +10,7 @@ const bridge = vi.hoisted(() => ({
   fcm: false,
   jpush: true,
   statusSupported: true,
+  pushDeviceId: '',
   unifiedpushConfigured: false,
   unifiedpushEndpoint: '',
 }))
@@ -29,6 +30,7 @@ vi.mock('@capacitor/core', () => ({
         fcmConfigured: bridge.fcm,
         jpushConfigured: bridge.jpush,
         jpushInitialized: true,
+        pushDeviceId: bridge.pushDeviceId,
         notificationsEnabled: true,
         registrationId: 'private-test-token',
         unifiedpushDistributor: bridge.unifiedpushConfigured ? 'io.heckel.ntfy' : '',
@@ -69,6 +71,7 @@ describe('Android Web notification protocol', () => {
     bridge.listeners.clear()
     bridge.native = true
     bridge.fcm = false
+    bridge.pushDeviceId = ''
     bridge.jpush = true
     bridge.statusSupported = true
     bridge.unifiedpushConfigured = false
@@ -94,6 +97,7 @@ describe('Android Web notification protocol', () => {
     const endpoint = `http://127.0.0.1:${String(address.port)}`
     const originalFetch = globalThis.fetch
     const fetcher = vi.fn((url: string, options: RequestInit) => originalFetch(new URL(url, endpoint), options))
+    bridge.pushDeviceId = 'ch-00000000-0000-4000-8000-000000000001'
     const storage = new Map<string, string>()
     const assign = vi.fn()
     vi.stubGlobal('fetch', fetcher)
@@ -107,7 +111,7 @@ describe('Android Web notification protocol', () => {
     expect(bridge.requestedName).toBe('NativePushStatus')
     await vi.waitFor(() =>{  expect(storage.get('hgw.push.device-id.jpush')).toBe('test-device') })
     expect(requests).toEqual([{ url: '/account/api/push-devices', method: 'POST', body: {
-      token: 'private-test-token', platform: 'android', provider: 'jpush',
+      token: 'private-test-token', platform: 'android', provider: 'jpush', deviceId: bridge.pushDeviceId,
     } }])
     expect(fetcher.mock.calls[0]?.[1].credentials).toBe('include')
     const action = bridge.listeners.get('notificationAction')

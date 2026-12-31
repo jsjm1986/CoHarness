@@ -182,7 +182,7 @@ interface AuthorizedLocalScope {
 }
 
 /**
- * In-memory `UserDocResponse` for JSON document routes. The caller converts the
+ * In-memory `UserDocResponse` for JSON routes and bounded publication reads. The caller converts the
  * captured status, headers, and bytes back into a sanitized `Response`.
  */
 class CapturedDocumentResponse extends EventEmitter implements UserDocResponse {
@@ -191,6 +191,7 @@ class CapturedDocumentResponse extends EventEmitter implements UserDocResponse {
   destroyed = false
   private readonly headers = new Map<string, string | number | readonly string[]>()
   private readonly chunks: Buffer[] = []
+  constructor(private readonly maxContentBytes?: number) { super() }
 
   private collectHeaders(headers: unknown): void {
     if (headers === undefined || headers === null || typeof headers !== 'object') return
@@ -210,6 +211,12 @@ class CapturedDocumentResponse extends EventEmitter implements UserDocResponse {
   writeHead(statusCode: number, headers?: OutgoingHttpHeaders | OutgoingHttpHeader[]): this {
     this.statusCode = statusCode
     this.collectHeaders(headers)
+    if (this.maxContentBytes !== undefined && statusCode === 200) {
+      const length = Number(this.getHeader('content-length'))
+      if (!Number.isSafeInteger(length) || length < 0 || length > this.maxContentBytes) {
+        throw new DocumentTransferError('DOCUMENT_TRANSFER_FAILED', 413, 'Document exceeds the publication limit.')
+      }
+    }
     return this
   }
 
@@ -250,7 +257,7 @@ class CapturedDocumentResponse extends EventEmitter implements UserDocResponse {
     return this
   }
 
-  body(): Buffer {
+  body(): Buffer<ArrayBuffer> {
     return Buffer.concat(this.chunks)
   }
 }
@@ -693,7 +700,7 @@ export class LocalDocumentBroker {
   }
 
   private async retireRemovedScopes(subject: AccessInvalidationSubject): Promise<void> {
-    if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true) return
+    if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true || subject.browserProfileId !== undefined) return
     for (const { root, target } of this.entries.scopes()) {
       if (subject.projectId !== undefined && (target.kind !== 'project' || target.id !== subject.projectId)) continue
       if (subject.userId !== undefined && subject.projectId === undefined && (target.kind !== 'user' || target.id !== subject.userId)) continue
@@ -1138,8 +1145,9 @@ export class LocalDocumentBroker {
     authorized: AuthorizedLocalScope,
     request: UserDocRequest,
     signal: AbortSignal | undefined,
+    maxContentBytes?: number,
   ): Promise<CapturedDocumentResponse> {
-    const capture = new CapturedDocumentResponse()
+    const capture = new CapturedDocumentResponse(maxContentBytes)
     const onAbort = (): void => {
       if (!capture.writableEnded) capture.destroy()
     }
@@ -1152,6 +1160,27 @@ export class LocalDocumentBroker {
       signal?.removeEventListener('abort', onAbort)
     }
     return capture
+  }
+
+  /** Read just the selected document through the publisher's ordinary document permissions.
+   * @param actor - Current publisher account.
+   * @param scope - Owning personal or project document store.
+   * @param id - Published document id.
+   * @param method - Check metadata before fetching changed bytes.
+   * @param signal - Sweep deadline.
+   * @returns The same versioned attachment as a browser read.
+   */
+  async publication(actor: UserRow, scope: DocumentTransferScope, id: string, method: 'HEAD' | 'GET', signal: AbortSignal): Promise<Response> {
+    return this.operate(signal, async lifetime => {
+      const authorized = await this.authorize(actor,scope,'read')
+      const request = new SyntheticDocumentRequest(method,scopeRuntimePath('content') + '?' + new URLSearchParams({ id }))
+      const capture = await this.runCaptured(authorized,request,lifetime,this.deps.cfg.upstreamResponseLimitBytes)
+      lifetime.throwIfAborted()
+      if (capture.destroyed || !capture.writableEnded) throw new Error('Incomplete document read.')
+      const headers = new Headers()
+      for (const [name,value] of Object.entries(capture.getHeaders())) headers.set(name,String(value))
+      return new Response(method === 'HEAD' ? null : capture.body(), { status:capture.statusCode,headers })
+    })
   }
 
   /**

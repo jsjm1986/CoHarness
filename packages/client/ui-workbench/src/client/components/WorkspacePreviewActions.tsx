@@ -1,6 +1,6 @@
 /** Shared preview actions retain document geometry during stream recovery and HTTP request failure. */
 import { useId, useState, type ReactNode } from 'react'
-import { Button, IconBrowseOutline16, IconDownloadOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconShareOutline16, IconBrowseOutline16, IconDownloadOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './Workbench.module.css'
 import type { WorkspacePreviewActionLabels } from '../contract/preview/use-preview-read.ts'
 
@@ -10,11 +10,12 @@ import type { WorkspacePreviewActionLabels } from '../contract/preview/use-previ
  * @returns actions and the complete accessible failure, compact beside retained content for connection failures.
  */
 export function WorkspacePreviewActions({
-  close, reload, onDownload, onSaveToDocuments, disabled, denied, hasContent, failure, message, labels, children,
+  close, reload, onDownload, onShare, onSaveToDocuments, disabled, denied, hasContent, failure, message, labels, children,
 }: {
   close: () => void
   reload: () => Promise<void>
   onDownload?: (() => Promise<boolean>) | undefined
+  onShare?: (() => void) | undefined
   onSaveToDocuments?: (() => void) | undefined
   disabled: boolean
   denied: boolean
@@ -64,6 +65,9 @@ export function WorkspacePreviewActions({
           {downloading ? (labels.downloading ?? labels.download) : labels.download}
         </Button>
       )}
+      {onShare && labels.share && <Button size="sm" disabled={denied} onClick={onShare}>
+        <IconShareOutline16 size={14} />{labels.share}
+      </Button>}
       {onSaveToDocuments !== undefined && labels.saveToDocuments !== undefined && (
         <Button size="sm" disabled={denied} data-workspace-preview-save onClick={onSaveToDocuments}>
           <IconBrowseOutline16 size={14} />

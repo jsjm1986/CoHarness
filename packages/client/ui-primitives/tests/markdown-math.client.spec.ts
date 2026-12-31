@@ -487,6 +487,34 @@ describe('math among other Markdown', () => {
     expect(children.at(-1)).toMatchObject({ type: 'paragraph', children: [{ value: 'after' }] })
   })
 
+  it('keeps GFM escapes and positions when neither backslash delimiter can close', () => {
+    const source = '\uFEFF- a\r\n\\[\nx\n\\[\n\n> \\(x\n\n[link](a) and \\[b]\n\n~~~math\nx\n~~~\n\n![img](./a b.png)'
+    expect(parseGfmWithMath(source)).toEqual(parseGfm(source))
+    expect(formulas(source + '\n\n\\(y\\)')).toEqual([['inlineMath', 'y']])
+  })
+
+  it('keeps item order, blank lines and source offsets in nested lists', () => {
+    const source = '- outer\r\n  1. a\r\n  2. b\r\n\r\n- second\r\n\r\n  more\r\n- $x$'
+    const span = (start: number, end: number, spread: boolean) => ({
+      spread, position: { start: { offset: start }, end: { offset: end } },
+    })
+    for (const parse of [parseGfm, parseGfmWithMath]) {
+      expect(parse(source).children).toMatchObject([{
+        type: 'list', ...span(0, 52, true), children: [
+          {
+            ...span(0, 23, false),
+            children: [{ type: 'paragraph' }, {
+              type: 'list', ...span(11, 23, false), children: [span(11, 15, false), span(19, 23, false)],
+            }],
+          },
+          span(27, 45, true),
+          span(47, 52, false),
+        ],
+      }])
+    }
+    expect(formulas(source)).toEqual([['inlineMath', 'x']])
+  })
+
   const unclosedOpenerTestBudgetMs = Math.max(30_000, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? 0) || 0)
 
   it('bounds parsing work for repeated unclosed openers', () => {

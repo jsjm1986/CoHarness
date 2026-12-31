@@ -21,10 +21,11 @@ import { COVERAGE_SCOPED_MODE_ENV, SCOPED_BASE_ENV, SCOPED_PACKAGES_ENV, scopedP
 import { pnpmInvocation } from './pnpm-invocation.ts'
 import { writeGateEvidence } from './gate-evidence.ts'
 import { CommandDiagnostics } from './command-diagnostics.ts'
-import { createWebSnapshotPlan } from './run-web-snapshots.ts'
+import { createWebSnapshotPlan } from './web-snapshot-plan.ts'
 import { BUILT_BIN_SMOKE_SUITES } from './keyless-e2e-suites.ts'
 import { discoverDarwinParityTests } from './darwin-parity-tests.ts'
-import { loadWebTestPolicy } from './web-test-policy.ts'
+import { loadWebTestPolicy, requiresAdminAssets, WEB_TESTS_ROOT } from './web-test-policy.ts'
+import gatewayBrowserProject from '../gateway/tsconfig.browser.json' with { type: 'json' }
 
 /** A named aggregate exposed by the gate runner. */
 export type Mode =
@@ -415,10 +416,14 @@ export function gatesForMode(selected: Mode): Gate[] {
   }
 }
 
-function staticPolicyGates(): Gate[] {
+function staticPolicyGates(source: 'worktree' | 'commit' = 'worktree'): Gate[] {
   return [
     pnpmScript('coverage-exclusions', 'verify-coverage-exclusions', { label: 'coverage exclusions' }),
     pnpmScript('test-honesty', 'verify-test-honesty', { label: 'test honesty' }),
+    pnpmScript('release-migrations', 'verify-release-migrations', {
+      label: 'release migrations',
+      env: source === 'commit' ? { DSH_VERIFY_RELEASE_HEAD: '1' } : {},
+    }),
     pnpmScript('ci-consumers', 'verify-ci-consumers', { label: 'consumer entry references' }),
     pnpmScript('upstream-sovereignty', 'verify-upstream-sovereignty', { label: 'upstream sovereignty' }),
     pnpmScript('upgrade-records', 'verify-upgrade-records', { label: 'upgrade records' }),
@@ -452,7 +457,7 @@ function ciSharedStaticGates(): Gate[] {
   return [
     pnpmScript('vendored-links', 'verify-vendored-links', { label: 'vendored links' }),
     pnpmScript('rescope-vendor', 'rescope-vendor:check', { label: 'vendor rescope' }),
-    ...staticPolicyGates(),
+    ...staticPolicyGates('commit'),
     pnpmScript('default-product-isolation', 'verify-default-product-isolation', { label: 'default product isolation' }),
     pnpmScript('application-entrypoints', 'verify-application-entrypoints', { label: 'application entrypoints' }),
     pnpmScript('constraints', 'constraints'),
@@ -689,19 +694,30 @@ function webFixturesGate(focused = false): Gate {
   ], { label: 'browser fixture admission' })
 }
 
+/** The root Admin build includes Gateway browser typechecking. Other owners need only the compiler. */
+function webPrerequisite(focused: boolean): Gate | undefined {
+  if (!focused) return adminBuildGate(['build'])
+  if (!process.env.DSH_WEB_GROUPS && !process.env.DSH_WEB_SCENARIOS) return undefined
+  const root = resolve(import.meta.dirname, '..')
+  const { scenarios } = createWebSnapshotPlan(root, ['--focused'])
+  if (requiresAdminAssets(loadWebTestPolicy(root), scenarios)) return adminBuildGate(['build'])
+
+  // This project lists explicit files. The graph spec checks coverage against TypeScript's resolved inputs.
+  const inputs = new Set(gatewayBrowserProject.include.map(file => resolve(root, 'gateway', file)))
+  if (!scenarios.some(file => inputs.has(resolve(root, WEB_TESTS_ROOT, file)))) return undefined
+  return pnpmExec('gateway-browser-typecheck', ['npm', '--prefix', 'gateway', 'run', 'typecheck:browser'], {
+    label: 'Gateway browser typecheck', needs: ['build'],
+  })
+}
+
 /** Browser-only builds require admitted fixtures; shared consumer builds remain independent. */
 function ciWebGates(focused: boolean): Gate[] {
-  const selected = focused && (process.env.DSH_WEB_GROUPS || process.env.DSH_WEB_SCENARIOS)
-    ? createWebSnapshotPlan(resolve(import.meta.dirname, '..'), ['--focused']).scenarios : []
-  const policy = selected.length === 0 ? undefined : loadWebTestPolicy(resolve(import.meta.dirname, '..'))
-  const adminScenarios = new Set(Object.entries(policy?.sharedInputs ?? {})
-    .filter(([path]) => path.startsWith('gateway/admin-ui/')).flatMap(([, owners]) => owners))
-  const admin = !focused || selected.some(scenario => adminScenarios.has(scenario) || scenario.startsWith('admin-'))
-  const browserNeeds = admin ? ['build', 'admin-build'] : ['build']
+  const prerequisite = webPrerequisite(focused)
+  const browserNeeds = prerequisite ? ['build', prerequisite.id] : ['build']
   return [
     webFixturesGate(focused),
     ciBuildGate('build', { needs: ['web-fixtures'] }),
-    ...admin ? [adminBuildGate(['build'])] : [],
+    ...prerequisite ? [prerequisite] : [],
     focused
       ? pnpmScript('web-snapshot-focused', 'test:web:focused', {
         label: 'web browser snapshot (focused)',

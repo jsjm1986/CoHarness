@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatCostInput, parseCostInput } from './money.ts'
+import { formatCostInput, parseCostInput, parseModelPriceInput } from './money.ts'
 
 const pairs: readonly { micros: number; text: string }[] = [
   { micros: 0, text: '0' },
@@ -28,10 +28,29 @@ describe('cost input helpers', () => {
     expect(parseCostInput(text)).toBe(micros)
   })
 
-  it.each(['', '   ', '-1', 'NaN', '1e3', '9007199254.740992', '9007199254.7409915'])(
+  it.each(['', '   ', '.5', '-1', 'NaN', '1e3', '9007199254.740992', '9007199254.7409915'])(
     'rejects %j',
     text => {
       expect(() => parseCostInput(text)).toThrow()
     },
   )
+})
+
+describe('model price input', () => {
+  it.each([
+    ['0', 0], ['  .5  ', 500_000], ['01.250', 1_250_000],
+    ['.0000004999', 0], ['.0000005', 1], ['.0001245', 125], ['0.0001245', 125],
+    ['.9999995', 1_000_000], ['9007199254.7409914', Number.MAX_SAFE_INTEGER],
+  ] as const)('converts %j to %i micro-units', (text, expected) => {
+    expect(parseModelPriceInput(text)).toBe(expected)
+  })
+
+  it.each(['', ' ', '.', '1.', '1.2.3', '1 2', '-0', '-.5', '+1', '1e3', '.1e2', '0x10', '0b11', 'NaN', 'Infinity'])(
+    'rejects %j as invalid syntax',
+    text => expect(parseModelPriceInput(text)).toBe('invalid'),
+  )
+
+  it.each(['9007199254.7409915', '9007199254.740992', '9'.repeat(320)])('rejects %j after rounding', text => {
+    expect(parseModelPriceInput(text)).toBe('too-large')
+  })
 })

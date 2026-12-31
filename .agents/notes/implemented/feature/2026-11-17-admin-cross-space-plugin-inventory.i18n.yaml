@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-17-admin-cross-space-plugin-inventory.md
 document:
-  en: 193982fa768079ce0fa637df43524463d318ea7d
-  zh: 8d42f312de4533e8afe5129a26859052665ca62d
+  en: 68cd6fa52ea378c9d41dd535eca2a231a82a4602
+  zh: a192cafaebc820db5f3280e1b11b18da67394298
 /agent-note-admin-cross-space-plugin-inventory:
   en: 072a381e0d9ecda6
   zh: 9a5ba6d708c7daa8
@@ -12,14 +12,14 @@ document:
   en: c76eb1370aa0faa3
   zh: dc95391e322ff52d
 /agent-note-admin-cross-space-plugin-inventory/decision:
-  en: a461ec2e502e6d90
-  zh: edc4a1adbc3938c3
+  en: 0e0c2908e85c1f85
+  zh: ec0a49cbbc5e3e6b
 /agent-note-admin-cross-space-plugin-inventory/alternatives-considered:
-  en: 3f449cdf63781f23
-  zh: 0bfc33361e4f3fa9
+  en: 6d2287e1dd2fb117
+  zh: a09f2d2a38a97785
 /agent-note-admin-cross-space-plugin-inventory/consequences:
   en: 1e8aecaa54a10ac8
   zh: a586559ec8fd44a4
 /agent-note-admin-cross-space-plugin-inventory/verification:
-  en: 2a5a938b82232de9
-  zh: db19d27f449eb305
+  en: ee8551d8afe9d676
+  zh: 4eabd02c90c511a9

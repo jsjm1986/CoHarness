@@ -62,5 +62,10 @@ pre-push:
   jobs:
     - name: private-values
       run: node scripts/check-private-values.mjs
+    - name: test-honesty
+      run: pnpm run verify-test-honesty
+    - name: release-migrations
+      use_stdin: true
+      run: pnpm run verify-release-migrations --pre-push
     - name: typecheck
       run: pnpm run typecheck

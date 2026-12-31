@@ -21,6 +21,7 @@ public class NativePushStatusPlugin extends Plugin {
     public static final String EXTRA_SESSION_ID = "coharness.sessionId";
     public static final String EXTRA_RUNTIME_ID = "coharness.runtimeId";
     public static final String EXTRA_EVENT_SEQ = "coharness.eventSeq";
+    public static final String EXTRA_PUSH_DEVICE = "coharness.pushDeviceId";
     public static final String EXTRA_PUSH_PROVIDER = "coharness.pushProvider";
 
     private static volatile NativePushStatusPlugin instance;
@@ -145,6 +146,8 @@ public class NativePushStatusPlugin extends Plugin {
         result.put("notificationsEnabled",
             androidx.core.app.NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
         result.put("registrationId", registrationId);
+        String deviceId = new ServerStore(getContext()).pushDeviceId(getBridge().getServerUrl());
+        if (deviceId != null) result.put("pushDeviceId", deviceId);
         result.put("unifiedpushDistributor", unifiedpushDistributor);
         result.put("unifiedpushEndpoint", unifiedpushEndpoint);
         call.resolve(result);
@@ -162,6 +165,11 @@ public class NativePushStatusPlugin extends Plugin {
 
     private void handleNotificationIntent(Intent intent) {
         if (intent == null) return;
+        String deviceId = intent.getStringExtra(EXTRA_PUSH_DEVICE);
+        if (getBridge() != null) {
+            String origin = new ServerStore(getContext()).pushOrigin(deviceId);
+            if (origin == null || !origin.equals(ServerStore.normalizeOrigin(getBridge().getServerUrl()))) return;
+        }
         String sessionId = intent.getStringExtra(EXTRA_SESSION_ID);
         String runtimeId = intent.getStringExtra(EXTRA_RUNTIME_ID);
         if (!PushIdValidation.validSessionRuntimeIds(sessionId, runtimeId)) return;
@@ -175,10 +183,11 @@ public class NativePushStatusPlugin extends Plugin {
         // stored endpoint token, then clear the extra so the tap cannot double-report.
         if ("unifiedpush".equals(intent.getStringExtra(EXTRA_PUSH_PROVIDER))
             && getBridge() != null && eventSeq != null && !eventSeq.trim().isEmpty()) {
-            PushReceiptReporter.report(getContext(), "unifiedpush",
+            PushReceiptReporter.report(getContext(), deviceId, "unifiedpush",
                 CoHarnessPushService.storedEndpoint(getContext()),
                 runtimeId.trim(), sessionId.trim(), eventSeq.trim(), "opened");
         }
+        intent.removeExtra(EXTRA_PUSH_DEVICE);
         intent.removeExtra(EXTRA_PUSH_PROVIDER);
         intent.removeExtra(EXTRA_SESSION_ID);
         intent.removeExtra(EXTRA_RUNTIME_ID);

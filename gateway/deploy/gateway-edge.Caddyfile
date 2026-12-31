@@ -1,0 +1,47 @@
+# Main-site tunnel origin. Supervise separately from the Gateway and the rescue directory.
+{
+	admin off
+	auto_https off
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+}
+
+http://:{$HGW_EDGE_PORT} {
+	bind 127.0.0.1
+	reverse_proxy 127.0.0.1:{$HGW_PORT} {
+		# Preserve the tunnel's address chain only on this private upstream hop.
+		trusted_proxies 127.0.0.1
+	}
+
+	# A live Gateway owns its own HTTP errors, including maintenance responses.
+	handle_errors 502 503 504 {
+		@page {
+			method GET
+			header Sec-Fetch-Dest document
+			header Sec-Fetch-Mode navigate
+			header Accept *text/html*
+			not path /api /api/* /admin/api/* /account/api/* /healthz* /.well-known/*
+		}
+		handle @page {
+			header {
+				Cache-Control no-store
+				Referrer-Policy no-referrer
+				X-Frame-Options DENY
+				X-Content-Type-Options nosniff
+			}
+			root * "{$HGW_RESCUE_PAGES}"
+			rewrite * /unavailable.html
+			file_server {
+				status 503
+			}
+		}
+	}
+}

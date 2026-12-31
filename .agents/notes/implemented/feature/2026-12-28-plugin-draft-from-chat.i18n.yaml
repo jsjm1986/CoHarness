@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-28-plugin-draft-from-chat.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-28-plugin-draft-from-chat.md
+document:
+  en: e9981b16bf19715b8951c5c83b3ebab45b04eaff
+  zh: 38d18b89a8f4e9ea5db5b1ac4fe68aa64c4a398e
+/agent-note-creating-a-plugin-draft-from-a-conversation:
+  en: ef93ee68d725ab9a
+  zh: 8881937e7a91a178
+/agent-note-creating-a-plugin-draft-from-a-conversation/problem:
+  en: d6f43af72bf07c25
+  zh: 4e7a526efa7a3b77
+/agent-note-creating-a-plugin-draft-from-a-conversation/decision:
+  en: 526abd4b4a0b778b
+  zh: 1bb57abf0291c899
+/agent-note-creating-a-plugin-draft-from-a-conversation/alternatives-considered:
+  en: 4e56af7358067330
+  zh: 22188a01932bb3e0
+/agent-note-creating-a-plugin-draft-from-a-conversation/consequences:
+  en: 1298d81f3469cdd6
+  zh: 115184c7bb8ab80f

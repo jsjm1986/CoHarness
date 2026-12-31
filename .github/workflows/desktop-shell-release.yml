@@ -51,6 +51,8 @@ jobs:
           printf 'tag=%s\nversion=%s\n' "$tag" "$version" >> "$GITHUB_OUTPUT"
       - name: Install shell dependencies
         run: npm ci --prefix apps/desktop-shell
+      - name: Check shell source and test types
+        run: npm run typecheck --prefix apps/desktop-shell
       - name: Run shell unit and integration tests
         run: npm test --prefix apps/desktop-shell
 

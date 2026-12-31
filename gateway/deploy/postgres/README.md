@@ -59,6 +59,24 @@ Migration [164](migrations/164_document_catalog_invalidation_scope.sql) tags `do
 
 Migration [165](migrations/165_session_shares.sql) adds organization share policies (`harness.session_share_policies`), time-bounded session share grants (`harness.session_shares`), and guest cookie sessions (`harness.session_share_guests`), with access invalidation triggers tagged by `shareId` or `sharePolicy: true` for immediate revocation without disrupting unrelated streams.
 
+Migration [166](migrations/166_browser_profiles.sql) adds node-scoped persistent managed browser profiles (`harness.browser_profiles`, carrying explicit plaintext `fingerprint_config` JSONB, optional host Chrome mount metadata, and URL/DevTools policies), Runtime-scoped authorization grants (`harness.browser_profile_grants`), single-active exclusive leases (`harness.browser_profile_leases`), strict FIFO wait queues (`harness.browser_profile_queue`), and profile audit events (`harness.browser_profile_audit_events`), with access invalidation triggers tagged by `browserProfileId`.
+
+Migration [167](migrations/167_session_share_policy_insert.sql) invalidates cached permissions on the first explicit sharing policy. Migration [168](migrations/168_shared_resource_queue.sql) orders scheduled resource requests by node and owning process generation. Migration [169](migrations/169_thread_message_policy.sql) adds account round preferences, per-user Runtime overrides, project limits and one-time review records. Existing accounts keep their opt-ins and start with three automatic rounds followed by human review.
+
+Migration [170](migrations/170_thread_workspace_scope.sql) separates workspaces within one Runtime from other spaces. It copies the previous choice once at each account, Runtime and project layer, preserving inherited values. Subsequent edits are independent.
+
+Migration [171](migrations/171_browser_queue_control.sql) records the first requested controller for each queue entry and protects a user takeover against idle release. Existing waits default to human control. Both fields belong to live coordination and are excluded from governance restores.
+
+Migration [172](migrations/172_temporary_browser.sql) binds a temporary browser to one node and root conversation. The coordination record holds no website login. Its holder key is excluded from governance restores.
+
+Migration [173](migrations/173_artifact_shares.sql) records independent published copies. [174](migrations/174_external_users.sql) separates external identities from internal membership. [175](migrations/175_download_controls.sql) adds download policy and admission records. [176](migrations/176_follow_artifacts.sql) allows publishers to opt into following a source file. Existing snapshots stay fixed.
+
+The [migration history](../migration-history.json) records the domain, version, filename and SHA-256 of the original SQL bytes. Preserve each domain's accepted prefix, including line endings. Governance version [171](migrations/171_browser_queue_control.sql) belongs to browser queue control. Stop on a conflicting ledger and investigate its origin before upgrading.
+
+The applied checksum of [175](migrations/175_download_controls.sql) includes a final blank line. Git allows that line only at this path. Removing it fails the history check.
+
+For each reviewed addition, append the next numbered SQL file and its history row in that domain. Extend the matching block in [required release files](../required-release-files.txt). Review governance rebuild dispositions before raising the schema version. Append an independent [checkpoint](../../src/release-migrations.ts) based on the approved history. Hash each domain's ordered rows as decimal version, filename and lowercase SHA-256 separated by tabs, with one LF per row. Run `pnpm run verify-release-migrations` at the repository root.
+
 Applied migrations must match the release filenames and checksums. Version 161 identifies verification hosts and 162 identifies coding views. If the ledger records coding views at 161 or thread messages at 162, the upgrade stops without changing the ledger or account data. The deployment CLI can still record the failed attempt. After applying 163, use a rollback package that recognizes the complete 163 ledger.
 
 When rebuilding into 163 from an encrypted governance package at 159, either supported 160, 161 or 162, the Gateway reads the source version’s preference columns and uses the default thread messaging permissions. Packages from 162 onward preserve the coding view choice and import timestamp. Packages at 163 also preserve all three messaging switches.

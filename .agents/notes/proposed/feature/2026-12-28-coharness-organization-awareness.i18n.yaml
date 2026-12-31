@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for 2026-12-28-coharness-organization-awareness.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-12-28-coharness-organization-awareness.md
+document:
+  en: 5af183da86aec71d286bd56fcb523bbbcee40279
+  zh: ff9bb06939fcbd37e39e360198071876d1b8c589
+/agent-note-coharness-organization-awareness-and-project-collaboration:
+  en: 498ecb8a7c34dd85
+  zh: 55d9f052f98485bc
+/agent-note-coharness-organization-awareness-and-project-collaboration/problem:
+  en: 15970019f891162e
+  zh: f30762c131a9b459
+/agent-note-coharness-organization-awareness-and-project-collaboration/proposal:
+  en: 0aa3195fed485c15
+  zh: ce82ba4394fd203d
+/agent-note-coharness-organization-awareness-and-project-collaboration/who-needs-what-and-when:
+  en: 0207e67f6060e57e
+  zh: 2113a7652d31c6c4
+/agent-note-coharness-organization-awareness-and-project-collaboration/four-kinds-of-information:
+  en: 827a12b7c5e82534
+  zh: 4e533d8adef97f61
+/agent-note-coharness-organization-awareness-and-project-collaboration/obtaining-evidence:
+  en: bd3782f4550d35a0
+  zh: 47124bda648a26b5
+/agent-note-coharness-organization-awareness-and-project-collaboration/visibility-knowledge-and-collaboration:
+  en: bd358044560e3ff4
+  zh: d387b6f30d29075c
+/agent-note-coharness-organization-awareness-and-project-collaboration/administrative-review-of-quality-and-business-access:
+  en: d63adec869742882
+  zh: 81c8435b1f4313e0
+/agent-note-coharness-organization-awareness-and-project-collaboration/steward-and-admin:
+  en: ec90c84cef159f9a
+  zh: 2ed6c4d990bf0e29
+/agent-note-coharness-organization-awareness-and-project-collaboration/from-submission-to-administrator-decision:
+  en: 376b8fea7c0f17bf
+  zh: e46a758013529d6e
+/agent-note-coharness-organization-awareness-and-project-collaboration/who-may-use-and-maintain-plugins:
+  en: 208db88fd542b794
+  zh: b7010b43b9267745
+/agent-note-coharness-organization-awareness-and-project-collaboration/from-work-to-a-reusable-plugin:
+  en: 2bf51f8ee2719da8
+  zh: d266c74d7ab6f95c
+/agent-note-coharness-organization-awareness-and-project-collaboration/building-coharness-with-coharness:
+  en: 14fde0b4a45df74b
+  zh: f6ed972e582109c3
+/agent-note-coharness-organization-awareness-and-project-collaboration/delivery-phases:
+  en: bfc2abd8a015654f
+  zh: 3cea90b336dbff6d
+/agent-note-coharness-organization-awareness-and-project-collaboration/alternatives-considered:
+  en: d8e6810e87268867
+  zh: d5795a36381b7d57
+/agent-note-coharness-organization-awareness-and-project-collaboration/acceptance-criteria:
+  en: 173c592795995c2a
+  zh: 50b5a540172057c0
+/agent-note-coharness-organization-awareness-and-project-collaboration/risks:
+  en: e4cfa4f1c7718bae
+  zh: 0270b6cbd827e3e4

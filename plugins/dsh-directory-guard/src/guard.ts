@@ -1,4 +1,4 @@
-import { classify, type Grant } from './grants.ts'
+import { classify, contains, type Grant } from './grants.ts'
 
 /** Minimal structural view of a tool execution the guard needs (no dsh import). */
 export interface GuardExecution {
@@ -93,6 +93,7 @@ function hasSandboxPermissions(exec: GuardExecution): boolean {
  * @param grants - the caller's grants, sorted longest-first.
  * @param cwd - the tool's working directory for relative paths.
  * @param resolveTarget - the filesystem backend's canonical resolution.
+ * @param workspaceOnly - restrict forwarded changes to the physical working directory even with broader grants.
  * @returns a human-readable deny reason, or `null` to allow/delegate.
  *   - Tools without a known path argument delegate (`null`).
  *   - A write to a non-`rw` target is denied.
@@ -105,10 +106,11 @@ export async function decideDeny(
   grants: readonly Grant[],
   cwd: string | (() => string | Promise<string>),
   resolveTarget: ResolveTarget,
+  workspaceOnly = false,
 ): Promise<string | null> {
   const targets = targetsOf(exec)
   if (targets === null) return `${exec.name}: missing or invalid path argument`
-  if (targets.length === 0) return null
+  if (targets.length === 0) return workspaceOnly ? 'A workspace file target is required.' : null
   const base = typeof cwd === 'string' ? cwd : await cwd()
   const escalationNote = hasSandboxPermissions(exec)
     ? ' Host directory grants cannot be widened with sandbox_permissions.'
@@ -118,6 +120,9 @@ export async function decideDeny(
     let absolute: string
     try {
       absolute = await resolveTarget(target.path, base)
+      if (workspaceOnly && !contains(await resolveTarget('.', base), absolute)) {
+        return 'Forwarded changes must stay inside this chat’s workspace.'
+      }
     } catch {
       // An unresolvable path (for example `..` across a missing directory) has
       // no canonical identity to classify; the call is refused below.

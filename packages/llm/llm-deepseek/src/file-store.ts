@@ -10,7 +10,7 @@ import type { DeepSeekFileId } from './file-id.ts'
 import { messagesApiRoot } from './messages-api.ts'
 import { deepSeekFileScope, DeepSeekUploadIndex } from './upload-index.ts'
 import { serializeAuthHeaders } from './auth-headers.ts'
-import type { DeepSeekUploadRecord } from './upload-index.ts'
+import type { DeepSeekUploadRecord, UploadIndexReads } from './upload-index.ts'
 
 import { MAX_IMAGE_BYTES } from './defaults.ts'
 export { MAX_IMAGE_BYTES } from './defaults.ts'
@@ -77,6 +77,12 @@ interface SharedUpload {
   onUploadTimeout?: (reason: TimeoutReason) => void
 }
 
+interface DeletionBatch {
+  deleted: DeepSeekFileId[]
+  /** Present when a DELETE failed, including rejection with an undefined reason. */
+  error?: unknown
+}
+
 /** The Files resource's parent URL identifies the upload namespace. */
 function fileScope(connection: DeepSeekFileConnection) {
   return deepSeekFileScope(messagesApiRoot(connection.baseURL), serializeAuthHeaders(connection.credentialHeaders ?? connection.headers))
@@ -93,6 +99,13 @@ function uploadFailure(error: unknown): Error {
   return error instanceof Error
     ? error
     : new Error('DeepSeek file upload failed with a non-Error reason.', { cause: error })
+}
+
+/** Keep admission failures recognizable so a second failure cannot trigger inline inference. */
+function cleanupFailure(deletion: unknown, index: unknown): Error {
+  if (deletion instanceof DispatchRefusal) return new DispatchRefusal(cleanupFailure(deletion.cause, index))
+  const cause = new AggregateError([deletion, index], 'DeepSeek file deletion and upload index update both failed.')
+  return deletion instanceof LlmError ? LlmError.fromFailure(deletion.failure, { cause }) : cause
 }
 
 function waitForUpload(operation: SharedUpload, signal: AbortSignal | undefined): Promise<DeepSeekFileReference> {
@@ -113,21 +126,25 @@ function waitForUpload(operation: SharedUpload, signal: AbortSignal | undefined)
     })
   }
   return new Promise<DeepSeekFileReference>((resolve, reject) => {
+    const finish = (reason?: Error): void => {
+      signal.removeEventListener('abort', abort)
+      operation.controller.signal.removeEventListener('abort', abort)
+      release(reason)
+    }
     const abort = (): void => {
-      const reason = abortReason(signal)
+      const reason = abortReason(signal.aborted ? signal : operation.controller.signal)
       const timeout = timeoutOf(signal, FILES_API_TIMEOUT)
       if (timeout) operation.onUploadTimeout?.(timeout)
-      release(reason)
+      finish(reason)
       reject(reason)
     }
     signal.addEventListener('abort', abort, { once: true })
+    operation.controller.signal.addEventListener('abort', abort, { once: true })
     void operation.promise.then((value) => {
-      signal.removeEventListener('abort', abort)
-      release()
+      finish()
       resolve(value)
     }, (error: unknown) => {
-      signal.removeEventListener('abort', abort)
-      release()
+      finish()
       reject(uploadFailure(error))
     })
   })
@@ -183,6 +200,7 @@ export class DeepSeekFileStore {
    * @param policy - expiry and quota-recovery policy.
    * @param signal - cancellation of this wait; shared transport stops when no waiter remains.
    * @param request - timeout backoff decision shared by images in the same request; standalone calls count independently.
+   * @param reads - share the index within one resolution attempt. Standalone calls read independently.
    * @returns a reusable file id and whether this call published a new upload.
    * @throws During backoff the first cache miss consumes one skip for the request. Skipped uploads reject with FILES_API_SKIPPED.
    */
@@ -192,6 +210,7 @@ export class DeepSeekFileStore {
     policy: DeepSeekFilePolicy,
     signal?: AbortSignal,
     request: FileRequestBackoff = {},
+    reads?: UploadIndexReads,
   ): Promise<DeepSeekFileReference> {
     signal?.throwIfAborted()
     if (version.bytes > MAX_IMAGE_BYTES) {
@@ -200,7 +219,7 @@ export class DeepSeekFileStore {
     const scope = fileScope(connection)
     const marginMs = policy.refreshMarginSeconds * 1_000
     const startedAt = this.now()
-    const cached = await this.index.get(scope, version.variantId, startedAt, marginMs, signal)
+    const cached = await this.index.get(scope, version.variantId, startedAt, marginMs, signal, reads)
       .catch((error: unknown) => { throw uploadFailure(error) })
     signal?.throwIfAborted()
     if (cached) return { record: cached, uploaded: false }
@@ -306,7 +325,7 @@ export class DeepSeekFileStore {
       } catch (error) {
         if (attempt >= policy.uploadMaxRetries) throw error
         if (isFilesQuotaError(error)) {
-          if (reclaimed || !await this.reserveQuotaSlot(scope, connection, policy.quotaCleanupBatch, signal)) throw error
+          if (reclaimed || !await this.reserveQuotaSlot(scope, connection, policy.quotaCleanupBatch, shared.controller)) throw error
           reclaimed = true
         } else {
           if (!(error instanceof DeepSeekFilesError) || error.code !== 'RATE_LIMIT') throw error
@@ -328,21 +347,29 @@ export class DeepSeekFileStore {
   }
 
   /** Overlapping quota failures claim distinct deleted slots, listing again only when the batch runs out. */
-  private async reserveQuotaSlot(scope: DeepSeekUploadRecord['scope'], connection: DeepSeekFileConnection, count: number, signal: AbortSignal) {
+  private async reserveQuotaSlot(
+    scope: DeepSeekUploadRecord['scope'], connection: DeepSeekFileConnection, count: number, controller: AbortController,
+  ) {
     const previous = this.quotaRecoveries.get(scope)
     const next = Promise.withResolvers<number>()
     this.quotaRecoveries.set(scope, next.promise)
     let available = 0
     try {
       available = previous === undefined ? 0 : await previous
-      signal.throwIfAborted()
+      controller.signal.throwIfAborted()
       if (available > 0) {
         available--
         return true
       }
-      const deleted = await this.reclaimOldestOwned(connection, count, signal)
-      available = Math.max(0, deleted - 1)
-      return deleted > 0
+      const batch = await this.deleteOldestOwned(connection, count, controller.signal)
+      // A later waiter deadline must not turn a dispatch refusal into an inline request.
+      if (batch.error instanceof DispatchRefusal) controller.abort(batch.error)
+      // An index failure or cancellation consumes no slot from a completed batch.
+      if (!('error' in batch)) available = batch.deleted.length
+      await this.reconcileDeletions(scope, batch)
+      controller.signal.throwIfAborted()
+      available = Math.max(0, available - 1)
+      return batch.deleted.length > 0
     } finally {
       next.resolve(available)
       if (this.quotaRecoveries.get(scope) === next.promise) this.quotaRecoveries.delete(scope)
@@ -389,17 +416,26 @@ export class DeepSeekFileStore {
   }
 
   /**
-   * Delete the oldest provider files whose names identify harness ownership.
+   * Delete the oldest harness-owned files, then invalidate their ids for subsequent lookups.
+   * A failed or cancelled batch still reconciles all confirmed deletions before rejecting.
    * @param connection - endpoint and API-key snapshot.
    * @param count - positive maximum number of files to delete.
    * @param signal - request cancellation.
-   * @returns number of successfully deleted files.
+   * @returns number of successfully deleted files after the index update.
+   * @throws Deletion and index failures propagate together when both operations fail.
    */
   async reclaimOldestOwned(
     connection: DeepSeekFileConnection,
     count: number,
     signal?: AbortSignal,
   ): Promise<number> {
+    const scope = fileScope(connection)
+    const batch = await this.deleteOldestOwned(connection, count, signal)
+    await this.reconcileDeletions(scope, batch)
+    return batch.deleted.length
+  }
+
+  private async deleteOldestOwned(connection: DeepSeekFileConnection, count: number, signal?: AbortSignal): Promise<DeletionBatch> {
     const client = this.client(connection)
     let after: DeepSeekFileId | undefined
     const owned: { id: DeepSeekFileId; createdAt: number }[] = []
@@ -419,8 +455,26 @@ export class DeepSeekFileStore {
       if (!page.hasMore || page.lastId === undefined || page.lastId === after) break
       after = page.lastId
     }
-    for (const file of owned) await client.delete(file.id, signal)
-    return owned.length
+    const deleted: DeepSeekFileId[] = []
+    try {
+      for (const file of owned) {
+        await client.delete(file.id, signal)
+        deleted.push(file.id)
+      }
+    } catch (error) {
+      return { deleted, error }
+    }
+    return { deleted }
+  }
+
+  private async reconcileDeletions(scope: DeepSeekUploadRecord['scope'], batch: DeletionBatch): Promise<void> {
+    try {
+      await this.index.removeFiles(scope, batch.deleted)
+    } catch (error) {
+      if ('error' in batch) throw cleanupFailure(batch.error, error)
+      throw error
+    }
+    if ('error' in batch) throw batch.error
   }
 
   /**

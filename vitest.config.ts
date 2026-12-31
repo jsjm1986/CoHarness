@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { defineConfig } from 'vitest/config'
+import { websiteSpecs } from './scripts/test-suite-inputs.ts'
 import { sourcePlaneAliases, standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
 import { COVERAGE_EXEMPT_ENV, coverageExemptHeavySuites } from './scripts/coverage-exempt.ts'
 import { COVERAGE_PARTITION_MODE_ENV, COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from './scripts/coverage-partitions.ts'
@@ -38,7 +39,7 @@ const testIncludes = [
   'apps/*/tests/**/*.spec.{ts,tsx}',
   'examples/*/tests/**/*.spec.ts',
   'scripts/**/*.spec.ts',
-  'website/tests/**/*.spec.ts',
+  websiteSpecs,
 ]
 
 // The instrumented coverage gate sets this env; the exempt heavy suites then

@@ -4,7 +4,7 @@ import { responsiveBrowser, responsiveBrowserName, responsiveMobileEmulation } f
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import type { Browser, BrowserContext, Page, Route } from 'playwright'
+import type { Browser, BrowserContext, Locator, Page, Route } from 'playwright'
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { SESSION_FORMAT_VERSION, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
@@ -289,10 +289,10 @@ async function openSeededSession(page: Page, scaffold: WebScaffold, runtimeId?: 
     await page.goto(destination.href, { waitUntil: 'load' })
   }
   await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-  const searchButton = page.getByRole('button', { name: 'Search sessions' })
+  const searchButton = page.getByRole('button', { name: /^(?:Search sessions|搜索会话)$/u })
   if (await searchButton.getAttribute('aria-expanded') !== 'true') await searchButton.click()
-  await page.getByRole('textbox', { name: /Search (?:sessions|computers, workspaces or conversations)…/u }).fill(SEEDED_PROMPT)
-  const results = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem')
+  await page.getByRole('textbox', { name: /(?:Search (?:sessions|computers, workspaces or conversations)|搜索(?:会话|电脑、工作区或对话))…/u }).fill(SEEDED_PROMPT)
+  const results = page.getByRole('tree', { name: /^(?:Search results|搜索结果)$/u }).getByRole('treeitem')
   await expect.poll(() => results.count(), { timeout: 60_000 }).toBe(1)
   await results.click()
   await page.getByText('DONE', { exact: true }).waitFor({ timeout: 15_000 })
@@ -362,6 +362,40 @@ function renderHeaderGeometry(metrics: {
   ].join('\n')
 }
 
+const shareSizes = [[1440, 900], [390, 844], [568, 320], [320, 568]] as const
+
+function activeShare() {
+  return {
+    id: NAV_RUNTIME_B, runtimeId: NAV_RUNTIME_PROJECT, runtimeKind: 'project', sessionId: SESSION_ID,
+    nodeId: navigationRuntime(NAV_RUNTIME_PROJECT).nodeId, nodeName: 'Payments', projectId: 9, projectName: 'Payments migration',
+    sharerUserId: 7, sharerUsername: 'lin', sharerDisplayName: 'Lin', audience: 'guest', mode: 'rw',
+    hasPasscode: false, tokenPrefix: 'dshs_LongS', label: 'LongLabel'.repeat(10), createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 85_000_000).toISOString(), accessCount: 0, active: true, canRevoke: true,
+  }
+}
+
+async function expectShareActionFits(button: Locator): Promise<void> {
+  const size = await button.evaluate((el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const box = el.getBoundingClientRect()
+    const label = range.getBoundingClientRect()
+    return {
+      label: el.textContent,
+      height: label.height,
+      lineHeight: Number.parseFloat(getComputedStyle(el).lineHeight),
+      overflow: Math.max(box.top - label.top, label.bottom - box.bottom, box.left - label.left, label.right - box.right),
+    }
+  })
+  expect(size.height, size.label ?? '').toBeLessThanOrEqual(size.lineHeight + 1)
+  expect(size.overflow, size.label ?? '').toBeLessThanOrEqual(1)
+}
+
+async function expectShareWidth(surface: Locator): Promise<void> {
+  expect(await surface.evaluate(el => [el, ...el.querySelectorAll('div')].filter(node =>
+    node.scrollWidth > node.clientWidth + 1).map(node => node.getAttribute('class')))).toEqual([])
+}
+
 describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', () => {
   let scaffold: WebScaffold
   let browser: Browser
@@ -370,6 +404,7 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({
+      extraInstallAnchors: [fileURLToPath(new URL('./fixtures/plugins/header-statuses/package.json', import.meta.url))],
       agentPresets: { roots: [{ path: SHIPPED_PRESETS, trust: 'system' }], default: 'standard' },
     })
     const seeded = await seedSession(scaffold, await readFile(SEED, 'utf8'), SESSION_ID, 'ptc')
@@ -546,6 +581,128 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
       acknowledgeReloadConnectionLoss(tripwire, warnings)
     } finally {
       release()
+    }
+  })
+
+  it('keeps the share status visible without management actions for a collaborating writer', async () => {
+    page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 }, ...workflowTouchOptions })
+    page.setDefaultTimeout(10_000)
+    await mockGateway(page, 'rw')
+    const policy = {
+      enabled: true, allowGuestLinks: true, allowPersonalShares: true, allowRwShares: true, maxTtlSeconds: 86_400, defaultTtlSeconds: 3600,
+    }
+    const share = { ...activeShare(), canRevoke: false }
+    await page.route('**/account/api/session-shares**', route => route.fulfill({
+      json: { policy, canCreate: false, items: [share], sessions: { [SESSION_ID]: {
+        canRevokeAll: false, count: 1, mode: 'rw', soonestExpiresAt: share.expiresAt,
+        latestExpiresAt: share.expiresAt, hasGuest: true, hasNamedUser: false,
+      } } },
+    }))
+    await openSeededSession(page, scaffold)
+    const warning = page.locator('[data-dsh-sharer-warning]')
+    await warning.waitFor()
+    expect(await warning.getByRole('button').count()).toBe(0)
+    await page.locator('[data-dsh-external-share-trigger]').click()
+    const dialog = page.getByRole('dialog')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await dialog.getByText('你没有为此会话创建分享的权限').waitFor()
+    expect(await dialog.getByRole('button', { name: /生成协作分享|立即撤销/ }).count()).toBe(0)
+    await expectShareWidth(dialog)
+    await compareWorkflowGolden(join(SNAPSHOT_DIR, 'member-share-status.expected.md'),
+      await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd), MODE)
+  })
+
+  it.each([
+    ['zh-CN', '生成协作分享', '复制链接', '立即撤销'],
+    ['en-US', 'Create share link', 'Copy link', 'Revoke now'],
+  ] as const)('shows the complete one-time share link and keeps actions legible in %s', async (locale, submit, copy, revoke) => {
+    page = await browser.newPage({ locale, viewport: { width: 1440, height: 900 }, colorScheme: locale === 'zh-CN' ? 'dark' : 'light', ...workflowTouchOptions })
+    page.setDefaultTimeout(10_000)
+    await mockGateway(page, 'rw')
+    const policy = {
+      enabled: true, allowGuestLinks: true, allowPersonalShares: true, allowRwShares: true, maxTtlSeconds: 86_400, defaultTtlSeconds: 3600,
+    }
+    const token = 'dshs_' + 'LongShareLink'.repeat(6)
+    const sharePath = '/s/' + token
+    const share = activeShare()
+    await page.route('**/account/api/session-shares**', route => route.fulfill({
+      json: route.request().method() === 'POST' ? { share, token, sharePath } : { policy, canCreate: true, sessions: {}, items: [] },
+    }))
+    await page.route('**/account/api/users', route => route.fulfill({ json: [] }))
+    const copied: string[] = []
+    await page.exposeFunction('recordShareCopy', (value: string) => { copied.push(value) })
+    await openSeededSession(page, scaffold)
+    await page.evaluate(() => {
+      const { recordShareCopy } = window as typeof window & { recordShareCopy: (value: string) => Promise<void> }
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: recordShareCopy } })
+    })
+    await page.locator('[data-dsh-external-share-trigger]').click()
+    const dialog = page.getByRole('dialog')
+    if (locale === 'en-US') await page.setViewportSize({ width: 390, height: 844 })
+    await dialog.getByRole('button', { name: submit }).click()
+    const receipt = dialog.locator('[data-dsh-share-receipt]')
+    const copyButton = receipt.getByRole('button', { name: copy })
+    await copyButton.waitFor()
+    const fullUrl = new URL(sharePath, page.url()).href
+    const url = receipt.getByText(fullUrl, { exact: true })
+    expect(await copyButton.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      return el === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight
+    })).toBe(true)
+    if (locale === 'en-US') {
+      const snapshot = await captureStableAria(page, '[data-dsh-share-receipt]', scaffold.workspaceCwd)
+      await compareWorkflowGolden(join(SNAPSHOT_DIR, 'share-receipt.expected.md'), snapshot.replace(fullUrl, '<share URL>'), MODE)
+    }
+    const shots = process.env.DSH_FEATURE_LAYOUT_SCREENSHOTS
+    if (shots) await page.getByText(locale === 'zh-CN' ? '协作分享已创建' : 'Time-bounded share created', { exact: true }).waitFor({ state: 'hidden' })
+    for (const [width, height] of shareSizes) {
+      await page.setViewportSize({ width, height })
+      if (shots) await receipt.screenshot({ path: join(shots, `receipt-${locale}-${width}.png`) })
+      await expectShareActionFits(copyButton)
+      await expectShareActionFits(dialog.getByRole('button', { name: revoke }))
+      expect(await url.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+      await expectShareWidth(dialog)
+    }
+    await copyButton.click()
+    await expect.poll(() => copied).toEqual([fullUrl])
+  })
+
+  it('keeps long incoming session titles clear of the open action', async () => {
+    page = await newWorkflowPage(browser)
+    page.setDefaultTimeout(10_000)
+    await mockGateway(page, 'rw')
+    const sessionTitle = 'LongSessionTitle'.repeat(8)
+    const item = { ...activeShare(), audience: 'user', sessionTitle }
+    await page.route('**/account/api/session-shares/incoming', route => route.fulfill({ json: { items: [item] } }))
+    await openSeededSession(page, scaffold)
+    const scope = await openScopePage(page)
+    await scope.getByRole('tab', { name: 'Manage spaces' }).click()
+    await scope.getByRole('button', { name: /Shared with me/u }).click()
+    const dialog = page.getByRole('dialog', { name: 'Sessions shared with me' })
+    await dialog.getByText(sessionTitle).waitFor()
+    for (const [width, height] of shareSizes) {
+      await page.setViewportSize({ width, height })
+      await expectShareActionFits(dialog.getByRole('button', { name: 'Open session' }))
+      await expectShareWidth(dialog)
+    }
+  })
+
+  it.each(['zh-CN', 'en-US'])('keeps external share details and exit accessible in %s', async (locale) => {
+    page = await browser.newPage({ locale, viewport: { width: 1440, height: 900 }, ...workflowTouchOptions })
+    page.setDefaultTimeout(10_000)
+    await mockGateway(page, 'rw', { runtimeDirectory: true })
+    const share = { ...activeShare(), shareId: NAV_RUNTIME_B, actorDisplayName: 'Guest', sharerDisplayName: 'LongName'.repeat(8) }
+    await page.route('**/share/api/context**', route => route.fulfill({ json: { share } }))
+    await page.request.get(scaffold.authenticatedUrl, { maxRedirects: 0 })
+    await page.goto(`${scaffold.baseUrl}/?dshShare=${share.shareId}&dshRuntime=${share.runtimeId}`)
+    const bar = page.locator('[data-dsh-share-banner]')
+    await bar.waitFor()
+    for (const [width, height] of shareSizes) {
+      await page.setViewportSize({ width, height })
+      const shots = process.env.DSH_FEATURE_LAYOUT_SCREENSHOTS
+      if (shots) await bar.screenshot({ path: join(shots, `banner-${locale}-${width}.png`) })
+      await expectShareActionFits(bar.getByRole('button'))
+      await expectShareWidth(bar)
     }
   })
 
@@ -846,8 +1003,8 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
     await createDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   }, 90_000)
 
-  it('keeps project, preset, subagent, and utility actions on one desktop header row', async () => {
-    page = await browser.newPage({ viewport: { width: 1024, height: 800 }, locale: 'en-US' })
+  it('keeps project, preset, subagent, and utility actions in order in a single header row', async () => {
+    page = await browser.newPage({ viewport: { width: 1440, height: 800 }, locale: 'en-US' })
     await page.emulateMedia({ reducedMotion: 'reduce' })
     tripwire = watchConsole(page)
     await mockGateway(page, 'rw')
@@ -895,7 +1052,259 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
       participantsMenuOnly: true,
       subagentsNoWrap: true,
     })
-    await compareWorkflowGolden(HEADER_GEOMETRY_EXPECTED, renderHeaderGeometry(metrics), MODE)
+    const trigger = titleRow.getByRole('button', { name: 'Chat status and actions' })
+    const shareButton = await sharing.elementHandle()
+    await page.setViewportSize({ width: 1024, height: 800 })
+    await trigger.waitFor()
+    expect((await titleRow.boundingBox())?.height).toBe(rowBox.height)
+    expect(await sharing.isVisible()).toBe(false)
+    expect(await title.evaluate(el => el.clientWidth)).toBeGreaterThan(80)
+    await trigger.click()
+    await sharing.waitFor()
+    const menu = titleRow.getByRole('group', { name: 'Chat status and actions' })
+    expect(await menu.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(await shareButton.evaluate(el => el.isConnected)).toBe(true)
+    const panelToggle = titleRow.locator('[data-session-panel-toggle]')
+    await panelToggle.click()
+    await page.locator('[data-session-panel="overlay"]').getByRole('button', { name: 'Close', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await expect.poll(() => trigger.getAttribute('aria-expanded')).toBe('false')
+    // The full row needs no menu. A smaller row keeps the preset inline.
+    await page.setViewportSize({ width: 600, height: 800 })
+    await sharing.waitFor()
+    await panelToggle.waitFor()
+    expect(await preset.isVisible()).toBe(true)
+    await expect.poll(() => trigger.isVisible()).toBe(false)
+    await page.setViewportSize({ width: 390, height: 800 })
+    await trigger.waitFor()
+    const presetPosition = await preset.boundingBox()
+    expect(presetPosition).not.toBeNull()
+    expect(await sharing.isVisible()).toBe(false)
+    await trigger.click()
+    await sharing.waitFor()
+    expect(await preset.boundingBox()).toEqual(presetPosition)
+    await page.setViewportSize({ width: 600, height: 800 })
+    await expect.poll(() => trigger.isVisible()).toBe(false)
+    expect(await menu.isVisible()).toBe(false)
+    expect(await sharing.isVisible()).toBe(true)
+    expect(await shareButton.evaluate(el => el.isConnected)).toBe(true)
+    await page.setViewportSize({ width: 1440, height: 800 })
+    await sharing.waitFor()
+    expect(await shareButton.evaluate(el => el.isConnected)).toBe(true)
+    await expect.poll(async () => (await titleRow.boundingBox())?.height).toBe(rowBox.height)
+    const entry = await scaffold.ctx.loader.create({ name: '@fixture/header-statuses' })
+    try {
+      const more = titleRow.getByRole('button', { name: /Show more chat statuses/ })
+      const checks = titleRow.locator('[data-header-check]')
+      const restoredFocus: string[] = []
+      const checkEscapeFocus = async (control: Locator) => {
+        await expect.poll(() => control.evaluate(el => document.activeElement === el)).toBe(true)
+        restoredFocus.push(await control.ariaSnapshot())
+      }
+      await more.waitFor()
+      await expect.poll(() => checks.count()).toBe(7)
+      const visibleChecks = titleRow.locator('[data-header-check]:visible')
+      const visible = await visibleChecks.allTextContents()
+      expect(visible).toEqual(['Build passing'])
+      expect(await more.innerText()).toBe('+' + String(7 - visible.length))
+      const aggregate = '1 failed, 1 awaiting approval, 1 running'
+      const checkClosedAlerts = async (button: Locator) => {
+        const indicator = button.locator('[data-folded-status]')
+        const read = async (status: 'approval' | 'failed', summary: string) => {
+          await button.page().evaluate(detail => window.dispatchEvent(new CustomEvent('fixture-deploy', { detail })),
+            status === 'failed' ? 'failed' : 'deployed')
+          await expect.poll(() => indicator.getAttribute('data-folded-status')).toBe(status)
+          expect(await indicator.isVisible()).toBe(true)
+          expect(await button.getAttribute('aria-expanded')).toBe('false')
+          const label = await button.getAttribute('aria-label')
+          expect(label).toContain(summary)
+          return label
+        }
+        const approval = await read('approval', '1 awaiting approval, 1 running')
+        const failure = await read('failed', aggregate)
+        return [approval, failure]
+      }
+      await expect.poll(() => more.getAttribute('aria-label')).toContain(aggregate)
+      const cue = more.locator('[data-folded-status]')
+      expect(await cue.getAttribute('data-folded-status')).toBe('failed')
+      const counterBox = await more.boundingBox()
+      expect(counterBox?.height).toBe(28)
+      expect(await titleRow.getByRole('button', { name: 'Approve release' }).count()).toBe(0)
+      const positions = () => titleRow.locator('[data-slot-item]:not([data-folded]) > [data-header-check]:visible, [role=tab]:visible')
+        .evaluateAll(items => items.map((item) => {
+          const { x, y, width, height } = item.getBoundingClientRect()
+          return [item.textContent, x, y, width, height]
+        }))
+      const marked = await positions()
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-reporting', { detail: false })))
+      await expect.poll(() => cue.count()).toBe(0)
+      expect(await more.boundingBox()).toEqual(counterBox)
+      expect(await positions()).toEqual(marked)
+      expect(await more.innerText()).toBe('+' + String(7 - visible.length))
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-reporting', { detail: true })))
+      await expect.poll(() => more.getAttribute('aria-label')).toContain(aggregate)
+      const desktopAlerts = await checkClosedAlerts(more)
+      await more.hover()
+      await page.getByRole('tooltip').filter({ hasText: aggregate }).waitFor()
+      await page.mouse.move(8, 500)
+      const directory = process.env.DSH_FEATURE_LAYOUT_SCREENSHOTS
+      if (directory) {
+        await mkdir(directory, { recursive: true })
+        await page.screenshot({ path: join(directory, 'folded.png') })
+      }
+      await more.press('Enter')
+      const panelButton = await titleRow.locator('[data-session-panel-toggle]').elementHandle()
+      const shareSlot = await titleRow.locator('[data-slot="conversation.session.header.actions"]').elementHandle()
+      const dropdown = titleRow.getByRole('group', { name: 'More chat statuses' })
+      await dropdown.waitFor()
+      expect(await positions()).toEqual(marked)
+      expect(await dropdown.evaluate((panel) => {
+        const rect = panel.getBoundingClientRect()
+        return rect.top >= panel.closest('header')!.getBoundingClientRect().bottom
+          && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+      })).toBe(true)
+      const review = titleRow.getByRole('button', { name: 'Review results' })
+      await review.click()
+      const seen = titleRow.getByRole('button', { name: 'Reviewed' })
+      await seen.waitFor()
+      expect(await positions()).toEqual(marked)
+      if (directory) await page.screenshot({ path: join(directory, 'expanded.png') })
+      const statuses = await visibleChecks.allTextContents()
+      expect(statuses).toHaveLength(7)
+      await titleRow.getByRole('tab', { name: 'Chat', exact: true }).click()
+      await expect.poll(() => dropdown.isVisible()).toBe(false)
+      await more.click()
+      await seen.press('Escape')
+      await expect.poll(() => more.evaluate(el => document.activeElement === el)).toBe(true)
+      await page.setViewportSize({ width: 390, height: 844 })
+      const tools = titleRow.getByRole('button', { name: 'Chat status and actions' })
+      await tools.waitFor()
+      const mobileCue = tools.locator('[data-folded-status]')
+      expect(await mobileCue.getAttribute('data-folded-status')).toBe('failed')
+      expect(await titleRow.locator('..').evaluate(el => el.clientHeight)).toBeLessThanOrEqual(44)
+      const phoneAlerts = await checkClosedAlerts(tools)
+      await page.setViewportSize({ width: 320, height: 720 })
+      if (directory) await page.screenshot({ path: join(directory, 'folded-small.png') })
+      await expect.poll(() => titleRow.locator('..').evaluate(el => el.clientHeight)).toBeLessThanOrEqual(44)
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-question', { detail: true })))
+      await expect.poll(() => tools.getAttribute('aria-label')).toContain('1 awaiting approval, 1 awaiting input')
+      expect(await mobileCue.getAttribute('data-folded-status')).toBe('failed')
+      expect(await titleRow.locator('..').evaluate(el => el.clientHeight)).toBeLessThanOrEqual(44)
+      const phoneHeader = await titleRow.locator('..').boundingBox()
+      await tools.click()
+      const reply = titleRow.getByRole('button', { name: 'Answer question' })
+      await reply.waitFor()
+      expect(await panelButton.evaluate(el => el.isConnected)).toBe(true)
+      expect(await shareSlot.evaluate(el => el.isConnected)).toBe(true)
+      expect(await titleRow.locator('..').boundingBox()).toEqual(phoneHeader)
+      const mobileList = titleRow.getByRole('group', { name: 'Chat status and actions' })
+      expect(await mobileList.evaluate((panel) => {
+        const rect = panel.getBoundingClientRect()
+        return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+          && panel.scrollWidth <= panel.clientWidth
+      })).toBe(true)
+      await reply.click()
+      await expect.poll(() => checks.count()).toBe(7)
+      await expect.poll(() => tools.getAttribute('aria-label')).not.toContain('awaiting input')
+      if (directory) await page.screenshot({ path: join(directory, 'question-answered.png') })
+      const activity = mobileList.locator('[data-session-panel-toggle]')
+      await activity.click()
+      const overlay = page.locator('[data-session-panel="overlay"]')
+      await overlay.waitFor()
+      await page.keyboard.press('Escape')
+      await overlay.waitFor({ state: 'hidden' })
+      expect(await mobileList.isVisible()).toBe(true)
+      await checkEscapeFocus(activity)
+      await activity.click()
+      await overlay.getByRole('button', { name: 'Close', exact: true }).click()
+      await overlay.waitFor({ state: 'hidden' })
+      expect(await mobileList.isVisible()).toBe(true)
+      expect(await activity.evaluate(el => document.activeElement === el)).toBe(true)
+      await mobileList.getByRole('button', { name: 'Close', exact: true }).click()
+      await expect.poll(() => tools.evaluate(el => document.activeElement === el)).toBe(true)
+      await page.setViewportSize({ width: 390, height: 844 })
+      expect(await tools.getAttribute('aria-label')).toBe(phoneAlerts[1])
+      await tools.click()
+      await seen.waitFor()
+      await titleRow.getByText(aggregate, { exact: true }).waitFor()
+      if (directory) await page.screenshot({ path: join(directory, 'expanded-phone.png') })
+      const approve = titleRow.getByRole('button', { name: 'Approve release' })
+      await approve.click()
+      const approved = titleRow.getByRole('button', { name: 'Release approved' })
+      await approved.waitFor()
+      expect(await approved.isDisabled()).toBe(true)
+      await expect.poll(() => tools.getAttribute('aria-label')).not.toContain('awaiting approval')
+      for (const tab of await titleRow.getByRole('tab').all()) await expectShareActionFits(tab)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      // Do not refocus another entry after the approved button disables itself.
+      await page.keyboard.press('Escape')
+      await expect.poll(() => mobileList.isVisible()).toBe(false)
+      await checkEscapeFocus(tools)
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-deploy', { detail: 'deploying' })))
+      await expect.poll(() => tools.getAttribute('aria-label')).toBe('Chat status and actions · 2 running')
+      expect(await mobileCue.getAttribute('data-folded-status')).toBe('running')
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-sync', { detail: false })))
+      await expect.poll(() => tools.getAttribute('aria-label')).toBe('Chat status and actions · 1 running')
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-deploy', { detail: 'deployed' })))
+      await expect.poll(() => tools.getAttribute('aria-label')).toBe('Chat status and actions')
+      await tools.click()
+      await titleRow.getByText('Deployed', { exact: true }).waitFor()
+      expect(await checks.count()).toBe(6)
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-legacy', { detail: true })))
+      const legacy = titleRow.locator('[data-legacy-control]')
+      await legacy.waitFor()
+      const dimensions = () => legacy.evaluate((el) => {
+        const { width, height } = el.getBoundingClientRect()
+        return [width, height, getComputedStyle(el).fontSize]
+      })
+      expect(await dimensions()).toEqual([96, 24, '13px'])
+      await legacy.click()
+      await legacy.press('Escape')
+      await expect.poll(() => tools.getAttribute('aria-expanded')).toBe('false')
+      await page.setViewportSize({ width: 1180, height: 800 })
+      await more.waitFor()
+      expect(await titleRow.locator('[data-session-panel-toggle], [data-slot="conversation.session.header.actions"] button')
+        .evaluateAll(buttons => buttons.length > 1 && buttons.every(button => !button.closest('[inert]')))).toBe(true)
+      await page.setViewportSize({ width: 1440, height: 800 })
+      await more.waitFor()
+      expect(await legacy.isVisible()).toBe(false)
+      await more.click()
+      await legacy.waitFor()
+      expect(await dimensions()).toEqual([96, 24, '13px'])
+      expect(await legacy.textContent()).toBe('Logs opened')
+      expect(await panelButton.evaluate(el => el.isConnected)).toBe(true)
+      expect(await shareSlot.evaluate(el => el.isConnected)).toBe(true)
+      expect(await titleRow.innerText()).toContain('Team workspace')
+      if (directory) await page.screenshot({ path: join(directory, 'legacy.png') })
+      await legacy.focus()
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-legacy', { detail: false })))
+      await legacy.waitFor({ state: 'detached' })
+      await page.keyboard.press('Escape')
+      await expect.poll(() => dropdown.isVisible()).toBe(false)
+      await checkEscapeFocus(more)
+      expect(await visibleChecks.allTextContents()).toEqual(visible)
+      await page.setViewportSize({ width: 1440, height: 800 })
+      await more.waitFor()
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-sync', { detail: true })))
+      await expect.poll(() => more.getAttribute('aria-label')).toContain('1 running')
+      await page.setViewportSize({ width: 2200, height: 800 })
+      await seen.focus()
+      await page.setViewportSize({ width: 1440, height: 800 })
+      await titleRow.getByRole('button', { name: 'Collapse chat statuses' }).waitFor()
+      expect(await seen.evaluate(el => document.activeElement === el)).toBe(true)
+      await seen.press('Escape')
+      await page.setViewportSize({ width: 1440, height: 800 })
+      await compareWorkflowGolden(HEADER_GEOMETRY_EXPECTED, [
+        renderHeaderGeometry(metrics), '', '## Expanded statuses', '', ...statuses.map(text => '- ' + text),
+        '', '## Closed desktop disclosure', '', ...desktopAlerts,
+        '', '## Closed phone disclosure', '', ...phoneAlerts,
+        '', '## Focus after Escape from a nested panel, disabled action and removed action', '', ...restoredFocus,
+      ].join('\n'), MODE)
+    } finally {
+      scaffold.ctx.loader.remove(entry)
+    }
+    await expect.poll(() => titleRow.locator('[data-header-check]').count()).toBe(0)
+    await expect.poll(() => titleRow.getByRole('button', { name: /chat statuses/ }).count()).toBe(0)
   }, 60_000)
 
   it('saves a personal coding view in a read-only project and restores the trajectory after reload', async () => {
@@ -1054,7 +1463,7 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
 
   it('keeps its snapshot inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
-      'configuration-phone.expected.md', 'configuration.expected.md', 'header-geometry.expected.md', 'incoming-invitation.expected.md', 'invitations-phone.expected.md', 'invitations.expected.md', 'ownership-draft.expected.md', 'read-only.expected.md', 'scope-picker-mobile.expected.md', 'scope-picker.expected.md', 'sharing.expected.md', 'switching.expected.md',
+      'configuration-phone.expected.md', 'configuration.expected.md', 'header-geometry.expected.md', 'incoming-invitation.expected.md', 'invitations-phone.expected.md', 'invitations.expected.md', 'member-share-status.expected.md', 'ownership-draft.expected.md', 'read-only.expected.md', 'scope-picker-mobile.expected.md', 'scope-picker.expected.md', 'share-receipt.expected.md', 'sharing.expected.md', 'switching.expected.md',
     ])
     await assertFixtureInventory(PRIVATE_DRAFTS_DIR, ['private-drafts.expected.md', 'independent-rescue-entry.expected.md'])
   })

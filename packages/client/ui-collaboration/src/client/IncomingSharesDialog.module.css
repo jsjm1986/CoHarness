@@ -15,6 +15,11 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
+.row > button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .meta {
   display: flex;
   flex-direction: column;
@@ -25,6 +30,7 @@
 .heading {
   display: flex;
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: var(--dsw-space-2);
   color: var(--dsw-alias-label-primary);

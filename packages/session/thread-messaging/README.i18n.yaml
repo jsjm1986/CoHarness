@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/thread-messaging/README.md
 document:
-  en: b65c6a57e4205a9d9ea0b5a41251213eaae6f57f
-  zh: 5e88a6b85496c2e8b84ec95f42cf0b46abf2ad7c
+  en: f2b04138e294b3624c7dfafbc423afc07720d373
+  zh: 29bd00b15fa1b932704d4a19267c739bbb87ad2f
 /:
-  en: 52c542570b107a92
-  zh: 46f0c438f6057a7b
+  en: c4dbc210d56758b1
+  zh: 94bc9f0b9f17a2f9
 /deepseek-ai-dsh-thread-messaging:
   en: d472bc2d44432498
   zh: d9264538946d71c4
@@ -18,11 +18,11 @@ document:
   en: 76368b6b1da79c80
   zh: ddafa933c150c4d1
 /deepseek-ai-dsh-thread-messaging/use-this-package:
-  en: 24b06f030db4fd35
-  zh: dac94e5474d5a0a0
+  en: 1079e937b6a9272a
+  zh: 5c96f600fb66b859
 /deepseek-ai-dsh-thread-messaging/understand-the-implementation:
-  en: d1743b3b5a00f59d
-  zh: d058c419cfd64273
+  en: bb6215bd039aebf4
+  zh: aa24051f280c9a76
 /deepseek-ai-dsh-thread-messaging/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -30,17 +30,17 @@ document:
   en: 95560edc17c03cb2
   zh: 6c5c4284ed6e0b24
 /deepseek-ai-dsh-thread-messaging/model-experience/tool-schema-and-delivery/what-the-model-sees:
-  en: 92ab1dbd79ccc87d
-  zh: 2a7f6f01c94c7087
+  en: 939681f8bc744bf4
+  zh: c65079993fd68872
 /deepseek-ai-dsh-thread-messaging/model-experience/tool-schema-and-delivery/token-effect:
-  en: c99c62fe110130c0
-  zh: b48116d0b2b70532
+  en: 262b2baee00f1456
+  zh: c57dfa098adc62c3
 /deepseek-ai-dsh-thread-messaging/model-experience/tool-schema-and-delivery/kv-cache-effect:
-  en: 3da36572cfc58853
-  zh: 2947ddfc31e7a746
+  en: 4d0e4d3f14561d17
+  zh: 01ca8d5961f5c972
 /deepseek-ai-dsh-thread-messaging/known-limitations-and-deferred-work:
-  en: d24020f91fb59811
-  zh: 07df0f1ba8e67afd
+  en: 587761eeee50ca4c
+  zh: e2b5459c763dcb32
 /deepseek-ai-dsh-thread-messaging/known-limitations-and-deferred-work/dev-note:
-  en: 324d63e9e07ae7a9
-  zh: daab389b6bd74071
+  en: 56ffa491d3696e89
+  zh: 568445d7d07059a4

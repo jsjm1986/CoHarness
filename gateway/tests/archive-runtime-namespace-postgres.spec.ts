@@ -37,6 +37,22 @@ describePg('archive Runtime namespace', () => {
     return { context, owner, runtime, sibling, service: new ConversationArchiveService(context), repository: new ConversationRepository(pool, { organizationId, runtimeId: runtime.runtimeId! }) }
   }
 
+  it('leaves the root visible across repeated consultation cleanup and still honors explicit archiving', async () => {
+    const { service, runtime } = await fixture()
+    const root = 'active-work'
+    const branches = ['a', 'b'].map(id => 'consult-' + id.repeat(64))
+    const sessions = branches.map(sessionId => ({ sessionId, rootSessionId: root, header: { parentSession: root } }))
+    const records = () => service.adminList({ state: 'all', recordKind: 'all' })
+    for (const revision of [1, 2]) {
+      await service.syncRuntimeSnapshot({ runtime, revision, archivedSessionIds: branches.slice(0, revision),
+        sessions: sessions.slice(0, revision) }, runtime)
+      expect(await records()).toEqual([])
+    }
+    await service.syncRuntimeSnapshot({ runtime, revision: 3, archivedSessionIds: [...branches, root],
+      sessions: [...sessions, { sessionId: root, header: {} }] }, runtime)
+    expect(await records()).toMatchObject([{ rootSessionId: root, state: 'archived' }])
+  })
+
   it('keeps the command pending across simultaneous retries of the same archive request', async () => {
     const { service, owner, runtime } = await fixture()
     const id = await service.syncSnapshot({ rootSessionId: 'retry', runtime, syncRevision: 1 })

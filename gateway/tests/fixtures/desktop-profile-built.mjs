@@ -20,14 +20,40 @@ const modules = new Map(await Promise.all([
   ['@deepseek-ai/dsh-remote-desktop-stream', artifact, 'packages/remote-desktop/remote-desktop-stream/lib/index.js'],
   ['@deepseek-ai/dsh-api-remote-desktop-controller', artifact, 'packages/api/remote-desktop-controller/lib/index.js'],
   ['@deepseek-ai/dsh-gateway-execution/desktop-availability', repository, 'packages/context/gateway-execution/lib/desktop-availability.js'],
+  ['@deepseek-ai/dsh-experimental-inspector', repository, 'packages/experimental/inspector/lib/index.js'],
+  ['@deepseek-ai/dsh-experimental-session-inspector', repository, 'packages/experimental/session-inspector/lib/index.js'],
 ].map(async ([name, root, file]) => [name, await moduleAt(root, file)])))
+async function loadProfile(ctx) {
+  await ctx.plugin(Loader)
+  ctx.loader.builtins.include = Include
+  ctx.loader.internal = {
+    version: 'v2', loadCache: new Map(),
+    async import(name) { assert.ok(modules.has(name), name); return modules.get(name) },
+  }
+}
 const desktopIds = new Set(['remote-desktop-vnc', 'remote-desktop-stream', 'remote-desktop-controller'])
 const webPatch = parseEntryYaml(await readFile(join(repository, 'packages/bundle/web-app/cordis.patch.yml'), 'utf8'))
 const webEntries = applyEntryPatches([], webPatch, () => {}).data.filter(entry => desktopIds.has(entry.id))
 assert.equal(webEntries.length, 3)
+const { createLaunchEnvironmentSnapshot } = await moduleAt(repository, 'packages/util/launch-environment/lib/index.js')
+const developerTools = parseEntryYaml(await readFile(join(repository, 'packages/experimental/inspector-profile/cordis.patch.yml'), 'utf8'))
+const inspectors = applyEntryPatches([], developerTools, () => {}).data
 const root = await mkdtemp(join(tmpdir(), 'hgw-desktop-profile-'))
 const transcript = []
 try {
+  for (const [mode, values] of [['local', {}], ['managed-fd', { DSH_GATEWAY_CREDENTIAL_FD: '3' }], ['managed-file', { DSH_GATEWAY_CREDENTIAL_FILE: '/run/credential' }]]) {
+    const ctx = new Context()
+    ctx.provide('launchEnvironment', createLaunchEnvironmentSnapshot([
+      { source: 'process', values }, { source: 'project-env', values: { DSH_GATEWAY_CREDENTIAL_FD: '4' } },
+    ]))
+    try {
+      await loadProfile(ctx)
+      for (const entry of inspectors) await ctx.loader.create(entry)
+      await ctx.loader.await()
+      const selected = [...ctx.loader.entries()].filter(entry => !entry.disabled).map(entry => entry.options.id)
+      transcript.push({ mode, selected })
+    } finally { await ctx.fiber.dispose() }
+  }
   for (const mode of ['off', 'on', 'on-unreadable-store']) {
     const directory = join(root, mode)
     await mkdir(directory)
@@ -46,12 +72,7 @@ try {
     } else await writeFile(cfg.remoteDesktopDir, 'This path is deliberately not a readable desktop store directory.\n')
     const ctx = new Context()
     ctx.baseUrl = pathToFileURL(directory).href + '/'
-    await ctx.plugin(Loader)
-    ctx.loader.builtins.include = Include
-    ctx.loader.internal = {
-      version: 'v2', loadCache: new Map(),
-      async import(name) { assert.ok(modules.has(name), name); return modules.get(name) },
-    }
+    await loadProfile(ctx)
     const claims = { purpose: undefined, expiresAt: Date.now() + 60_000, user: { username: 'alice', role: 'user' } }
     ctx.provide('executionAuthorityRequired', true)
     ctx.provide('gatewayRuntime', { interactive: () => ({ claims }) })

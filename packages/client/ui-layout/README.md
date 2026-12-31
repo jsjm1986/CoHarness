@@ -23,7 +23,7 @@ The `/client` exports are the plugin body (`apply`/`inject`), `LayoutController`
 
 `layout.openDetails(sessionId, target)` delegates a tool call to the sole auxiliary-panel owner; `target.callId` fixes the call independently of chat selection. `layout.focusRightbar(sessionId)` changes only the auxiliary target, preserving the center pane selection. Leaving that Session after it is selected releases the frame target; the sidebar then shows the newly selected conversation's retained tabs. The panel reports visibility, track reservation, and fullscreen presentation to the frame; collapsing it does not end a Host Session.
 
-The compact header sizes its action column to all registered actions; the title yields available width while each action retains its touch target.
+The compact header reserves touch targets for registered actions and up to half of the title area for the computer name. The title uses the remaining width.
 
 ## Summary
 

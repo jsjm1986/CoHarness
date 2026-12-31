@@ -29,9 +29,9 @@ export const repositoryConfigHost: ts.ParseConfigFileHost = {
   },
 }
 
-/** One compiler face aggregate: its own config and every project it compiles. */
+/** An owning compiler configuration and the projects it references. */
 export interface FaceConfigs {
-  /** The aggregate's `tsconfig.<face>.json`. */
+  /** The owning compiler configuration. */
   readonly root: ts.ParsedCommandLine
   /** Every config the face compiles, its own aggregate included, keyed by resolved config path. */
   readonly byPath: ReadonlyMap<string, ts.ParsedCommandLine>
@@ -46,14 +46,23 @@ export interface FaceConfigs {
  * @returns the aggregate's root config and every config it compiles.
  */
 export function faceConfigs(projectRoot: string, face: CompilerFace): FaceConfigs {
-  const rootPath = resolve(projectRoot, `tsconfig.${face}.json`)
-  const root = parseConfig(rootPath)
+  return projectConfigs(resolve(projectRoot, `tsconfig.${face}.json`))
+}
+
+/**
+ * Resolve one standalone project or compiler face and its references without building a Program.
+ * @param rootPath - absolute path of the owning tsconfig.
+ * @returns parsed projects keyed by resolved config path, including the owner.
+ */
+export function projectConfigs(rootPath: string): FaceConfigs {
+  const cache = new Map<string, ts.ExtendedConfigCacheEntry>()
+  const root = parseConfig(rootPath, cache)
   const byPath = new Map<string, ts.ParsedCommandLine>([[rootPath, root]])
   const collect = (parsed: ts.ParsedCommandLine): void => {
     for (const reference of parsed.projectReferences ?? []) {
       const referencePath = ts.resolveProjectReferencePath(reference)
       if (byPath.has(referencePath)) continue
-      const referenced = parseConfig(referencePath)
+      const referenced = parseConfig(referencePath, cache)
       byPath.set(referencePath, referenced)
       collect(referenced)
     }
@@ -81,8 +90,8 @@ function loadProjectGraph(projectRoot: string, face: CompilerFace): ProjectGraph
 }
 
 /** Parse one config file and fail loud on any config diagnostic. */
-function parseConfig(configPath: string): ts.ParsedCommandLine {
-  const parsed = ts.getParsedCommandLineOfConfigFile(configPath, {}, repositoryConfigHost)
+function parseConfig(configPath: string, cache: Map<string, ts.ExtendedConfigCacheEntry>): ts.ParsedCommandLine {
+  const parsed = ts.getParsedCommandLineOfConfigFile(configPath, {}, repositoryConfigHost, cache)
   if (!parsed) throw new Error(`cannot parse TypeScript config ${configPath}`)
   if (parsed.errors.length > 0) {
     throw new Error(parsed.errors.map(error => ts.flattenDiagnosticMessageText(error.messageText, '\n')).join('\n'))

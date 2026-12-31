@@ -27,6 +27,9 @@ Choose one provider and mount the shared registration service.
 | Package | Role | ctx key |
 |---|---|---|
 | [`browser-use`](browser-use/README.md) | Exclusive named provider registration | `ctx.browserUse` |
+| [`browser-profile`](browser-profile/README.md) | Managed browser profile capability seam (shared logins, exclusive leases, handoff) | `ctx.browserProfiles` |
+| [`browser-profile-gateway`](browser-profile-gateway/README.md) | Gateway loopback provider for `ctx.browserProfiles` | `ctx.browserProfiles` |
+| [`tool-browser-profile`](tool-browser-profile/README.md) | Model-facing `browser_profile_*` tools over `ctx.browserProfiles` | — |
 
 <a id="related-documentation"></a>
 ## Related documentation

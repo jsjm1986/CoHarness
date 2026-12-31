@@ -243,6 +243,14 @@ function activationFixture() {
   return { root, previous, candidate, fallback, state, bin, env, activate, actions, expectUnchanged }
 }
 
+it.each(['node-content', 'postgres'])('requires every %s migration in the release manifest', database => {
+  const directory = `gateway/deploy/${database}/migrations/`
+  const sql = readdirSync(new URL(`../../${directory}`, import.meta.url))
+    .filter(name => name.endsWith('.sql')).sort().map(name => directory + name)
+  const manifest = readFileSync(new URL('../deploy/required-release-files.txt', import.meta.url), 'utf8')
+  expect(manifest.split(/\r?\n/u).filter(path => path.startsWith(directory))).toEqual(sql)
+})
+
 const macos = describe.skipIf(process.platform !== 'darwin')
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
@@ -733,14 +741,6 @@ printf '%s\n' "$*" > "$CAPTURE"
     else expect(readFileSync(capture, 'utf8')).toBe(`${realpathSync(candidate)}/gateway/lib/index.js\n`)
   })
 
-  it.each(['node-content', 'postgres'])('requires every %s migration in the release manifest', database => {
-    const directory = `gateway/deploy/${database}/migrations/`
-    const sql = readdirSync(new URL(`../../${directory}`, import.meta.url))
-      .filter(name => name.endsWith('.sql')).sort().map(name => directory + name)
-    const manifest = readFileSync(new URL('../deploy/required-release-files.txt', import.meta.url), 'utf8')
-    expect(manifest.split('\n').filter(path => path.startsWith(directory))).toEqual(sql)
-  })
-
   it.each([
     'gateway/lib/local-runtime-darwin.js',
     'gateway/lib/local-runtime-supervisor.js',
@@ -753,6 +753,18 @@ printf '%s\n' "$*" > "$CAPTURE"
     'gateway/deploy/postgres/migrations/163_account_thread_messages.sql',
     'gateway/deploy/postgres/migrations/164_document_catalog_invalidation_scope.sql',
     'gateway/deploy/postgres/migrations/165_session_shares.sql',
+    'gateway/deploy/postgres/migrations/166_browser_profiles.sql',
+    'gateway/lib/artifact-shares.js',
+    'gateway/lib/artifact-view.js',
+    'gateway/lib/external-users.js',
+    'gateway/lib/file-downloads.js',
+    'gateway/lib/plugin-diagnostics.js',
+    'gateway/lib/steward-credentials.js',
+    'gateway/lib/steward-diagnostics.js',
+    'gateway/lib/steward-rescue-portal.js',
+    'gateway/lib/browser-profiles.js',
+    'gateway/lib/browser-profile-daemon.js',
+    'gateway/lib/browser-profile-broker.js',
     'gateway/lib/thread-messages.js',
     'gateway/deploy/node-content/migrations/019_project_decisions.sql',
     'gateway/deploy/node-content/migrations/020_retryable_project_decisions.sql',
@@ -896,6 +908,17 @@ printf '%s\n' "$*" > "$CAPTURE"
       f.expectUnchanged()
     },
   )
+
+  it('refuses an unregistered stamped release before importing its runtime or selecting a fallback', () => {
+    const f = activationFixture()
+    writeFileSync(join(f.candidate, 'coharness-release.json'), '{}')
+    writeFileSync(join(f.candidate, 'gateway/lib/runtime-api.js'), 'throw new Error("untrusted runtime loaded")')
+    const result = f.activate([f.candidate, '--rollback-target', f.fallback])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('trusted release tools')
+    expect(result.stderr).not.toContain('untrusted runtime loaded')
+    f.expectUnchanged()
+  })
 
   it('validates the candidate before any process operation with a complete fallback selected', () => {
     const f = activationFixture()

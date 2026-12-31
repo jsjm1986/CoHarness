@@ -56,6 +56,7 @@ export function createDesktopWindowSource(deps: DesktopWindowDeps): DesktopWindo
   let reading: AbortController | undefined
   let saving: AbortController | undefined
   let again = false
+  let retryFactor = 1
   let timer: ReturnType<typeof setTimeout> | undefined
   // A subagent pane learns its root from the first read; events always name the root.
   let root = parseClientSessionKey(deps.sessionId)?.sessionId ?? deps.sessionId
@@ -70,6 +71,7 @@ export function createDesktopWindowSource(deps: DesktopWindowDeps): DesktopWindo
     && !state.collapsed && deps.visible.getSnapshot()
 
   const accept = (status: DesktopConfirmation | undefined): void => {
+    retryFactor = 1
     if (status !== undefined) { root = status.rootSessionId; rootKnown = true }
     if (status?.activity === undefined) {
       if (state.status !== undefined || state.failed) publish({ ...IDLE, busy: state.busy })
@@ -97,13 +99,18 @@ export function createDesktopWindowSource(deps: DesktopWindowDeps): DesktopWindo
       again ||= !pictured && watching()
       interval = value !== null && !('unavailableReason' in value) ? value.preview?.intervalMs : undefined
     } catch (error) {
-      // Connection recovery and the next announcement both read again.
-      if (!request.signal.aborted) console.warn('[ui-permission] desktop status read failed:', error)
+      if (request.signal.aborted) return
+      console.warn('[ui-permission] desktop status read failed:', error)
+      const cadence = state.status?.preview?.intervalMs
+      if (cadence !== undefined && watching()) {
+        interval = cadence * retryFactor
+        retryFactor = Math.min(8, retryFactor * 2)
+      }
     } finally {
       if (reading === request) {
         reading = undefined
         if (again) void read()
-        else if (interval !== undefined && watching()) timer = setTimeout(() => { void read() }, interval)
+        else if (interval !== undefined && watching()) timer = setTimeout(() => { if (watching()) void read() }, interval)
       }
     }
   }
@@ -112,6 +119,7 @@ export function createDesktopWindowSource(deps: DesktopWindowDeps): DesktopWindo
     for (const dispose of disposers) dispose()
     disposers = []
     clearTimeout(timer)
+    retryFactor = 1
     reading?.abort()
     saving?.abort()
     reading = saving = undefined

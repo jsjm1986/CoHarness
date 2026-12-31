@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { RuntimeId } from '../src/runtime-catalog.ts'
 import type { UserRow } from '../src/auth.ts'
+import { PostgresWorkspaceCatalog } from '../src/workspace-catalog.ts'
 import { PostgresAccountPreferencesService } from '../src/postgres/account-preferences-service.ts'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
 import { testConfig } from './test-config.ts'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
@@ -28,19 +31,7 @@ describePg('PostgreSQL account preference authority', () => {
     let organizationId: string | undefined
     const close = async () => {
       try {
-        if (organizationId !== undefined) {
-          const tables = (await pool.query<{ table_name: string }>("SELECT table_name FROM information_schema.columns WHERE table_schema='harness' AND column_name='organization_id' AND table_name<>'organizations'")).rows
-          for (let pass = 0; pass < 12; pass += 1) {
-            let blocked = false
-            for (const { table_name: table } of tables) {
-              try { await pool.query(`DELETE FROM harness."${table.replaceAll('"', '""')}" WHERE organization_id=$1`, [organizationId]) }
-              catch (error) { if ((error as { code?: string }).code === '23503') blocked = true; else throw error }
-            }
-            if (!blocked) break
-          }
-          await pool.query('DELETE FROM harness.outbox WHERE organization_id=$1', [organizationId])
-          await pool.query('DELETE FROM harness.organizations WHERE id=$1', [organizationId])
-        }
+        if (organizationId !== undefined) await removeFixtureOrganization(pool, organizationId)
       } finally { await rm(root, { recursive: true, force: true }) }
     }
     try {
@@ -58,27 +49,125 @@ describePg('PostgreSQL account preference authority', () => {
     }
   }
 
+  it('removes one account fixture while retaining a peer organization and its user', async () => {
+    const peer = await fixture()
+    try {
+      const owned = await fixture()
+      await owned.close()
+      const remaining = await pool.query(`SELECT o.id, u.id AS member
+        FROM harness.organizations o LEFT JOIN harness.users u ON u.organization_id=o.id
+        WHERE o.id IN ($1, $2)`, [owned.context.organizationId, peer.context.organizationId])
+      expect(remaining.rows).toEqual([{ id: peer.context.organizationId, member: peer.internal }])
+    } finally { await peer.close() }
+  })
+
+  it('distinguishes workspace membership inside a single shared project Runtime', async () => {
+    const f = await fixture(), { organizationId: org, nodeId } = f.context
+    try {
+      const row = (await pool.query<{ id: string }>(
+        "INSERT INTO harness.projects(organization_id,name) VALUES($1,'groups') RETURNING id", [org])).rows[0]!
+      const project = randomUUID() as RuntimeId
+      await pool.query(`INSERT INTO harness.runtime_environments(id,organization_id,owner_kind,owner_id,node_id)
+        VALUES ($1,$2,'project',$3,$4)`, [project, org, row.id, nodeId])
+      const catalog = new PostgresWorkspaceCatalog(f.context)
+      const items = [{ workspaceId: 'frontend', sessionIds: ['a', 'b', 'ambiguous'] },
+        { workspaceId: 'backend', sessionIds: ['c', 'ambiguous'] }]
+      await pool.query(`INSERT INTO harness.runtime_workspace_catalog(organization_id,runtime_id,generation,revision,items)
+        VALUES($1,$2,1,1,$3)`, [org, project, JSON.stringify(items)])
+      const candidates = ['b', 'c', 'ungrouped', 'ambiguous']
+      expect(await catalog.projectThreadPeers(project, 'a', candidates)).toEqual(new Set(['b']))
+      expect(await catalog.projectThreadPeers(project, 'other', candidates)).toEqual(new Set(['ungrouped']))
+      expect(await catalog.projectThreadPeers(project, 'ambiguous', candidates)).toEqual(new Set())
+    } finally { await f.close() }
+  })
+
+  it('keeps Runtime overrides separate and enforces manager-only project ceilings without granting consent', async () => {
+    const f = await fixture(), store = new PostgresAccountPreferencesService(f.context, f.cfg)
+    const { organizationId: org, nodeId } = f.context
+    try {
+      const row = (await pool.query<{ id: string; public_id: string }>(
+        "INSERT INTO harness.projects(organization_id,name) VALUES($1,'policy') RETURNING id,public_id", [org])).rows[0]!
+      const project = randomUUID() as RuntimeId, personal = randomUUID() as RuntimeId
+      await pool.query(`INSERT INTO harness.runtime_environments(id,organization_id,owner_kind,owner_id,node_id)
+        VALUES ($1,$2,'project',$3,$4),($5,$2,'user',$6,$4)`, [project, org, row.id, nodeId, personal, f.internal])
+      const target = { kind: 'project' as const, id: Number(row.public_id), runtimeId: project }
+      const restarted = new PostgresAccountPreferencesService(f.context, f.cfg)
+      const ask = (generation: number) => restarted.threadReview(project, generation, '1'.repeat(64), '2'.repeat(64), 'reserve')
+      expect((await Promise.all([ask(1), ask(1)])).sort()).toEqual([false, true])
+      expect(await ask(2)).toBe(false)
+      expect(await store.threadReview(project, 2, '1'.repeat(64), '2'.repeat(64), 'match')).toBe(false)
+      expect(await store.threadReview(project, 1, '1'.repeat(64), '2'.repeat(64), 'match')).toBe(true)
+      const read = async (id: RuntimeId) => (await store.threadMessagePolicies([f.user.id], id)).get(f.user.id)!
+      const limit = (value: number | null) => store.setThreadMessageSettings(f.user, target, {
+        action: 'configure', scope: 'project', runtimeId: project, field: 'maxRounds', value,
+      })
+      expect((await read(project)).canManage).toBe(false)
+      await expect(limit(2)).rejects.toMatchObject({ code: 'forbidden' })
+      await store.setThreadMessageSettings(f.user, target, { action: 'configure', field: 'maxRounds', value: 5 })
+      await store.setThreadMessageSettings(f.user, target, {
+        action: 'configure', scope: 'runtime', runtimeId: project, field: 'maxRounds', value: 8,
+      })
+      expect((await read(personal)).settings.maxRounds).toBe(5)
+      expect((await read(project)).settings.maxRounds).toBe(8)
+      await pool.query("UPDATE harness.memberships SET role='admin' WHERE user_id=$1", [f.internal])
+      await expect(limit(2)).rejects.toMatchObject({ code: 'forbidden' })
+      await pool.query("INSERT INTO harness.password_credentials(user_id,password_hash,must_change_password) VALUES ($1,'fixture',false)", [f.internal])
+      await limit(2)
+      await store.setThreadMessageSettings(f.user, target, {
+        action: 'configure', scope: 'project', runtimeId: project, field: 'allowExtension', value: false,
+      })
+      expect(await read(project)).toMatchObject({ account: { maxRounds: 5 }, runtime: { maxRounds: 8 }, canManage: true,
+        settings: { maxRounds: 2, allowExtension: false, crossWorkspace: false, crossProject: false }, project: { maxRounds: 2 } })
+      await store.setThreadMessageSettings(f.user, target, { action: 'configure', field: 'crossWorkspace', value: true })
+      await store.setThreadMessageSettings(f.user, target, {
+        action: 'configure', scope: 'runtime', runtimeId: project, field: 'crossProject', value: true,
+      })
+      await store.setThreadMessageSettings(f.user, target, {
+        action: 'configure', scope: 'project', runtimeId: project, field: 'crossWorkspace', value: false,
+      })
+      expect((await read(project)).settings).toMatchObject({ crossWorkspace: false, crossProject: true, collaborators: false })
+      expect((await read(personal)).settings).toMatchObject({ crossWorkspace: true, crossProject: false, collaborators: false })
+      await store.setThreadMessageSettings(f.user, target, {
+        action: 'configure', scope: 'project', runtimeId: project, field: 'crossWorkspace', value: null,
+      })
+      expect((await read(project)).settings).toMatchObject({ crossWorkspace: true, crossProject: true, collaborators: false })
+      await limit(null)
+      expect((await read(project)).settings.maxRounds).toBe(8)
+      await store.setThreadMessageSettings(f.user, target, {
+        action: 'configure', scope: 'runtime', runtimeId: project, field: 'maxRounds', value: null,
+      })
+      expect((await read(project)).settings).toMatchObject({ maxRounds: 5, allowExtension: false })
+      expect((await read(personal)).settings.allowExtension).toBe(true)
+      await pool.query("UPDATE harness.memberships SET role='member' WHERE user_id=$1", [f.internal])
+      await expect(limit(null)).rejects.toMatchObject({ code: 'forbidden' })
+    } finally { await f.close() }
+  })
+
   it('reads eligible thread message defaults without writes and imports display settings on first change', async () => {
     const f = await fixture(), store = new PostgresAccountPreferencesService(f.context, f.cfg)
     try {
       const directory = join(f.cfg.usersRoot, f.user.username, 'dsh')
       await mkdir(directory, { recursive: true })
       await writeFile(join(directory, 'settings.yaml'), 'ui-settings:\n  enabled: false\n')
-      expect(await store.threadMessageSettings([f.user.id, f.user.id + 1])).toEqual(new Map([[f.user.id,
-        { enabled: true, crossProject: false, collaborators: false }]]))
+      const target = { kind: 'user' as const, id: f.user.id }
+      const read = async () => (await store.threadMessagePolicies([f.user.id, f.user.id + 1], null)).get(f.user.id)?.settings
+      const defaults = { enabled: true, crossWorkspace: false, crossProject: false, collaborators: false, maxRounds: 3, allowExtension: true }
+      expect(await read()).toEqual(defaults)
       expect(await f.state()).toEqual([])
-      const settings = { enabled: false, crossProject: true, collaborators: true }
+      const settings = { ...defaults, enabled: false, crossProject: true, collaborators: true }
       await Promise.all([
-        store.setThreadMessageSettings(f.user, 'enabled', false),
-        store.setThreadMessageSettings(f.user, 'collaborators', true),
+        store.setThreadMessageSettings(f.user, target, { action: 'configure', field: 'enabled', value: false }),
+        store.setThreadMessageSettings(f.user, target, { action: 'configure', field: 'collaborators', value: true }),
       ])
-      expect(await store.setThreadMessageSettings(f.user, 'crossProject', true)).toEqual(settings)
+      const edit = () => store.setThreadMessageSettings(f.user, target, { action: 'configure', field: 'crossProject', value: true })
+      await edit()
+      expect(await read()).toEqual(settings)
       expect(await f.state()).toMatchObject([{ record: { coding_view_enabled: false, coding_view_migrated_at: expect.any(String) } }])
       await store.mutate(f.user, { namespace: 'ui-settings', field: 'enabled', operation: 'set', value: true })
-      expect(await store.threadMessageSettings([f.user.id])).toEqual(new Map([[f.user.id, settings]]))
+      expect(await read()).toEqual(settings)
       await pool.query("UPDATE harness.memberships SET status='disabled' WHERE user_id=$1", [f.internal])
-      expect(await store.threadMessageSettings([f.user.id])).toEqual(new Map())
-      await expect(store.setThreadMessageSettings(f.user, 'enabled', true)).rejects.toMatchObject({ code: 'forbidden' })
+      expect(await read()).toBeUndefined()
+      await expect(edit()).rejects.toMatchObject({ code: 'forbidden' })
     } finally { await f.close() }
   })
 

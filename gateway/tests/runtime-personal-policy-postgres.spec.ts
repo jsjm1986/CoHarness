@@ -184,7 +184,7 @@ describePg('PostgreSQL personal Runtime policy', () => {
       )).rows[0]!.allocation_state, { timeout: maxWaitMs }).toBe('waiting')
       if (change === 'role') await pool.query("UPDATE harness.memberships SET role='member' WHERE user_id=$1", [f.holder.uuid])
       else await pool.query('UPDATE harness.password_credentials SET must_change_password=true WHERE user_id=$1', [f.holder.uuid])
-      await budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+      await budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
       expect(await pending).toMatchObject({ code: 'forbidden' })
       expect(allocations).toBe(0)
       expect(await manager.stateOf(f.waiting.user.id)).toBe('stopped')
@@ -264,7 +264,7 @@ describePg('PostgreSQL personal Runtime policy', () => {
       else if (change === 'home') await pool.query('UPDATE harness.node_user_accounts SET home_path=$1 WHERE user_id=$2 AND node_id=$3',
         [join(f.root, 'replacement-home'), f.waiting.uuid, f.context.nodeId])
       else await pool.query("UPDATE harness.users SET username='renamed-owner' WHERE id=$1", [f.waiting.uuid])
-      await budget.observe({ capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
+      await budget.observe({ maintenanceEpoch: 0n, capturedAt: performance.now(), cpu: 0, memory: 'normal', eventLoopMs: 0, parallelism: 1 })
       expect(await pending).toMatchObject({ code: 'INSTANCE_UNAVAILABLE' })
       expect(allocations).toBe(0)
       expect(await manager.stateOf(f.waiting.user.id)).toBe('stopped')

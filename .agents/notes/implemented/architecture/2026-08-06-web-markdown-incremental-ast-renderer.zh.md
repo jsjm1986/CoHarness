@@ -12,7 +12,7 @@ Status: implemented
 
 `MarkdownText` 直接渲染 mdast,并在流式期间增量解析:
 
-- **语法**([parse.ts](../../../../packages/client/ui-primitives/src/markdown/parse.ts)):`parseGfm`(流式臂与 `extractMarkdownPlainText`)和 `parseGfmWithMath`(定稿臂)以被替换的 remark 插件所包装的同一组 micromark 扩展调用 `mdast-util-from-markdown`,因此各处块边界完全一致。`mathCompatibility`(原 `remarkMathCompatibility`)现在直接导出其 micromark 扩展。
+- **语法**([parse.ts](../../../../packages/client/ui-primitives/src/markdown/parse.ts))。定稿解析器 `parseGfmWithMath` 与流式解析器 `parseGfm` 共用 GFM、中文强调和本地图片处理。只有原文包含 `$`、`\]` 或 `\)` 时，数学语法才可能闭合。缺少这些结束符时，定稿解析器直接调用 `parseGfm`，避免在每个未闭合的起始符处尝试解析公式。
 - **增量解析**([incremental.ts](../../../../packages/client/ui-primitives/src/markdown/incremental.ts)) 末尾两个顶层块可继续变化。每次冻结时，最后一个冻结块的 mdast 结束偏移决定下次解析的起点。GFM 确认从行首开始的顶层代码围栏仍未闭合且节点文本与源码正文一致后，普通 LF 分隔的追加文本可以直接延长节点及其结束位置。遇到可能闭合围栏的分隔符、回车符、制表符、NUL 字符或前缀替换时，重新交给语法解析器。这使跨分片的闭合符与嵌套块遵循 CommonMark 语义，并保留原生选区所用的偏移键。
 - **渲染**([render.tsx](../../../../packages/client/ui-primitives/src/markdown/render.tsx)、[katex.tsx](../../../../packages/client/ui-primitives/src/markdown/katex.tsx)):一个对 mdast 节点类型的 switch 取代 remark-rehype + react-markdown,逐字节复刻被替换管线的 DOM——表格对齐渲染为 `text-align` 样式、紧凑列表段落解包、任务列表类名与复选框空格、脚注区(其页内锚点本就被协议白名单降为纯文本)、字面 raw HTML、会与字面 HTML 文本相邻显形的分隔换行,以及 rehype-katex 的三臂容错链,KaTeX HTML 经浏览器自带的 `DOMParser` 映射为 React(无包裹元素,首/末子元素的 margin 规则仍能作用于 `.katex-display`;React 18 会把 `.katex-mathml` 子树放进 HTML 命名空间,与被替换管线完全一致——既有限制,不在本对等性约定范围内,对承担视觉渲染的 `.katex-html` 臂不可见)。冻结块缓存其 React 元素并保持源偏移 key,跨过冻结边界时走 reconcile 而非重挂载;`MarkdownText` 已 memo 化。
 

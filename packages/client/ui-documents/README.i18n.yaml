@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-documents/README.md
 document:
-  en: 5e56b4eb38dd609b96a65f768f94d734bfb45d14
-  zh: 0097b358881534ec2035b9fb050f9580e82a98d0
+  en: 93dc0c1cdd3f10014d601055a5f8f83567e901c5
+  zh: fcc12a4924a9e564bf51808525afa83bb78b4803
 /:
   en: e9b5d4d3522ce3c6
   zh: 29b41ae2369ee528
 /deepseek-ai-dsh-client-ui-documents:
-  en: 36c37d5ccdf37175
-  zh: 4f756d7beff46330
+  en: 5ff9866b73dbe354
+  zh: c3f50a6e4891614c
 /deepseek-ai-dsh-client-ui-documents/summary:
   en: f5c996698f97bf5c
   zh: 4c17a7e9d480a671
@@ -21,11 +21,11 @@ document:
   en: c79b7b7593073e4d
   zh: d8fd37a18d22f8ef
 /deepseek-ai-dsh-client-ui-documents/usage:
-  en: 5e3269cf7cf69876
-  zh: 06fd23adcb73a818
+  en: bf165932faa035e8
+  zh: 36409354f10e0f82
 /deepseek-ai-dsh-client-ui-documents/scope-isolation:
-  en: b5bea7889ea7261c
-  zh: eeecba44d97069fc
+  en: 4edcee13fe6e10b7
+  zh: b9549a188bc35d24
 /deepseek-ai-dsh-client-ui-documents/license:
   en: 11f3a795f4476219
   zh: 82d78e13f566aaad

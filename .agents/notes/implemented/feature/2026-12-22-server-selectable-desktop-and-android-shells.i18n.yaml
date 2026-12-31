@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-22-server-selectable-desktop-and-android-shells.md
 document:
-  en: 517f35c1ab66bcc065f2eb7d69170a50e4a84a52
-  zh: 98a0e1b909f0485f82ec24f5c1c2fe575a29e44c
+  en: 76792906d76b52a51e71b2c43259ab4314e9852d
+  zh: a10833db3493185b1c97b2cdab741c2aacefc66a
 /agent-note-server-selectable-desktop-and-android-shells:
   en: 36e9e79d50cea2ef
   zh: 4f78e82c6b206182
@@ -12,8 +12,8 @@ document:
   en: a9bbe9c584755115
   zh: 165d3a066dab686e
 /agent-note-server-selectable-desktop-and-android-shells/decision:
-  en: 74cec4d00b8ba5ca
-  zh: e97b4679d18318f4
+  en: 433148275221a876
+  zh: c769b68bea8ad958
 /agent-note-server-selectable-desktop-and-android-shells/alternatives-considered:
   en: b90bc1ba9bdf8f96
   zh: 1301969110596a08

@@ -183,6 +183,33 @@ function observation(
 }
 
 describe('managed execution identity', () => {
+  it('rechecks authority after reconnecting before stamping new work and releases cancelled callers', async () => {
+    const f = await fixture({ config: { reconnectDelayMs: 1 } })
+    const watch = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>()
+    f.responses.set('/watch', async (_body, init) => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        watch.resolve(controller)
+        init?.signal?.addEventListener('abort', () => { controller.error(init.signal?.reason) }, { once: true })
+      },
+    })))
+    f.stream.error(new Error('lost authorization watch'))
+    const reconnect = await watch.promise
+    const signal = new AbortController()
+    const input = createUserMessage({ content: [{ type: 'text', text: 'inventory' }], source: { kind: 'user' } })
+    f.setPrincipal({ ...principal(), signal: signal.signal })
+    const stopped = f.ctx.executionAuthority.stamp(f.agent.session, input)
+    signal.abort()
+    await expect(stopped).rejects.toThrow('unavailable')
+    f.setPrincipal(principal())
+    const stamp = f.ctx.executionAuthority.stamp(f.agent.session, input)
+    await nextTurn()
+    expect(f.requests.filter(row => row.path.endsWith('/input'))).toHaveLength(0)
+    f.responses.set('/input', async () => Response.json({ inputId: A }))
+    reconnect.enqueue(new TextEncoder().encode('{"type":"ready"}\n'))
+    expect((await stamp).source).toMatchObject({ gatewayExecutionInput: A })
+    expect(f.requests.filter(row => row.path.endsWith('/input'))).toHaveLength(1)
+  })
+
   it.each([true, false])('adopts a prepared personal draft with combined input admission enabled=%s', async (combined) => {
     const f = await fixture(), caller = principal()
     const session = f.ctx.sessions.create(SessionId('prepared-draft'), { meta: { draft: true } })
@@ -811,6 +838,19 @@ describe('managed execution identity', () => {
     await expect(f.ctx.waterfall('agent/request', { agent: f.agent, turn: 1, step: 1, signal } as never, request))
       .rejects.toMatchObject({ code: 'execution/forbidden' })
     expect(request).not.toHaveBeenCalled()
+  })
+
+  it.each(['guest', 'user'] as const)('attributes a project message to the verified %s share participant', async (audience) => {
+    const f = await fixture()
+    const base = principal()
+    const scope = { kind: 'project' as const, projectId: 9, projectName: 'Shared project', mode: 'rw' as const }
+    const share = { shareId: 'published', sessionId: f.agent.session.id, mode: 'rw' as const,
+      expiresAt: Date.now() + 60_000, audience, actorDisplayName: 'Reader', ...(audience === 'user' ? { actorUserId: 4 } : {}) }
+    f.setPrincipal({ ...base, claims: { ...base.claims, scope, share } })
+    f.request.mockImplementationOnce(async () => Response.json({ inputId: A }))
+    const message = createUserMessage({ content: [{ type: 'text', text: 'Question' }], source: { kind: 'user' } })
+    const stamped = await f.ctx.executionAuthority.stamp(f.agent.session, message)
+    expect(stamped.source).toMatchObject({ participant: { share, userId: base.claims.user.id } })
   })
 
   it('stamps only a live caller and preserves an earlier editor reference', async () => {
@@ -1522,6 +1562,26 @@ describe('immutable current execution', () => {
     const event = f.agent.session.append('user/message', message, { surfaceOp: 'append' })
     await f.ctx.serial('agent/message-entered', { agent: f.agent, event, turn, step: 1, signal } as never)
   }
+
+  it('clears the waking tool scope before background admission and rechecks the delivered scope', async () => {
+    const f = await fixture()
+    scopedReplies(f, [first(), second()])
+    const authority = f.ctx.executionAuthority
+    const origin = { parentSessionId: f.agent.id, scopeId: firstId, inputs: [A], primaryActorUserId: 1, unverifiedHistory: false }
+    await authority.runCaptured(f.agent, origin, async () => {
+      await agentEvents(f.ctx, f.agent).waterfall('agent/background', {}, async () => {
+        expect(authority.current()).toBeUndefined()
+        await enterMessage(f, createUserMessage({ content: [{ type: 'text', text: 'background input' }],
+          source: { kind: 'tool-jobs', form: 'notice', summary: 'ready', gatewayExecutionScope: {
+            ...origin, scopeId: secondId, inputs: [B], primaryActorUserId: 2,
+          } } }), 1)
+        expect(authority.capture(f.agent).inputs).toEqual([B])
+        f.responses.set('/authorize', async () => new Response(null, { status: 403 }))
+        await expect(authority.authorize('execute', f.agent, new AbortController().signal)).rejects.toThrow(/Gateway refused/)
+      })
+      expect(authority.current()?.scopeId).toBe(firstId)
+    })
+  })
 
   it('combines entered inputs within a turn and starts a fresh root turn from its own receipt', async () => {
     const f = await fixture()

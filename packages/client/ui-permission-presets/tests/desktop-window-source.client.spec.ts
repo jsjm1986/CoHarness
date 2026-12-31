@@ -198,3 +198,26 @@ it.each([true, false])('drops replies after the pane closes (resolves=%s)', asyn
   expect(f.source.getSnapshot()).toEqual({ collapsed: false, busy: false, failed: false })
   expect(f.status.mock.lastCall![1]!.aborted).toBe(true)
 })
+
+it('a transient preview read failure must not stop scheduled captures', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const f = fixture()
+  f.phase({ phase: 'held' }, { preview: { intervalMs: 1000, frame: frame('one') } })
+  await vi.advanceTimersByTimeAsync(0)
+  f.status
+    .mockRejectedValueOnce(new Error('transient'))
+    .mockResolvedValue(
+      ok({ ...f.value, activity: { phase: 'held' }, preview: { intervalMs: 1000, frame: frame('two') } }),
+    )
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(f.source.getSnapshot().frame?.id).toBe('one')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(f.source.getSnapshot().frame?.id).toBe('two')
+  const calls = f.status.mock.calls.length
+  f.source.collapse(true)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(f.status).toHaveBeenCalledTimes(calls)
+})

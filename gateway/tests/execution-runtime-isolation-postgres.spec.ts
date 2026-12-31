@@ -574,6 +574,32 @@ describePg('execution Runtime identity isolation', () => {
     expect(await f.call('desktop-confirmation', address, f.admin, f.sibling)).toMatchObject({ status: 200, body: { confirmed: true } })
   })
 
+  it('authenticates shared tickets and never lets one project inspect or release another project’s grant', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'shared-queue-'))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const f = await fixture(testConfig(root).resourceBudget)
+    const path = '/internal/runtime/shared-resources'
+    for (const runtime of [f.personal, f.sibling, f.project, f.other, f.peerPersonal]) {
+      expect((await f.call('/internal/runtime/resources/register', {}, undefined, runtime)).status).toBe(200)
+    }
+    const sessionId = await f.session(f.project)
+    const scope = await enter(f, f.project, sessionId)
+    const source = { sessionId, scopeId: scope.state.scopeId! }
+    const payload = { ...source, action: 'queue', keys: ['a'.repeat(64)] }
+    expect((await f.call(path, { ...payload, node: 'client-selected' })).status).toBe(400)
+    expect((await f.call(path, { ...payload, keys: ['phone'] })).status).toBe(400)
+    expect([403, 404]).toContain((await f.call(path, payload, undefined, f.other)).status)
+    const grant = await f.call<{ id: string }>(path, payload)
+    expect(grant.status).toBe(200)
+    const confirm = { ...source, ...grant.body, action: 'observe', phase: 'confirm', waitMs: 0 }
+    expect((await f.call(path, confirm, undefined, f.other)).status).toBe(409)
+    expect(await f.call(path + '/finish', grant.body, undefined, f.other)).toMatchObject({ status: 200, body: { released: true } })
+    expect(await f.call(path, confirm)).toEqual({ status: 200, body: { held: true, contended: false } })
+    expect((await f.call(path + '/finish', { ...grant.body, action: 'queue' })).status).toBe(400)
+    expect((await f.call(path + '/finish', grant.body)).status).toBe(200)
+    expect((await f.call(path, confirm)).status).toBe(409)
+  })
+
   it('requires an immutable resource scope only when the requesting Runtime has one', async () => {
     const config: NodeResourceBudgetConfig = { sampleMs: 500, staleMs: 2_000, cpuTarget: 0.85, eventLoopTargetMs: 100,
       linuxMemoryReserveRatio: 0.1, maxQueued: 16, maxQueuedPerUser: 8, maxQueuedPerProject: 8, maxQueuedBytes: 65_536, maxWaitMs: 30_000 }

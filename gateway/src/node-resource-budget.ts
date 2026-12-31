@@ -14,7 +14,8 @@ import type { RuntimeId } from './runtime-catalog.ts'
 import type { ResourcePressureReason } from './resource-diagnostics.ts'
 import { pressureCredits, type NodePressureConfig, type NodePressureObservation, type NodePressureSample } from './node-resource-pressure.ts'
 import type { ResourceQueueDiagnostic } from './operation-timing.ts'
-import { isDatabaseContentionError, transaction } from './postgres/database.ts'
+import { isDatabaseContentionError, STATEMENT_LOCK_WAIT_SQL, transaction, type PostgresTransactionOptions, type Queryable } from './postgres/database.ts'
+import { lockGatewayWriteEpoch } from './postgres/maintenance-service.ts'
 import { RuntimeCapacityError } from './runtime-capacity.ts'
 
 const KINDS: readonly ResourceKind[] = ['model', 'process']
@@ -83,10 +84,13 @@ export interface NodeResourceAdmission {
   readonly pressure?: ResourcePressureReason
 }
 
+/** Private receipt scoped to the issuing node and authenticated Runtime generation. */
+export type SharedReservationId = Branded<'SharedReservationId'>
+
 /** Safe request rejection, without SQL or owner identifiers. */
 export class NodeResourceBudgetError extends Error {
   constructor(readonly status: 400 | 403 | 409 | 503, readonly reason:
-    'request-conflict' | 'unregistered' | 'sequence-gap' | 'operation-conflict' | 'unknown-operation'
+    'shared-unavailable' | 'request-conflict' | 'unregistered' | 'sequence-gap' | 'operation-conflict' | 'unknown-operation'
     | 'organization-mismatch' | 'stale-generation' | 'owner-mismatch' | 'uncertain-operation' | 'database-busy', message: string, options?: ErrorOptions) {
     super(message, options)
     this.name = 'NodeResourceBudgetError'
@@ -193,6 +197,7 @@ export class NodeResourceBudget {
     private readonly organizationId: string,
     private readonly nodeId: string,
     readonly config: NodeResourceBudgetConfig,
+    private readonly writeEpoch = 1n,
   ) {
     resourceLimits.parse(config)
   }
@@ -280,7 +285,7 @@ export class NodeResourceBudget {
    * @returns completion after the configured limits commit.
    */
   async configure(): Promise<void> {
-    await this.lock(async client => {
+    await this.lock('initialize', async client => {
       await client.query(`UPDATE harness.node_resource_state SET limits=$3::jsonb,credits=0,valid_until=NULL,sampled_at=NULL,sampled_before=NULL
         WHERE ${NODE} AND limits IS DISTINCT FROM $3::jsonb`,
         [this.organizationId, this.nodeId, JSON.stringify(this.config)])
@@ -292,24 +297,26 @@ export class NodeResourceBudget {
   }
 
   /**
-   * Publish pressure capture bounds; normal observations cannot multiply start credits.
-   * @param observation - local monotonic capture and host metrics, never supplied by a Runtime.
-   * @param writeEpoch - this Gateway's serving epoch; an initial database starts at epoch one.
+   * Publish in the captured serving window under this Gateway's startup write epoch.
+   * @param observation - Heartbeat window, local monotonic capture and host metrics from the Gateway.
    * @returns completion after fair queued admissions commit.
    */
-  async observe(observation: NodePressureObservation, writeEpoch = 1n): Promise<void> {
-    const { capturedAt, ...sample } = observation
-    // One server call carries the whole round: capture age at dispatch bounds the
-    // sample the same way the former pre/post-lock pair did for the lock queue.
-    const elapsed = performance.now() - capturedAt
+  async observe(observation: NodePressureObservation): Promise<void> {
+    const { capturedAt, maintenanceEpoch, ...sample } = observation
+    // pg binds after checkout. The statement times the control lock and the function times the node lock.
+    const elapsed = { toPostgres: () => performance.now() - capturedAt }
     try {
       const { rows: [round] } = await this.pool.query<{ observed: { applied: boolean } }>(
-        `SELECT harness.observe_node_resources($1,$2,$3::jsonb,$4,$5::jsonb) AS observed
-           FROM harness.organizations organization
-           LEFT JOIN harness.cluster_control control ON control.organization_id=organization.id
-          WHERE organization.id=$1 AND COALESCE(control.mode,'serving')='serving'
-            AND COALESCE(control.write_epoch,1)=$6`,
-        [this.organizationId, this.nodeId, JSON.stringify(sample), elapsed, JSON.stringify(this.config), String(writeEpoch)])
+        `WITH serving AS MATERIALIZED (
+           SELECT 1 FROM harness.cluster_control
+            WHERE organization_id=$1 AND mode='serving' AND write_epoch=$6 AND maintenance_epoch=$7
+              AND ${STATEMENT_LOCK_WAIT_SQL} IS NOT NULL FOR SHARE
+         )
+         SELECT harness.observe_node_resources($1,$2,$3::jsonb,
+           $4::double precision + GREATEST(0,EXTRACT(EPOCH FROM clock_timestamp()-statement_timestamp())*1000),$5::jsonb) AS observed
+           FROM serving`,
+        [this.organizationId, this.nodeId, JSON.stringify(sample), elapsed, JSON.stringify(this.config),
+          String(this.writeEpoch), String(maintenanceEpoch)])
       const applied = round?.observed.applied === true
       this.lastObservation = {
         capturedAt,
@@ -378,6 +385,143 @@ export class NodeResourceBudget {
     }
   }
 
+  private reservationRevision = 0
+  private readonly reservationWaiters = new Map<string, Set<AbortController>>()
+
+  /** Confirmation, release and expiry identify the affected keys. A stopped Runtime can release an entire generation. */
+  private notifyReservations(keys?: readonly string[]): void {
+    this.reservationRevision += 1
+    const groups = keys
+      ? Array.from(new Set(keys), key => this.reservationWaiters.get(key))
+      : this.reservationWaiters.values()
+    for (const group of groups) {
+      if (!group) continue
+      for (const waiter of group) {
+        if (!waiter.signal.aborted) waiter.abort()
+      }
+    }
+  }
+
+  private async waitForReservation(keys: readonly string[], waitMs: number, signal: AbortSignal): Promise<void> {
+    const changed = new AbortController()
+    const wake = AbortSignal.any([signal, changed.signal])
+    for (const key of keys) {
+      const group = this.reservationWaiters.get(key) ?? new Set<AbortController>()
+      group.add(changed)
+      this.reservationWaiters.set(key, group)
+    }
+    try { await delay(waitMs, undefined, { signal: wake, ref: false }) }
+    catch (error) { if (!wake.aborted) throw error }
+    finally {
+      for (const key of keys) {
+        const group = this.reservationWaiters.get(key)
+        if (group?.delete(changed) && !group.size) this.reservationWaiters.delete(key)
+      }
+    }
+  }
+
+  /**
+   * Allocate one position for the whole set while holding the same node lock as idle release.
+   * Only unacknowledged tickets expire. A lost response cannot leave an owner or a permanent waiter.
+   * @param subject - authenticated Runtime on this node.
+   * @param keys - opaque execution-target and canonical-name digests.
+   * @returns a private receipt scoped to this Runtime generation.
+   */
+  async reserveShared(subject: RuntimeCredentialSubject, keys: readonly string[]): Promise<SharedReservationId> {
+    const owner = this.owner(subject)
+    const { id, expired } = await this.lock('runtime', async (client, limits) => {
+      const expired = await client.query<{ resource_keys: string[] }>(`DELETE FROM harness.shared_resource_queue
+        WHERE ${NODE} AND confirm_by<=statement_timestamp() RETURNING resource_keys`, owner.slice(0, 2))
+      const row = await client.query<{ reservation_id: SharedReservationId }>(`
+        INSERT INTO harness.shared_resource_queue
+          (organization_id,node_id,runtime_kind,runtime_public_id,generation,resource_keys,confirm_by)
+        SELECT organization_id,node_id,runtime_kind,runtime_public_id,generation,$6::text[],
+          clock_timestamp()+$7*interval '1 millisecond'
+        FROM harness.node_resource_runtimes WHERE ${OWNER} AND runtime_id IS NOT NULL
+          AND ($8::uuid IS NULL OR runtime_id=$8)
+          AND (SELECT count(*)<$9 AND COALESCE(sum(cardinality(resource_keys)),0)+cardinality($6::text[])<=$10
+               FROM harness.shared_resource_queue WHERE ${NODE})
+        RETURNING reservation_id`,
+      [...owner, keys, limits.maxWaitMs, subject.target.runtimeId ?? null, limits.maxQueued, Math.floor(limits.maxQueuedBytes / 64)])
+      if (!row.rows[0]) throw new NodeResourceBudgetError(409, 'shared-unavailable', 'Shared resource queue unavailable')
+      await client.query('SELECT harness.lock_current_node_resource_owner($1,$2,$3,$4,$5,$6,NULL,false)',
+        [...owner, subject.target.runtimeId ?? null])
+      return { id: row.rows[0].reservation_id, expired: expired.rows }
+    })
+    if (expired.length) this.notifyReservations(expired.flatMap(row => row.resource_keys))
+    return id
+  }
+
+  /**
+   * Confirm a ticket or wait without a database connection. Overlapping local changes wake the observer.
+   * PostgreSQL decides ownership on every refresh, including after a timeout or Runtime stop.
+   * Later tickets cannot overtake even a waiting request on any of its keys.
+   * @param subject - authenticated Runtime on this node.
+   * @param id - receipt returned by reserveShared.
+   * @param phase - first acknowledgment, waiter, or holder listening for contention.
+   * @param waitMs - maximum wait before refreshing state from PostgreSQL.
+   * @param signal - disconnected request.
+   * @returns this ticket's admission and anonymous contention flags.
+   */
+  async observeShared(subject: RuntimeCredentialSubject, id: SharedReservationId, phase: 'confirm' | 'waiting' | 'held',
+    waitMs: number, signal: AbortSignal): Promise<{ held: boolean; contended: boolean }> {
+    const args = [...this.owner(subject), id]
+    const missing = () => new NodeResourceBudgetError(409, 'unknown-operation', 'Shared reservation is no longer live')
+    if (phase === 'confirm') {
+      const confirmed = await this.pool.query<{ resource_keys: string[] }>(`UPDATE harness.shared_resource_queue SET confirm_by=NULL
+        WHERE ${OWNER} AND reservation_id=$6 AND (confirm_by IS NULL OR confirm_by>clock_timestamp())
+        RETURNING resource_keys`, args)
+      if (!confirmed.rows[0]) throw missing()
+      this.notifyReservations(confirmed.rows[0].resource_keys)
+    }
+    const read = async (observe: boolean) => {
+      // A concurrent confirmation may be committing. Only a successful DELETE
+      // can exclude an expired predecessor from this snapshot.
+      // Expired tickets return their keys even when the observed ticket no longer exists.
+      const { rows } = await this.pool.query<
+        | { held: boolean; contended: boolean; keys: string[] | null }
+        | { held: null; contended: null; keys: string[] }
+      >(`
+        WITH expired AS (
+          DELETE FROM harness.shared_resource_queue WHERE ${NODE} AND confirm_by<=statement_timestamp() RETURNING ticket,resource_keys
+        )
+        SELECT NOT COALESCE(bool_or(other.ticket<mine.ticket),false) held,
+          COALESCE(bool_or(other.ticket>mine.ticket AND other.confirm_by IS NULL),false) contended,
+          CASE WHEN $7::boolean THEN mine.resource_keys END AS keys
+        FROM (SELECT * FROM harness.shared_resource_queue WHERE ${OWNER} AND reservation_id=$6 AND confirm_by IS NULL) mine
+        LEFT JOIN harness.shared_resource_queue other ON other.organization_id=mine.organization_id AND other.node_id=mine.node_id
+          AND other.ticket<>mine.ticket AND other.ticket NOT IN (SELECT ticket FROM expired)
+          AND other.resource_keys && mine.resource_keys
+        GROUP BY mine.ticket,mine.resource_keys
+        UNION ALL SELECT NULL,NULL,resource_keys FROM expired`, [...args, observe])
+      const expired = rows.flatMap(row => row.held === null ? row.keys : [])
+      if (expired.length) this.notifyReservations(expired)
+      const current = rows.find(row => row.held !== null)
+      if (!current) throw missing()
+      const { held, contended, keys } = current
+      return { status: { held, contended }, keys }
+    }
+    const revision = this.reservationRevision
+    const { status, keys } = await read(phase !== 'confirm')
+    if (!keys || (phase === 'waiting' ? status.held : status.contended || !status.held)) return status
+    // A commit during the first read precedes key registration. Refresh immediately in that case.
+    if (revision === this.reservationRevision) await this.waitForReservation(keys, waitMs, signal)
+    signal.throwIfAborted()
+    return (await read(false)).status
+  }
+
+  /**
+   * Remove exactly one wait or grant after cancellation or physical work completion.
+   * @param subject - current or stopping Runtime.
+   * @param id - receipt owned by that generation. Repeated finishes are harmless.
+   */
+  async finishShared(subject: RuntimeCredentialSubject, id: SharedReservationId): Promise<void> {
+    const result = await this.pool.query<{ resource_keys: string[] }>(
+      `DELETE FROM harness.shared_resource_queue WHERE ${OWNER} AND reservation_id=$6 RETURNING resource_keys`,
+      [...this.owner(subject), id])
+    if (result.rows[0]) this.notifyReservations(result.rows[0].resource_keys)
+  }
+
   /**
    * Register the current Runtime generation before it can claim any execution budget.
    * Stored-policy validation and registration share one transaction.
@@ -418,7 +562,7 @@ export class NodeResourceBudget {
    * @returns durable process generation, independent of Runtime generations.
    */
   async registerGateway(ownerId: GatewayResourceOwnerId, witness: GatewayResourceLock): Promise<GatewayResourceOwner> {
-    return this.lock(async client => {
+    return this.lock('initialize', async client => {
       const result = await client.query<{ generation: string; device: string; inode: string }>(`INSERT INTO harness.node_resource_gateways
         (organization_id,node_id,owner_id,device,inode) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT (organization_id,node_id,owner_id) DO UPDATE SET owner_id=excluded.owner_id
@@ -453,7 +597,7 @@ export class NodeResourceBudget {
    * @returns completion after durable cleanup and fair wakeup.
    */
   async gatewayStopped(subject: GatewayResourceOwner): Promise<void> {
-    await this.lock(async client => {
+    await this.lock('settle', async client => {
       const owner = this.owner(subject)
       const current = await client.query(`SELECT 1 FROM harness.node_resource_gateways WHERE ${NODE} AND owner_id=$3 AND generation=$4 FOR UPDATE`,
         [this.organizationId, this.nodeId, subject.ownerId, subject.generation])
@@ -510,7 +654,7 @@ export class NodeResourceBudget {
         this.admissionError(error)
       }
     }
-    return this.admissionTransaction(async client => {
+    return this.resourceTransaction('ownerId' in subject ? 'admit' : 'runtime', async client => {
       const { rows: [row] } = await client.query<ReservationRow>(
         personalFence === undefined ? `SELECT * FROM ${resourceRequestSql('$6')}` : scopedPersonalResourceSql,
         parameters,
@@ -578,7 +722,7 @@ export class NodeResourceBudget {
    * @returns same-order records; legacy origins remain absent and cannot authorize dispatch.
    */
   async admissions(subject: ResourceOwner, operations: readonly Pick<NodeResourceRequest, 'sequence' | 'requestId'>[]): Promise<NodeResourceAdmission[]> {
-    return this.admissionTransaction(async client => {
+    return this.resourceTransaction('ownerId' in subject ? 'admit' : 'runtime', async client => {
       const { rows: [row] } = await client.query<{ limits: unknown; admissions: AdmissionRow[] }>(
         'SELECT * FROM harness.read_node_resource_admissions($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)',
         [...this.owner(subject), ...this.exactOwner(subject), JSON.stringify(this.config), operations.map(operation => operation.sequence)],
@@ -616,15 +760,18 @@ export class NodeResourceBudget {
     if (outcome === 'quiescent') {
       let applied: boolean
       try {
-        const { rows: [row] } = await this.pool.query<{ applied: boolean }>(
+        const complete = (database: Queryable) => database.query<{ applied: boolean }>(
           'SELECT harness.complete_quiescent_node_resource($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) AS applied',
           [...this.owner(subject), ...this.exactOwner(subject), operation.sequence, operation.requestId, JSON.stringify(this.config)],
         )
+        const { rows: [row] } = 'ownerId' in subject
+          ? await this.resourceTransaction('settle', complete, { lockWait: 'statement' })
+          : await complete(this.pool)
         applied = row!.applied
       } catch (error) { this.admissionError(error) }
       if (applied) { this.signalChange(); return }
     }
-    await this.lock(async client => {
+    await this.lock('ownerId' in subject ? 'settle' : 'runtime', async client => {
       const { sequence, requestId } = operation
       const owner = this.owner(subject), key = [...owner, sequence]
       const receipt = await client.query<{ last_sequence: string; owner_mismatch: boolean; state?: string | null }>(
@@ -658,7 +805,7 @@ export class NodeResourceBudget {
    * @returns completion after durable cleanup and fair wakeup.
    */
   async stopped(target: RuntimeTarget, generation: number, registration: 'remove' | 'retain' = 'remove'): Promise<void> {
-    await this.lock(async client => {
+    await this.lock('runtime', async client => {
       const runtimeId = await this.stoppedRuntime(client, target, generation)
       const args = [this.organizationId, this.nodeId, target.kind, target.id, generation, runtimeId]
       const removed = await client.query(`DELETE FROM harness.node_resource_requests request USING harness.node_resource_runtimes runtime
@@ -666,6 +813,12 @@ export class NodeResourceBudget {
           AND runtime.organization_id=request.organization_id AND runtime.node_id=request.node_id AND runtime.runtime_kind=request.runtime_kind
           AND runtime.runtime_public_id=request.runtime_public_id AND runtime.generation=request.generation AND runtime.runtime_id=$6
         RETURNING request.state`, args)
+      // Destructive maintenance can retain an empty registration after the process has stopped.
+      if (registration === 'retain') await client.query(`DELETE FROM harness.shared_resource_queue q
+        USING harness.node_resource_runtimes r WHERE q.organization_id=$1 AND q.node_id=$2 AND q.runtime_kind=$3
+          AND q.runtime_public_id=$4 AND q.generation=$5 AND r.runtime_id=$6
+          AND (q.organization_id,q.node_id,q.runtime_kind,q.runtime_public_id,q.generation)=
+              (r.organization_id,r.node_id,r.runtime_kind,r.runtime_public_id,r.generation)`, args)
       await client.query(`DELETE FROM harness.node_resource_runtimes WHERE ${NODE} AND runtime_kind=$3 AND runtime_public_id=$4
         AND generation<=$5 AND runtime_id=$6 AND ($7='remove' OR generation<>$5)`, [...args, registration])
       if (registration === 'retain') await client.query(`INSERT INTO harness.node_resource_runtimes
@@ -674,6 +827,7 @@ export class NodeResourceBudget {
       await client.query(`UPDATE harness.node_resource_state SET reclaimed=reclaimed+$3 WHERE ${NODE}`, [this.organizationId, this.nodeId, removed.rowCount ?? 0])
       await this.schedule(client)
     })
+    this.notifyReservations()
     this.signalChange()
   }
 
@@ -734,24 +888,33 @@ export class NodeResourceBudget {
     return assigned.rows[0]!.runtime_id
   }
 
-  private async lock<T>(work: (client: PoolClient, limits: NodeResourceBudgetConfig) => Promise<T>): Promise<T> {
-    try {
-      return await transaction(this.pool, async client => {
-        const state = await client.query<{ limits: unknown }>(
-          'SELECT harness.lock_node_resources($1,$2,$3::jsonb) AS limits',
-          [this.organizationId, this.nodeId, JSON.stringify(this.config)],
-        )
-        const limits = resourceLimits.parse(state.rows[0]!.limits)
-        return work(client, limits)
-      }, undefined, { lockWait: 'statement' })
-    } catch (error) {
-      this.admissionError(error)
-    }
+  private lock<T>(
+    purpose: 'runtime' | 'initialize' | 'settle', work: (client: PoolClient, limits: NodeResourceBudgetConfig) => Promise<T>,
+  ): Promise<T> {
+    return this.resourceTransaction(purpose, async client => {
+      const state = await client.query<{ limits: unknown }>(
+        'SELECT harness.lock_node_resources($1,$2,$3::jsonb) AS limits',
+        [this.organizationId, this.nodeId, JSON.stringify(this.config)],
+      )
+      return work(client, resourceLimits.parse(state.rows[0]!.limits))
+    }, { lockWait: 'statement' })
   }
 
-  private async admissionTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  private async resourceTransaction<T>(
+    purpose: 'runtime' | 'initialize' | 'settle' | 'admit', work: (client: PoolClient) => Promise<T>, options?: PostgresTransactionOptions,
+  ): Promise<T> {
     try {
-      return await transaction(this.pool, work)
+      return await transaction(this.pool, async client => {
+        if (purpose !== 'runtime') {
+          const mode = await lockGatewayWriteEpoch(client, this.organizationId, this.writeEpoch, purpose)
+          if (mode === 'maintenance') {
+            // An earlier release may have entered maintenance without retiring its last sample.
+            await client.query(`UPDATE harness.node_resource_state SET credits=0 WHERE ${NODE} AND credits>0`,
+              [this.organizationId, this.nodeId])
+          }
+        }
+        return work(client)
+      }, undefined, options)
     } catch (error) {
       this.admissionError(error)
     }

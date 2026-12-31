@@ -501,7 +501,7 @@
     },
     {
       "name": "send_message",
-      "description": "Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. This call returns no answer from the agent — only confirmation that the message was delivered. A failure means the message was NOT delivered.",
+      "description": "Send only within this subagent tree, including Agent Team members. Never use for user chats. A working agent receives it at its next step; an idle agent starts a new turn with it. This call returns no answer from the agent — only confirmation that the message was delivered. A failure means the message was NOT delivered.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -516,6 +516,41 @@
         },
         "required": [
           "agent",
+          "message"
+        ]
+      }
+    },
+    {
+      "name": "send_thread_message",
+      "description": "Find and contact a user-visible chat, even across spaces or projects, or answer a signed chat request. To find a chat by topic or purpose, provide only the message. This tool returns authorized chat titles to rank before the user chooses. Do not use session_search to find a recipient. Never use for subagents or Agent Team members.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "description": "Omit for a description, one quoted chat, or a single incoming task. Otherwise use a title keyword, an exact title, chat:<ID>, or the current reply address."
+          },
+          "recommendations": {
+            "type": "array",
+            "description": "Only after receiving numbered candidates, recommend up to five by meaning for the user to choose. Use [] if none fit.",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "intent": {
+            "type": "string",
+            "description": "Default consult for facts, status, advice or how to make a change. Use change only to ask the other chat to do work that changes state. Omit for replies.",
+            "enum": [
+              "consult",
+              "change"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "Self-contained request, result or essential follow-up."
+          }
+        },
+        "required": [
           "message"
         ]
       }
@@ -1076,7 +1111,7 @@
     },
     {
       "name": "wait_threads",
-      "description": "Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Use the exact original chat: or queue: address. Returns status only. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.",
+      "description": "Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Omit targets for the single chat contacted by this request. Otherwise reuse receipt addresses even after a rename. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1088,7 +1123,7 @@
               "properties": {
                 "threadId": {
                   "type": "string",
-                  "description": "Original chat: or queue: address from send_message."
+                  "description": "Exact title or address used to send the task or its latest follow-up."
                 },
                 "afterCursor": {
                   "type": "string",
@@ -1104,10 +1139,7 @@
             "type": "integer",
             "description": "0 for a snapshot, otherwise up to 120000 ms. Defaults to 120000."
           }
-        },
-        "required": [
-          "targets"
-        ]
+        }
       }
     },
     {

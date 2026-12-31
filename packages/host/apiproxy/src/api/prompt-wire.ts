@@ -4,6 +4,15 @@ import type { RpcId } from './rpc.ts'
 import { z } from 'zod'
 import type { UserDocIdType } from '@deepseek-ai/dsh-userdoc'
 
+/**
+ * Check the opaque request ID shared by prompt admission, receipt lookup and tab recovery.
+ * @param value - submitted or stored request ID.
+ * @returns whether the ID fits the durable prompt protocol.
+ */
+export function isPromptRequestId(value: unknown): boolean {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256
+}
+
 /** Raster image media types accepted by the version-one browser wire. */
 export const imageMediaTypeSchema = z.union([
   z.literal('image/png'),

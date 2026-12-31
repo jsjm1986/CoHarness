@@ -317,6 +317,7 @@ export function createProxyHandlers(
   })
   const invalidateAccess: GatewayAccessInvalidation = (subject) => {
     if (subject.nodeId !== undefined && deps.nodeServiceIdentity !== undefined && subject.nodeId !== deps.nodeServiceIdentity.nodeId) return
+    if (subject.browserProfileId !== undefined) return
     for (const operation of [...active]) {
       if (subject.shareId !== undefined) {
         if (operation.shareId === subject.shareId) operation.cancel()

@@ -188,13 +188,14 @@ export function webGet(
 
 /**
  * Authenticate one client and issue unary Host and Typert calls through the public Web endpoint.
- * @param url - Startup URL printed by the owned Web process.
+ * @param url - Startup URL printed by the owned Web process, or its clean origin after a separate login.
  * @param signal - Owning test cancellation signal.
+ * @param signedIn - Response headers from an explicit login. Omission redeems the startup URL.
  * @returns Methods for Host payloads and named Typert arguments.
  */
-export async function connectDefaultWeb(url: string, signal: AbortSignal) {
-  const auth = await webGet(url, signal)
-  const cookie = auth.headers['set-cookie']?.[0]?.split(';', 1)[0]
+export async function connectDefaultWeb(url: string, signal: AbortSignal, signedIn?: IncomingHttpHeaders) {
+  const headers = signedIn ?? (await webGet(url, signal)).headers
+  const cookie = headers['set-cookie']?.[0]?.split(';', 1)[0]
   if (cookie === undefined) throw new Error('Owned Web process did not issue its authentication cookie')
   const send = async <T>(method: string, payload: unknown) => {
     const rpcId = randomUUID()

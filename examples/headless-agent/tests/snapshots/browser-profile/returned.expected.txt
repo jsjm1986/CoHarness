@@ -1,0 +1,5 @@
+Browser control is back with you.
+Original request for reference only: "Open the public schedule without an account, then open a draft tab and a settings window in the saved profile. List tabs, return to the draft, close settings, then check the page and release after I return control."
+The handoff is complete. Continue only unfinished work now. Read a fresh snapshot first. Check what the user or agent already did. Never repeat a submission or use another tool to bypass this check. If its outcome is uncertain, ask before retrying. Reply in the language of the original request, regardless of the page language.
+- button "Review batch" [ref=e1]
+Released the browser. The previous tabs are no longer available to this chat.

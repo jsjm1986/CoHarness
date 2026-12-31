@@ -92,8 +92,12 @@ type RecurringScheduleRecord = EveryScheduleRecord | DailyScheduleRecord | Weekl
 
 ```ts type-equiv
 /** Reminder rule and target, stored with its original Session binding. */
-type ScheduleRecord = OneShotScheduleRecord | RecurringScheduleRecord
+type ScheduleRecord = (OneShotScheduleRecord | RecurringScheduleRecord) & {
+  /** Canonical names reserved together for each delivery on the execution host. Omitted for independent work. */
+  readonly resources?: string[]
+}
 ```
+Supply up to 16 resource names per task. The Host trims each name, applies Unicode NFKC and lowercase, then sorts and deduplicates. A name starts with a letter or digit and may contain letters, digits, combining marks and `._:/-` up to 128 UTF-16 code units. An empty list clears the names. Omission on update preserves them. [Reservation timing](../../packages/schedule/schedule/README.md#understand-the-implementation) is independent of the delivery receipt. Only the catalog exposes live `resourceActivity` for the latest delivery.
 
 ## Absolute-time input
 
@@ -267,6 +271,8 @@ The [tool catalog](../tool-catalog.md#deepseek-aidsh-tool-schedule) owns schemas
 ```ts type-equiv
 /** Reminder creation selector, shared by the model consumer and Host service. */
 interface ScheduleCreateRequest {
+  /** Resources to reserve together. An omitted or empty list requests no reservation. */
+  resources?: readonly string[]
   /** Non-empty reminder text. */
   prompt: string
   /** Required task name of at most 120 characters, non-empty after trimming; names the card, detail heading, and task lists. */
@@ -332,6 +338,8 @@ type ScheduleCatalogEntry = ScheduleRecord & {
   readonly sessionId: SessionId
   /** Inactive reminders remain visible but never schedule another delivery. */
   readonly status: 'active' | 'inactive'
+  /** Live coordination for the last delivery, including the actual names if the rule has since changed. */
+  readonly resourceActivity?: { readonly state: 'waiting' | 'held'; readonly resources: readonly string[] }
   /** Most recent durably acknowledged inbox delivery, when available. */
   readonly lastDelivery?: ScheduleDeliveryReceipt
 }
@@ -449,7 +457,7 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 ### `ctx.schedule` — `ScheduleService`
 
-Shared management service; reads, deletion, and timing edits never activate a Session.
+Reads and deletion never activate a Session. Managed Web edits may resume it to attest the editor.
 
 `sessionPersistence` is a load-order requirement rather than a directly called service: a delivery commits only when `ctx.sessions.flush()` reports that a `session/flush` listener participated, and the persistence backend providing this service is the plugin that registers that listener.
 
@@ -476,9 +484,10 @@ async submit(id: ScheduleIdType, candidate: AutomationCandidate): Promise<void>
  * serialized queue, so a create that waits behind a longer operation keeps its
  * request-time anchor and may already be due when the queue reaches it.
  * @param sessionId - Original Session receiving the reminder.
- * @param request - Validated tool selector, required title, and reminder content.
+ * @param request - Validated tool selector, required title, reminder content, and optional resource names.
  * @param signal - Optional cancellation checked before persistence begins, including after FIFO waits.
  * @returns The durably stored schedule. Cancellation does not roll back an in-flight write.
+ * @throws ScheduleInputError when a managed caller lacks a verified scope for the original Session.
  */
 async create(sessionId: SessionId, request: ScheduleCreateRequest, signal?: AbortSignal): Promise<ScheduleRecord>
 
@@ -520,15 +529,16 @@ async create(sessionId: SessionId, request: ScheduleCreateRequest, signal?: Abor
 @Remote('delete') async delete(request: ScheduleDeleteRequest, signal?: AbortSignal): Promise<ScheduleDeleteResult>
 
 /**
- * Update the name, instruction, and timing of an active task within the original Session
- * binding without activating the Session or changing saved deliveries.
+ * Update the name, instruction, resources and timing of an active task within the original Session
+ * binding without changing saved deliveries. Managed Web edits resume the Session if needed
+ * to attest the editor. An unbound legacy task must be recreated.
  *
  * Each supplied field replaces its stored value; an omitted field keeps it. A name or
  * instruction change alone does not reset the committed target. A Session a delegated
  * child owns returns the non-mutating `subagent_session` result, so an edit cannot
  * re-arm a task bound to a Session delivery can never reach, and the Web editor can
  * explain the refusal through the ordinary result it already renders.
- * @param request - Task binding, complete observed record, and any combination of timing, name, and instruction.
+ * @param request - Task binding, complete observed record, and any combination of timing, resources, name and instruction.
  * @param signal - Cancellation checked after domain readiness and FIFO waits, before persistence begins.
  * @returns The committed record, unchanged record for a no-op, or a non-mutating input/lookup/conflict/refusal result.
  * Storage and lifecycle failures reject; cancellation after a write starts does not roll it back.
@@ -548,10 +558,10 @@ Source: [`packages/schedule/schedule/src/index.ts`](../../packages/schedule/sche
 
 #### `schedule/changed` — emit
 
-Durable task set changed; clients refetch global task and Session-active catalogs.
+Tasks or live resource reservations changed; clients refetch global task and Session-active catalogs.
 
 ```ts cordis-catalog
-/** Durable task set changed; clients refetch global task and Session-active catalogs.
+/** Tasks or live resource reservations changed; clients refetch global task and Session-active catalogs.
  * @mode emit
  */
 'schedule/changed'(): void

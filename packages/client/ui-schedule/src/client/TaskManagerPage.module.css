@@ -524,7 +524,8 @@
    (`label-tertiary`) colour. */
 .nextRun {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
   min-height: 20px;
   margin-bottom: 20px;
@@ -1120,6 +1121,23 @@
   --dsh-scrollbar-width: 9px;
   --dsh-scrollbar-thumb-border: 2px;
   --dsh-scrollbar-track-margin: 12px;
+}
+
+.resourceField,
+.resourceStatus {
+  display: block;
+  margin: 16px 0 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.instruction.resourceInput {
+  margin-top: 6px;
+  padding-block: 9px;
+  min-height: 44px;
+  field-sizing: fixed;
 }
 
 .instruction:hover {

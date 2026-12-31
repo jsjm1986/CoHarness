@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  classifyCiPrScope, classifyWebVerification, clientSurfacePackages, prScopeWebSweepNotice, resolveCiPrScopePlans,
+  classifyCiPrScope, classifyWebVerification, clientSurfacePackages, coverageInputs, prScopeWebSweepNotice, resolveCiPrScopePlans,
 } from './ci-pr-scope.ts'
 import scopePolicy from './ci-scope-policy.json' with { type: 'json' }
 import { exactScenarioFiles, loadWebTestPolicy, scanGoldenOwners } from './web-test-policy.ts'
@@ -370,6 +370,8 @@ describe('web verification tier selection', () => {
       'pnpm-lock.yaml',
       'packages/client/ui-goal/package.json',
       'scripts/run-web-snapshots.ts',
+      'scripts/web-handoff-postgres.ts',
+      'scripts/web-snapshot-plan.ts',
       'scripts/web-test-policy.json',
       'vitest.web.config.ts',
       'gateway/src/plugin.ts',
@@ -447,12 +449,54 @@ describe('web verification tier selection', () => {
     }
   })
 
+  it.each([
+    'scripts/verify-web-fixtures.ts', 'scripts/web-recording-inputs.ts', 'scripts/web-replay-providers.ts',
+    'packages/test-support/llm-replay/src/index.ts', 'packages/test-support/session-snapshot/src/session-files.ts',
+  ])('runs all browser scenarios for admission dependency %s', (path) => {
+    expect(web([path]).snapshotMode).toBe('full')
+  })
+
+  it('routes ACP generation changes to role readers without treating pinned files as roles', () => {
+    const directory = 'examples/acp-agent/tests/snapshots/workflow-run/'
+    for (const name of ['session.v8.jsonl', 'session.v25.jsonl']) {
+      const path = directory + name
+      const plan = resolveCiPrScopePlans([path], '', process.cwd(), {}).execution
+      expect(plan.snapshotMode).toBe('focused')
+      expect(plan.webScenarios).toEqual(exactScenarioFiles(policy, ['tool-details.e2e.ts']))
+      expect(web([path, 'pnpm-lock.yaml']).snapshotMode).toBe('full')
+      expect(web([path + '.backup']).snapshotMode).toBe('scoped')
+    }
+    expect(web([directory + 'session.1.v8.jsonl']).snapshotMode).toBe('scoped')
+    expect(web(['examples/acp-agent/tests/snapshots/fs-edit/session.v8.jsonl']).snapshotMode).toBe('scoped')
+    expect(web(['snapshots/web/fresh-round-trip/session.v8.jsonl']).snapshotMode).toBe('full')
+    expect(web(['snapshots/web/fresh-round-trip/session.v3.jsonl']).webScenarios)
+      .toEqual(exactScenarioFiles(policy, ['voice-input.e2e.ts', 'experimental-responsive.e2e.ts']))
+  })
+
   it('routes the shared ACP edit fixture to its real browser consumer', () => {
     expect(web(['examples/acp-agent/tests/snapshots/fs-edit/session.v6.jsonl'])).toMatchObject({
       runExpensive: true,
       snapshotMode: 'focused',
       webGroups: [], webScenarios: expect.arrayContaining(['diff-context.e2e.ts']) as string[],
     })
+  })
+
+  it.each([
+    { path: 'apps/cli/config/examples/steward-rescue/fleet.example.json', owners: ['steward-rescue-directory.e2e.ts'] },
+    { path: 'examples/acp-agent/tests/snapshots/background-job-admission/session.v7.jsonl', owners: ['tool-details.e2e.ts'] },
+    { path: 'examples/acp-agent/tests/snapshots/cancel-tool-calls/session.v7.jsonl', owners: ['bash-abort-row.e2e.ts'] },
+    { path: 'examples/acp-agent/tests/snapshots/fs-edit/session.v7.jsonl', owners: ['diff-context.e2e.ts'] },
+    { path: 'examples/acp-agent/tests/snapshots/multi-turn/session.v7.jsonl', owners: ['managed-prompt-reload.e2e.ts'] },
+    { path: 'examples/acp-agent/tests/snapshots/product-subagent-result-diagnostic/session.v7.jsonl', owners: ['tool-details.e2e.ts'] },
+    { path: 'examples/acp-agent/tests/snapshots/skill-load/session.v7.jsonl', owners: ['skill-tool-row.e2e.ts'] },
+    { path: 'examples/acp-agent/tests/snapshots/workflow-run/session.1.v7.jsonl', owners: ['workflow-run.e2e.ts'] },
+    { path: 'examples/acp-agent/tests/snapshots/workflow-run/session.v7.jsonl', owners: ['workflow-run.e2e.ts', 'tool-details.e2e.ts'] },
+  ])('selects the browser consumers and smoke scenarios for $path alone', ({ path, owners }) => {
+    expect(web([path])).toMatchObject({
+      runExpensive: true, snapshotMode: 'focused', webGroups: [],
+      webScenarios: [...new Set([...owners, ...policy.smokeScenarios])].sort(),
+    })
+    expect(web([path + '.backup'])).toMatchObject({ snapshotMode: 'scoped', webScenarios: [] })
   })
 
   it('selects every shared-input owner and the common smoke scenarios', () => {
@@ -500,6 +544,45 @@ describe('web verification tier selection', () => {
         ...policy, sharedInputs: { [input]: ['diff-context.e2e.ts'] },
       }, new Map())).toEqual({ mode: 'full', groups: [], scenarios: [] })
     }
+  })
+
+  it('routes a shared local seed to direct readers and personal computer callers while retaining smoke and full fallback', () => {
+    const plan = web(['apps/web/tests/snapshots/seeded-history/seed.jsonl'])
+    expect(plan.snapshotMode).toBe('focused')
+    expect(plan.webScenarios).toEqual(expect.arrayContaining([
+      ...policy.smokeScenarios, 'workbench.e2e.ts', 'schedule-management-states.e2e.ts',
+      'managed-prompt-reload.e2e.ts', 'personal-runtime-latency.e2e.ts', 'workbench-cross-runtime-drafts.e2e.ts',
+    ]))
+    expect(plan.webScenarios).not.toContain('diff-context.e2e.ts')
+    expect(web(['apps/web/tests/personal-computers-fixture.ts']).snapshotMode).toBe('full')
+  })
+
+  it('selects all Web expectation readers and smoke even for accessibility Markdown', () => {
+    const cases: Record<string, string[]> = {
+      'plugin-market/approved-source.aria.md': ['plugin-market-responsive.e2e.ts'],
+      'project-handoff/historical.expected.md': ['project-handoff-postgres.e2e.ts', 'project-handoff.e2e.ts'],
+      'remote-desktop-gateway/connected.expected.md': ['remote-desktop-responsive.e2e.ts'],
+      'thread-messaging/file-target.expected.md': ['thread-messaging.e2e.ts'],
+    }
+    for (const [file, readers] of Object.entries(cases)) {
+      expect(web(['apps/web/tests/expected/' + file, 'docs/testing.md']), file).toMatchObject({
+        changedDocsOnly: false, snapshotMode: 'focused', coverageMode: 'skip', webGroups: [],
+        webScenarios: exactScenarioFiles(policy, readers),
+      })
+    }
+  })
+
+  it('keeps full checks for unowned Web expectations, replay overrides and stale owners', () => {
+    const prefix = 'apps/web/tests/expected/'
+    for (const file of ['unknown/item.aria.md', 'plugin-market/other.md', 'toolbar-buttons.expected.md',
+      'submission-history-receipt/replay.override.json', 'plugin-market/sub/input.ts']) {
+      expect(web([prefix + file]), file).toMatchObject({ changedDocsOnly: false, snapshotMode: 'full', coverageMode: 'full' })
+    }
+    const stale = new Map([['expected/plugin-market', ['plugin-market-responsive.e2e.ts', 'missing.e2e.ts']]])
+    expect(classifyCiPrScope([prefix + 'plugin-market/approved-source.aria.md'], '', packages, policy, stale))
+      .toMatchObject({ snapshotMode: 'full', coverageMode: 'full' })
+    expect(web([prefix + 'plugin-market/approved-source.aria.md', 'apps/web/src/main.ts']))
+      .toMatchObject({ snapshotMode: 'full', coverageMode: 'full' })
   })
 
   it('routes a committed golden to every referencing scenario without the rest of their groups', () => {
@@ -639,6 +722,17 @@ describe('web verification tier selection', () => {
 describe('authoritative candidate scope resolution', () => {
   const root = process.cwd()
   const policy = loadWebTestPolicy(root)
+
+  it('keeps the first occurrence of each runtime package and excludes accompanying prose', () => {
+    const runtimePaths = [
+      'packages/util/timeout/tests/index.spec.ts', 'packages/util/brand/src/index.ts',
+      'packages/util/timeout/src/index.ts', 'apps/web/tests/goal-bar.e2e.ts',
+    ]
+    expect(coverageInputs([...runtimePaths, 'packages/util/other/tests/guide.md', 'docs/testing.md'])).toEqual({
+      runtimePaths, packages: ['util/timeout', 'util/brand'],
+    })
+    expect(coverageInputs(['docs/testing.md'])).toEqual({ runtimePaths: [], packages: [] })
+  })
 
   it('uses candidate selection by default for scoped packages with accompanying inert prose', () => {
     const plan = resolveCiPrScopePlans(['packages/util/timeout/src/index.ts', 'docs/testing.md'], '', root, {})

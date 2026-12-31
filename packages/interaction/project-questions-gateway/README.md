@@ -33,13 +33,13 @@ The managed project composition supplies this plugin, the Gateway Session writer
 <a id="recovery-and-model-input"></a>
 ## Recovery and model input
 
-Startup, reconnecting the authenticated execution watch, and a project decision notification all query the same durable pending records. A stopped Runtime receives no notification. On startup the Session controller restores the original root and its preset before delivery.
+Startup, reconnecting the authenticated execution watch, and a project decision notification all query the same durable pending records. A stopped Runtime receives no notification. On startup the Session controller restores the original root and its preset before delivery. When a plugin supplies catalog choices through `project-questions/choices`, the opening event stores them alongside the unmodified questions. A name and translated description can then appear in chat without changing the registered answer labels.
 
 The content database adopts one answer version and its signed user message together. The Runtime publishes this message to model history only after its exact append batch succeeds. Its dedicated turn keeps ordinary inbox messages queued and combines the verified scopes when several decisions share the work. Each further model request and tool retains its usual authorization and approval checks.
 
 If that turn needs another decision, its registered question and successful tool result hand the wait to the new question. The next answer retains all previous execution participants. An unresolved external call holds the work for review.
 
-An interrupted model request may continue from its recorded input. The first blocked continuation gets a prompt retry through the same receipt and authorization checks. If it stays blocked, the regular reconciliation interval and notifications govern further attempts. When a member stops the Agent, the Session records the pause. Once the turn has stopped, sending a new message as a project member with write access requests resumption. The new message stays queued for its own turn. An uncertain tool outcome continues to require review.
+An interrupted model request may continue from its recorded input. If an access check stops a linked turn, its answer requires review and cannot restart the task. The first blocked continuation gets a prompt retry through the same receipt and authorization checks. If it stays blocked, the regular reconciliation interval and notifications govern further attempts. When a member stops the Agent, the Session records the pause. Once the turn has stopped, sending a new message as a project member with write access requests resumption. The new message stays queued for its own turn. An uncertain tool outcome continues to require review.
 
 <a id="model-experience"></a>
 ## Model Experience

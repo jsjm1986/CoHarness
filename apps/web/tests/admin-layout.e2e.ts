@@ -29,6 +29,29 @@ import { assertFixtureInventory, captureStableAria, compareOrRefreshGolden, webS
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/admin-layout', import.meta.url))
 const screenshotDirectory = process.env.DSH_ADMIN_LAYOUT_SCREENSHOTS
 
+function downloadAttempts() {
+  const date = '2026-12-28T15:00:00Z'
+  const requested = {
+    id: '1', requestedAt: date, finishedAt: date, kind: 'external', username: 'Lin', viewerId: 'v1',
+    source: 'artifact', resource: 'manual.bin', nodeId: 'node', runtimeId: 'runtime', scope: null, sessionId: null,
+    shareId: 'link', revision: 1, revisionAt: 'requested', ip: null, status: 'sent', httpStatus: 200,
+  }
+  return { items: [
+    { ...requested, id: '4', source: 'session', resource: 'chat.zip', revision: null, revisionAt: null, shareId: null },
+    { ...requested, id: '3', revision: 3, revisionAt: 'sent', scope: 'personal' },
+    { ...requested, id: '2', revision: 2, status: 'started', finishedAt: null, httpStatus: null },
+    requested,
+  ], more: false }
+}
+
+function downloadLabels(rows: Element[]): string[] {
+  return rows.map((row) => {
+    const file = row.querySelector('td[data-label="文件"]')!
+    const label = Array.from(file.childNodes).filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join('')
+    return label + ' / ' + row.querySelector('td[data-label="结果"]')!.textContent.trim()
+  })
+}
+
 interface Box { x: number; y: number; width: number; height: number }
 const right = (box: Box) => box.x + box.width
 const bottom = (box: Box) => box.y + box.height
@@ -382,9 +405,20 @@ it('keeps admin controls inside their sections and navigation reachable on short
         await captureStableAria(page, 'main', root), webSnapshotMode())
       await page.unroute(failure.api)
     }
+    const historyUrl = '**/admin/api/file-downloads**'
+    await page.route(historyUrl, route => route.fulfill({ json: downloadAttempts() }))
+    await page.goto(`${base}/admin/file-downloads`)
+    const history = page.getByRole('table', { name: '下载与导出' })
+    await history.waitFor()
+    const labels = await history.locator('tbody tr').evaluateAll(downloadLabels)
+    expect(labels).toHaveLength(4)
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'file-downloads.expected.md'), labels.join('\n'), webSnapshotMode())
+    await page.unroute(historyUrl)
+
     await assertFixtureInventory(SNAPSHOT_DIR, [
+      'file-downloads.expected.md',
       'audit-query-failure.expected.md', 'models-query-failure.expected.md', 'webhooks-query-failure.expected.md',
-      'mobile-user-form.expected.md', 'route-load-failure.expected.md',
+      'mobile-user-form.expected.md', 'route-load-failure.expected.md', 'browser-profiles.expected.md',
     ])
 
     expect(errors).toEqual([])
@@ -412,6 +446,223 @@ it('keeps admin controls inside their sections and navigation reachable on short
 
 const modelPageScript = /\/admin\/assets\/ModelsPage-[\w-]+\.js$/u
 const modelDetailsScript = /\/admin\/assets\/ModelsDetails-[\w-]+\.js$/u
+
+it('keeps administrative sharing actions accessible with long names', async () => {
+  const fixture = await startAdminResponsiveFixture()
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ locale: 'zh-CN', hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+    page.setDefaultTimeout(10_000)
+    const login = await page.request.post(`${fixture.base}/login`, {
+      form: { username: 'admin', password: 'fixture-password' }, headers: { origin: fixture.base }, maxRedirects: 0,
+    })
+    expect(login.status()).toBe(302)
+    const name = 'LongOrganizationProfile'.repeat(4)
+    const now = new Date().toISOString()
+    const profile = {
+      id: '10000000-0000-4000-8000-000000000033', displayName: name, scope: 'system', sourceKind: 'managed',
+      status: 'active', siteTags: ['collaboration.example.org'], queueDepth: 1, activeLease: null,
+      fingerprint: {
+        platform: 'linux', locale: 'zh-CN', chromeMajorVersion: 140, timezoneId: 'Asia/Shanghai', hardwareConcurrency: 8, deviceMemory: 8,
+        viewport: { width: 1280, height: 720, deviceScaleFactor: 1 }, screen: { width: 1280, height: 800 },
+      },
+      policy: { disableDevtools: true, urlPolicyMode: 'denylist', allowedDomains: [], deniedUrlPatterns: [] },
+      idleReleaseSeconds: 90,
+    }
+    const detail = {
+      profile,
+      grants: [{ id: 'grant', targetKind: 'project_runtime', targetProjectName: name, expiresAt: null, allowAgentUse: true }],
+      queue: [{ id: 'queue', position: 1, actorUsername: 'collaborator', requestedMode: 'interactive', enqueuedAt: now }],
+      audit: [{ id: 'event', createdAt: now, actorUsername: 'collaborator', actorMode: 'interactive', eventType: 'lease.released' }],
+    }
+    const policyWrites: unknown[] = []
+    const refreshedAddress = 'http://new.invalid:8080'
+    const draftAddress = 'http://draft.invalid:8080'
+    const proxyChecks: unknown[] = []
+    await page.route('**/admin/api/browser-profiles**', (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/admin/api/browser-profiles/proxy-check' && route.request().method() === 'POST') {
+        proxyChecks.push(route.request().postDataJSON())
+        return route.fulfill({ json: { check: {
+          proxyServer: draftAddress, exitIp: '192.0.2.77', countryCode: 'FR', risk: 'unknown', riskSignals: [],
+          asn: null, colo: null, org: null, checkedAt: now, suggestedTimezone: 'Europe/Paris', suggestedLocale: 'fr-FR',
+        } } })
+      }
+      if (path.endsWith(profile.id) && route.request().method() === 'PATCH') {
+        policyWrites.push(route.request().postDataJSON())
+        profile.policy.disableDevtools = false
+        return route.fulfill({ json: { profile } })
+      }
+      // A concurrent update becomes visible on the detail read after the policy acknowledgement.
+      if (path.endsWith(profile.id) && route.request().method() === 'GET' && policyWrites.length > 0) {
+        profile.idleReleaseSeconds = 61
+        Object.assign(profile.fingerprint, { proxyServer: refreshedAddress })
+      }
+      const json = path.endsWith('/engine') ? { enabled: true, engine: { available: false }, hostMountAllowedRoots: [], defaultDeniedUrlPatterns: [] }
+        : path.endsWith(profile.id) ? detail : { items: [profile], nodeId: fixture.nodeId }
+      return route.fulfill({ json })
+    })
+    const checkWidths = async (label: string) => {
+      for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({ width, height: 844 })
+        await expectPageFits(page, width, label)
+        const overflow = await page.locator('.page, .section, .sectionHeader, .sectionBody, .tableWrap, .dialogBody')
+          .evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.getAttribute('class')))
+        expect(overflow, `${label} at ${width}px`).toEqual([])
+        if (screenshotDirectory !== undefined && width === 390) {
+          const table = page.locator('.stackedTable table').last()
+          if (await table.isVisible() && !await page.getByRole('dialog').isVisible()) {
+            await table.evaluate((node) => { node.scrollIntoView({ block: 'center' }) })
+          }
+          await captureTouchScreenshot(page, width, label)
+        }
+      }
+    }
+
+    let projectReads = 0
+    await page.route('**/admin/api/projects', (route) => {
+      projectReads++
+      if (projectReads === 1) return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+      if (projectReads === 3) return route.fulfill({ status: 204 })
+      return route.fulfill({ json: [] })
+    })
+    await page.goto(`${fixture.base}/admin/browser-profiles`)
+    const manage = page.getByRole('button', { name: '管理详情' })
+    await manage.waitFor()
+    await checkWidths('browser-profiles')
+    await page.setViewportSize({ width: 390, height: 844 })
+    const profileTable = await captureStableAria(page, '.bp-profile-list table', fixture.base)
+    await manage.click()
+    await page.getByRole('heading', { name }).waitFor()
+    await checkWidths('browser-profile-detail')
+    // Keep writes inside this document. The browser allows one write and denies the retry.
+    await page.evaluate(() => {
+      let permitted = true
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText() {
+            if (!permitted) return Promise.reject(new DOMException('Denied', 'NotAllowedError'))
+            permitted = false
+            return Promise.resolve()
+          },
+        },
+      })
+    })
+    const copy = page.getByRole('button', { name: '复制明文指纹 JSON' })
+    await copy.click()
+    const status = page.locator('.bp-action-row [role="status"]')
+    const copied = await status.ariaSnapshot()
+    await copy.click()
+    const denied = await page.locator('.bp-action-row [role="alert"]').ariaSnapshot()
+    expect(await status.count()).toBe(0)
+    await checkWidths('browser-profile-copy-failed')
+    await page.getByRole('button', { name: '编辑指纹' }).click()
+    const proxy = page.getByRole('textbox', { name: /独立代理地址/u })
+    const timezone = page.getByRole('textbox', { name: /时区 \(timezoneId\)/u })
+    const locale = page.getByRole('textbox', { name: /语言 \(locale\)/u })
+    await proxy.fill(draftAddress)
+    const draft = page.getByTestId('detail-proxy-risk-card').getByTestId('draft-proxy-check')
+    await draft.getByRole('button', { name: '体检出口 IP 与机房风险' }).click()
+    const align = draft.getByRole('button', { name: '一键按出口地区对齐时区与语言' })
+    await align.click()
+    expect(proxyChecks).toEqual([{ proxyServer: draftAddress }])
+    expect(await timezone.inputValue()).toBe('Europe/Paris')
+    expect(await locale.inputValue()).toBe('fr-FR')
+    const aligned = await draft.ariaSnapshot()
+    await checkWidths('browser-profile-draft-exit')
+    await locale.fill('de-DE')
+    await proxy.fill('http://other.invalid:8080')
+    expect(await align.count()).toBe(0)
+    expect(await timezone.inputValue()).toBe('Asia/Shanghai')
+    expect(await locale.inputValue()).toBe('de-DE')
+    const edited = await draft.ariaSnapshot()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await page.getByRole('tab', { name: /Runtime 授权/u }).click()
+    const retry = page.getByRole('button', { name: '重试项目目录' })
+    await retry.waitFor()
+    const users = page.getByLabel('选择用户', { exact: true })
+    const addGrant = page.getByRole('button', { name: '添加授权' })
+    expect(await users.isDisabled()).toBe(true)
+    expect(await addGrant.isDisabled()).toBe(true)
+    await page.getByRole('button', { name: '撤销', exact: true }).click({ trial: true })
+    await checkWidths('browser-profile-directory-failed')
+    const failure = await page.locator('.bp-form-grid [role="alert"]').ariaSnapshot()
+    const retryAction = await retry.ariaSnapshot()
+    await retry.click()
+    await page.getByLabel('授权目标类型').selectOption('project_runtime')
+    await page.getByText('暂无可选项目').waitFor({ state: 'attached' })
+    expect(projectReads).toBe(2)
+    expect(await page.locator('.bp-form-grid [role="alert"]').count()).toBe(0)
+    const empty = await page.getByLabel('选择项目', { exact: true }).ariaSnapshot()
+    await checkWidths('browser-profile-grants')
+    await page.setViewportSize({ width: 320, height: 568 })
+    await page.getByRole('button', { name: '撤销', exact: true }).click({ trial: true })
+    await page.getByRole('button', { name: '刷新', exact: true }).click()
+    await retry.waitFor()
+    expect(await addGrant.isDisabled()).toBe(true)
+    expect(await page.locator('.bp-form-grid [role="alert"]').ariaSnapshot()).toBe(failure)
+    await retry.click()
+    await page.getByText('暂无可选项目').waitFor({ state: 'attached' })
+    expect(projectReads).toBe(4)
+    const overview = page.getByRole('tab', { name: '概览与明文指纹' })
+    await overview.click()
+    await page.getByRole('button', { name: '编辑指纹' }).click()
+    await proxy.fill(' ')
+    await page.getByRole('tab', { name: '安全策略' }).click()
+    const idle = page.getByRole('textbox', { name: '空闲自动释放' })
+    const savePolicy = page.getByRole('button', { name: '保存安全策略' })
+    expect(await idle.inputValue()).toBe('1:30')
+    expect(await savePolicy.isDisabled()).toBe(true)
+    const duration = await idle.locator('..').ariaSnapshot()
+    await idle.fill('1:60')
+    const invalidDuration = await page.locator('.bp-form-grid [role="alert"]').ariaSnapshot()
+    expect(await savePolicy.isDisabled()).toBe(true)
+    await checkWidths('browser-profile-idle-duration')
+    await idle.fill('1.5')
+    expect(await savePolicy.isDisabled()).toBe(true)
+    await page.getByRole('checkbox', { name: /禁用 DevTools/u }).uncheck()
+    await savePolicy.click()
+    await expect.poll(() => idle.inputValue()).toBe('1:01')
+    expect(policyWrites).toEqual([{ disableDevtools: false }])
+    await overview.click()
+    expect(await proxy.inputValue()).toBe(refreshedAddress)
+    const refreshedProxy = await proxy.ariaSnapshot()
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'browser-profiles.expected.md'),
+      [profileTable, copied, denied, failure, retryAction, empty, duration, invalidDuration, aligned, edited, refreshedProxy].join('\n'), webSnapshotMode())
+    await page.getByRole('tab', { name: /审计与队列/u }).click()
+    await checkWidths('browser-profile-audit')
+    await page.getByRole('button', { name: '新建系统身份' }).click()
+    await page.getByRole('dialog').waitFor()
+    await checkWidths('create-browser-profile')
+
+    const policy = {
+      enabled: true, allowGuestLinks: true, allowPersonalShares: true, allowRwShares: true, maxTtlSeconds: 86_400, defaultTtlSeconds: 3600,
+    }
+    const grant = {
+      id: 'one', sharerDisplayName: 'Lin', sharerUsername: 'lin', runtimeKind: 'project', projectName: 'Project',
+      sessionTitle: name, nodeName: 'Computer', audience: 'guest', tokenPrefix: 'dshs_abc', label: name, mode: 'rw',
+      expiresAt: new Date(Date.now() + 3600000).toISOString(), accessCount: 3, active: true,
+    }
+    await page.route('**/admin/api/session-shares**', route => route.fulfill({ json: { policy, items: [grant] } }))
+    await page.unroute('**/admin/api/projects')
+    await page.goto(`${fixture.base}/admin/session-shares`)
+    const revoke = page.getByRole('button', { name: '强制撤销' })
+    await revoke.waitFor()
+    await checkWidths('session-shares')
+    await page.setViewportSize({ width: 320, height: 568 })
+    await revoke.click({ trial: true })
+
+    fixture.state.scope = 'organization'
+    await page.goto(`${fixture.base}/admin/users/1`)
+    const allocate = page.getByRole('button', { name: '在当前电脑分配 Runtime' })
+    await allocate.scrollIntoViewIfNeeded()
+    expect(await allocate.evaluate(button => button.scrollWidth <= button.clientWidth + 1)).toBe(true)
+  } finally {
+    await browser.close()
+    await fixture.close()
+  }
+}, 60_000)
 
 it('preloads model resources after each owning view renders and reuses the secondary script', async () => {
   const fixture = await startAdminResponsiveFixture()

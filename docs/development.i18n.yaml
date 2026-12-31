@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/development.md
 document:
-  en: b84bec8edb5342610c26a6d6978b812f6e8258d7
-  zh: b15d2345723e6f4395114672ec5137669e8db1e5
+  en: d6057007f5646b7bb2d77b5841d173d89a82dc84
+  zh: 2cb69ada7800c791746bf6863db7c2540b9f4dbb
 /development-guide:
   en: dd46df776b6c0a69
   zh: 1a46cfc92cca2266
@@ -12,8 +12,8 @@ document:
   en: 5207d17725c07a27
   zh: 258884c4300ac63a
 /development-guide/setup-tutorial/prerequisites:
-  en: 58cb923647bb0431
-  zh: cd4097659535d584
+  en: 6b2af75f7703eeed
+  zh: 634db30572a5ad26
 /development-guide/setup-tutorial/first-time-setup:
   en: 189f2b6f9cb16f61
   zh: 0f6192d28fcff857
@@ -27,8 +27,8 @@ document:
   en: dba2c72ee6ffa930
   zh: b65c27fbb9129ec8
 /development-guide/contributor-reference/git-integrations:
-  en: 56ba12e66dffbe06
-  zh: 8df022456db76ef6
+  en: f159f3e6f67ce14a
+  zh: 1b1ccc14304116d0
 /development-guide/contributor-reference/ci-gates:
   en: a55605a3f61f53fe
   zh: 6d8c6a5ad59fedd1
@@ -36,8 +36,8 @@ document:
   en: 510c0f6937d89148
   zh: bd9b175102585697
 /development-guide/contributor-reference/plugin-surfaces-and-performance:
-  en: d051dcff87b47f1c
-  zh: bd07335db2490526
+  en: d5fe2470769a14a7
+  zh: 33edd9df7e2e12ae
 /development-guide/contributor-reference/demos:
   en: 22f39a3ba05667ce
   zh: cc0491fbdc9da9d3

@@ -107,6 +107,20 @@ describe('Schedule model tools', () => {
     expect(test.resolve).not.toHaveBeenCalled()
   })
 
+  it('round-trips resource names and accepts a resources-only update or removal', async () => {
+    const test = await setup()
+    const base = { prompt: 'Read screen', title: 'Read screen', after_seconds: 120 }
+    const created = await execute(test, 'schedule_create', { ...base, resources: ['Phone:1', 'phone:1'] })
+    expect(created.value).toMatchObject({ resources: ['phone:1'] })
+    expect((await execute(test, 'schedule_list', {})).value).toEqual([created.value])
+    const id = (await test.service.list({ sessionId: test.agent.id }))[0]!.id
+    const update = (resources: string[]) => execute(test, 'schedule_update', { id, resources })
+    expect((await update(['bad name'])).value).toMatchObject({ code: 'invalid_rule' })
+    expect((await update(['usb:2'])).value).toMatchObject({ resources: ['usb:2'], prompt: base.prompt })
+    expect((await update([])).value).not.toHaveProperty('resources')
+    expect((await execute(test, 'schedule_create', { ...base, resources: ['.'] })).value).toMatchObject({ code: 'invalid_rule' })
+  })
+
   it('creates a weekly JSON rule with normalized weekdays and a distinct next target', async () => {
     const test = await setup()
     const created = await execute(test, 'schedule_create', {

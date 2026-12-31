@@ -36,6 +36,7 @@ import { OrganizationModelCredentialCipher } from '../src/organization-model-cre
 import { PostgresProjectService } from '../src/postgres/project-service.ts'
 import {
   checkPostgresReadiness,
+  type PostgresRuntimeContext,
   resolvePostgresRuntimeContext,
 } from '../src/postgres/runtime-context.ts'
 import { importSqliteControlPlane } from '../src/postgres/sqlite-import.ts'
@@ -3243,6 +3244,29 @@ describePg('PostgreSQL baseline', () => {
       return Number(administrator.public_id)
     }
 
+    // Queue promotion locks the exact assignment on the desktop's node in the resource transaction.
+    function desktopParticipants(context: PostgresRuntimeContext) {
+      const { organizationId, nodeId, organizationSlug } = context
+      const instances = new PostgresInstanceRepository(context, 47_000)
+      async function participant(username: string): Promise<GatewayPrincipalClaims> {
+        const user = (await pool.query<{ id: string; public_id: string }>(`INSERT INTO harness.users
+          (organization_id,username,display_name,home_path) VALUES($1,$2,$3,$4) RETURNING id,public_id`,
+        [organizationId, username, username, `/fixture/${username}`])).rows[0]!
+        await pool.query("INSERT INTO harness.memberships(organization_id,user_id,role) VALUES($1,$2,'member')", [organizationId, user.id])
+        await pool.query('INSERT INTO harness.computer_use_permissions(organization_id,node_id,user_id,enabled) VALUES($1,$2,$3,true)',
+          [organizationId, nodeId, user.id])
+        await instances.initialize()
+        const id = Number(user.public_id)
+        const target = await instances.resolveTarget({ kind: 'user', id })
+        if (target.runtimeId === undefined) throw new Error('Expected an assigned desktop Runtime')
+        const generation = await instances.beginStart(target, Date.now(), createHash('sha256').update(randomUUID()).digest())
+        await instances.markReady(target, generation)
+        return { ...claims(), organization: organizationSlug, user: { id, username, displayName: username, role: 'user' },
+          runtime: { kind: 'user', id, runtimeId: target.runtimeId, generation } }
+      }
+      return { instances, participant }
+    }
+
     it('pages settled desktop history and retains active work', async () => {
       const context = await desktopContext('history')
       const repository = new PostgresDesktopCoordinatorRepository(context)
@@ -3253,12 +3277,13 @@ describePg('PostgreSQL baseline', () => {
     it('serializes concurrent acquisition and promotes the FIFO head across gateway processes', async () => {
       const context = await desktopContext('race')
       const repository = new PostgresDesktopCoordinatorRepository(context)
-      const first = new DesktopCoordinator(repository, generations, DESKTOP_CONFIG)
-      const second = new DesktopCoordinator(repository, generations, DESKTOP_CONFIG)
+      const { instances, participant } = desktopParticipants(context)
+      const first = new DesktopCoordinator(repository, instances, DESKTOP_CONFIG)
+      const second = new DesktopCoordinator(repository, instances, DESKTOP_CONFIG)
       await first.initialize()
-      const resource = { node: 'node-a', desktop: 'seat-1' }
-      const holderA = claims({ runtimeId: 7 })
-      const holderB = claims({ runtimeId: 8, userId: 8 })
+      const resource = { node: context.nodeId, desktop: 'seat-1' }
+      const holderA = await participant('alice')
+      const holderB = await participant('bob')
       const [a, b] = await Promise.all([
         first.acquire(holderA, { ...resource, requestId: 'r-a' }),
         second.acquire(holderB, { ...resource, requestId: 'r-b' }),
@@ -3275,7 +3300,7 @@ describePg('PostgreSQL baseline', () => {
       const promoted = await second.status(queued.holder, { ...resource, requestId: queued.holder === holderA ? 'r-a' : 'r-b' })
       expect(promoted.status).toBe('granted')
 
-      const reloaded = new DesktopCoordinator(new PostgresDesktopCoordinatorRepository(context), generations, DESKTOP_CONFIG)
+      const reloaded = new DesktopCoordinator(new PostgresDesktopCoordinatorRepository(context), instances, DESKTOP_CONFIG)
       await reloaded.initialize()
       const snapshot = await reloaded.snapshot(resource)
       expect(snapshot.grants.filter(grant => grant.state === 'held')).toHaveLength(1)
@@ -3284,15 +3309,17 @@ describePg('PostgreSQL baseline', () => {
 
     it('expires heartbeats, marks the resource unavailable, and recovers via admin clear', async () => {
       const context = await desktopContext('sweep')
+      const { instances, participant } = desktopParticipants(context)
       let now = 1_000_000
       const make = () => new DesktopCoordinator(
         new PostgresDesktopCoordinatorRepository(context),
-        generations, DESKTOP_CONFIG, undefined, () => now)
+        instances, DESKTOP_CONFIG, undefined, () => now)
       const coordinator = make()
       await coordinator.initialize()
-      const resource = { node: 'node-b', desktop: 'seat-2' }
-      const holder = claims({ runtimeId: 7 })
-      const waiter = claims({ runtimeId: 8, userId: 8 })
+      const resource = { node: context.nodeId, desktop: 'seat-2' }
+      const holder = await participant('alice')
+      const waiter = await participant('bob')
+      const visitor = await participant('carol')
       const grant = await coordinator.acquire(holder, { ...resource, requestId: 'r-1' })
       if (grant.status !== 'granted') throw new Error('expected grant')
       await coordinator.acquire(waiter, { ...resource, requestId: 'r-2' })
@@ -3303,7 +3330,7 @@ describePg('PostgreSQL baseline', () => {
 
       now += 2_500
       await coordinator.sweep()
-      await expect(coordinator.acquire(claims({ runtimeId: 9, userId: 9 }), { ...resource, requestId: 'r-3' }))
+      await expect(coordinator.acquire(visitor, { ...resource, requestId: 'r-3' }))
         .rejects.toMatchObject({ code: 'unavailable' })
 
       await coordinator.clearUnavailable(resource, { userId: await desktopAdministrator(context.organizationId) })

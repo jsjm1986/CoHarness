@@ -11,35 +11,27 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { ROOT_AGENT_NAME, SubagentError } from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { markAdjacentAgentSendMessageTool } from '@deepseek-ai/dsh-subagent/internal'
 
-/** Explicit external addresses extend send_message without widening subagent-tree access. */
+/** Web presets own tool registries. The Host provides the optional chat tools for each preset. */
 export interface ChatRoute {
   readonly guidance: string
   /**
-   * Register the companion waiting tool in the same preset as send_message.
+   * Register the independent conversation tools in this preset.
    * @param scope - agent tool scope.
    */
   install(scope: Context): void
-  /**
-   * Submit a task or return its result to a verified sender.
-   * @param address - explicit chat address from the tool call.
-   * @param message - message body to deliver.
-   * @param exec - authorized execution, including the calling agent and cancellation.
-   * @returns stable delivery identifier.
-   */
-  send(address: string, message: string, exec: ToolRunContext): Promise<string>
 }
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
-     * Resolve the optional chat transport used by the standard send_message tool.
+     * Resolve the optional Web chat tools for the current agent preset.
      * @mode bail
      */
     'subagent/chat-route'(): ChatRoute | undefined
@@ -56,10 +48,13 @@ export const inject = ['tools', 'subagents', 'agents', 'systemPrompt']
  *   Agent registry, and prompt assembly.
  */
 export function apply(ctx: Context): void {
+  const chats = ctx.bail('subagent/chat-route')
   const sendMessage = markAdjacentAgentSendMessageTool(defineTool({
     name: 'send_message',
     description:
-      'Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. '
+      (chats ? 'Send only within this subagent tree, including Agent Team members. Never use for user chats. '
+        : 'Send a message to an agent. ')
+      + 'A working agent receives it at its next step; an idle agent starts a new turn with it. '
       + 'This call returns no answer from the agent — only confirmation that the message was delivered. '
       + 'A failure means the message was NOT delivered.',
     parameters: {
@@ -82,7 +77,7 @@ export function apply(ctx: Context): void {
           messageId: { type: 'string', required: true },
         },
       },
-      render: (args, _value) => [{
+      render: args => [{
         type: 'text',
         text: `message delivered to agent ${args.agent}`,
       }],
@@ -92,12 +87,8 @@ export function apply(ctx: Context): void {
       if (!sender) {
         throw new Error('send_message requires a calling agent (exec.agent was undefined)')
       }
-      if (args.agent.startsWith('chat:') || args.agent.startsWith('queue:') || args.agent === 'reply:') {
-        const route = ctx.bail('subagent/chat-route')
-        if (route) return { messageId: await route.send(args.agent, args.message, exec) }
-      }
-      const message: ContentBlock[] = [{ type: 'text', text: args.message }]
       const targetId = await ctx.subagents.resolveName(sender, args.agent, exec.signal)
+      const message: ContentBlock[] = [{ type: 'text', text: args.message }]
       const messageId = await ctx.subagents.sendMessage(
         sender,
         targetId,
@@ -108,7 +99,7 @@ export function apply(ctx: Context): void {
     },
   }))
   ctx.tools.register(sendMessage)
-  ctx.bail('subagent/chat-route')?.install(ctx)
+  chats?.install(ctx)
 
   ctx.systemPrompt.context({
     name: 'subagent:identity',
@@ -127,10 +118,9 @@ export function apply(ctx: Context): void {
         const guidance: string[] = []
         if (ctx.tools.getBinding(sendMessage.name, scope, toolSet) === sendMessage) {
           guidance.push('To message other agents, use send_message({ agent: "<agent-name>", message: "..." }).')
-          if (names.parent === undefined) {
-            const route = ctx.bail('subagent/chat-route')
-            if (route) guidance.push(route.guidance)
-          }
+        }
+        if (chats && names.parent === undefined && ctx.tools.getBinding('send_thread_message', scope, toolSet)) {
+          guidance.push(chats.guidance)
         }
         // list_agents lives in a sibling plugin, so availability checks key by name.
         if (ctx.tools.getBinding('list_agents', scope, toolSet) !== undefined) {

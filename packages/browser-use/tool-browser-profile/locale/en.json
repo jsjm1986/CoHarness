@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Browser Use",
+    "description": "Use Browser Use for websites and tabs. Use desktop control for apps and system windows. Say “Use browser profile ‘Work’ to open the page.” Missing, ambiguous or manual-only profiles stop the action. Without a selection, public pages use a temporary browser. Only you can hand control back after taking over. After handback, the agent checks the page. You confirm each click, Enter or Space for the rest of that turn."
+  }
+}

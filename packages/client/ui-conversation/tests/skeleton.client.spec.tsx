@@ -116,6 +116,7 @@ function mount(
     summaryOrigin?: 'subagent'
     /** Mark the session summary as actively running. */
     summaryRunning?: boolean
+    summaryFailed?: boolean
     /** Attach a pending human interaction to the session summary. */
     summaryPending?: boolean
     /** A composer block another plugin raised for this session. */
@@ -141,6 +142,7 @@ function mount(
   const childRow = {
     id: SID, displayTitle: 'Child', parentId: root, cwd: '/projects/one',
     running: options.summaryRunning ?? false, blank: options.summaryBlank ?? false, updatedAt: 2,
+    ...(options.summaryFailed === true ? { completionFailed: true } : {}),
     ...(options.summaryPending === true ? { pendingInteraction: 'approval' as const } : {}),
     ...(options.summaryWorkspaceId === undefined ? {} : { workspaceId: options.summaryWorkspaceId }),
     ...(options.summaryOrigin === undefined ? {} : { origin: options.summaryOrigin }),
@@ -921,6 +923,15 @@ describe('ConversationRoot resident composer', () => {
   it('marks the title with a warning dot while a human answer is pending', () => {
     const b = mount(conversationSnapshot(), undefined, undefined, { summaryPending: true })
     expect(b.view.getByTitle(zh['session.status.waiting'])?.querySelector('[data-state="warning"]')).not.toBeNull()
+  })
+
+  it('shows an unacknowledged failure on an idle chat and prioritizes a new human request', () => {
+    const failed = mount(conversationSnapshot(), undefined, undefined, { summaryFailed: true })
+    expect(failed.view.getByTitle(zh['session.status.failed']).querySelector('[data-state="error"]')).not.toBeNull()
+    cleanup()
+    const pending = mount(conversationSnapshot(), undefined, undefined, { summaryFailed: true, summaryPending: true })
+    expect(pending.view.queryByTitle(zh['session.status.failed'])).toBeNull()
+    expect(pending.view.getByTitle(zh['session.status.waiting'])).toBeTruthy()
   })
 
   it('marks the title with an ongoing dot while the session runs, and none while idle', () => {

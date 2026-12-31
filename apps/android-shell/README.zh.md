@@ -39,6 +39,8 @@ Gateway 需要配置 `HGW_FCM_PROJECT_ID` 和 `HGW_FCM_SERVICE_ACCOUNT_FILE` 才
 
 ## 推送通道
 
+JPush 和 UnifiedPush 注册时使用当前服务器对应的随机设备 ID。切换服务器会更换这个 ID。设备 ID 缺失或不匹配的通知无法打开会话，也不会发送回执。点击通知时，应用再次核对 ID，然后在当前服务器打开会话，并使用该服务器的登录状态发送回执。请先同步部署 Gateway 与 Web 客户端，更新 Android 应用后打开一次以刷新注册。
+
 原生 module 默认启用 JPush（`cn.jiguang.sdk:jpush:6.2.0`）。通过 Gradle 属性或环境变量设置 `JPUSH_APPKEY`；在 JPush 注册的 Android 包名必须是 `com.coharness`。薄壳只在 Android 通知权限获准后初始化 JPush，并在后续启动中记住该授权。Gateway 同时设置 `HGW_JPUSH_APP_KEY` 与 `HGW_JPUSH_MASTER_SECRET` 后才会发送 JPush 通知。只使用 JPush 的构建不需要 `google-services.json`。
 
 可选厂商插件由 `JPUSH_ENABLE_HUAWEI`、`JPUSH_ENABLE_FCM`、`JPUSH_ENABLE_XIAOMI`、`JPUSH_ENABLE_OPPO`、`JPUSH_ENABLE_VIVO`、`JPUSH_ENABLE_MEIZU` 和 `JPUSH_ENABLE_HONOR` 控制。华为构建还需要 `android/app/agconnect-services.json`；FCM 构建需要 `android/app/google-services.json`。FCM 客户端默认使用 `25.1.1`，如果厂商兼容矩阵要求其他版本，可以通过 `FCM_MESSAGING_VERSION` 覆盖。AppKey、Secret、Firebase service-account JSON 和厂商配置文件都必须放在 Git 之外。

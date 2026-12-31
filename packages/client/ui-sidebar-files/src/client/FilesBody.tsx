@@ -18,7 +18,7 @@ import {
   FileTypeIcon,
   IconBrowseOutline16,
   IconCopyOutline16,
-  IconDownloadOutline16,
+  IconDownloadOutline16, IconShareOutline16,
   IconEllipsisOutline16,
   IconFolderClose16,
   IconFolderOpen16,
@@ -90,6 +90,7 @@ interface TreeContext {
   readonly onToggle: (parent: string, path: string) => void
   readonly onOpen: (path: string) => void
   readonly onDownload?: ((path: string) => void) | undefined
+  readonly onShare?: ((path: string) => void) | undefined
   readonly onSaveToDocuments?: ((path: string) => void) | undefined
   readonly onCopyPath: (path: string) => void
   readonly t: TranslateNS<'sidebarFiles'>
@@ -108,6 +109,7 @@ function FileRowMenu({ name, path, tree, state, setState }: {
   const open = state !== 'closed'
   const items: MenuEntry[] = [
     ...(tree.onDownload === undefined ? [] : [{ id: 'download', label: tree.t('action.download'), icon: <IconDownloadOutline16 size={15} /> }]),
+    ...(tree.onShare === undefined ? [] : [{ id: 'share', label: tree.t('action.share'), icon: <IconShareOutline16 size={15} /> }]),
     ...(tree.onSaveToDocuments === undefined ? [] : [{ id: 'save', label: tree.t('action.saveToDocuments'), icon: <IconBrowseOutline16 size={15} /> }]),
     { id: 'copy', label: tree.t('action.copyPath'), icon: <IconCopyOutline16 size={15} /> },
   ]
@@ -123,6 +125,7 @@ function FileRowMenu({ name, path, tree, state, setState }: {
       onSelect={(id) => {
         setState('closed')
         if (id === 'download') tree.onDownload?.(path)
+        else if (id === 'share') tree.onShare?.(path)
         else if (id === 'save') tree.onSaveToDocuments?.(path)
         else tree.onCopyPath(path)
       }}
@@ -188,6 +191,10 @@ function FileEntry({ name, path, tree }: { name: string; path: string; tree: Tre
         className={css.row}
         aria-keyshortcuts="Shift+F10"
         onClick={() => { tree.onOpen(path) }}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          setMenu('pointer')
+        }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
           if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
@@ -232,7 +239,7 @@ function Level({ path, tree }: { path: string; tree: TreeContext }): ReactNode {
 /** The file tree's body: the workspace root and whatever the reader has opened under it. */
 export function FilesBody({
   useTabInfo, sessionId, useSessions, useStore, actions,
-  start, refresh, setAutoRefresh, toggle, downloadFile, saveFileToDocuments, uploadFiles, t, renderSlot,
+  start, refresh, setAutoRefresh, toggle, downloadFile, shareFile, saveFileToDocuments, uploadFiles, t, renderSlot,
 }: FilesBodyProps): ReactNode {
   const { tab } = useTabInfo()
   useEffect(() => tab.actions.bindCommands({ refresh: () => { refresh(tab.id) } }), [tab.actions, tab.id, refresh])
@@ -243,7 +250,7 @@ export function FilesBody({
   const uploadInputRef = useRef<HTMLInputElement>(null)
   const scrollTopRef = useRef(0)
   const [uploading, setUploading] = useState(false)
-  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [transferError, setTransferError] = useState<'download.failed' | 'upload.failed' | null>(null)
   const [activeDirectory, setActiveDirectory] = useState<string | undefined>()
   // Come back where the reader was: loaded levels outlive the body in the
   // store, so a remounted tree lays out at its full height before this runs
@@ -292,11 +299,12 @@ export function FilesBody({
         : workspaceResourceAddress(sessionId, entry))
     },
     onDownload: downloadFile === undefined ? undefined : (path) => {
-      setUploadError(null)
-      void downloadFile(path).catch((cause: unknown) => {
-        setUploadError(cause instanceof Error ? cause.message : String(cause))
+      setTransferError(null)
+      void downloadFile(path).catch(() => {
+        if (!signal.aborted) setTransferError('download.failed')
       })
     },
+    onShare: shareFile,
     onSaveToDocuments: saveFileToDocuments,
     onCopyPath: (path) => {
       const relative = directoryRelative(path, state.root) ?? path
@@ -313,11 +321,11 @@ export function FilesBody({
       ? activeDirectory
       : state.root
     setUploading(true)
-    setUploadError(null)
+    setTransferError(null)
     void uploadFiles(targetDir, Array.from(files), signal).then(() => {
       if (!signal.aborted) refresh(tab.id)
-    }, (cause: unknown) => {
-      if (!signal.aborted) setUploadError(cause instanceof Error ? cause.message : String(cause))
+    }, () => {
+      if (!signal.aborted) setTransferError('upload.failed')
     }).finally(() => {
       if (!signal.aborted) setUploading(false)
     })
@@ -378,9 +386,9 @@ export function FilesBody({
           absolutePath: state.root,
         })}
       </div>
-      {uploadError !== null && (
+      {transferError !== null && (
         <div className={css.uploadNotice} role="alert">
-          <span>{t('upload.failed', { message: uploadError })}</span>
+          <span>{t(transferError)}</span>
         </div>
       )}
       <div

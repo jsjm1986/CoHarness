@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Steward tools",
-    "description": "Steward maintenance tools: audited maintenance SQL against the deployment database."
+    "description": "Inspect Runtime and plugin faults on this computer without making changes. Includes a separate audited SQL tool."
   }
 }

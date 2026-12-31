@@ -1,5 +1,5 @@
-import { parseClientSessionKey, type ClientRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FC, type FocusEvent, type PointerEvent, type SyntheticEvent } from 'react'
+import { browserDownloadNotice, downloadBrowserFile, parseClientSessionKey, type ClientRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FC, type FocusEvent, type PointerEvent, type SyntheticEvent } from 'react'
 import {
   Button,
   IconBrowseOutline16,
@@ -9,7 +9,7 @@ import {
   IconChevronRightOutline14,
   IconCloseOutline16,
   IconCopyOutline16,
-  IconDownloadOutline16,
+  IconDownloadOutline16, IconShareOutline16,
   IconEditOutline16,
   IconEllipsisOutline16,
   IconFolderClose16,
@@ -30,7 +30,7 @@ import {
   useMediaQuery,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
-  createUserDocClient, readDocumentsScopeResult, readDocumentLocations, readDocumentProjectNames,
+  createUserDocClient, readDocumentsScopeResult, readDocumentLocations, readDocumentProjectNames, uploadErrorKey,
   UserDocHttpError, UserDocServiceUnavailableError,
   type DocumentsWorkspaceScope, type UserDocDirectoryIdType, type UserDocDirectoryRef, type UserDocIdType,
   type UserDocCatalogHistoryItem, type UserDocCatalogOverview, type UserDocCatalogRow, type UserDocLimits,
@@ -75,6 +75,9 @@ function revealDialogError(element: HTMLDivElement | null): void {
 export interface DocumentsModalProps extends Partial<PropsRenderFactories> {
   /** Presentation comes from the browser entry, while document identities remain fully qualified. */
   showComputer?: boolean
+  allowDownloads?: boolean
+  /** Gateway cadence for permission checks while the document manager is visible. */
+  permissionRefreshMs?: number | undefined
   /** Local entries restrict all location choices to their own computer. */
   allowedNodeId?: UserDocScope['nodeId'] | undefined
   /** Captured conversation identity; changing it clears attachment retry state. */
@@ -82,6 +85,7 @@ export interface DocumentsModalProps extends Partial<PropsRenderFactories> {
   /** Document destination captured from the addressed composer, independent of the manager's browsing scope. */
   attachmentScope?: ClientRuntimeTarget | undefined
   /** Pin private downloads and previews to the document’s verified account. */
+  onShare?: (url?: string, name?: string) => void
   privateResourceUrl?: ((url: string) => string) | undefined
   open: boolean
   onClose: () => void
@@ -122,23 +126,9 @@ interface UploadBatchFeedback {
   readonly reconciled: boolean
 }
 
-function uploadErrorKey(error: unknown): DocumentsKey {
-  if (error instanceof Error && 'code' in error && error.code === 'DOCUMENT_UPLOAD_VERIFY_TIMEOUT') {
-    return 'modal.upload.error.unconfirmed'
-  }
-  if (!(error instanceof UserDocHttpError)) return 'modal.upload.error'
-  if (error.code === 'DOCUMENT_CATALOG_RECOVERY_REQUIRED') return 'modal.upload.error.catalog'
-  if (error.code === 'DOCUMENT_UPLOAD_STORAGE') return 'modal.upload.error.storage'
-  if (error.code === 'DOCUMENT_UPLOAD_EXPIRED') return 'modal.upload.error.expired'
-  if (error.code === 'DOCUMENT_UPLOAD_HASH') return 'modal.upload.error.hash'
-  if (error.code === 'DOCUMENT_UPLOAD_PROTOCOL') return 'modal.upload.error.protocol'
-  if (error.code === 'DOCUMENT_UPLOAD_BUSY') return 'modal.upload.error.busy'
-  if (error.status === 507) return 'modal.upload.error.storage'
-  return 'modal.upload.error'
-}
-
 function documentErrorMessage(error: unknown, t: (key: DocumentsKey) => string): string {
   if (error instanceof UserDocHttpError) {
+    if (error.status === 403 && error.code === 'COLLABORATION_FORBIDDEN') return t('scope.permissionPending')
     if (error.code === 'DOCUMENT_ATTACHMENT_TARGET_UNAVAILABLE') return t('action.attach.error')
     if (error.code === 'INSTANCE_STARTING') return t('error.runtimeStarting')
     if (error.code === 'INSTANCE_UNREACHABLE' || error.code === 'COLLABORATION_UNAVAILABLE'
@@ -194,15 +184,6 @@ interface SourceOption {
   label: string
   scope: UserDocScope
   mode: 'ro' | 'rw'
-}
-
-/** Metadata-only view selected from the workbench scope rail. */
-interface ScopeView {
-  value: string
-  label: string
-  scope: UserDocScope
-  mode: 'ro' | 'rw'
-  canUpload: boolean
 }
 
 type MobileScopeOption =
@@ -475,7 +456,7 @@ function normalizeDirectoryRef(value: {
  * @returns the manager dialog plus nested delete-confirm and preview dialogs.
  */
 export const DocumentsModal: FC<DocumentsModalProps> = ({
-  open, onClose, t, mode = 'manage', showComputer = false, allowedNodeId, onAttachDocument, canAttachDocument, privateResourceUrl, attachmentScope, attachmentTargetId,
+  open, onClose, t, mode = 'manage', showComputer = false, allowDownloads = true, permissionRefreshMs, allowedNodeId, onAttachDocument, canAttachDocument, privateResourceUrl, onShare, attachmentScope, attachmentTargetId,
   renderFactorySlot,
 }) => {
   const phone = useMediaQuery('(max-width: 767px)')
@@ -495,6 +476,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const [allLocations, setLocations] = useState<UserDocLocationPage | undefined>()
   const locations = useMemo(() => allLocations === undefined ? undefined : allowedNodeId === undefined ? allLocations
     : { ...allLocations, items: allLocations.items.filter(item => item.scope.nodeId === allowedNodeId) }, [allLocations, allowedNodeId])
+  const recheckAfterWriteDenied = useRef<(() => void) | null>(null)
   const [locationsPage, setLocationsPage] = useState<{ cursor: string }>()
   const [locationsError, setLocationsError] = useState(false)
   const [locationsLoading, setLocationsLoading] = useState(false)
@@ -566,7 +548,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   }, [open, locationsPage, scope.nodeId, scope.accountId, allowedNodeId])
   const [scopeStatus, setScopeStatus] = useState<'loading' | 'ready' | 'stale'>('loading')
   const displayedScope = useRef<UserDocScope>({ kind: 'personal' })
-  const [scopeView, setScopeView] = useState<ScopeView | null>(null)
+  const [scopeView, setScopeView] = useState<SourceOption | null>(null)
   const [alternateSource, setAlternateSource] = useState<SourceOption | null>(null)
   const [sourcePickerOpen, setSourcePickerOpen] = useState(false)
   const [sourcePickerValue, setSourcePickerValue] = useState('')
@@ -640,11 +622,19 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     if (actionReturnTarget.current?.isConnected === true) actionReturnTarget.current.focus({ preventScroll: true })
   }
   const overlayGeneration = useRef(0)
+  const pendingDownloads = useRef(new Map<AbortController, string>())
   const trashReturnFocusPending = useRef(false)
   const copyDialogGeneration = useRef(0)
   useEffect(() => {
     return () => { overlayGeneration.current += 1 }
   }, [open])
+  useLayoutEffect(() => {
+    const pending = pendingDownloads.current
+    return () => {
+      for (const controller of pending.keys()) controller.abort()
+      pending.clear()
+    }
+  }, [scope.accountId])
   useEffect(() => {
     copyDialogGeneration.current += 1
     setCopyFolderCreating(false)
@@ -719,6 +709,23 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const scopeCache = useRef<DocumentsWorkspaceScope | null>(null)
   const overviewCache = useRef<{ readonly key: string; readonly response: UserDocCatalogOverview } | null>(null)
   const overviewLoadedKey = useRef<string | null>(null)
+
+  const [saveRevision, setSaveRevision] = useState(0)
+  const clearListings = useCallback(() => {
+    // Saving a document can change both the count and the cursor chain.
+    listingCache.current.clear()
+    serverPages.current.clear()
+    serverLoadedKey.current = null
+    overviewCache.current = null
+  }, [])
+  useEffect(() => {
+    const saved = (): void => {
+      clearListings()
+      setSaveRevision(value => value + 1)
+    }
+    window.addEventListener('dsh-documents-changed', saved)
+    return () => { window.removeEventListener('dsh-documents-changed', saved) }
+  }, [clearListings])
 
   const beginListingRequest = (): { controller: AbortController; signal: AbortSignal } => {
     listingController.current?.abort()
@@ -966,6 +973,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   }
 
   const confirmLegacyScopePermissions = (current: DocumentsWorkspaceScope, authorizedAt: number): void => {
+    if (current.nodeId !== undefined && allLocations !== undefined) return
     confirmScopePermissions((current.projects ?? []).map(project => scopeCacheKey({ kind: 'project', projectId: project.projectId,
       ...(current.nodeId === undefined ? {} : { nodeId: current.nodeId }) })), authorizedAt)
   }
@@ -973,6 +981,9 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const forgetDeniedScope = (target: UserDocScope): void => {
     const key = scopeCacheKey(target)
     deniedAt.current.set(key, ++permissionVersion.current)
+    for (const [controller, scopeKey] of pendingDownloads.current) {
+      if (scopeKey === key) controller.abort()
+    }
     setDeniedScopes(previous => new Set([...previous, key]))
     const prefix = `{"scope":${JSON.stringify(key)},`
     for (const cachedKey of listingCache.current.keys()) if (cachedKey.startsWith(prefix)) listingCache.current.delete(cachedKey)
@@ -981,6 +992,11 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     setOverviewRows(previous => previous.filter(row => !sameDocumentScope(catalogRowScope(row), target)))
     if (!sameDocumentScope(displayedScope.current, target)) return
     clearSelection()
+    setTrashMode(false)
+    setUploadFeedback(null)
+    setMobileSheet(null)
+    setCopyTargets(null)
+    setNotice('')
     setDocuments([])
     setDirectories([])
     setTrashDocuments([])
@@ -999,6 +1015,78 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     setTrashNextCursor(undefined)
     serverLoadedKey.current = null
   }
+
+  // A partial page cannot prove removal. Refresh modes separately so node-owned
+  // names and the user's pagination cursor survive a permission change.
+  const applyPermissions = useEffectEvent((modes: ReadonlyMap<string, 'ro' | 'rw'>, complete: boolean, version: number) => {
+    if (version !== permissionVersion.current || allLocations === undefined) return
+    for (const { scope: target } of allLocations.items) {
+      const key = scopeCacheKey(target)
+      if (complete && !modes.has(key) && !deniedScopes.has(key)) {
+        if (sameDocumentScope(displayedScope.current, target)) listingController.current?.abort()
+        forgetDeniedScope(target)
+      }
+    }
+    if (allLocations.items.some((item) => {
+      const mode = modes.get(scopeCacheKey(item.scope))
+      return mode !== undefined && mode !== item.mode
+    })) {
+      setLocations(previous => previous && { ...previous, items: previous.items.map(item => ({
+        ...item, mode: modes.get(scopeCacheKey(item.scope)) ?? item.mode,
+      })) })
+    }
+    if (deniedScopes.size === 0) return
+    confirmScopePermissions([...modes.keys()], version)
+    const current = scopeCacheKey(displayedScope.current)
+    if (!overviewMode && deniedScopes.has(current) && modes.has(current)) {
+      setError('')
+      void refreshDisplayed(true)
+    }
+  })
+  const loadedLocations = allLocations?.items.length ?? 0
+  useEffect(() => {
+    if (!open || locationsLoading || loadedLocations === 0 || scope.nodeId === undefined) return
+    let request: AbortController | undefined
+    const refresh = (): void => {
+      if (document.hidden || request !== undefined) return
+      const version = permissionVersion.current
+      const controller = new AbortController()
+      request = controller
+      void (async () => {
+        const modes = new Map<string, 'ro' | 'rw'>()
+        let cursor: string | undefined
+        let remaining = loadedLocations
+        do {
+          const page = await readDocumentLocations(controller.signal, cursor)
+          if (controller.signal.aborted || page === undefined) return
+          for (const item of page.items) modes.set(scopeCacheKey(item.scope), item.mode)
+          if (page.items.length === 0 && page.nextCursor !== null) return
+          remaining -= page.items.length
+          cursor = page.nextCursor ?? undefined
+        } while (cursor !== undefined && remaining > 0)
+        applyPermissions(modes, cursor === undefined, version)
+        setLocationsError(false)
+      })().catch(() => {
+        if (!controller.signal.aborted) setLocationsError(true)
+      }).finally(() => { if (request === controller) request = undefined })
+    }
+    recheckAfterWriteDenied.current = () => {
+      // An earlier directory read may still report write access.
+      request?.abort()
+      request = undefined
+      refresh()
+    }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    const timer = permissionRefreshMs === undefined ? undefined : window.setInterval(refresh, permissionRefreshMs)
+    return () => {
+      recheckAfterWriteDenied.current = null
+      request?.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [open, permissionRefreshMs, locationsLoading, loadedLocations, scope.nodeId, scope.accountId, allowedNodeId])
 
   const overviewFilterKey = JSON.stringify({
     entry: allowedNodeId,
@@ -1483,6 +1571,11 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       listingReadyRef.current = true
     } catch (cause) {
       if (isAbortError(cause, requestSignal) || generation !== loadGeneration.current) return
+      if (cause instanceof UserDocHttpError && cause.status === 403) {
+        await scopeRequest
+        if (requestSignal.aborted || generation !== loadGeneration.current) return
+        if (scopeCache.current !== null) forgetDeniedScope(documentScopeOf(scopeCache.current))
+      }
       if (cause instanceof UserDocServiceUnavailableError) {
         setError(t('error.unavailable'))
       } else {
@@ -1741,12 +1834,11 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     const mode = locations?.items.find(item => sameDocumentScope(item.scope, target))?.mode ?? project?.mode ?? (target.kind === 'project' && scope.kind === 'project' && scope.projectId === target.projectId
       ? scope.mode ?? 'rw'
       : 'rw')
-    const nextScopeView: ScopeView = {
+    const nextScopeView: SourceOption = {
       value: scopeCacheKey(target),
       label,
       scope: target,
       mode,
-      canUpload: target.kind === 'personal' || mode === 'rw',
     }
     scopeNavigation.current = generation
     setQuery('')
@@ -1886,10 +1978,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           confirmLegacyScopePermissions(result.scope, authorizedAt)
           setScopeStatus('ready')
           if (changed) {
-            listingCache.current.clear()
-            serverPages.current.clear()
-            serverLoadedKey.current = null
-            overviewCache.current = null
+            clearListings()
             setDocuments([])
             setDirectories([])
             setOverviewRows([])
@@ -1922,7 +2011,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       listingController.current?.abort()
       listingController.current = null
     }
-  }, [open])
+  }, [open, saveRevision])
 
   useEffect(() => {
     if (!open) {
@@ -2135,8 +2224,9 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         publishFeedback()
       }
     } catch (cause) {
+      if (cause instanceof UserDocHttpError && cause.status === 403) recheckAfterWriteDenied.current?.()
       const unstarted = files.length - batch.published - 1
-      const errorKey = uploadErrorKey(cause)
+      const errorKey = uploadErrorKey(cause) ?? 'modal.upload.error'
       failure = unstarted > 0
         ? `${t(errorKey)}\n${t(errorKey === 'modal.upload.error.catalog' ? 'modal.upload.paused' : 'modal.upload.incomplete', {
           name: currentFileName, remaining: String(unstarted),
@@ -2198,7 +2288,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       }
       if (ownsView()) {
         setError([failure, listingError].filter(Boolean).join(' '))
-        if (failure === '' && reconciled) setUploadFeedback(null)
+        if (reconciled && (failure === '' || batch.published === 0)) setUploadFeedback(null)
         else publishFeedback(false, reconciled)
       }
       if (input !== null) input.value = ''
@@ -2652,18 +2742,21 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
 
   const currentScopeDescriptor = (): UserDocScope => locate(attachmentScope ?? runtimeScope())
 
-  const locationOptions: SourceOption[] = locations?.items.map(item => ({
+  const legacyProjects = (scope.projects ?? []).filter(project => !deniedScopes.has(scopeCacheKey({
+    kind: 'project', projectId: project.projectId, ...(scope.nodeId === undefined ? {} : { nodeId: scope.nodeId }),
+  })))
+  const locationOptions: SourceOption[] = locations?.items.filter(item => !deniedScopes.has(scopeCacheKey(item.scope))).map(item => ({
     value: scopeCacheKey(item.scope),
     label: `${item.scope.kind === 'personal' ? t('copy.target.personal') : item.metadataOnNode ? t('scope.projectPending', { id: String(item.scope.projectId) }) : item.name}${showComputer ? ` · ${item.nodeName}` : ''}`,
     scope: item.scope, mode: item.mode,
   })) ?? []
 
-  const sourceOptions: SourceOption[] = locationOptions.length > 0
+  const sourceOptions: SourceOption[] = locations !== undefined
     ? locationOptions.filter(item => !sameDocumentScope(item.scope, currentScopeDescriptor())) : [
       ...((scope.kind !== 'personal' || scopeView?.scope.kind === 'project') && scopeView?.scope.kind !== 'personal'
         ? [{ value: 'personal', label: t('copy.target.personal'), scope: { kind: 'personal' } as const, mode: 'rw' as const }]
         : []),
-      ...(scope.projects ?? [])
+      ...legacyProjects
         .filter(project => !(scope.kind === 'project' && scope.projectId === project.projectId)
         && !(scopeView?.scope.kind === 'project' && scopeView.scope.projectId === project.projectId))
         .map(project => ({
@@ -2673,9 +2766,9 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           mode: project.mode,
         })),
     ]
-  const uploadScopeOptions: SourceOption[] = locationOptions.length > 0 ? locationOptions.filter(item => item.mode === 'rw') : [
+  const uploadScopeOptions: SourceOption[] = locations !== undefined ? locationOptions.filter(item => item.mode === 'rw') : [
     { value: 'personal', label: t('copy.target.personal'), scope: { kind: 'personal' }, mode: 'rw' },
-    ...(scope.projects ?? []).filter(project => project.mode === 'rw').map(project => ({
+    ...legacyProjects.filter(project => project.mode === 'rw').map(project => ({
       value: `project:${String(project.projectId)}`,
       label: project.name,
       scope: { kind: 'project', projectId: project.projectId } as const,
@@ -2683,7 +2776,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     })),
   ]
 
-  const mobileViewOptions = useMemo<MobileScopeOption[]>(() => locationOptions.length > 0 ? [
+  const mobileViewOptions = useMemo<MobileScopeOption[]>(() => locations !== undefined ? [
     { value: 'all', label: t('scope.all'), description: t('scope.all.description'), kind: 'all' },
     ...locationOptions.map(item => ({ value: item.value, label: item.label, description: item.mode === 'ro' ? t('scope.readOnly') : t('scope.manage.editable'), kind: 'source' as const })),
   ] : [
@@ -2699,7 +2792,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       description: t('scope.personal.description'),
       kind: 'personal',
     },
-    ...(scope.projects ?? []).map(project => ({
+    ...legacyProjects.map(project => ({
       value: `project:${String(project.projectId)}`,
       label: project.name,
       description: t('scope.project.meta', {
@@ -2709,7 +2802,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       kind: 'project' as const,
       projectId: project.projectId,
     })),
-  ], [scope.projects, locations, showComputer, t])
+  ], [scope, locations, deniedScopes, showComputer, t])
 
   const mobileScopeValue = overviewMode ? 'all' : scopeView?.value ?? scopeCacheKey(currentScopeDescriptor())
 
@@ -2893,12 +2986,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
 
   const refreshDisplayed = async (preserveQuery = false): Promise<void> => {
     discardPendingRuntimePages()
-    listingCache.current.clear()
-    // A mutation can change both the count and the cursor chain. Drop every
-    // cached page before requesting the refreshed first page.
-    serverPages.current.clear()
-    serverLoadedKey.current = null
-    overviewCache.current = null
+    clearListings()
     if (trashMode) {
       await openTrash()
       return
@@ -3012,7 +3100,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     try {
       const capabilities = await userDocs.current.capabilities()
       if (generation !== overlayGeneration.current) return
-      const candidates = locationOptions.length > 0
+      const candidates = locations !== undefined
         ? locationOptions.map(item => ({ scope: item.scope, label: item.label, canWrite: item.mode === 'rw' }))
         : capabilities.targets
       const options = candidates
@@ -3262,30 +3350,28 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const selectedCopyTarget = copyTargets?.find(option => option.value === copyTarget)
   const copyUnavailable = allowedNodeId !== undefined
     && [copySourceScope, selectedCopyTarget?.target].some(target => target?.nodeId !== undefined && target.nodeId !== allowedNodeId)
-  const title = scopeView === null && alternateSource === null && scope.kind === 'project'
+  const selectedScope = listingScope()
+  const scopeDenied = deniedScopes.has(scopeCacheKey(selectedScope))
+  const title = !scopeDenied && scopeView === null && alternateSource === null && scope.kind === 'project'
     ? t('modal.title.project', { name: scope.projectName })
     : t('modal.title')
   const directoryTrail = breadcrumbs(currentDirectoryId, (scopeViewLabel || alternateSourceLabel) || t('breadcrumb.root'))
   const readOnlyProject = scope.kind === 'project' && scope.mode === 'ro'
-  const selectedScope = scopeView?.scope ?? alternateSource?.scope
-    ?? (scope.kind === 'project' && scope.projectId !== undefined
-      ? { kind: 'project' as const, projectId: scope.projectId }
-      : { kind: 'personal' as const })
   const selectedScopeMode = locations?.items.find(item => sameDocumentScope(item.scope, selectedScope))?.mode
     ?? (selectedScope.kind === 'project' ? scope.projects?.find(project => project.projectId === selectedScope.projectId)?.mode : undefined)
     ?? scopeView?.mode ?? alternateSource?.mode
     ?? (readOnlyProject ? 'ro' : 'rw')
   const unavailableScope = allowedNodeId !== undefined && listingScope().nodeId !== undefined && listingScope().nodeId !== allowedNodeId
-  const scopeDenied = deniedScopes.has(scopeCacheKey(listingScope()))
-  const writeLocked = unavailableScope || scopeDenied || overviewMode || selectedScopeMode === 'ro'
-  const uploadLocked = unavailableScope || scopeDenied || overviewMode || selectedScopeMode === 'ro'
+  const canUpload = !scopeDenied && selectedScopeMode === 'rw'
+  const writeLocked = unavailableScope || overviewMode || !canUpload
+  const uploadLocked = writeLocked
   const remoteScopeView = scopeView !== null || alternateSource !== null
   const uploadView = useRef({ open, key: '' })
   uploadView.current = {
     open,
     key: JSON.stringify([listingKeyFor(selectedScope, currentDirectoryId), page, overviewMode, trashMode]),
   }
-  const visibleUploadFeedback = open && uploadFeedback !== null
+  const visibleUploadFeedback = open && !scopeDenied && uploadFeedback !== null
     && uploadFeedback.generation === loadGeneration.current && uploadFeedback.viewKey === uploadView.current.key
     ? uploadFeedback : null
   const selectedScopeUrl = remoteScopeView ? selectedScope : undefined
@@ -3294,14 +3380,34 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       : userDocs.current.scopedContentUrl(selectedScopeUrl, docId, inline)
     return privateResourceUrl?.(url) ?? url
   }
+  const shareDocument = onShare && canUpload && mode === 'manage' && !trashMode
+    ? (doc: UserDocRef): void => { onShare(userDocs.current.scopedContentUrl(selectedScope, doc.docId), doc.name) }
+    : undefined
+  const downloadDocument = async (doc: UserDocRef): Promise<void> => {
+    setError('')
+    setNotice('')
+    const generation = overlayGeneration.current
+    const controller = new AbortController()
+    pendingDownloads.current.set(controller, scopeCacheKey(selectedScope))
+    const outcome = await downloadBrowserFile(() => documentContentUrl(doc.docId), { fileName: doc.name, signal: controller.signal })
+    pendingDownloads.current.delete(controller)
+    if (controller.signal.aborted || generation !== overlayGeneration.current) return
+    if (!outcome.ok && outcome.status === 403) {
+      if (sameDocumentScope(displayedScope.current, selectedScope)) listingController.current?.abort()
+      forgetDeniedScope(selectedScope)
+    }
+    if (!sameDocumentScope(displayedScope.current, selectedScope)) return
+    const message = t(browserDownloadNotice(outcome))
+    if (outcome.ok) setNotice(message)
+    else setError(message)
+  }
 
   const projectExtra = scope.kind === 'project' ? t('delete.confirm.project.extra') : ''
   const visibility = scope.kind === 'project'
     ? t('modal.visibility.project')
     : t('modal.visibility.personal')
-  const visibleScope = scopeDenied ? scopeViewLabel || alternateSourceLabel
-    || (scope.kind === 'project' ? scope.projectName : t('copy.target.personal')) : scopeView !== null
-    ? scopeView.canUpload
+  const visibleScope = scopeDenied ? t('scope.accessUnavailable') : scopeView !== null
+    ? canUpload
       ? t('scope.upload.target', { name: scopeViewLabel })
       : t('scope.viewing', { name: scopeViewLabel })
     : alternateSource === null
@@ -3310,13 +3416,10 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const trashScope = scopeView === null ? visibleScope : t('scope.viewing', { name: scopeViewLabel })
   const mobileScopeLabel = overviewMode
     ? t('scope.all')
-    : alternateSource !== null
-      ? t('copy.source.viewing', { name: alternateSourceLabel })
-      : scopeView !== null
-        ? scopeViewLabel
-        : scope.kind === 'project'
-          ? scope.projectName
-          : t('copy.target.personal')
+    : scopeDenied ? t('scope.accessUnavailable')
+      : alternateSource !== null ? t('copy.source.viewing', { name: alternateSourceLabel })
+        : scopeView !== null ? scopeViewLabel
+          : scope.kind === 'project' ? scope.projectName : t('copy.target.personal')
 
   const onDragEnter = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -3346,6 +3449,8 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
 
   const folderFormId = useId()
   const busy = unavailableScope || uploading
+  const trashDisabled = busy || scopeDenied || trashLoading || overviewMode
+  const historyDisabled = busy || scopeDenied || historyLoading || overviewMode
   const displayedProgress = uploadBatch.current === null || visibleUploadFeedback !== null ? progress : null
   const uploadLabel = visibleUploadFeedback?.reconciling === true ? t('modal.refreshing')
     : displayedProgress !== null
@@ -3367,7 +3472,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       size="toolbar"
       disabled={busy || uploadLocked}
       aria-label={t('modal.upload')}
-      title={scopeView !== null && !scopeView.canUpload ? t('scope.upload.readOnly', { name: scopeViewLabel }) : undefined}
+      title={scopeView !== null && !scopeDenied && !canUpload ? t('scope.upload.readOnly', { name: scopeViewLabel }) : undefined}
       icon={<IconPlusOutline16 size={16} />}
       onClick={() => fileInputRef.current?.click()}
     >
@@ -3492,10 +3597,13 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
             <MenuItemButton icon={<IconInspectOutline12 size={16} />} onSelect={() => { focusActionAnchor(); openPreview(doc) }}>{t('action.preview')}</MenuItemButton>
             <MenuItemButton icon={<IconFolderOpenOutline16 size={16} />} disabled={busy || writeLocked} onSelect={() => { focusActionAnchor(); setRowMenuId(null); void openMove([doc]) }}>{t('action.move')}</MenuItemButton>
             <MenuItemButton icon={<IconCopyOutline16 size={16} />} disabled={busy} onSelect={() => { focusActionAnchor(); setRowMenuId(null); openCopy([doc], true) }}>{t('scope.copy')}</MenuItemButton>
-            <MenuItemButton icon={<IconDownloadOutline16 size={16} />} onSelect={() => {
+            {allowDownloads && <MenuItemButton icon={<IconDownloadOutline16 size={16} />} onSelect={() => {
               setRowMenuId(null)
-              window.open(documentContentUrl(doc.docId), '_blank', 'noopener,noreferrer')
-            }}>{t('action.download')}</MenuItemButton>
+              void downloadDocument(doc)
+            }}>{t('action.download')}</MenuItemButton>}
+            {shareDocument && <MenuItemButton icon={<IconShareOutline16 size={16} />} disabled={busy} onSelect={() => {
+              focusActionAnchor(); setRowMenuId(null); shareDocument(doc)
+            }}>{t('share.title')}</MenuItemButton>}
             <MenuItemButton icon={<IconTrashOutline16 size={16} />} danger separatorBefore disabled={busy || writeLocked} onSelect={() => { focusActionAnchor(); setRowMenuId(null); setDeleteTargets([doc]) }}>{t('action.delete')}</MenuItemButton>
           </Menu>}
       </span>
@@ -3521,6 +3629,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         void openMove([doc])
         return
       case 'download':
+        void downloadDocument(doc)
         return
       case 'delete':
         setDeleteTargets([doc])
@@ -3558,7 +3667,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     className={css.sheetAction}
     type="button"
     variant="ghost"
-    disabled={busy || trashLoading}
+    disabled={trashDisabled}
     onClick={() => { closeMobileSheet(); if (trashMode) returnFromTrash(); else void openTrash() }}
   >
     {trashMode ? t('trash.back') : t('trash.button')}
@@ -3697,7 +3806,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
             className={css.sheetAction}
             type="button"
             variant="ghost"
-            disabled={busy || historyLoading || overviewMode}
+            disabled={historyDisabled}
             onClick={() => { closeMobileSheet(); void openHistory() }}
           >
             {t('history.button')}
@@ -3746,16 +3855,17 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         {(onAttachDocument !== undefined || mode === 'select') && <Button className={css.sheetAction} type="button" variant="soft" disabled={busy || onAttachDocument === undefined} icon={<IconPaperclipOutline16 size={18} />} onClick={() => { performMobileDocumentAction('attach', mobileSheet.document) }}>{attachLabel}</Button>}
         <Button className={css.sheetAction} type="button" variant="ghost" disabled={busy} icon={<IconInspectOutline12 size={18} />} onClick={() => { performMobileDocumentAction('preview', mobileSheet.document) }}>{t('action.preview')}</Button>
         <Button className={css.sheetAction} type="button" variant="ghost" disabled={busy || writeLocked} icon={<IconFolderOpenOutline16 size={18} />} onClick={() => { performMobileDocumentAction('move', mobileSheet.document) }}>{t('action.move')}</Button>
-        <a
+        {allowDownloads && <a
           className={css.sheetActionLink}
           href={documentContentUrl(mobileSheet.document.docId)}
-          target="_blank"
-          rel="noopener noreferrer"
+          download={mobileSheet.document.name}
           aria-label={t('action.downloadNamed', { name: mobileSheet.document.name })}
-          onClick={closeMobileSheet}
+          onClick={(event) => { event.preventDefault(); performMobileDocumentAction('download', mobileSheet.document) }}
         >
           <IconDownloadOutline16 size={18} />{t('action.download')}
-        </a>
+        </a>}
+        {shareDocument && <Button className={css.sheetAction} type="button" variant="ghost" disabled={busy} icon={<IconShareOutline16 size={18} />}
+          onClick={() => { closeMobileSheet(); shareDocument(mobileSheet.document) }}>{t('share.title')}</Button>}
         <Button className={css.sheetAction} type="button" variant="ghost" disabled={busy} icon={<IconCopyOutline16 size={18} />} onClick={() => { const document = mobileSheet.document; closeMobileSheet(); openCopy([document], true) }}>{t('scope.copy')}</Button>
         <Button className={`${css.sheetAction} ${css.sheetDanger}`} type="button" variant="ghost" disabled={busy || writeLocked} icon={<IconTrashOutline16 size={18} />} onClick={() => { performMobileDocumentAction('delete', mobileSheet.document) }}>{t('action.delete')}</Button>
       </div>
@@ -3902,15 +4012,15 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
             <h2>{title}</h2>
             {showComputer && !overviewMode && displayedComputerName !== undefined && <ComputerBadge name={displayedComputerName} label={t('computer.source')} />}
             <div className={css.managerHeaderActions}>
+              {mode === 'manage' && onShare && <Tooltip label={t('share.manage')}><Button size="toolbar" variant="ghost" aria-label={t('share.manage')} onClick={() => { onShare() }}><IconShareOutline16 size={18} /></Button></Tooltip>}
               {limitsText !== '' && <Tooltip label={t('manager.info')} disabled={phone}><Button className={css.infoButton} size="toolbar" type="button" variant="ghost" aria-label={t('manager.info')} onClick={() => { setLimitsOpen(true) }}><IconInfoOutline16 size={18} /></Button></Tooltip>}
               <Button className={css.managerClose} type="button" variant="ghost" aria-label={t('modal.close')} onClick={onClose}><IconCloseOutline16 size={18} /></Button>
             </div>
           </header>
           {unavailableScope && <p role="alert" className={css.error}>{t('scope.entryUnavailable')}</p>}
-          {scopeDenied && error === '' && <p role="status" className={css.error}>{t('scope.permissionPending')}</p>}
           <div className={css.workbench} ref={focusTrashReturn}>
             <aside className={css.scopeRail} aria-label={t('scope.rail.label')}>
-              <Input className={css.scopeSearch as string} icon={<IconSearchOutline16 size={14} />} aria-label={t(showComputer ? 'scope.search' : 'scope.searchLocal')} placeholder={t(showComputer ? 'scope.search' : 'scope.searchLocal')} value={scopeFilter} onChange={(event) => { setScopeFilter(event.currentTarget.value) }} />
+              <Input className={css.scopeSearch as string} icon={<IconSearchOutline16 size={14} />} aria-label={t(showComputer ? 'scope.search' : 'scope.searchLocal')} placeholder={t(showComputer ? 'scope.searchHint' : 'scope.searchLocal')} value={scopeFilter} onChange={(event) => { setScopeFilter(event.currentTarget.value) }} />
               {scopeStatus === 'stale' && <div className={css.scopeStale} role="status"><span>{t('scope.stale')}</span><button type="button" onClick={() => { scopeCache.current = null; void load(ROOT_DIRECTORY_ID) }}>{t('scope.retry')}</button></div>}
               {locationsError && <div className={css.scopeStale} role="status">{t('computer.locationsFailed')}</div>}
               <button type="button" className={`${css.scopeItem} ${overviewMode ? css.scopeItemActive : ''}`} onClick={() => { void openOverview() }} disabled={busy || overviewLoading}>
@@ -3923,11 +4033,13 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                 <span className={css.scopeItemIcon} aria-hidden="true"><IconBrowseOutline16 size={16} /></span>
                 <span><strong>{t('copy.target.personal')}</strong>{showComputer && <small>{item.scope.nodeName}</small>}</span>
               </button>)}
-              {locationOptions.length === 0 && <button type="button" className={`${css.scopeItem} ${!overviewMode && alternateSource === null && (scopeView?.scope.kind === 'personal' || (scopeView === null && scope.kind === 'personal')) ? css.scopeItemActive : ''}`} onClick={() => { void openScopeView({ kind: 'personal' }, t('copy.target.personal')) }} disabled={busy || overviewLoading}>
+              {locations === undefined && <button type="button" className={`${css.scopeItem} ${!overviewMode && alternateSource === null && (scopeView?.scope.kind === 'personal' || (scopeView === null && scope.kind === 'personal')) ? css.scopeItemActive : ''}`} onClick={() => { void openScopeView({ kind: 'personal' }, t('copy.target.personal')) }} disabled={busy || overviewLoading}>
                 <span className={css.scopeItemIcon} aria-hidden="true"><IconPaperclipOutline16 size={16} /></span>
                 <span><strong>{t('copy.target.personal')}</strong><small>{t('scope.personal.description')}</small></span>
               </button>}
-              <div className={css.scopeRailHeading}>{t('scope.rail.title')}</div>
+              {(locations === undefined ? legacyProjects.length > 0 : locationOptions.some(item => item.scope.kind === 'project')) && (
+                <div className={css.scopeRailHeading}>{t('scope.rail.title')}</div>
+              )}
               {locationOptions.filter(item => item.scope.kind === 'project' && item.label.toLowerCase().includes(scopeFilter.trim().toLowerCase())).map(item => <button
                 key={item.value} type="button" className={`${css.scopeItem} ${!overviewMode && sameDocumentScope(item.scope, listingScope()) ? css.scopeItemActive : ''}`}
                 onClick={() => { void openScopeView(item.scope, item.label) }} disabled={busy || overviewLoading}>
@@ -3935,8 +4047,8 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                 <span><strong>{locations?.items.find(location => sameDocumentScope(location.scope, item.scope))?.name}</strong>
                   <small>{showComputer ? `${item.scope.nodeName} · ` : ''}{projectModeLabel(item.mode, t)}</small></span>
               </button>)}
-              {(scope.projects ?? [])
-                .filter(() => locationOptions.length === 0)
+              {legacyProjects
+                .filter(() => locations === undefined)
                 .filter(project => project.name.toLowerCase().includes(scopeFilter.trim().toLowerCase()))
                 .map((project) => {
                   const isCurrent = !overviewMode && alternateSource === null && ((scopeView?.scope.kind === 'project' && scopeView.scope.projectId === project.projectId) || (scopeView === null && scope.kind === 'project' && scope.projectId === project.projectId))
@@ -3947,8 +4059,8 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                 })}
               {moreLocations}
               <div className={css.railBottom}>
-                <Button type="button" size="toolbar" variant="ghost" data-documents-trash-toggle="" disabled={busy || trashLoading || overviewMode} icon={<IconTrashOutline16 size={16} />} onClick={() => { if (trashMode) returnFromTrash(); else void openTrash() }}>{trashMode ? t('trash.back') : t('trash.button')}</Button>
-                <Button type="button" size="toolbar" variant="ghost" disabled={busy || historyLoading || overviewMode} onClick={() => { void openHistory() }}>{t('history.button')}</Button>
+                <Button type="button" size="toolbar" variant="ghost" data-documents-trash-toggle="" disabled={trashDisabled} icon={<IconTrashOutline16 size={16} />} onClick={() => { if (trashMode) returnFromTrash(); else void openTrash() }}>{trashMode ? t('trash.back') : t('trash.button')}</Button>
+                <Button type="button" size="toolbar" variant="ghost" disabled={historyDisabled} onClick={() => { void openHistory() }}>{t('history.button')}</Button>
               </div>
             </aside>
             <div className={css.workbenchContent}>
@@ -3989,6 +4101,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                 onDrop={onDrop}
               >
                 {error !== '' && <div className={css.error} role="alert">{error}</div>}
+                {!overviewMode && scopeDenied && error === '' && <div role="status" className={css.error}>{t('scope.permissionPending')}</div>}
                 {pendingAttachments.length > 0 && <div className={css.notice} role="status"><span>{t('copy.attachPending', { names: pendingAttachments.map(document => document.name).join('、') })}</span><Button type="button" variant="soft" disabled={busy} onClick={retryPendingAttachments}>{t('copy.retryAttachment')}</Button></div>}
                 {mode === 'select' && onAttachDocument === undefined && <div className={css.notice} role="status">{t('action.attach.noTarget')}</div>}
                 {notice !== '' && <div className={css.notice} role="status">{notice}</div>}
@@ -4155,13 +4268,13 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                     </div>
 
                     {!scopeDenied && scopeView !== null && (
-                      <div className={`${css.scopeNotice} ${scopeView.canUpload ? css.scopeNoticeTarget : css.scopeNoticeReadOnly}`} role="status">
+                      <div className={`${css.scopeNotice} ${canUpload ? css.scopeNoticeTarget : css.scopeNoticeReadOnly}`} role="status">
                         <span className={css.scopeNoticeIcon} aria-hidden="true"><IconFolderClose16 size={16} /></span>
                         <span className={css.scopeNoticeCopy}>
-                          <strong>{scopeView.canUpload
+                          <strong>{canUpload
                             ? t('scope.upload.target', { name: scopeViewLabel })
                             : scopeViewLabel}</strong>
-                          <small>{scopeView.canUpload ? t('scope.manage.editable') : t('scope.upload.readOnly', { name: scopeViewLabel })}</small>
+                          <small>{canUpload ? t('scope.manage.editable') : t('scope.upload.readOnly', { name: scopeViewLabel })}</small>
                         </span>
                       </div>
                     )}
@@ -4170,7 +4283,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                         <span className={css.scopeNoticeIcon} aria-hidden="true"><IconBrowseOutline16 size={16} /></span>
                         <span className={css.scopeNoticeCopy}>
                           <strong>{alternateSourceLabel}</strong>
-                          <small>{alternateSource.mode === 'rw' ? t('scope.manage.editable') : t('scope.source.readOnly')}</small>
+                          <small>{canUpload ? t('scope.manage.editable') : t('scope.source.readOnly')}</small>
                         </span>
                       </div>
                     )}
@@ -4225,11 +4338,11 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                           {!trashMode && alternateSource === null && !overviewMode && uploadButton}
                           <Menu open={toolsOpen} onClose={() => { setToolsOpen(false) }} portal compact={!touch} autoFocus align="end"
                             anchor={<Button size="toolbar" className={css.desktopMore} data-documents-toolbar-more="" type="button" variant="ghost" aria-label={t('action.more')} aria-haspopup="menu" aria-expanded={toolsOpen} disabled={busy} onClick={(event) => { captureActionAnchor(event.currentTarget); setToolsOpen(!toolsOpen) }}><IconEllipsisOutline16 size={16} /></Button>}>
-                            {compactNavigation && <MenuItemButton icon={<IconTrashOutline16 size={16} />} disabled={busy || trashLoading} onSelect={() => { setToolsOpen(false); if (trashMode) returnFromTrash(); else void openTrash() }}>{trashMode ? t('trash.back') : t('trash.button')}</MenuItemButton>}
+                            {compactNavigation && <MenuItemButton icon={<IconTrashOutline16 size={16} />} disabled={trashDisabled} onSelect={() => { setToolsOpen(false); if (trashMode) returnFromTrash(); else void openTrash() }}>{trashMode ? t('trash.back') : t('trash.button')}</MenuItemButton>}
                             {!trashMode && scopeView === null && alternateSource === null && sourceOptions.length > 0 && <MenuItemButton icon={<IconBrowseOutline16 size={16} />} disabled={busy} onSelect={() => { focusActionAnchor(); setToolsOpen(false); openSourcePicker() }}>{t('copy.source')}</MenuItemButton>}
                             {!trashMode && (scopeView !== null || alternateSource !== null) && <MenuItemButton disabled={busy} onSelect={() => { focusActionAnchor(); setToolsOpen(false); void load(ROOT_DIRECTORY_ID) }}>{t('copy.source.current')}</MenuItemButton>}
                             <MenuItemButton icon={<IconRefreshOutline16 size={16} />} disabled={busy} onSelect={() => { focusActionAnchor(); setToolsOpen(false); void refreshDisplayed() }}>{t('modal.refresh')}</MenuItemButton>
-                            {compactNavigation && <MenuItemButton disabled={busy || historyLoading || overviewMode} onSelect={() => { focusActionAnchor(); setToolsOpen(false); void openHistory() }}>{t('history.button')}</MenuItemButton>}
+                            {compactNavigation && <MenuItemButton disabled={historyDisabled} onSelect={() => { focusActionAnchor(); setToolsOpen(false); void openHistory() }}>{t('history.button')}</MenuItemButton>}
                           </Menu>
                         </>
                       )}
@@ -4332,6 +4445,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                     </div>
                   )}
                   {previewVisible && <DocumentPreview
+                    onDownload={allowDownloads ? () => { void downloadDocument(previewDoc) } : undefined}
                     doc={previewDoc}
                     {...(renderFactorySlot === undefined ? {} : { renderFactorySlot })}
                     privateResourceUrl={privateResourceUrl}
@@ -4346,7 +4460,12 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                       {(onAttachDocument !== undefined || mode === 'select') && <p className={css.previewTarget}>{t('preview.destination')}{selected.size > 0 && <><br />{t('preview.singleHint')}</>}</p>}
                       {(onAttachDocument !== undefined || mode === 'select') && <Button className={css.previewAttach} size="toolbar" type="button" variant="soft" disabled={busy || onAttachDocument === undefined} icon={<IconPaperclipOutline16 size={16} />} onClick={() => { attachDocument(previewDoc) }}>{selected.size > 0 ? t(crossScopeAttachment ? 'preview.copyAttachOne' : 'preview.attachOne') : attachLabel}</Button>}
                       <div className={css.previewSecondary}>
-                        <a href={documentContentUrl(previewDoc.docId)} target="_blank" rel="noopener noreferrer"><IconDownloadOutline16 size={16} />{t('action.download')}</a>
+                        {shareDocument && <Tooltip label={t('share.title')} disabled={phone}><Button size="toolbar" type="button" variant="ghost" aria-label={t('share.title')} disabled={busy}
+                          onClick={() => { shareDocument(previewDoc) }}><IconShareOutline16 size={16} />{phone && t('share.title')}</Button></Tooltip>}
+                        {allowDownloads && <a href={documentContentUrl(previewDoc.docId)} download={previewDoc.name}
+                          onClick={(event) => { event.preventDefault(); void downloadDocument(previewDoc) }}>
+                          <IconDownloadOutline16 size={16} />{t('action.download')}
+                        </a>}
                         <Tooltip label={t('action.move')} disabled={phone}><Button size="toolbar" type="button" variant="ghost" aria-label={t('action.move')} disabled={busy || writeLocked} onClick={() => { void openMove([previewDoc]) }}><IconFolderOpenOutline16 size={16} />{phone && t('action.move')}</Button></Tooltip>
                         <Tooltip label={t('scope.copy')} disabled={phone}><Button size="toolbar" type="button" variant="ghost" aria-label={t('scope.copy')} disabled={busy} onClick={() => { openCopy([previewDoc], true) }}><IconCopyOutline16 size={16} />{phone && t('scope.copy')}</Button></Tooltip>
                         <Tooltip label={t('action.delete')} disabled={phone}><Button className={css.delete} size="toolbar" type="button" variant="ghost" aria-label={t('action.delete')} disabled={busy || writeLocked} onClick={() => { setDeleteTargets([previewDoc]) }}><IconTrashOutline16 size={16} />{phone && t('action.delete')}</Button></Tooltip>

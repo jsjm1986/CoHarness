@@ -22,6 +22,7 @@ export interface DocumentPreviewProps extends Partial<PropsRenderFactories> {
   /** Optional explicit scope when previewing a non-current project. */
   scope?: UserDocScope | undefined
   maxTextBytes: number
+  onDownload?: (() => void) | undefined
   onClose: () => void
   t: (key: DocumentsKey, params?: Record<string, string>) => string
 }
@@ -50,12 +51,13 @@ function classifyMediaType(mediaType: string): 'image' | 'pdf' | 'text' | 'unsup
  * Media preview dialog for one stored document.
  * @param props.doc - document to preview.
  * @param props.maxTextBytes - text files larger than this show the download fallback.
+ * @param props.onDownload - request the original through the document manager's selected scope.
  * @param props.onClose - dismiss the preview.
  * @param props.t - localized documents dictionary.
  * @returns an inline reading region or media dialog, with a download fallback.
  */
 export const DocumentPreview: FC<DocumentPreviewProps> = ({
-  doc, scope, maxTextBytes, onClose, t, privateResourceUrl, embedded = false, sourceLabel, actions, renderFactorySlot,
+  doc, scope, maxTextBytes, onClose, onDownload, t, privateResourceUrl, embedded = false, sourceLabel, actions, renderFactorySlot,
 }) => {
   const FileTypeIcon = useFileTypeIcon(true)
   const readingPosition = useRef({ id: doc.docId, top: 0 })
@@ -105,7 +107,8 @@ export const DocumentPreview: FC<DocumentPreviewProps> = ({
   }, [doc.docId, doc.bytes, doc.mediaType, maxTextBytes, scope, userDocs, privateResourceUrl, attempt])
 
   const contentUrl = scopedUrl(true)
-  const download = <a className={css.download} href={scopedUrl(false)} target="_blank" rel="noopener noreferrer">{t('preview.download')}</a>
+  const download = onDownload && <a className={css.download} href={scopedUrl(false)} download={doc.name}
+    onClick={(event) => { event.preventDefault(); onDownload() }}>{t('preview.download')}</a>
   const downloadFallback = <>
     <p className={css.status}>{t('preview.not.supported')}</p>
     {download}

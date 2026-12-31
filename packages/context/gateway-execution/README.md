@@ -29,7 +29,7 @@ The managed webhook route uses the same Session-creation service dependencies as
 
 Project delivery requires the collaboration provider and creates the root under the configured project or private visibility. The Gateway rechecks current write membership and binds persistence to the execution account; other restricted-purpose assertions cannot create roots.
 
-Human message and continued-question admission also replace project participant metadata with the authenticated caller snapshot. The immutable input reference controls execution authority; the participant snapshot supplies durable display and model attribution. Personal inputs receive no new project attribution.
+Human message and continued-question admission also replace project participant metadata with the authenticated caller snapshot. The immutable input reference controls execution authority; the participant snapshot supplies durable display and model attribution. Personal inputs receive no new project attribution. For a shared project conversation, the verified grant identifies the sender. Execution still uses the sharer’s authorized scope.
 
 The Gateway database requires execution identity migrations 030, 031, and [immutable scopes migration 047](../../../gateway/deploy/postgres/migrations/047_execution_scopes.sql). Startup migration handling belongs to the [Gateway](../../../gateway/README.md).
 
@@ -53,6 +53,8 @@ A project decision continuation verifies its exact adopted Session event and ope
 <a id="execution-authorization"></a>
 ## Execution authorization
 
+At background entry the provider clears the waking tool’s execution context. Each Session derives participants from admitted input or durable execution references. Tasks sharing a timer cannot inherit the last caller’s identity.
+
 Only a live, unrestricted HTTP principal can attest a human message or question answer. Attestation binds the exact input to the Gateway's immutable record. Entering that input checks its original content digest even when trusted context plugins subsequently render references. Queue edits preserve earlier editors; a claimed question answer adds its responder. Display participants and ordinary approval responses do not create authority.
 
 An authenticated prepared creation can show a fresh empty personal draft before its execution root exists. The first prepared prompt registers that root together with its immutable input receipt. Other operations that need the root register it through the ordinary path. Signed draft assertions admit only their assigned preparation or input endpoint. Draft text and Session materialization retain their own storage and recovery rules.
@@ -69,6 +71,8 @@ The launch credential carries the Gateway’s `HGW_PLUGIN_INSTALL_SOURCES` polic
 
 <a id="revocation-and-cancellation"></a>
 ## Revocation and cancellation
+
+After an established update stream disconnects, new inputs wait for reconnection within the caller’s authorization lifetime. Cancellation and shutdown release the wait. The Gateway verifies each input again before admission.
 
 Authorization requires a ready Gateway update stream. A participant invalidation rechecks each affected execution scope and stops its current turn, jobs, and tool calls without cancelling an independent request by another qualified user. A lost stream stops every active scope. Each pending permission check also retains matching user or project invalidations until it settles, including checks owned by idle Agents. Responses from an obsolete stream generation, invalidated participant, changed scope, disposed Agent, or cancelled operation cannot authorize execution. Accepted queue entries survive an individual actor’s cancellation and remain parked until a new waking send; reconnection does not replay effects.
 

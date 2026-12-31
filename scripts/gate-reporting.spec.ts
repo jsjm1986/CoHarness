@@ -7,6 +7,11 @@ describe('gate review signals', () => {
     const path = 'examples/headless-agent/tests/semantic-checkpoint-snapshots/fork/parent.expected.jsonl'
     expect(changedGoldenPaths([path, 'docs/replay.jsonl'])).toEqual([path])
   })
+  it('includes Web accessibility goldens and replay overrides in the review summary', () => {
+    const files = ['apps/web/tests/expected/plugin-market/approved-source.aria.md',
+      'apps/web/tests/expected/submission-history-receipt/replay.override.json']
+    expect(changedGoldenPaths([...files, 'apps/web/tests/README.md', 'docs/expected/example.aria.md'])).toEqual(files)
+  })
   it('keeps Markdown goldens visible without flagging ordinary docs', () => {
     expect(changedGoldenPaths(['docs/testing.md', 'apps/web/tests/snapshots/chat/ui.expected.md', 'snapshots/acp/session.jsonl']))
       .toEqual(['apps/web/tests/snapshots/chat/ui.expected.md', 'snapshots/acp/session.jsonl'])

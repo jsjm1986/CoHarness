@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-14-gateway-model-governance-and-usage.md
 document:
-  en: e5f61599ffde697f1996091370ec61d668cacd35
-  zh: 536d163a8f3735230887856600bb6bffc73c86b0
+  en: 55fee9cbd974759c881fa4a11c7f9089462d53be
+  zh: ca7d38faef657ce6175a8c77741d971779f3beb2
 /agent-note-gateway-model-governance-and-usage-accounting:
   en: 9615f71e2a9df8f8
   zh: 4bf94e13a6af0635
@@ -12,8 +12,8 @@ document:
   en: cc14d2cb0d071619
   zh: 5b583fa5277f46ac
 /agent-note-gateway-model-governance-and-usage-accounting/decision:
-  en: 0500462b64847451
-  zh: bb0f2136f68a0dc0
+  en: 7e5ea87ea9e60e2b
+  zh: c93f7a3d6c806873
 /agent-note-gateway-model-governance-and-usage-accounting/testing:
   en: d0a68e2fe9d2c94e
   zh: 17324c8446bae452

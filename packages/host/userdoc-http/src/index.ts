@@ -2099,6 +2099,12 @@ async function download(host: UserDocHttpHost, req: UserDocRequest, res: UserDoc
     opened = await host.userDocs.openRead(docId)
     if (requestState.disconnected === true || responseDestroyed()) return
     const inline = url.searchParams.get('inline') === '1' && inlinePreviewMedia(opened.ref.mediaType)
+    if (url.searchParams.get('inline') === '1' && !inline) {
+      await opened.body.cancel()
+      res.writeHead(415, { 'cache-control': 'no-store' })
+      res.end()
+      return
+    }
     const frameAncestors = inline && opened.ref.mediaType === 'application/pdf' ? "'self'" : "'none'"
     const headers = {
       'content-type': opened.ref.mediaType,

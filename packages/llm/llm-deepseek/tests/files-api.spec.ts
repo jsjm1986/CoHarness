@@ -83,7 +83,7 @@ describe('DeepSeekFilesClient', () => {
       expect(headers.get('anthropic-version')).toBe('2023-06-01')
       expect(headers.get('anthropic-beta')).toBe('files-api-2025-04-14')
       expect(headers.has('authorization')).toBe(false)
-      const form = init?.body as FormData
+      const form = await new Request(url, init).formData()
       expect(form.get('purpose')).toBeNull()
       expect(form.get('expires_after[anchor]')).toBe('created_at')
       expect(form.get('expires_after[seconds]')).toBe('3600')
@@ -195,15 +195,16 @@ describe('DeepSeekFilesClient', () => {
       const headers = new Headers(init?.headers)
       expect(headers.get('x-api-key')).toBe('key')
       expect(headers.get('user-agent')).toBe(userAgent())
-      const form = init?.body
-      expect(form).toBeInstanceOf(FormData)
-      if (!(form instanceof FormData)) throw new Error('expected multipart body')
+      expect(headers.get('content-type')).toMatch(/^multipart\/form-data; boundary=/u)
+      const form = await new Request(url, init).formData()
       expect(form.get('purpose')).toBeNull()
       expect(form.get('expires_after[anchor]')).toBe('created_at')
       expect(form.get('expires_after[seconds]')).toBe('604800')
-      const blob = form.get('file')
-      expect(blob).toBeInstanceOf(Blob)
-      expect((blob as Blob).size).toBe(3)
+      const image = form.get('file')
+      if (!(image instanceof File)) throw new Error('expected multipart file')
+      expect(image.name).toBe('image.png')
+      expect(image.type).toBe('image/png')
+      expect(new Uint8Array(await image.arrayBuffer())).toEqual(Uint8Array.of(1, 2, 3))
       return new Response(JSON.stringify(file()), { status: 200 })
     }) as typeof fetch
     const client = new DeepSeekFilesClient({ baseURL: 'https://api.deepseek.com/', headers: { 'x-api-key': 'key' }, fetch: fetchImpl })
@@ -220,6 +221,24 @@ describe('DeepSeekFilesClient', () => {
       filename: 'image.png',
       expiresAt: 1_700_604_800,
     })
+  })
+
+  it('keeps quotes and line breaks in a filename inside one file field', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(file()))
+    const client = new DeepSeekFilesClient({
+      baseURL: 'https://files.example', headers: { 'content-type': 'application/json' }, fetch: fetchImpl,
+    })
+    const data = Uint8Array.of(0, 13, 10, 255, 13, 10)
+    await client.upload({ data, mediaType: 'image/png', filename: 'a"\r\nb.png', expiresAfterSeconds: 3_600 })
+    const [url, init] = fetchImpl.mock.calls[0]!
+    const request = new Request(url, init)
+    const raw = await request.clone().text()
+    expect(raw).toContain('filename="a%22%0D%0Ab.png"')
+    const form = await request.formData()
+    expect([...form.keys()]).toEqual(['expires_after[anchor]', 'expires_after[seconds]', 'file'])
+    const image = form.get('file')
+    if (!(image instanceof File)) throw new Error('expected multipart file')
+    expect(new Uint8Array(await image.arrayBuffer())).toEqual(data)
   })
 
   it('validates list, retrieve, and delete responses', async () => {

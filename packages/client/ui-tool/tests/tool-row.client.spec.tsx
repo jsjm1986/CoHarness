@@ -5,12 +5,13 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 
 import type { StartedToolCall, ToolResultNode } from '@deepseek-ai/dsh-client-runtime/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { classifyTool, formatToolBody, relativizeToCwd, resultText, toolRowModel } from '../src/client/tool/models/tool-call-model.ts'
 import { localizeAutoReviewDenial, normalizeAutoReviewReason } from '../src/client/tool/models/auto-review-denial.ts'
 import { ToolRow } from '../src/client/tool/components/ToolRow.tsx'
 import { GenericToolCard, type GenericToolCardProps } from '../src/client/tool/toolviews/GenericToolCard.tsx'
-import { zh } from '@deepseek-ai/dsh-client-ui-conversation/src/client/locales.ts'
+import { en, zh } from '@deepseek-ai/dsh-client-ui-conversation/src/client/locales.ts'
 import type { UseDisclosure } from '../src/client/contract/slots.ts'
 
 const useDisclosure: UseDisclosure = () => {
@@ -279,6 +280,13 @@ describe('tool-call-model', () => {
     })
   })
 
+  it('distinguishes chat requests and waits from internal agent messages', () => {
+    const title = (name: string) => t(toolRowModel(name, running({ name, argsRaw: '{}' })).titleKey)
+    expect(title('send_thread_message')).toBe('跨对话发送')
+    expect(title('wait_threads')).toBe('等待对话')
+    expect(title('send_message')).toBe('发送消息')
+  })
+
   it('gives Cordis lifecycle tools action titles over their generic variants', () => {
     expect(toolRowModel('cordis_runtime_inspect', running({
       name: 'cordis_runtime_inspect',
@@ -488,6 +496,65 @@ describe('GenericToolCard', () => {
   const props = (toolName: string, block: StartedToolCall | ToolResultNode): GenericToolCardProps => ({
     callId: 'c1', toolName, openFile: vi.fn(), t, useDisclosure,
     ...('kind' in block ? { phase: 'result' as const, block } : { phase: block.phase, block }),
+  })
+
+  it.each([[t, '已停止'], [makeTranslate(en, commonEn), 'Stopped']] as const)('localizes a cancelled tool in the row and its details', (translate, label) => {
+    const block = result({ isError: true, error: { name: 'AbortError', code: 'ABORTED' },
+      content: [{ type: 'text', text: 'Error: The operation was aborted' }] })
+    const view = render(<GenericToolCard {...props('browser_profile_use', block)} t={translate} />)
+    expect(view.getByText(label)).toBeTruthy()
+    fireEvent.click(view.getByText(label))
+    expect(view.container.textContent).not.toContain('operation was aborted')
+    expect(view.container.textContent).toContain(label)
+  })
+
+  it('localizes a chat receipt from the original budget and preserves raw results without metadata', () => {
+    const name = 'send_thread_message'
+    const message = (threadId: string, meta?: unknown) => props(name, result({
+      call: { name, argsRaw: JSON.stringify({ threadId, message: 'Keep my words' }) },
+      content: [{ type: 'text', text: 'Original receipt' }], meta,
+    }))
+    const limited = message('chat:Build', { round: 2, limit: 3, stopAtLimit: true })
+    const view = render(<GenericToolCard {...limited} />)
+    fireEvent.click(view.getByText('Build'))
+    expect(view.getByText(/已送达 · 第 2\/3 轮 · 本轮后剩余 1 轮/)).toBeTruthy()
+    expect(view.getByText(/达到上限后停止协作/)).toBeTruthy()
+    const english = makeTranslate(en, commonEn)
+    view.rerender(<GenericToolCard {...limited} t={english} />)
+    expect(view.getByText(/Delivered · Round 2\/3 · 1 remaining/)).toBeTruthy()
+    expect(view.getByText(/Collaboration stops at the limit/)).toBeTruthy()
+    view.rerender(<GenericToolCard {...message('reply:ask:123', { round: 4, limit: 'unlimited' })} t={english} />)
+    expect(view.getByText('Follow-up')).toBeTruthy()
+    expect(view.getByText(/Unlimited rounds approved/)).toBeTruthy()
+    view.rerender(<GenericToolCard {...message('reply:123', { round: 1, limit: 1 })} />)
+    expect(view.getByText('回复')).toBeTruthy()
+    expect(view.getByText('已送达 · 第 1/1 轮 · 本轮后剩余 0 轮')).toBeTruthy()
+    for (const meta of [undefined, 'unknown', { round: 1 }, { round: 1, limit: 'not-set' }]) {
+      view.rerender(<GenericToolCard {...message('Build', meta)} />)
+      expect(view.getByText('Original receipt')).toBeTruthy()
+    }
+  })
+
+  it('keeps task text out of chat summaries and localizes rejected addresses in both languages', () => {
+    const name = 'send_thread_message'
+    const call = { name, argsRaw: JSON.stringify({ message: 'Hidden task' }) }
+    const view = render(<GenericToolCard {...props(name, running({ ...call }))} />)
+    expect(view.getByText('指定的对话')).toBeTruthy()
+    expect(view.container.textContent).not.toContain('Hidden task')
+    view.rerender(<GenericToolCard {...props(name, result({ call, meta: { namedTitle: '班车调度台' } }))} />)
+    expect(view.getByText('班车调度台')).toBeTruthy()
+    view.rerender(<GenericToolCard {...props(name, result({ call, meta: { selected: true } }))} />)
+    expect(view.getByText('已选对话')).toBeTruthy()
+    view.rerender(<GenericToolCard {...props(name, result({ call, meta: { finding: true } }))} />)
+    expect(view.getByText('查找对话')).toBeTruthy()
+    expect(view.container.textContent).not.toContain('跨对话发送')
+    const invalid = props(name, result({ call, isError: true, error: { name: 'ToolArgsError', code: 'INVALID_ARGS' },
+      content: [{ type: 'text', text: 'Error: invalid arguments: No task sent' }] }))
+    view.rerender(<GenericToolCard {...invalid} />)
+    expect(view.getByText(/未发送。请核对消息/)).toBeTruthy()
+    expect(view.container.textContent).not.toContain('No task sent')
+    view.rerender(<GenericToolCard {...invalid} t={makeTranslate(en, commonEn)} />)
+    expect(view.getByText(/Nothing sent. Check the message/)).toBeTruthy()
   })
 
   it('renders the classified variant row from the frozen slice', () => {

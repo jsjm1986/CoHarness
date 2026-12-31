@@ -280,15 +280,21 @@
   font-weight: 500;
 }
 
-.receiptRow {
+.receiptHeader {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
   gap: var(--dsw-space-2);
 }
 
+.receiptHeader > button,
+.dangerButton {
+  flex: none;
+  white-space: nowrap;
+}
+
 .receiptUrl {
-  flex: 1 1 auto;
-  min-width: 0;
   padding: 6px var(--dsw-space-2);
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
@@ -296,9 +302,9 @@
   color: var(--dsw-alias-label-primary);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 18px;
+  word-break: break-all;
+  user-select: all;
 }
 
 .receiptHint {
@@ -354,6 +360,7 @@
 .grantHeading {
   display: flex;
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: var(--dsw-space-2);
   font-size: 13px;

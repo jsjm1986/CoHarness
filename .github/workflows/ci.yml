@@ -84,6 +84,7 @@ jobs:
       snapshot_mode: ${{ steps.scope.outputs.snapshot_mode }}
       web_groups: ${{ steps.scope.outputs.web_groups }}
       web_scenarios: ${{ steps.scope.outputs.web_scenarios }}
+      web_admin_build: ${{ steps.scope.outputs.web_admin_build }}
       compat_mode: ${{ steps.scope.outputs.compat_mode }}
       python_mode: ${{ steps.scope.outputs.python_mode }}
       windows_mode: ${{ steps.scope.outputs.windows_mode }}
@@ -191,7 +192,7 @@ jobs:
           || vars.DSH_CI_ENTERPRISE_RUNNERS_ENABLED == 'true')
           && '8' || '2' }}
     steps:
-      # Fetch complete history so the archive gate can read the trusted PR base from a reused shallow checkout.
+      # Archive and migration checks read the trusted PR base even on a reused shallow checkout.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -242,6 +243,7 @@ jobs:
       - name: Run static gates
         env:
           DSH_ARCHIVE_BASE_REF: ${{ github.event.pull_request.base.sha }}
+          DSH_MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha }}
         run: pnpm run check:ci:static
       - name: Preserve gate evidence
         if: always()
@@ -816,9 +818,7 @@ jobs:
         if: >-
           needs.pr-scope.outputs.snapshot_mode == 'full'
           || (needs.pr-scope.outputs.snapshot_mode == 'focused'
-            && (contains(needs.pr-scope.outputs.web_groups, 'settings')
-              || contains(needs.pr-scope.outputs.web_scenarios, 'admin-')
-              || contains(needs.pr-scope.outputs.web_scenarios, 'plugin-administration.e2e.ts')))
+            && needs.pr-scope.outputs.web_admin_build == 'true')
         run: npm ci --prefix gateway/admin-ui
 
       - uses: ./.github/actions/prepare-ci-apt

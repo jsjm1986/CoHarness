@@ -25,6 +25,8 @@ export interface ChatScrollFixtureOptions {
   readonly title: string
   /** Number of closed turns to generate. */
   readonly turns?: number
+  /** Optional first exchange for readable short conversations in interaction tests. */
+  readonly opening?: { user: string; assistant: string }
 }
 
 /** Semantic marker helpers returned with a generated fixture. */
@@ -197,7 +199,7 @@ export function createChatScrollFixture(options: ChatScrollFixtureOptions): Chat
     appendRequestHeader(session, turn, 1)
     const user = session.append('user/message', createUserMessage({
       content: text(
-        `${markers.user(turn)} Review the long-running conversation state for turn ${String(turn)}. `
+        turn === 1 && options.opening ? options.opening.user : `${markers.user(turn)} Review the long-running conversation state for turn ${String(turn)}. `
         + 'Keep the visible message stable while history, tools, and new output change around it.',
       ),
       source: { kind: 'user' },
@@ -228,7 +230,7 @@ export function createChatScrollFixture(options: ChatScrollFixtureOptions): Chat
         session,
         turn,
         1,
-        `${markers.assistant(turn)} The conversation remains readable after several paragraphs.\n\n`
+        turn === 1 && options.opening ? options.opening.assistant : `${markers.assistant(turn)} The conversation remains readable after several paragraphs.\n\n`
         + `Turn ${String(turn)} deliberately carries enough prose to wrap at narrower viewport widths. `
         + 'The semantic marker stays near the start so geometry probes can find the same rendered row.\n\n'
         + `The closing paragraph makes this a realistic assistant response rather than a one-line list item.${codeBlock(turn)}`,

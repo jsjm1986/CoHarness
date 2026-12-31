@@ -460,10 +460,13 @@ describe('package payload constraints', () => {
   })
 
   it.each([
+    'packages/client/ui-sidebar-browser',
     'packages/client/ui-sidebar-terminal',
   ])('accepts package-local Client chunks from %s', (dir) => {
     const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
     expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
+    const files = manifest.files!.filter(file => !file.startsWith('lib/client.') || file === 'lib/client.js')
+    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } })).toContainEqual(expect.stringContaining('package.json files must be'))
   })
 })
 

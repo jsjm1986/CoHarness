@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -57,7 +57,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
-async function setupWith(adapter: MockAdapter | GatedAdapter, park = true) {
+async function setupWith(adapter: MockAdapter | GatedAdapter, park = true, chats?: tool.ChatRoute) {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -69,6 +69,7 @@ async function setupWith(adapter: MockAdapter | GatedAdapter, park = true) {
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
+  if (chats) ctx.on('subagent/chat-route', () => chats)
   await ctx.plugin(tool)
   ctx.llm.registerAdapter(['mock'], adapter)
   const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
@@ -234,7 +235,7 @@ describe('dsh-tool-subagent-control', () => {
     await waitNoActivation(ctx, started.childId)
   })
 
-  it('cold-resumes a settled child and reports delivery', async () => {
+  it.each(['name', 'childId'] as const)('cold-resumes a settled child by %s within the same subagent tree', async (key) => {
     const { ctx, parent } = await setup([textResponse('first answer'), textResponse('second answer')])
     const started = await ctx.subagents.startContinuable({
       provider: 'spawn',
@@ -245,12 +246,12 @@ describe('dsh-tool-subagent-control', () => {
     await waitNoActivation(ctx, started.childId)
 
     const result = await callTool(ctx, 'send_message', {
-      agent: started.name,
+      agent: started[key],
       message: 'and then?',
     }, parent)
 
     expect(result.isError).toBe(false)
-    expect(text(result)).toBe(`message delivered to agent ${started.name}`)
+    expect(text(result)).toBe(`message delivered to agent ${started[key]}`)
     await waitNoActivation(ctx, started.childId)
 
     const loaded = await ctx.sessionPersistence.load(started.childId)
@@ -298,21 +299,37 @@ describe('dsh-tool-subagent-control', () => {
     ])
   })
 
-  it('advertises chat addresses only when installed and routes them through the ordinary send_message tool', async () => {
-    const { ctx, parent, adapter } = await setupWith(new MockAdapter([textResponse('done')]), false)
-    const send = vi.fn(async () => 'receipt')
-    const remove = ctx.on('subagent/chat-route', () => ({ guidance: 'Contact a named chat', send, install: vi.fn() }))
-    parent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Ask Build for help' }] }))
+  it('never sends an internal message to the chat tool when the member is missing or has the same name', async () => {
+    const deliver = vi.fn(async () => [{ type: 'text' as const, text: 'chat accepted' }])
+    const { ctx, parent, adapter } = await setupWith(new MockAdapter([
+      textResponse('ready'), textResponse('member ready'), textResponse('member received'),
+    ]), false, {
+      guidance: 'Use only send_thread_message for chats.',
+      install(scope) {
+        scope.tools.register(defineContentToolFixture({
+          name: 'send_thread_message', description: 'Chat delivery',
+          parameters: { threadId: { type: 'string', required: true } }, execute: deliver,
+        }))
+      },
+    })
+    parent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Prepare a review' }] }))
     await parent.whenIdle()
-    expect(JSON.stringify(adapter.requests[0]!.messages)).toContain('Contact a named chat')
-    for (const agent of ['chat:Build', 'queue:Build', 'reply:']) {
-      const result = await callTool(ctx, 'send_message', { agent, message: 'Check the build' }, parent)
-      expect(result.isError).toBe(false)
-      expect(send).toHaveBeenLastCalledWith(agent, 'Check the build', expect.objectContaining({ agent: parent }))
+    expect(JSON.stringify(adapter.requests[0]!.messages)).toContain('Use only send_thread_message for chats.')
+    parkParent(ctx, parent)
+    for (const agent of ['reviewer', 'chat:reviewer', 'reply:123', 'queue:reviewer']) {
+      expect((await callTool(ctx, 'send_message', { agent, message: 'Test' }, parent)).isError).toBe(true)
     }
-    remove()
-    expect((await callTool(ctx, 'send_message', { agent: 'chat:Build', message: 'Test' }, parent)).isError).toBe(true)
-    expect(send).toHaveBeenCalledTimes(3)
+    const member = await ctx.subagents.startContinuable({
+      provider: 'spawn', name: 'reviewer', label: 'Review',
+      request: { prompt: [{ type: 'text', text: 'Review' }], parent },
+      signal: testToolSignal,
+    })
+    await waitNoActivation(ctx, member.childId)
+    expect((await callTool(ctx, 'send_message', { agent: member.name, message: 'Check the build' }, parent)).isError).toBe(false)
+    await waitNoActivation(ctx, member.childId)
+    expect(deliver).not.toHaveBeenCalled()
+    expect((await callTool(ctx, 'send_thread_message', { threadId: member.name }, parent)).isError).toBe(false)
+    expect(deliver).toHaveBeenCalledTimes(1)
   })
 
   it('reports a delivery failure as an errored, not-delivered result', async () => {

@@ -98,6 +98,7 @@ describe('web e2e: opt-in plugin responsive pages', () => {
       for (const viewport of responsiveViewports) {
         await page.setViewportSize(viewport)
         await expectViewportFit(page, panel, [panel.getByRole('button', { name: 'Close', exact: true })])
+        expect(await page.locator('[data-slot-error]').count()).toBe(0)
       }
       await page.keyboard.press('Escape')
       await page.setViewportSize({ width: 1280, height: 900 })

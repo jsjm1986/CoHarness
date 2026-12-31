@@ -18,32 +18,14 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const buildDir = join(root, 'build')
 mkdirSync(buildDir, { recursive: true })
 
-const source = readFileSync(join(root, '..', 'apps', 'android-shell', 'branding', 'app-icon.svg'), 'utf8')
-
-// Scale the squircle (32..992 in a 1024 canvas) to full bleed (0..1024) by
-// wrapping both clipped background and glyph in one scale transform about the center.
-const fullBleed = source.replace(
-  '</svg>',
-  '',
-).replace(
-  '<g clip-path="url(#squircle)">',
-  '<g transform="translate(512 512) scale(1.066667) translate(-512 -512)"><g clip-path="url(#squircle)">',
-).replace(
-  /<g transform="translate\(205 233\) scale\(10\)">/u,
-  '<g transform="translate(188 216) scale(10.8)">',
-)
-// Close the added wrapper group before </svg> is re-added: the original file
-// has two top-level groups; we inserted one nesting level at the first group,
-// so close it right before the glyph group's closing sequence. Simpler: rebuild below.
+const source = readFileSync(join(root, 'shell', 'firefly.svg'), 'utf8')
 const svg = buildFullBleedSvg(source)
 
 function buildFullBleedSvg(original) {
-  // Extract the two sibling groups and re-wrap them inside a single scale transform.
   const match = original.match(/^(<svg[^>]*>)([\s\S]*)(<\/svg>)\s*$/u)
   if (match === null) throw new Error('unexpected icon svg shape')
   const [, open, body, close] = match
-  // Background group scales 960->1024 about center (factor 16/15); the glyph keeps
-  // its proportional size relative to the squircle, so it shares the same scale.
+  // Enlarge the glyph before scaling the 960px background and glyph together to fill 1024px.
   const glyphScaled = body.replace(
     /<g transform="translate\(205 233\) scale\(10\)">/u,
     '<g transform="translate(196 224) scale(10.4)">',

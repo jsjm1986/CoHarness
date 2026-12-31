@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { requireMigrationWorkspace } from '../release-admission.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from 'pg'
 import { GatewayPostgresClient } from './client.ts'
@@ -515,6 +516,10 @@ async function connectWithSignal(pool: Pool, signal?: AbortSignal): Promise<Pool
 }
 
 /** Per-transaction lock waiting; all other pool timeout settings remain effective. */
+/** Applies within the current transaction, including an implicit single-statement transaction. */
+export const STATEMENT_LOCK_WAIT_SQL = `set_config('lock_timeout',CASE WHEN current_setting('statement_timeout')='0'
+  THEN current_setting('lock_timeout') ELSE current_setting('statement_timeout') END,true)`
+
 export interface PostgresTransactionOptions {
   /** Use the statement timeout for expected serialized work; an unlimited statement retains the pool lock timeout. */
   readonly lockWait?: 'statement'
@@ -538,9 +543,7 @@ export async function transaction<T>(
   let failure: Error | null = null
   try {
     signal?.throwIfAborted()
-    await client.query(options?.lockWait === 'statement' ? `BEGIN;
-      SELECT set_config('lock_timeout',CASE WHEN current_setting('statement_timeout')='0'
-        THEN current_setting('lock_timeout') ELSE current_setting('statement_timeout') END,true)` : 'BEGIN')
+    await client.query(options?.lockWait === 'statement' ? `BEGIN; SELECT ${STATEMENT_LOCK_WAIT_SQL}` : 'BEGIN')
     signal?.throwIfAborted()
     const result = await operation(client)
     signal?.throwIfAborted()
@@ -796,6 +799,8 @@ export interface MigrationApplyResult {
  * correction and all its missing SQL commit together. Ordinary later migrations commit separately.
  */
 export async function runMigrations(pool: Pool, directory: string, options?: MigrationApplyOptions): Promise<MigrationApplyResult> {
+  requireMigrationWorkspace(resolve(import.meta.dirname, '../../..'))
+  requireMigrationWorkspace(resolve(directory, '../../../..'))
   const migrations = await migrationFiles(directory)
   const current = migrations.at(-1)!.version
   const client = await connectFromPool(pool)

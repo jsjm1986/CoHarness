@@ -10,7 +10,7 @@ import {
   contentBlockSchema, sessionCancelRequestSchema, sessionCancelValueSchema, sessionCreateRequestSchema,
   sessionCreateValueSchema, sessionEventSchema, sessionHistoryRequestSchema,
   sessionIdSchema, sessionListRequestSchema, sessionListValueSchema, sessionModelsRequestSchema,
-  sessionModelsValueSchema, sessionPromptRequestSchema, sessionPromptValueSchema,
+  sessionModelsValueSchema, sessionPromptRequestSchema, sessionPromptStatusRequestSchema, sessionPromptValueSchema,
   sessionSearchRequestSchema, sessionSearchValueSchema, sessionSelectModelRequestSchema,
   sessionSelectModelValueSchema, sessionSummarySchema,
   sessionUpdateQueueRequestSchema, sessionUpdateQueueValueSchema,
@@ -321,6 +321,13 @@ describe('sessions domain schemas', () => {
     })
     expect(prompt.mode).toBe('queue')
     expect(prompt.clientTimeZone).toBe('Asia/Shanghai')
+    for (const [requestId, accepted] of [
+      ['x', true], ['browser-use.temporary.new.new.' + 'a'.repeat(32), true], ['x'.repeat(256), true],
+      ['', false], ['x'.repeat(257), false], [undefined, false],
+    ] as const) {
+      expect(sessionPromptRequestSchema.safeParse({ ...prompt, durable: true, requestId }).success).toBe(accepted)
+      expect(sessionPromptStatusRequestSchema.safeParse({ sessionId: 's1', requestId }).success).toBe(accepted)
+    }
     expect(sessionPromptRequestSchema.parse({
       sessionId: 's1', mode: 'queue', content: [],
     }).clientTimeZone).toBeUndefined()
@@ -631,6 +638,31 @@ describe('events frame schemas', () => {
 
   it('rejects an empty question batch (ask() guarantees at least one, so an empty frame is host breakage)', () => {
     expect(() => muxFrameSchema.parse({ type: 'question/requested', sessionId: 's', questions: [] })).toThrow()
+  })
+
+  it('preserves a translated choice heading and requires its English fallback', () => {
+    const item = { id: 'target', question: 'Choose a chat', displayQuestion: { en: 'Choose a chat', zh: '选择对话' } }
+    expect(askUserQuestionItemSchema.parse(item)).toEqual(item)
+    expect(() => askUserQuestionItemSchema.parse({ ...item, displayQuestion: { zh: '选择对话' } })).toThrow()
+    const options = [{ label: 'Dispatch', displayDescription: { en: 'Available', zh: '空闲' } }]
+    expect(askUserQuestionItemSchema.parse({ ...item, options }).options).toEqual(options)
+    expect(() => askUserQuestionItemSchema.parse({ ...item, options: [{ label: 'Dispatch', displayDescription: { zh: '空闲' } }] })).toThrow()
+  })
+
+  it('preserves translated approval copy separately from the answer labels', () => {
+    const display = {
+      question: { en: 'Continue?', zh: '继续吗？' },
+      approve: { en: 'Allow', zh: '允许' },
+      detail: { en: 'This task only.', zh: '仅限本次任务。' },
+    }
+    const intent = { kind: 'approval', approve: 'yes', reject: 'no', display }
+    const item = { id: 'extend', question: 'Continue?', detail: 'This task only.', intent,
+      options: [{ label: 'no' }, { label: 'yes' }] }
+    const frame = { type: 'question/requested', sessionId: 's', questions: [item] }
+    expect(muxFrameSchema.parse(frame)).toEqual(frame)
+    for (const question of [{ zh: '继续吗？' }, { en: 'Continue?', zh: 1 }]) {
+      expect(() => askUserQuestionItemSchema.parse({ ...item, intent: { ...intent, display: { question } } })).toThrow()
+    }
   })
 
   it('carries a question presentation intent through, and rejects an unknown one', () => {

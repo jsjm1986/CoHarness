@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-26-collaboration-and-async-updates.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-26-collaboration-and-async-updates.md
+document:
+  en: 09461d08b1558c31cc34031910cc48b4ed896c59
+  zh: 187766277a05d641e04725f3654e03c7d8d1b433
+/agent-note-collaboration-permissions-and-asynchronous-updates:
+  en: 740e1a25ddd7d40b
+  zh: d4e570ed30497fa1
+/agent-note-collaboration-permissions-and-asynchronous-updates/problem:
+  en: 782745ad0194b15d
+  zh: 3a32ceb832a3a1d8
+/agent-note-collaboration-permissions-and-asynchronous-updates/decision:
+  en: f497276496d20cf4
+  zh: 068b5c06707b5cbc
+/agent-note-collaboration-permissions-and-asynchronous-updates/alternatives-considered:
+  en: 2a2b236ea0fd0651
+  zh: ed0b474044ea317e
+/agent-note-collaboration-permissions-and-asynchronous-updates/consequences:
+  en: 42c28d34978d714b
+  zh: 6610715d346155bf

@@ -7,7 +7,7 @@ import ExecutionAuthority from '@deepseek-ai/dsh-execution-authority'
 import Schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, freezeMessage, MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { materializesSession, type Session, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
+import { materializesSession, type Session, type SessionEvent, type SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-hmr'
@@ -147,6 +147,7 @@ export class GatewayExecution extends ExecutionAuthority {
   private readonly verification?: GatewaySshAuthorization
   private verificationWatching = false
   private watching = false
+  private readonly watchWaiters = new Set<() => void>()
   private watchGeneration = 0
 
   constructor(ctx: Context, config: Config = {}) {
@@ -173,7 +174,9 @@ export class GatewayExecution extends ExecutionAuthority {
         }),
       })
     }
-    ctx.on('agent/background', (_payload, next) => this.webhookAdmission.exit(next), { prepend: true })
+    // A timer can wake several Sessions. Its creator's tool scope must never
+    // override the execution references admitted from each Session's inbox.
+    ctx.on('agent/background', (_payload, next) => this.webhookAdmission.exit(() => this.execution.exit(next)), { prepend: true })
     registerWebhookDispatch(ctx, this.lifetime.signal, (principal, operation) => {
       const admission = { principal, active: true }
       return this.webhookAdmission.run(admission, async () => {
@@ -733,6 +736,7 @@ export class GatewayExecution extends ExecutionAuthority {
   async stamp(session: Session, message: UserMessage): Promise<UserMessage> {
     const principal = this.admissionPrincipal()
     if (principal === undefined) throw this.denied('execute', 'A verified interactive caller is required.')
+    if (!this.watching && this.watchGeneration > 0) await this.waitForReconnection(principal)
     const previousInputId = executionInputOf(message)
     const registerRoot = principal.claims.personalDraft === 'admit-input' && previousInputId === undefined
       && this.unregisteredDrafts.has(session) && !this.registration.has(session.id)
@@ -749,7 +753,8 @@ export class GatewayExecution extends ExecutionAuthority {
     const participant = claims.scope.kind === 'project' && ['user', 'user-question-reply'].includes(message.source.kind)
       ? { userId: claims.user.id, username: claims.user.username, displayName: claims.user.displayName,
         role: claims.user.role, scope: { kind: 'project' as const, projectId: claims.scope.projectId,
-          projectName: claims.scope.projectName, mode: claims.scope.mode } }
+          projectName: claims.scope.projectName, mode: claims.scope.mode },
+        ...(claims.share === undefined ? {} : { share: { ...claims.share, sessionId: SessionId(claims.share.sessionId) } }) }
       : undefined
     const stamped = freezeMessage({ ...message, source: { ...message.source, gatewayExecutionInput: value.inputId,
       ...(participant === undefined ? {} : { participant }) } })
@@ -1248,6 +1253,26 @@ export class GatewayExecution extends ExecutionAuthority {
     } finally { timer.abort() }
   }
 
+  /** Do not admit work into a disconnected execution stream. The original authority bounds the wait. */
+  private async waitForReconnection(principal: GatewayRequestPrincipal): Promise<void> {
+    const remaining = principal.claims.expiresAt - Date.now()
+    if (remaining <= 0) throw this.denied('execute', 'Gateway execution authorization expired.')
+    const signal = AbortSignal.any([this.lifetime.signal, principal.signal ?? this.lifetime.signal, AbortSignal.timeout(remaining)])
+    const gate = Promise.withResolvers<void>()
+    const wake = () => { gate.resolve() }
+    this.watchWaiters.add(wake)
+    signal.addEventListener('abort', wake, { once: true })
+    try {
+      if (!signal.aborted) await gate.promise
+      if (signal.aborted || !this.watching || principal.claims.expiresAt <= Date.now()) {
+        throw this.denied('execute', 'Gateway execution authorization is unavailable.')
+      }
+    } finally {
+      signal.removeEventListener('abort', wake)
+      this.watchWaiters.delete(wake)
+    }
+  }
+
   private async watch(reconnectDelayMs: number): Promise<void> {
     const signal = this.lifetime.signal
     while (!signal.aborted) {
@@ -1277,6 +1302,7 @@ export class GatewayExecution extends ExecutionAuthority {
                 this.watchGeneration++
                 this.verificationWatching = !!this.verification && 'verification' in update && update.verification === true
                 this.watching = true
+                for (const wake of this.watchWaiters) wake()
                 if (project) ctx.emit('project-questions/changed')
               } else if (this.verificationWatching && update.type === 'verification/changed') {
                 this.verification?.invalidate()

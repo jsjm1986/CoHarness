@@ -1,13 +1,12 @@
 /** Gateway-owned work retains kernel ownership; HTTP inference also shares node admission. */
 import { randomUUID } from 'node:crypto'
-import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, mkdir, open, unlink, type FileHandle } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { tryLockExclusive } from '@deepseek-ai/node-addon-system/flock'
 import type { ResourceOperationId } from '@deepseek-ai/dsh-resource-budget/types'
+import { GatewayWriteEpochError } from './postgres/maintenance-service.ts'
+import { kernelLease, type KernelLease } from './gateway-kernel-lease.ts'
 import { NodeResourceBudget, type GatewayResourceOwner, type GatewayResourceOwnerId, type GatewayResourceLock,
   type NodeResourceRequest } from './node-resource-budget.ts'
 
@@ -26,6 +25,7 @@ export class GatewayModelBudget {
   private registration: Promise<void> = Promise.resolve()
   private sequence = 0
   private closed = false
+  private leaveForRecovery = false
   private retired = false
   private lockClosed = false
   private disposed = false
@@ -57,24 +57,32 @@ export class GatewayModelBudget {
           if (code === 'EAGAIN' || code === 'EWOULDBLOCK' || code === 'EADDRINUSE') continue
           throw error
         }
-        if (!await sameInode(handle, directory, owner.ownerId, owner)) { await kernel.release(); continue }
-        await budget.gatewayStopped(owner)
-        await unlink(join(directory, `${owner.ownerId}.lock`))
-        await kernel.release()
+        try {
+          if (!await sameInode(handle, directory, owner.ownerId, owner)) continue
+          await budget.gatewayStopped(owner)
+          await unlink(join(directory, `${owner.ownerId}.lock`))
+        } finally { await kernel.release() }
       } finally { await handle.close() }
     }
     const ownerId = randomUUID() as GatewayResourceOwnerId
     const lockPath = join(directory, `${ownerId}.lock`)
     const handle = await open(lockPath, 'wx+', 0o600)
+    let kernel: KernelLease | undefined
     try {
-      const kernel = await kernelLease(handle.fd, lockPath)
+      kernel = await kernelLease(handle.fd, lockPath)
       const stat = await handle.stat({ bigint: true })
       const witness = { device: String(stat.dev), inode: String(stat.ino) }
-      if (!await sameInode(handle, directory, ownerId, witness)) { await kernel.release(); throw new Error('Gateway resource lock was replaced') }
-      return new GatewayModelBudget(budget, await budget.registerGateway(ownerId, witness), directory, handle, witness, kernel)
+      if (!await sameInode(handle, directory, ownerId, witness)) throw new Error('Gateway resource lock was replaced')
+      const owner = await budget.registerGateway(ownerId, witness).catch(async (error: unknown) => {
+        // The epoch check precedes the registration INSERT. Ambiguous acknowledgements keep their file.
+        if (error instanceof GatewayWriteEpochError && await sameInode(handle, directory, ownerId, witness)) await unlink(lockPath)
+        throw error
+      })
+      return new GatewayModelBudget(budget, owner, directory, handle, witness, kernel)
     } catch (error) {
-      // Registration may have committed before a failed acknowledgement. Keep its inode for recovery.
-      await handle.close()
+      // A lost registration acknowledgement requires the same inode on recovery.
+      try { await kernel?.release() }
+      finally { await handle.close() }
       throw error
     }
   }
@@ -106,7 +114,20 @@ export class GatewayModelBudget {
     return task
   }
 
-  /** Cancel and join all callbacks; failed cleanup retains the kernel lock for a retry or process-death recovery. */
+  /**
+   * Stop admission after startup failed, when a restore may already have replaced the database.
+   * Keep the file and durable owner for recovery by a successor that can prove the inode identity.
+   * @returns Completion after local work settles and the kernel lease is released.
+   */
+  abandonStartup(): Promise<void> {
+    if (!this.closing) this.leaveForRecovery = true
+    return this.close()
+  }
+
+  /**
+   * Join callbacks before releasing the kernel lease. A restore leaves the file for the next process.
+   * Other accounting failures retain the lock for retry or recovery after process death.
+   */
   close(): Promise<void> {
     if (this.disposed) return Promise.resolve()
     if (this.closing !== undefined) return this.closing
@@ -120,15 +141,26 @@ export class GatewayModelBudget {
     this.closed = true
     this.stop.abort(new Error('Gateway model admission is shutting down'))
     await Promise.allSettled([...this.pending])
-    for (const [operation, outcome] of this.unfinished) await this.finish(operation, outcome)
-    if (!this.retired) {
-      await this.budget.gatewayStopped(this.owner)
-      this.retired = true
+    if (!this.leaveForRecovery) {
+      try {
+        for (const [operation, outcome] of this.unfinished) await this.finish(operation, outcome)
+        if (!this.retired) {
+          await this.budget.gatewayStopped(this.owner)
+          this.retired = true
+        }
+      } catch (error) {
+        if (!(error instanceof GatewayWriteEpochError)) throw error
+        this.leaveForRecovery = true
+      }
     }
     if (!this.lockClosed) {
       await this.handle.close()
       await this.kernel.release()
       this.lockClosed = true
+    }
+    if (this.leaveForRecovery) {
+      this.disposed = true
+      return
     }
     const path = join(this.directory, `${this.owner.ownerId}.lock`)
     try {
@@ -173,6 +205,7 @@ export class GatewayModelBudget {
   }
 
   private async finish(operation: NodeResourceRequest, outcome: 'not-started' | 'quiescent'): Promise<void> {
+    if (this.leaveForRecovery) return
     this.unfinished.set(operation, outcome)
     try {
       await this.budget.finish(this.owner, operation, outcome)
@@ -183,32 +216,6 @@ export class GatewayModelBudget {
       throw error
     }
   }
-}
-
-/** Kernel-held exclusion over a Gateway resource lock: POSIX flock on the descriptor, Windows a machine-unique pipe name derived from the lock path (process death releases either). */
-interface KernelLease { readonly release: () => Promise<void> }
-
-/** Pipe names must be unique per lock path without leaking host layout into the shared namespace. */
-function kernelPipeName(lockPath: string): string {
-  return `\\\\.\\pipe\\dsh-gw-owner-${createHash('sha256').update(lockPath).digest('hex')}`
-}
-
-/**
- * Acquire kernel exclusion over the lock file or throw on contention (EAGAIN/EWOULDBLOCK on POSIX, EADDRINUSE on win32).
- * @param fd - descriptor whose flock carries the lease on POSIX; unused on win32.
- * @param lockPath - durable lock path hashed into the win32 pipe name.
- * @returns a release for the win32 pipe server; the POSIX release is descriptor-close owned by the caller.
- */
-async function kernelLease(fd: number, lockPath: string): Promise<KernelLease> {
-  if (process.platform !== 'win32') { await tryLockExclusive(fd); return { release: () => Promise.resolve() } }
-  const server = createServer()
-  try {
-    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(kernelPipeName(lockPath), resolve) })
-  } catch (error) {
-    await new Promise(resolve => server.close(resolve))
-    throw error
-  }
-  return { release: () => new Promise(resolve => server.close(() => resolve())) }
 }
 
 async function sameInode(handle: FileHandle, directory: string, ownerId: GatewayResourceOwnerId, witness: GatewayResourceLock): Promise<boolean> {

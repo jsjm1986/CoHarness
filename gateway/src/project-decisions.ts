@@ -106,7 +106,16 @@ const invalid = () => new ProjectDecisionError(400, 'project-decision/invalid')
 const conflict = () => new ProjectDecisionError(409, 'project-decision/conflict')
 const denied = () => new ProjectDecisionError(403, 'project-decision/forbidden')
 const missing = () => new ProjectDecisionError(404, 'project-decision/not-found')
-const opening = z.strictObject({ decisionId: id, callId: id, questions, scopeId: id.optional() })
+// Presentation is separate from the exact questions checked against the logged tool call.
+const opening = z.strictObject({
+  decisionId: id, callId: id, questions, scopeId: id.optional(),
+  choices: z.strictObject({
+    kind: id, questionId: id,
+    options: z.array(z.strictObject({
+      label: z.string().min(1), name: id, id, scope: id, description: z.strictObject({ en: id, zh: id }),
+    })),
+  }).optional(),
+})
 const reply = z.object({
   id,
   source: z.object({

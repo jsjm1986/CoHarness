@@ -8,7 +8,7 @@
 
 ## 问题选项
 
-`AskUserQuestionOption` 包含一个可供选择的选项。`label` 是面向用户的选项文字，同时也是面向模型的选中值；`description` 是可选的 UI 帮助文本。
+`AskUserQuestionOption.label` 标识选中的答案。界面可在旁边显示 `description`。如果原始标签附带多语言说明 `displayDescription`，则优先显示这份说明。切换语言不会改变提交给调用方的值。
 
 ```ts type-equiv
 /** One selectable answer offered to the user. */
@@ -17,6 +17,8 @@ interface AskUserQuestionOption {
   label: string
   /** Optional extra context rendered by capable UIs. */
   description?: string
+  /** Localized supporting text for a literal choice. It never forms part of the submitted label. */
+  displayDescription?: { en: string; [locale: string]: string }
 }
 ```
 
@@ -74,6 +76,8 @@ interface AskUserQuestionItem {
   id: string
   /** The question to display. */
   question: string
+  /** Localized heading for a blocking choice with a verbatim preview. Answer labels stay unchanged. */
+  displayQuestion?: { en: string; [locale: string]: string }
   /** Optional supporting detail rendered with the question but kept out of option labels. */
   detail?: string
   /** Optional short heading/group label. */
@@ -209,7 +213,7 @@ Host 重启后，Session 重开时 Remote 层会恢复根 agent。之后的迟�
 
 ## 共享项目提问
 
-标准项目的根会话以 `project-question/opened` 记录业务问题。`ProjectDecisionId` 在重启前后标识同一道问题。`ProjectQuestionWork` 将声明与已采纳的用户消息及其后续轮次关联。循环领取普通收件箱消息前，提问服务会查询此投影。发布与恢复行为见[项目提问插件](../../packages/interaction/project-questions-gateway/README.zh.md)。
+标准项目的根会话以 `project-question/opened` 记录业务问题。`ProjectDecisionId` 在重启前后标识同一道问题。`ProjectQuestionWork` 将声明与已采纳的用户消息及其后续轮次关联。循环领取普通收件箱消息前，提问服务会查询此投影。发布与恢复行为见[项目提问插件](../../packages/interaction/project-questions-gateway/README.zh.md)。可选的 `ProjectQuestionChoices` 列表把原答复文字与候选名称、编号及双语说明对应起来。使用所选条目前，提供方重新核验当前权限。
 
 ## 错误
 
@@ -374,6 +378,25 @@ The current project's authenticated execution watch connected or reported a chan
  */
 'project-questions/changed'(): void
 ```
+
+Source: [`packages/interaction/user-questions/src/types.ts`](../../packages/interaction/user-questions/src/types.ts)
+
+<a id="project-questionschoices--bail"></a>
+
+#### `project-questions/choices` — bail
+
+Bind displayed choices to a catalog already authorized for this instruction.
+
+```ts cordis-catalog
+/**
+ * Bind displayed choices to a catalog already authorized for this instruction.
+ * @param request - owning Agent and original logged questions, which remain unchanged.
+ * @mode bail
+ */
+'project-questions/choices'( this: Scoped<Agent>, request: { agent: Agent; questions: readonly AskUserQuestionItem[] }, ): ProjectQuestionChoices | undefined
+```
+
+Types: [Agent](core.zh.md) · [Scoped](scope.zh.md)
 
 Source: [`packages/interaction/user-questions/src/types.ts`](../../packages/interaction/user-questions/src/types.ts)
 

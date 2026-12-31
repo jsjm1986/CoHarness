@@ -27,6 +27,9 @@ kind: "package-group"
 | 包 | 职责 | ctx 键 |
 |---|---|---|
 | [`browser-use`](browser-use/README.zh.md) | 独占具名 提供方 注册 | `ctx.browserUse` |
+| [`browser-profile`](browser-profile/README.zh.md) | 受管浏览器身份能力接缝（共享登录、独占租约与人机交接） | `ctx.browserProfiles` |
+| [`browser-profile-gateway`](browser-profile-gateway/README.zh.md) | `ctx.browserProfiles` 的 Gateway 回环提供方 | `ctx.browserProfiles` |
+| [`tool-browser-profile`](tool-browser-profile/README.zh.md) | 基于 `ctx.browserProfiles` 的 `browser_profile_*` 模型工具 | — |
 
 <a id="related-documentation"></a>
 ## 相关文档
