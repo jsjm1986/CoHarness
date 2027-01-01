@@ -20,6 +20,9 @@ it.skipIf(databaseUrl===undefined)('preserves governance identities and exact qu
   try{
     await runMigrations(pool,resolve(import.meta.dirname,'../deploy/postgres/migrations'))
     const f=await disasterRecoveryFixture(pool,roots),root=await realpath(roots[0]!),directory=join(root,'payload'),keys=join(root,'name-keys.json')
+    await pool.query('UPDATE harness.instances SET plugin_start_guard=$3 WHERE organization_id=$1 AND runtime_id=$2',
+      [f.org, f.runtimeId, { phase: 'paused', reason: 'readiness-timeout', id: randomUUID(), source: 'host', revision: '1',
+        before: 'b'.repeat(64), after: 'a'.repeat(64) }])
     await pool.query('UPDATE harness.deployment_topology SET revision=1 WHERE organization_id=$1',[f.org])
     await mkdir(directory,{mode:0o700})
     const account=(await pool.query('SELECT id FROM harness.users WHERE organization_id=$1 AND public_id=$2',[f.org,f.adminId])).rows[0].id
@@ -50,6 +53,7 @@ it.skipIf(databaseUrl===undefined)('preserves governance identities and exact qu
     expect(records.find(row=>row.table==='user_quotas')!.row.token_limit).toBe('9007199254740997')
     expect(records.find(row=>row.table==='instances')!.row.runtime_id).toBe(f.runtimeId)
     const text=await readFile(join(directory,'governance-rebuild.jsonl'),'utf8')
+    expect(text).not.toContain('plugin_start_guard')
     expect(text).not.toContain(marker)
     expect(text).not.toContain('credential_hash');expect(text).not.toContain('home_path');expect(text).not.toContain('base_url')
     expect(JSON.stringify(restored.manifest)).not.toContain(original.keys.primary)

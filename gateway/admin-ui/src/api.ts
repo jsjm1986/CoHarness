@@ -1563,10 +1563,14 @@ export interface PluginInventoryPlugin {
 }
 /** The composition one runtime last reported. */
 export interface PluginInventoryReport { bundles: PluginInventoryBundle[]; plugins: PluginInventoryPlugin[] }
+/** Identifies the exact plugin selection reviewed for the next start. */
+export type PluginRetryId = import('../../src/plugin-diagnostics.ts').PluginSelectionId
 /** One space's inventory row as the cross-space list returns it. */
 export interface PluginInventorySpaceRow {
   /** Absent on nodes that still serve the original inventory. */
   diagnosis?: import('../../src/plugin-diagnostics.ts').PluginDiagnosis
+  /** Present only for a stopped Runtime awaiting administrator review. */
+  retry?: PluginRetryId
   target: { kind: 'user' | 'project'; id: number; runtimeId?: import('../../src/runtime-catalog.ts').RuntimeId; label: string; steward: boolean }
   live: boolean
   generation: number | null
@@ -1581,7 +1585,19 @@ export interface PluginInventorySpaceRow {
 export function pluginInventoryList(signal?: AbortSignal): Promise<PluginInventorySpaceRow[]> {
   return request('/admin/api/plugins/inventory', { signal })
 }
-export function pluginManagementSaveState(input: { target: { kind: 'user' | 'project'; id: number; runtimeId?: import('../../src/runtime-catalog.ts').RuntimeId }; revision: string; state: PluginDesiredState | null }, signal?: AbortSignal): Promise<PluginManagementState> {
+
+type PluginStateWrite = { revision: string } & (
+  | { target: PluginManagementTarget['target']; state: PluginDesiredState | null; retry?: never }
+  | { target: PluginManagementTarget['target'] & { runtimeId: RuntimeId }; state: PluginDesiredState; retry: PluginRetryId }
+)
+
+/**
+ * Save startup settings or allow the reviewed selection on the next start. Neither action starts the Runtime.
+ * @param input - the owner, revision and complete selection. A retry also names the exact Runtime and hold.
+ * @param signal - optional request cancellation. An interrupted write needs a fresh inventory check.
+ * @returns the updated settings and observed files.
+ */
+export function pluginManagementSaveState(input: PluginStateWrite, signal?: AbortSignal): Promise<PluginManagementState> {
   return request('/admin/api/plugins/state', { method: 'POST', body: JSON.stringify(input), signal })
 }
 

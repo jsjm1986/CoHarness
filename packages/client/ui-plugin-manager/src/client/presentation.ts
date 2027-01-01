@@ -188,13 +188,19 @@ export function restartText(
 }
 
 /**
- * The sentence one notice shows.
+ * Keep the action outcome visible when the managed plugin selection needs review.
  * @param notice - the last action's outcome.
  * @param t - the manager's translate seat.
- * @returns the sentence.
+ * @returns the localized notice.
  */
 export function noticeText(notice: ManagerNotice, t: Translate): string {
+  const outcome = outcomeText(notice, t)
+  return notice.selectionUnconfirmed ? `${t('selectionUnconfirmed')} ${outcome}` : outcome
+}
+
+function outcomeText(notice: ManagerNotice, t: Translate): string {
   switch (notice.kind) {
+    case 'applied': return t('selectionApplied')
     case 'restart': return restartText('restartNotice', notice.reason, t, notice.warnings)
     case 'overridden': return t('overriddenNotice', { name: notice.packageName })
     case 'cancelled': return t('installCancelled')

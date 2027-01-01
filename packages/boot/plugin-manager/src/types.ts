@@ -8,6 +8,13 @@ import type { PluginEntryId } from '@deepseek-ai/dsh-host-plugin-inventory/types
 /** How deep into the profile a caller's operation reaches. */
 export type PluginManagementCapability = 'read' | 'manage'
 
+/** Identifies one managed switch while the Host holds the profile lock. */
+export type PluginSelectionId = Branded<'PluginSelectionId'>
+
+/** The same edit reports the ordered composition before the write and after activation settles. */
+export type PluginSelectionObservation = { id: PluginSelectionId; state: PluginDesiredState }
+  & ({ step: 'begin'; replacing?: string } | { step: 'finish'; outcome: ChangeResult['application'] })
+
 /**
  * One desired patch row as the state store records it: only rows whose keys
  * stay within id, name, and disabled, so a projection can replace them
@@ -99,6 +106,12 @@ export interface PluginManagementAuthorization {
    * @returns the store's current snapshot.
    */
   readDesiredState?(): Promise<PluginDesiredStateSnapshot>
+  /**
+   * Record a managed switch under the profile lock. Standalone profiles omit this hook.
+   * @param selection - the managed entries and ordered bundles before or after the operation.
+   * @returns once recorded. A rejected begin prevents the edit. A rejected finish adds a review warning.
+   */
+  observeSelection?(selection: PluginSelectionObservation): Promise<void>
   /**
    * Publish the profile's observed composition after a committed change.
    * @param state - the managed rows and bundle selection the profile files now hold.
@@ -264,7 +277,9 @@ export interface ChangeResult {
   target: string
   enabled?: boolean
   error?: ManagementError
-  /** Diagnostics for inactive entries, including any that could not resume before a required restart. */
+  /** Files may have changed without a confirmed startup selection. Check the space before restarting. */
+  selectionUnconfirmed?: true
+  /** Activation diagnostics and warnings about desired-state publication. */
   warnings?: string[]
   packageResult?: PackageResult
   /** The bundle an installation added, once pnpm and the bundle check accepted it. */

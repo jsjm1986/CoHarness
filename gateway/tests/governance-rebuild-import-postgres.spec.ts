@@ -27,9 +27,10 @@ const historicalDigests = new Map<number | 'verification-160', string>([
   ['verification-160', 'c726eea3a97c280d5ebc8b673b9cc04e3ba4732018f89537a22a43e5ef7d6b44'],
   [161, 'c73b3624785439676daf454d0083eb3a2fa7c9cabb19592307d2adfd1ee914f0'],
   [162, '79f5455523d38760044318af6068fface364fd2e45eb2f65f688d266a545a68c'],
+  [176, '54563952dea9ebf8c6e2b4ae095a3fe639642fd80350a958e86c802f33b4e255'],
 ])
 
-it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,'verification-160',161,162,163,164] as const)('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async historyId=>{
+it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,'verification-160',161,162,163,164,176,177] as const)('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async historyId=>{
   const verification=historyId==='verification-160'
   const sourceVersion=verification?160:historyId
   const checksum=verification?VERIFICATION_160.checksum:undefined
@@ -50,6 +51,10 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
     await pool.query(`INSERT INTO harness.user_preferences(organization_id,user_id,thread_messages_enabled,thread_messages_cross_project,thread_messages_collaborators)
       VALUES($1,$2,false,true,true)`,[f.org,member])
     await pool.query(`UPDATE harness.instances SET desired_state='running',observed_state='ready' WHERE runtime_id=$1`,[f.runtimeId])
+    if (sourceVersion === 177) {
+      await pool.query('UPDATE harness.instances SET plugin_start_guard=$2 WHERE runtime_id=$1',
+        [f.runtimeId, { phase: 'pending', id: randomUUID(), source: 'admin', revision: '1', before: null, after: 'a'.repeat(64) }])
+    }
     if(sourceVersion>=161){
       await pool.query(`INSERT INTO harness.user_preferences(organization_id,user_id,locale_preference,coding_view_enabled,coding_view_migrated_at)
         VALUES($1,$2,'zh',false,'2026-12-21T00:00:00Z')`,[f.org,account])
@@ -125,8 +130,8 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
       })
     const credentials=(await target.query<{password_hash:string}>('SELECT password_hash FROM harness.password_credentials WHERE user_id=$1',[account])).rows[0]!
     expect(await verifyPassword(credentials.password_hash,password)).toBe(true)
-    expect((await target.query('SELECT desired_state,observed_state,runtime_token_hash FROM harness.instances WHERE runtime_id=$1',[f.runtimeId])).rows[0])
-      .toMatchObject({desired_state:'stopped',observed_state:'ready',runtime_token_hash:null})
+    expect((await target.query('SELECT desired_state,observed_state,runtime_token_hash,plugin_start_guard FROM harness.instances WHERE runtime_id=$1',[f.runtimeId])).rows[0])
+      .toMatchObject({desired_state:'stopped',observed_state:'ready',runtime_token_hash:null,plugin_start_guard:null})
     expect((await target.query('SELECT harness.node_physically_isolated($1,$2) isolated',[f.org,f.context.nodeId])).rows[0].isolated).toBe(true)
     await expect(target.query(`UPDATE harness.instances SET desired_state='running' WHERE runtime_id=$1`,[f.runtimeId])).rejects.toMatchObject({constraint:'runtime_recovery_review'})
     expect((await target.query('SELECT count(*)::int n FROM harness.auth_sessions')).rows[0].n).toBe(0)

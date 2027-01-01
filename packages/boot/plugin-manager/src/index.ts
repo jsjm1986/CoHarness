@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import type { Entry, EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
@@ -37,7 +38,7 @@ import type {
   BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ManagementError, PackageResult, PluginChange,
   PluginEntryId, PluginInfo, PluginInventoryReport, PluginInspectProblem, PluginInstallCancellation, PluginInstallProgress,
   PluginInstallRequestId, PluginInstallFrame, PluginManagementAccess, PluginManagementCapability, PluginRegistries,
-  PluginSpecInspection, PluginManagementAuthorization, ParsedInstallSpec, Registry,
+  PluginSpecInspection, PluginManagementAuthorization, PluginSelectionId, ParsedInstallSpec, Registry,
   PluginConfigDescription, PluginConfigValue,
 } from './types.ts'
 export type * from './types.ts'
@@ -647,7 +648,8 @@ export class PluginManager extends TypertRemoteService {
       const row = (await this.listPlugins()).find(item => item.entryId === id)
       if (row === undefined) throw new ManagementFailure('unknown-plugin')
       if (row.readOnlyReason !== undefined) throw new ManagementFailure(row.readOnlyReason)
-      await writePluginEnabled(this.profile.patchPath, row.patchId, row.moduleName, enabled)
+      await writePluginEnabled(this.profile.patchPath, row.patchId, row.moduleName, enabled,
+        this.ownerContext.get('pluginManagementAuthorization')?.observeSelection !== undefined)
       Object.assign(result, await this.reload(enabled ? [row.patchId] : []))
       const current = (await this.listPlugins()).find(item => item.entryId === id)
       return current?.enabled !== enabled && this.ownerContext.get('hmr') !== undefined ? 'overridden' : undefined
@@ -712,7 +714,8 @@ export class PluginManager extends TypertRemoteService {
           throw new ManagementFailure('unaddressable')
         }
         const target = source === 'home' ? realpathSync(layers.homePath) : this.profile.patchPath
-        result.changed = await writePluginConfig(target, row.patchId, row.moduleName, config)
+        result.changed = await writePluginConfig(target, row.patchId, row.moduleName, config,
+          this.ownerContext.get('pluginManagementAuthorization')?.observeSelection !== undefined)
         return true
       })
       if (!saved) return 'overridden'
@@ -1286,9 +1289,14 @@ export class PluginManager extends TypertRemoteService {
       await this.authorize()
       this.abort.signal.throwIfAborted()
       const before = this.diskState()
+      const selection = await this.beginSelection()
       const result: ChangeResult = { ...request, changed: false,
         ...this.ownerContext.get('hmr') !== undefined ? { application: 'applied' } : { application: 'restart-required', restartReason: 'no-hmr' } }
       try {
+        if (selection) {
+          await this.authorize()
+          this.abort.signal.throwIfAborted()
+        }
         const outcome = await operation(result)
         if (outcome !== undefined) result.application = outcome
         // A reload that waits for a restart leaves the change saved but not applied.
@@ -1303,6 +1311,7 @@ export class PluginManager extends TypertRemoteService {
       }
       if (result.application !== 'restart-required') delete result.restartReason
       result.changed ||= before !== this.diskState()
+      if (selection) await this.finishSelection(selection, result)
       this.ownerContext.emit('plugin-manager/changed', { reason })
       return result
     }, { waitMs: this.lockWaitMs, signal: this.abort.signal })
@@ -1353,10 +1362,17 @@ export class PluginManager extends TypertRemoteService {
         return
       }
       await withFileLock(join(this.profile.dir, 'package.json'), () => this.configure(async () => {
-        await applyDesiredState(this.profile.dir, this.profile.patchPath, desired)
-        this.stateRevision = outcome.current.revision
-        warn('the newer administrator plugin state was written to the profile files')
+        const selection = await this.beginSelection(outcome.current.revision)
+        let written = false
         try {
+          if (selection) {
+            await this.authorize()
+            this.abort.signal.throwIfAborted()
+          }
+          await applyDesiredState(this.profile.dir, this.profile.patchPath, desired)
+          written = true
+          this.stateRevision = outcome.current.revision
+          warn('the newer administrator plugin state was written to the profile files')
           const { warnings, restartReason } = await this.reload()
           for (const warning of warnings ?? []) warn(warning)
           const restart = this.ownerContext.get('hmr') === undefined ? 'no-hmr' : restartReason
@@ -1370,13 +1386,38 @@ export class PluginManager extends TypertRemoteService {
           result.application = 'failed'
           delete result.restartReason
           result.error = managementError(error)
-          warn(`profile files updated but reload failed: ${messageOf(error)}`)
+          warn(written ? `profile files updated but reload failed: ${messageOf(error)}` : `profile update failed: ${messageOf(error)}`)
+        } finally {
+          if (selection) await this.finishSelection(selection, result)
         }
         this.ownerContext.emit('plugin-manager/changed', { reason: 'desired-state' })
       }), { waitMs: this.lockWaitMs, signal: this.abort.signal })
     } catch (error) {
       if (this.abort.signal.aborted) return
       warn(`desired-state sync failed: ${messageOf(error)}`)
+    }
+  }
+
+  private async beginSelection(replacing?: string) {
+    const policy = this.ownerContext.get('pluginManagementAuthorization')
+    if (!policy?.observeSelection) return
+    const id = brandString<PluginSelectionId>(randomUUID())
+    const state = await readDesiredState(this.profile.dir, this.profile.patchPath)
+    const observe = policy.observeSelection.bind(policy)
+    await observe({ step: 'begin', id, state, ...replacing === undefined ? {} : { replacing } })
+    return { id, observe }
+  }
+
+  private async finishSelection(
+    selection: { id: PluginSelectionId; observe: NonNullable<PluginManagementAuthorization['observeSelection']> },
+    result: ChangeResult,
+  ) {
+    try {
+      const state = await readDesiredState(this.profile.dir, this.profile.patchPath)
+      await selection.observe({ step: 'finish', id: selection.id, state, outcome: result.application })
+    } catch (error) {
+      this.ownerContext.logger.warn('Could not confirm the managed plugin selection', error)
+      result.selectionUnconfirmed = true
     }
   }
 

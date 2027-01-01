@@ -165,6 +165,35 @@ describe('PluginMatrix', () => {
     expect(api.pluginManagementState).toHaveBeenLastCalledWith('user', 7, expect.any(AbortSignal), selected.runtimeId)
   })
 
+  it.each(['unchanged', 'unavailable'] as const)('keeps the draft and asks for review after a 409 with %s revision', async (revision) => {
+    api.pluginManagementState.mockResolvedValueOnce(view())
+    if (revision === 'unchanged') api.pluginManagementState.mockResolvedValueOnce(view())
+    else api.pluginManagementState.mockRejectedValueOnce(new Error('offline'))
+    api.pluginManagementSaveState.mockRejectedValue(new AdminRequestError(409, 'plugin state changed'))
+    render(<Harness kind="user" id={7} target={{ ...stopped, target: selected }} />)
+    fireEvent.click(await screen.findByLabelText('启动时启用 extra'))
+    fireEvent.click(screen.getByRole('button', { name: '保存插件组成' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('空间总览')
+    expect(screen.queryByText(/并发修改/)).toBeNull()
+    expect(screen.getByLabelText('启动时启用 extra')).toHaveProperty('checked', false)
+    expect(api.pluginManagementSaveState).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['applied', 'failed'] as const)('reports an unconfirmed live selection alongside the %s result', async (application) => {
+    const calls = liveRemote([plugin('llm', true)])
+    calls.setPluginEnabled.mockResolvedValueOnce({ ok: true, value: {
+      changed: application === 'applied', application, target: 'llm', stage: 'enable', selectionUnconfirmed: true,
+      ...(application === 'failed' ? { error: { code: 'operation-error', diagnostic: '拒绝本次改动' } } : {}),
+    } })
+    api.pluginManagementState.mockResolvedValue(view())
+    render(<Harness kind="user" id={7} target={running} />)
+    fireEvent.click(await screen.findByLabelText('当前启用 llm'))
+    const notice = await screen.findByRole(application === 'failed' ? 'alert' : 'status')
+    expect(notice.textContent).toContain('空间总览')
+    expect(notice.textContent).toContain(application === 'failed' ? '拒绝本次改动' : '实例已应用改动')
+    expect(notice.textContent).not.toContain('写回插件组成')
+  })
+
   it('clears the saved state', async () => {
     api.pluginManagementState.mockResolvedValue(view())
     api.pluginManagementSaveState.mockResolvedValue(view({ revision: '0', state: null, appliedRevision: '0' }))

@@ -30,6 +30,42 @@ it('preserves comments, expressions, unrelated configuration and the last overri
   expect(await writePluginEnabled(file, 'tool', 'package', true)).toBe(true)
 })
 
+it('keeps projected switches separate when the operator changes the configuration', async () => {
+  const file = await fixture('- id: tool\n  disabled: true\n')
+  await writePluginConfig(file, 'tool', 'package', { service: 'one' }, true)
+  await writePluginEnabled(file, 'tool', 'package', true, true)
+  await writePluginConfig(file, 'tool', 'package', { service: 'two' }, true)
+  expect(loadOptionalPatches('test', file)).toEqual([
+    { id: 'tool', name: 'package', config: { service: 'two' } }, { id: 'tool', disabled: false },
+  ])
+  await writePluginConfig(file, 'tool', 'package', null, true)
+  expect(loadOptionalPatches('test', file)).toEqual([
+    { id: 'tool', disabled: false },
+  ])
+})
+
+it('leaves anchored declarations intact and records a separate managed switch', async () => {
+  const file = await fixture('- &defaults\n  id: tool\n  disabled: true\n')
+  await writePluginEnabled(file, 'tool', 'package', true, true)
+  expect(await readFile(file, 'utf8')).toContain('&defaults')
+  expect(loadOptionalPatches('test', file)).toEqual([
+    { id: 'tool', disabled: true }, { id: 'tool', disabled: false },
+  ])
+  await writePluginEnabled(file, 'tool', 'package', false, true)
+  expect(loadOptionalPatches('test', file)).toEqual([
+    { id: 'tool', disabled: true }, { id: 'tool', disabled: true },
+  ])
+})
+
+it('keeps the name of a configured switch when separating managed enablement', async () => {
+  const file = await fixture('- id: tool\n  name: package\n  config: { feature: enabled }\n')
+  await writePluginEnabled(file, 'tool', 'package', false, true)
+  expect(loadOptionalPatches('test', file)).toEqual([
+    { id: 'tool', name: 'package', config: { feature: 'enabled' } },
+    { id: 'tool', name: 'package', disabled: true },
+  ])
+})
+
 it('creates a missing patch file and appends after insertions', async () => {
   const file = await fixture()
   await writePluginEnabled(file, 'tool', 'package', false)

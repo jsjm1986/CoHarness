@@ -6,7 +6,7 @@ import * as api from '../api.ts'
 import { translatePlugin } from './presentation.ts'
 import { SpacesInventory } from './SpacesInventory.tsx'
 
-vi.mock('../api.ts', () => ({ pluginInventoryList: vi.fn(async () => []), pluginManagementState: vi.fn() }))
+vi.mock('../api.ts', () => ({ pluginInventoryList: vi.fn(async () => []), pluginManagementState: vi.fn(), pluginManagementSaveState: vi.fn() }))
 vi.mock('../language.ts', async importOriginal => ({
   ...(await importOriginal<typeof import('../language.ts')>()),
   adminLanguage: () => 'zh' as const,
@@ -125,6 +125,71 @@ it('reads files only when expanded and keeps a historical failure separate from 
   expect(api.pluginManagementState).toHaveBeenCalledWith('user', 1, expect.any(AbortSignal), runtimeId)
   await user.click(screen.getByText('管理'))
   expect(pick).toHaveBeenCalledWith('user:1', runtimeId)
+})
+
+const desired = { entries: [{ id: 'report', disabled: false }], bundles: [] }
+const held = {
+  ...offline, desired, retry: '0d035b6f-55e8-4908-a49b-52951971a759' as api.PluginRetryId,
+  diagnosis: { ...offline.diagnosis!, protection: { phase: 'paused', reason: 'process-exited' } as const },
+}
+const reviewed = { generation: null, revision: '14', appliedRevision: '13', state: desired, observed: desired }
+const retryButton = { name: 'Allow one retry on next start' }
+
+it('allows a held selection once with the reviewed identity, then refreshes without starting a Host', async () => {
+  const user = userEvent.setup()
+  vi.mocked(api.pluginInventoryList).mockResolvedValueOnce([held])
+    .mockResolvedValueOnce([{ ...offline, diagnosis: { ...offline.diagnosis!, protection: { phase: 'pending' } }, desired }])
+  vi.mocked(api.pluginManagementState).mockResolvedValue(reviewed)
+  vi.mocked(api.pluginManagementSaveState).mockResolvedValue({ ...reviewed, revision: '15' })
+  render(<SpacesInventory t={translatePlugin('en')} onPick={vi.fn()} />)
+  await user.click(await screen.findByText('Startup on hold'))
+  expect(await screen.findByText(/The process exited before it was ready/)).toBeTruthy()
+  await user.click(await screen.findByRole('button', retryButton))
+  expect(api.pluginManagementSaveState).toHaveBeenCalledTimes(1)
+  expect(api.pluginManagementSaveState).toHaveBeenCalledWith({
+    target: { kind: 'user', id: 1, runtimeId }, revision: '14', state: desired, retry: held.retry,
+  })
+  expect(await screen.findByText('Awaiting validation')).toBeTruthy()
+  expect(screen.queryByText('Startup on hold')).toBeNull()
+  expect(screen.queryByRole('button', retryButton)).toBeNull()
+})
+
+it.each([
+  { cause: 'different files', row: held, state: { ...reviewed, observed: { entries: [], bundles: [] } }, message: /Files differ/ },
+  { cause: 'a newer revision', row: held, state: { ...reviewed, revision: '15' }, message: /Status changed during the check/ },
+  { cause: 'an unavailable retry', row: { ...held, retry: undefined }, state: reviewed, message: /Files match/ },
+  { cause: 'a serving Host', row: { ...held, live: true, diagnosis: { ...held.diagnosis, observed: 'ready' as const } },
+    state: { ...reviewed, generation: held.generation }, message: /Files match/ },
+])('withholds the retry action for $cause', async ({ row, state, message }) => {
+  const user = userEvent.setup()
+  vi.mocked(api.pluginInventoryList).mockResolvedValue([row])
+  vi.mocked(api.pluginManagementState).mockResolvedValue(state)
+  render(<SpacesInventory t={translatePlugin('en')} onPick={vi.fn()} />)
+  await user.click(await screen.findByText('Startup on hold'))
+  expect(await screen.findByText(message)).toBeTruthy()
+  if (row.live) expect(screen.getByRole('button', { expanded: true, name: /Startup on hold.*Running/ })).toBeTruthy()
+  expect(screen.queryByRole('button', retryButton)).toBeNull()
+  expect(api.pluginManagementSaveState).not.toHaveBeenCalled()
+})
+
+it('requires a fresh inventory after an unconfirmed retry even when the operator reopens the card', async () => {
+  const user = userEvent.setup()
+  vi.mocked(api.pluginInventoryList).mockResolvedValue([held])
+  vi.mocked(api.pluginManagementState).mockResolvedValue(reviewed)
+  vi.mocked(api.pluginManagementSaveState).mockRejectedValue(new Error('lost response'))
+  render(<SpacesInventory t={translatePlugin('en')} onPick={vi.fn()} />)
+  await user.click(await screen.findByText('Startup on hold'))
+  await user.click(await screen.findByRole('button', retryButton))
+  expect(await screen.findByText(/Retry permission is unconfirmed/)).toBeTruthy()
+  await user.click(screen.getByText('owner'))
+  await user.click(screen.getByText('owner'))
+  expect((await screen.findByRole('button', retryButton)).hasAttribute('disabled')).toBe(true)
+  expect(api.pluginManagementSaveState).toHaveBeenCalledTimes(1)
+  expect(api.pluginInventoryList).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  await user.click(await screen.findByText('Startup on hold'))
+  expect((await screen.findByRole('button', retryButton)).hasAttribute('disabled')).toBe(false)
+  expect(api.pluginManagementSaveState).toHaveBeenCalledTimes(1)
 })
 
 it('opens an exact Steward link without selecting another Runtime and never probes the fixed composition', async () => {

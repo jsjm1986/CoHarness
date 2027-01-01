@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write plugins/dsh-steward-tools/README.md
 document:
-  en: 4cfd3ce3fad35195534ef96d1638cb31a604f3a4
-  zh: a50e07b0313a966476c6fa1fef0d7e1f86bb2b6e
+  en: 7d7e84231d5c54e0dd93dd19108e76fd4f035d18
+  zh: c92824be1108642104a63e06607e9c6a7314a46b
 /deepseek-ai-dsh-steward-tools:
   en: 060c526555f4f84f
   zh: d9154403706d9929
 /deepseek-ai-dsh-steward-tools/read-only-diagnostics:
-  en: bfb4aa1f03edf444
-  zh: 59cd7140320a949a
+  en: 8a7deb72aeed68c5
+  zh: 540b976f13a6d8e7
 /deepseek-ai-dsh-steward-tools/audited-sql:
   en: ff25e7a7be0066e9
   zh: b621c4d873308f64

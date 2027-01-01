@@ -231,6 +231,7 @@ export interface GatewayDeps {
   pluginManagement?: Pick<import('./plugin-management.ts').GatewayPluginManagement, 'target' | 'invoke' | 'state' | 'saveState' | 'overview' | 'inventory'>
   /** Optional durable plugin desired-state store backing spawn projection and runtime write-back. */
   pluginState?: Pick<import('./plugin-state.ts').PostgresPluginState, 'get' | 'set' | 'readForSubject' | 'publishForSubject' | 'projection' | 'markApplied' | 'applied' | 'observed' | 'project' | 'list'>
+    & Partial<Pick<import('./plugin-state.ts').PostgresPluginState, 'verifyProfileForSubject' | 'observeSelection'>>
   /** Optional durable plugin inventory store backing runtime reports and the administrator overview. */
   pluginInventory?: Pick<import('./plugin-inventory.ts').PostgresPluginInventory, 'report' | 'list'>
   terminalManagement?: Pick<import('./terminal-management.ts').GatewayTerminalManagement, 'list' | 'close'>
@@ -467,6 +468,7 @@ function runtimeStartProblem(error: unknown): { status: number; reason: RuntimeS
   }
   if (error instanceof RuntimeAccountError) return { status: error.status, reason: 'account', retryable: false }
   if (error instanceof BodyTooLargeError || error instanceof InvalidRuntimeTargetError) return { status: error instanceof BodyTooLargeError ? 413 : 400, reason: 'invalid', retryable: false }
+  if (error instanceof RuntimeStartBlockedError && error.reason === 'plugin-review') return { status: 503, reason: 'plugin-review', retryable: false }
   if (error instanceof RuntimeStartBlockedError) return { status: error.code === 'INSTANCE_STOPPED' ? 409 : 503, reason: 'changed', retryable: false }
   if (error instanceof CollaborationDeniedError) return { status: error.code === 'conversation-not-found' ? 404 : 403, reason: 'denied', retryable: false }
   if (error instanceof RuntimeCatalogError || error instanceof NodeAccessError || error instanceof NodeServiceError

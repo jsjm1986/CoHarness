@@ -72,8 +72,9 @@ function requireAsset(directory: string, suffix: string, failures: string[]): vo
 
 /** Verify migration inputs, platform payloads and local Gateway links without running a build.
  * @param root - absolute directory of the built checkout or installed release.
+ * @param stage - a fresh build must supply every input before it can record the fingerprint.
  */
-function verifyArtifacts(root: string): void {
+function verifyArtifacts(root: string, stage: 'before-stamp' | 'complete'): void {
   const failures: string[] = []
   const inputs = readMigrationSources(root)
   verifiedSourceProof(inputs)
@@ -84,7 +85,10 @@ function verifyArtifacts(root: string): void {
     !/^[A-Za-z0-9_-][A-Za-z0-9_./-]*$/u.test(path) || path.split('/').some(segment => segment === '..' || segment === '.' || segment === ''))) {
     throw new Error('build-production: invalid Gateway release manifest')
   }
-  for (const path of paths) requireFile(resolve(root, path), failures)
+  for (const path of paths) {
+    if (stage === 'before-stamp' && path === 'gateway/lib/runtime-dependencies.json') continue
+    requireFile(resolve(root, path), failures)
+  }
   if (process.platform === 'linux') {
     for (const executable of linuxExecutables) {
       const path = resolve(root, executable)
@@ -106,8 +110,17 @@ function verifyArtifacts(root: string): void {
 
 /** @param root - installed platform payload. Compiler evidence must be verified by the archive reader. */
 export function verifyProductionPayload(root: string): void {
-  verifyArtifacts(root)
+  verifyArtifacts(root, 'complete')
   verifyReleaseRuntimeDigest(root)
+}
+
+/** Record the Runtime built for this platform before checking the complete release manifest.
+ * @param root - checkout with verified compiler outputs and unchanged migration inputs.
+ */
+export function finalizeProductionBuild(root: string): void {
+  verifyArtifacts(root, 'before-stamp')
+  writeReleaseRuntimeDigest(root)
+  verifyProductionPayload(root)
 }
 
 function build(root: string): void {
@@ -155,12 +168,11 @@ if (import.meta.main) {
   const ref = process.env.COHARNESS_TAG === undefined ? undefined : 'HEAD'
   const original = productionMigrations(root, ref)
   if (!verifyOnly) build(root)
-  verifyArtifacts(root)
   assertCompleteCompilerOutputs(root, checkoutTrackedFiles(root))
   if (productionMigrations(root, ref).inputsSha256 !== original.inputsSha256) {
     throw new Error('Migration inputs changed during production verification')
   }
-  if (verifyOnly) verifyReleaseRuntimeDigest(root)
-  else writeReleaseRuntimeDigest(root)
+  if (verifyOnly) verifyProductionPayload(root)
+  else finalizeProductionBuild(root)
   console.log('build-production: verified Harness, Web, Gateway, Admin UI, and plugin payloads')
 }

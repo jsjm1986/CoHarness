@@ -202,7 +202,7 @@ interface RuntimeApiDependencies {
   /** Additional project-specific qualifications for cross-host tool calls. */
   verification?: VerificationAccess
   /** Optional durable plugin desired-state store; absent in compositions without PostgreSQL. */
-  pluginState?: Pick<import('./plugin-state.ts').PostgresPluginState, 'readForSubject' | 'publishForSubject'> & Partial<Pick<import('./plugin-state.ts').PostgresPluginState,'verifyProfileForSubject'>>
+  pluginState?: Pick<import('./plugin-state.ts').PostgresPluginState, 'readForSubject' | 'publishForSubject'> & Partial<Pick<import('./plugin-state.ts').PostgresPluginState,'verifyProfileForSubject' | 'observeSelection'>>
   /** Optional durable plugin inventory store; absent in compositions without PostgreSQL. */
   pluginInventory?: Pick<import('./plugin-inventory.ts').PostgresPluginInventory, 'report'>
   /** Recovery configuration is checked again before managed plugin recomposition. */
@@ -1317,6 +1317,13 @@ export function createRuntimeApiHandler(
         }
         const payload = record(JSON.parse(body))
         if (payload === undefined) throw new PluginStateError(400, 'invalid plugin state report')
+        if ('selection' in payload) {
+          if (Object.keys(payload).length !== 1) throw new PluginStateError(400, 'Invalid plugin selection report')
+          if (!deps.pluginState.observeSelection) throw new PluginStateError(409, 'Plugin startup protection is unavailable')
+          await deps.pluginState.observeSelection(subject, payload.selection)
+          reply(200, { recorded: true })
+          return true
+        }
         const outcome = await deps.pluginState.publishForSubject(subject, payload.state, payload.baseRevision)
         if (outcome.status === 'conflict') reply(409, outcome.current)
         else reply(200, { revision: outcome.revision })

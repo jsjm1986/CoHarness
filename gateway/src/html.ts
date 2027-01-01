@@ -49,6 +49,7 @@ const GATE_COPY = {
     startFailureAccount: '此电脑的运行账号尚未就绪，请联系管理员检查配置',
     startFailureDenied: '您当前没有此工作环境的使用权限，请联系管理员',
     startFailureUnavailable: '当前电脑或工作环境暂时不可用，请稍后重试或联系管理员',
+    startFailurePluginReview: '启动已暂停，请联系管理员检查此空间的插件设置',
     startFailureChanged: '此工作环境的状态已变化，请返回空间列表检查后再试',
     startFailureInvalid: '启动信息无效，请返回空间列表重新选择工作环境',
     startFailureUnknown: '启动未能完成，请返回空间列表检查状态或联系管理员',
@@ -85,6 +86,7 @@ const GATE_COPY = {
     startFailureAccount: 'The runtime account on this computer is not ready. Ask an administrator to check its configuration.',
     startFailureDenied: 'You do not currently have access to this environment. Contact an administrator.',
     startFailureUnavailable: 'This computer or environment is temporarily unavailable. Try later or contact an administrator.',
+    startFailurePluginReview: 'Startup is paused. Ask an administrator to check the plugin settings for this space.',
     startFailureChanged: 'The environment state has changed. Check it in the space list before trying again.',
     startFailureInvalid: 'The startup information is invalid. Choose the environment again from the space list.',
     startFailureUnknown: 'Startup did not complete. Check its state in the space list or contact an administrator.',
@@ -337,7 +339,7 @@ ${target.kind === 'project' ? `<input type="hidden" name="projectId" value="${es
 }
 
 /** Safe browser copy for a failed or incomplete workbench start. */
-export type RuntimeStartFailureReason = 'busy' | 'account' | 'denied' | 'unavailable' | 'changed' | 'invalid' | 'unknown' | 'pending'
+export type RuntimeStartFailureReason = 'plugin-review' | 'busy' | 'account' | 'denied' | 'unavailable' | 'changed' | 'invalid' | 'unknown' | 'pending'
 
 /** Original validated form selection; its action retains the tab's explicit Runtime query. */
 export type RuntimeStartRetry = { action: string } & ({ kind: 'personal' } | { kind: 'project'; projectId: number })
@@ -352,7 +354,7 @@ export type RuntimeStartRetry = { action: string } & ({ kind: 'personal' } | { k
 export function runtimeStartFailurePage(reason: RuntimeStartFailureReason, retry: RuntimeStartRetry | null, language: GatePageLanguage = 'zh'): string {
   const t = gateCopy(language)
   const messages: Record<RuntimeStartFailureReason, GateCopyKey> = {
-    busy: 'startFailureBusy', account: 'startFailureAccount', denied: 'startFailureDenied',
+    'plugin-review': 'startFailurePluginReview', busy: 'startFailureBusy', account: 'startFailureAccount', denied: 'startFailureDenied',
     unavailable: 'startFailureUnavailable', changed: 'startFailureChanged', invalid: 'startFailureInvalid', unknown: 'startFailureUnknown', pending: 'startFailurePending',
   }
   const form = retry === null ? '' : `<form method="post" action="${escapeHtml(retry.action)}">

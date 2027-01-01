@@ -712,6 +712,7 @@ describe('gateway server', () => {
   it.each([
     ['account', () => new RuntimeAccountError('harness-unprovisioned', 'missing', { cause: new Error('/private/startup-secret') }), 409, '运行账号尚未就绪'],
     ['blocked', () => new RuntimeStartBlockedError('unavailable', '/private/startup-secret'), 503, '工作环境的状态已变化'],
+    ['plugin review', () => new RuntimeStartBlockedError('plugin-review', '/private/startup-secret'), 503, '请联系管理员检查此空间的插件设置'],
     ['unknown', () => new Error('/private/startup-secret'), 500, '启动未能完成'],
   ] as const)('renders a safe %s HTML startup failure and retains its server diagnostic', async (_reason, failure, status, copy) => {
     const { base, deps } = await setup()

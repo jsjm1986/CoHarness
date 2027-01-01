@@ -1,3 +1,5 @@
+import { startSelection, type PendingSelection, type PluginSelectionId } from '../plugin-start-guard.ts'
+import type { SelectionFailure } from '../instances.ts'
 import type { NodeProjectFiles } from '../node-content-files.ts'
 import {getProjectContentBinding,NodeContentUnavailable} from '../node-content-store.ts'
 import { RuntimeStartBlockedError, RuntimeAssignmentMissingError, RuntimeGenerationConflictError, type InstanceRepository, type RuntimeInstanceSnapshot, type RuntimeStartEligibility, type RuntimeTarget, type RuntimeStartIntent, type RuntimeStopReason,
@@ -403,7 +405,7 @@ export class PostgresInstanceRepository implements InstanceRepository {
     return result.rowCount === 1
   }
 
-  async beginStart(target: RuntimeTarget, at: number, runtimeTokenHash: Buffer, intent: RuntimeStartIntent = 'passive', administratorUserId?: number, recordActivity = true, launchStamp?: string, bootId?: string | null): Promise<number> {
+  async beginStart(target: RuntimeTarget, at: number, runtimeTokenHash: Buffer, intent: RuntimeStartIntent = 'passive', administratorUserId?: number, recordActivity = true, launchStamp?: string, bootId?: string | null, selectionId?: PluginSelectionId): Promise<number> {
     const activeOwner = activeOwnerPredicate(target)
     const claim = (database: Queryable) => database.query<{ generation: string }>(`UPDATE harness.instances i
       SET desired_state='running',observed_state='starting',stop_reason=NULL,allocation_state='not-started',
@@ -416,12 +418,14 @@ export class PostgresInstanceRepository implements InstanceRepository {
         AND i.assigned_node_id=$2 AND owner.public_id=$3 AND ${activeOwner} AND ${runtimeAddress(target, 7)}
         AND harness.node_execution_available(i.organization_id,i.assigned_node_id)
         AND i.observed_state='stopped' AND i.provisioning_state='ready'
+        AND ((i.plugin_start_guard IS NULL AND $11::text IS NULL)
+          OR (i.plugin_start_guard->>'phase'='pending' AND i.plugin_start_guard->>'id'=$11))
         AND ($8 OR i.stop_reason IN ('shutdown','failed'))
         AND NOT EXISTS(SELECT 1 FROM harness.runtime_destructive_operations operation
           WHERE operation.organization_id=i.organization_id AND operation.runtime_id=i.runtime_id)
         AND ($6='explicit' OR (i.stop_reason IS DISTINCT FROM 'manual' AND ($6<>'webhook' OR i.stop_reason='idle')))
       RETURNING i.generation::text`,
-    [this.context.organizationId, this.context.nodeId, target.id, at, runtimeTokenHash, intent, target.runtimeId ?? null, recordActivity, launchStamp ?? null, bootId ?? null])
+    [this.context.organizationId, this.context.nodeId, target.id, at, runtimeTokenHash, intent, target.runtimeId ?? null, recordActivity, launchStamp ?? null, bootId ?? null, selectionId ?? null])
     const result = await (administratorUserId === undefined ? claim(this.context.pool)
       : this.withAdministrator(administratorUserId, claim)).catch((error: unknown) => {
       if (error instanceof Error && 'constraint' in error && error.constraint === 'runtime_recovery_review')
@@ -450,7 +454,8 @@ export class PostgresInstanceRepository implements InstanceRepository {
       observed_state: string
       generation: string
       launch_stamp: string | null
-    }>(`SELECT i.stop_reason,i.port,i.observed_state,i.generation::text,i.launch_stamp,
+      plugin_start_guard: unknown
+    }>(`SELECT i.stop_reason,i.port,i.observed_state,i.generation::text,i.launch_stamp,i.plugin_start_guard,
         ${target.kind === 'project' ? "owner.kind='steward'" : 'false'} steward
       FROM harness.instances i ${owner.join}
       WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND ${owner.predicate} AND ${activeOwnerPredicate(target)}
@@ -463,11 +468,56 @@ export class PostgresInstanceRepository implements InstanceRepository {
     return row === undefined ? null : {
       ...row.steward && { steward: true },
       stopReason: row.stop_reason,
+      selection: startSelection(row.plugin_start_guard),
       port: row.port,
       state: row.observed_state,
       generation: Number(row.generation),
       launchStamp: row.launch_stamp,
     }
+  }
+
+  async markPluginAttempt(target: RuntimeTarget, generation: number, selectionId: PluginSelectionId): Promise<void> {
+    const result = await this.context.pool.query(`UPDATE harness.instances i SET
+      plugin_start_guard=i.plugin_start_guard || '{"phase":"testing"}'::jsonb
+      FROM harness.${target.kind === 'user' ? 'users' : 'projects'} owner
+      WHERE owner.id=${target.kind === 'user' ? 'i.user_id' : 'i.project_id'}
+        AND owner.organization_id=i.organization_id AND i.organization_id=$1
+        AND i.assigned_node_id=$2 AND owner.public_id=$3 AND i.generation=$4
+        AND i.desired_state='running' AND i.observed_state='starting' AND i.stop_reason IS NULL AND ${runtimeAddress(target, 5)}
+        AND ${activeOwnerPredicate(target)}
+        AND harness.runtime_node_execution_allowed(i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch)
+        AND i.plugin_start_guard->>'phase'='pending' AND i.plugin_start_guard->>'id'=$6`,
+    [this.context.organizationId, this.context.nodeId, target.id, generation, target.runtimeId ?? null, selectionId])
+    if (result.rowCount !== 1) throw new RuntimeStartBlockedError('unavailable')
+  }
+
+  async finishPluginAttempt(target: RuntimeTarget, generation: number, selectionId: PluginSelectionId): Promise<void> {
+    const result = await this.context.pool.query(`UPDATE harness.instances i SET plugin_start_guard=NULL
+      FROM harness.${target.kind === 'user' ? 'users' : 'projects'} owner
+      WHERE owner.id=${target.kind === 'user' ? 'i.user_id' : 'i.project_id'}
+        AND owner.organization_id=i.organization_id AND i.organization_id=$1
+        AND i.assigned_node_id=$2 AND owner.public_id=$3 AND i.generation=$4 AND i.observed_generation=$4
+        AND i.desired_state='running' AND i.observed_state='ready' AND i.stop_reason IS NULL AND ${runtimeAddress(target, 5)}
+        AND ${activeOwnerPredicate(target)}
+        AND harness.runtime_node_execution_allowed(i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch)
+        AND i.plugin_start_guard->>'phase'='testing' AND i.plugin_start_guard->>'id'=$6`,
+    [this.context.organizationId, this.context.nodeId, target.id, generation, target.runtimeId ?? null, selectionId])
+    if (result.rowCount !== 1) throw new RuntimeStartBlockedError('unavailable')
+  }
+
+  async retainPluginAttempt(target: RuntimeTarget, generation: number, selection: PendingSelection, failure?: SelectionFailure): Promise<void> {
+    // Preserve failure evidence independently of the stop request that ultimately confirms exit.
+    const interruptedBy = failure === 'ignore' ? undefined
+      : failure === 'process-exited' || failure === 'readiness-timeout' ? failure : 'interrupted'
+    await this.context.pool.query(`UPDATE harness.instances i SET plugin_start_guard=$6::jsonb
+      FROM harness.${target.kind === 'user' ? 'users' : 'projects'} owner
+      WHERE owner.id=${target.kind === 'user' ? 'i.user_id' : 'i.project_id'}
+        AND owner.organization_id=i.organization_id AND i.organization_id=$1
+        AND i.assigned_node_id=$2 AND owner.public_id=$3 AND i.generation=$4 AND ${runtimeAddress(target, 5)}
+        AND ((i.observed_generation=$4 AND i.observed_state IN ('ready','stopping') AND i.plugin_start_guard IS NULL)
+          OR (i.observed_state IN ('starting','ready','stopping') AND i.plugin_start_guard->>'phase'='testing'
+             AND i.plugin_start_guard->>'id'=$6::jsonb->>'id' AND NOT (i.plugin_start_guard ? 'interruptedBy')))`,
+    [this.context.organizationId, this.context.nodeId, target.id, generation, target.runtimeId ?? null, { ...selection, phase: 'testing', interruptedBy }])
   }
 
   async markReady(target: RuntimeTarget, generation: number): Promise<void> {
@@ -477,7 +527,8 @@ export class PostgresInstanceRepository implements InstanceRepository {
       WHERE owner.id=${target.kind === 'user' ? 'i.user_id' : 'i.project_id'}
         AND owner.organization_id=i.organization_id AND i.organization_id=$1
         AND i.assigned_node_id=$2 AND owner.public_id=$3 AND i.generation=$4
-        AND i.desired_state='running' AND i.observed_state='starting' AND i.stop_reason IS NULL AND ${runtimeAddress(target, 5)}`,
+        AND i.desired_state='running' AND i.observed_state='starting' AND i.stop_reason IS NULL AND ${runtimeAddress(target, 5)}
+        AND (i.plugin_start_guard IS NULL OR i.plugin_start_guard->>'phase'='testing')`,
     [this.context.organizationId, this.context.nodeId, target.id, generation, target.runtimeId ?? null])
     if (result.rowCount !== 1) throw new Error(`stale instance generation for ${target.kind} ${String(target.id)}`)
   }
@@ -521,6 +572,7 @@ export class PostgresInstanceRepository implements InstanceRepository {
       LEFT JOIN harness.projects p ON p.id=i.project_id AND p.organization_id=i.organization_id
       WHERE i.organization_id=$1 AND i.assigned_node_id=$2 AND i.provisioning_state='ready'
         AND ((i.observed_state='stopped' AND i.stop_reason IN ('shutdown','failed')
+          AND (i.plugin_start_guard IS NULL OR i.plugin_start_guard->>'phase'='pending')
           AND (i.desired_state='running' OR i.last_activity_at > to_timestamp($3/1000.0)))
           OR (${expiredReadyBinding}))
       ORDER BY i.last_activity_at DESC`, [this.context.organizationId, this.context.nodeId, activityCutoff])
@@ -653,8 +705,26 @@ export class PostgresInstanceRepository implements InstanceRepository {
     if (kind.rows[0]?.kind === 'steward') throw new CollaborationDeniedError('steward-reserved')
   }
 
-  async markStopped(target: RuntimeTarget, generation: number, reason?: RuntimeStopReason): Promise<boolean> {
+  async markStopped(target: RuntimeTarget, generation: number, reason?: RuntimeStopReason, failure?: SelectionFailure,
+    released?: PendingSelection): Promise<boolean> {
     const result = await this.context.pool.query(`UPDATE harness.instances i SET observed_state='stopped',
+      plugin_start_guard=CASE
+        WHEN i.plugin_start_guard IS NULL AND $8::jsonb IS NOT NULL AND i.observed_state='stopping'
+            AND i.observed_generation=i.generation THEN
+          CASE WHEN i.stop_reason IN ('failed','shutdown') AND $7::text IS DISTINCT FROM 'ignore'
+            THEN $8::jsonb || jsonb_build_object('phase','paused','reason',coalesce($7,'interrupted'))
+            ELSE $8::jsonb END
+        WHEN i.plugin_start_guard->>'phase'='pending' AND $7::text='profile-changed'
+          THEN i.plugin_start_guard || '{"phase":"paused","reason":"profile-changed"}'::jsonb
+        WHEN i.plugin_start_guard->>'phase'='testing' THEN
+          CASE WHEN i.plugin_start_guard ? 'interruptedBy'
+            THEN (i.plugin_start_guard - 'interruptedBy')
+              || jsonb_build_object('phase','paused','reason',i.plugin_start_guard->>'interruptedBy')
+          WHEN (COALESCE($5,i.stop_reason)='failed' OR (COALESCE($5,i.stop_reason)='shutdown' AND $8::jsonb IS NOT NULL))
+              AND COALESCE(i.stop_reason,'') NOT IN ('manual','idle','access-change') AND $7 IS DISTINCT FROM 'ignore'
+            THEN i.plugin_start_guard || jsonb_build_object('phase','paused','reason',coalesce($7,'interrupted'))
+            ELSE i.plugin_start_guard || '{"phase":"pending"}'::jsonb END
+        ELSE i.plugin_start_guard END,
       desired_state=CASE WHEN COALESCE($5,i.stop_reason) IN ('shutdown','failed') AND COALESCE(i.stop_reason,'') NOT IN ('manual','idle','access-change') THEN i.desired_state ELSE 'stopped' END,
       stop_reason=CASE WHEN i.stop_reason='manual' OR ($5 IN ('shutdown','failed') AND i.stop_reason IN ('idle','access-change')) THEN i.stop_reason ELSE COALESCE($5,i.stop_reason) END,
       last_heartbeat_at=now(),runtime_token_hash=NULL,runtime_token_issued_at=NULL,boot_id=NULL,updated_at=now()
@@ -662,7 +732,7 @@ export class PostgresInstanceRepository implements InstanceRepository {
       WHERE owner.id=${target.kind === 'user' ? 'i.user_id' : 'i.project_id'}
         AND owner.organization_id=i.organization_id AND i.organization_id=$1
         AND i.assigned_node_id=$2 AND owner.public_id=$3 AND i.generation=$4 AND ${runtimeAddress(target, 6)}`,
-    [this.context.organizationId, this.context.nodeId, target.id, generation, reason ?? null, target.runtimeId ?? null])
+    [this.context.organizationId, this.context.nodeId, target.id, generation, reason ?? null, target.runtimeId ?? null, failure ?? null, released ?? null])
     if (result.rowCount === 1) this.invalidateRuntimeTokenCache()
     return result.rowCount === 1
   }

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-28-plugin-start-guard.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-28-plugin-start-guard.md
+document:
+  en: c24968b96f1f517becf0011bfdf15291d718e09c
+  zh: 51375778f54e7a80aa787fc5fa15ef555830bad9
+/agent-note-holding-a-changed-plugin-selection-after-an-uncertain-start:
+  en: 9a744134d94ff604
+  zh: 82ce08ff91a7de81
+/agent-note-holding-a-changed-plugin-selection-after-an-uncertain-start/problem:
+  en: a15806cc9bb749f0
+  zh: 739e88a0b4b40c1a
+/agent-note-holding-a-changed-plugin-selection-after-an-uncertain-start/decision:
+  en: 29abbe98273a2e33
+  zh: 3919f6f249165a5b
+/agent-note-holding-a-changed-plugin-selection-after-an-uncertain-start/alternatives-considered:
+  en: e5703c8860da8836
+  zh: 2325140047611304
+/agent-note-holding-a-changed-plugin-selection-after-an-uncertain-start/consequences:
+  en: e4aad0ca9830e069
+  zh: 7ec65a6e61118f95

@@ -15,7 +15,7 @@ import {
   reconcileProfilePatches, OPTIONAL_BUNDLES, PluginPackages, readPluginMeta, getDshRuntimeVersion,
   type ProfileContext, type RuntimeResolution,
 } from '@deepseek-ai/dsh-app-boot'
-import PluginManager, { type Config, type PluginChange, type PluginDesiredState, type PluginInstallFrame, type PluginInstallLogChunk, type PluginInstallProgress, type PluginInstallRequestId, type PluginInventoryReport } from '../src/index.ts'
+import PluginManager, { type Config, type PluginChange, type PluginDesiredState, type PluginInstallFrame, type PluginInstallLogChunk, type PluginInstallProgress, type PluginInstallRequestId, type PluginInventoryReport, type PluginSelectionObservation } from '../src/index.ts'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import type { AgentPresetRegistry } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -1866,6 +1866,96 @@ it('acknowledges a queued install before the writer lock and cancels without spa
   } finally { release.resolve(undefined); await owner; await iterator.return?.() }
 })
 
+it('records the actual switch after a failed reload and refuses edits without a pre-write receipt', async () => {
+  const observations: PluginSelectionObservation[] = []
+  let denied = true
+  const { ctx, manager, dir } = await fixture('live', false, (owner) => {
+    owner.provide('pluginManagementAuthorization', {
+      protectedModules: new Set<string>(), authorize: async () => {},
+      observeSelection: async (observation) => {
+        if (denied) throw new Error('protection unavailable')
+        observations.push(observation)
+      },
+    })
+  }, { authorization: 'required' })
+  await expect(manager.setBundleEnabled('extra', false)).rejects.toThrow('protection unavailable')
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'extra'])
+  denied = false
+  const reload = vi.spyOn(ctx.hmr, 'reconcileProfile').mockRejectedValueOnce(new Error('reload refused'))
+  onTestFinished(() => { reload.mockRestore() })
+  await expect(manager.setBundleEnabled('extra', false)).resolves.toMatchObject({ application: 'failed' })
+  expect(observations[0]?.id).toBeTruthy()
+  expect(observations).toMatchObject([
+    { step: 'begin', state: { bundles: ['core', 'extra'] } },
+    { step: 'finish', id: observations[0]?.id, state: { bundles: ['core'] }, outcome: 'failed' },
+  ])
+  expect(reload).toHaveBeenCalledTimes(1)
+})
+
+it('rechecks authority after recording a selection and closes an unchanged edit on revocation', async () => {
+  const observations: PluginSelectionObservation[] = []
+  const { manager, dir } = await fixture('startup', false, (ctx) => {
+    ctx.provide('pluginManagementAuthorization', {
+      protectedModules: new Set<string>(),
+      authorize: async () => { if (observations.length > 0) throw new Error('role revoked') },
+      observeSelection: async (observation) => { observations.push(observation) },
+    })
+  }, { authorization: 'required' })
+  const before = { entries: [], bundles: ['core', 'extra'] }
+  expect(await manager.setBundleEnabled('extra', false)).toMatchObject({ application: 'failed', changed: false })
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(before.bundles)
+  expect(observations[0]?.id).toBeTypeOf('string')
+  expect(observations).toEqual([
+    { step: 'begin', id: observations[0]!.id, state: before },
+    { step: 'finish', id: observations[0]!.id, state: before, outcome: 'failed' },
+  ])
+})
+
+it('observes an enablement change on a configured row without publishing the configuration', async () => {
+  const observations: PluginSelectionObservation[] = []
+  const { manager, dir } = await fixture('live', false, (ctx) => {
+    ctx.provide('pluginManagementAuthorization', {
+      protectedModules: new Set<string>(), authorize: async () => {},
+      observeSelection: async (observation) => { observations.push(observation) },
+    })
+  }, { authorization: 'required' })
+  const file = join(dir, 'cordis.patch.yml')
+  writeFileSync(file, '- id: managed\n  disabled: true\n  config: { fail: true }\n')
+  const id = (await manager.listPlugins()).find(row => row.patchId === 'managed')!.entryId
+  await expect(manager.setPluginEnabled(id, true)).resolves.toMatchObject({ application: 'failed', changed: true })
+  expect(observations[0]).toMatchObject({ step: 'begin', state: { entries: [] } })
+  expect(observations[1]).toMatchObject({ step: 'finish', outcome: 'failed', state: {
+    entries: [{ id: 'managed', disabled: false }],
+  } })
+  expect(JSON.stringify(observations)).not.toContain('config')
+  expect(readFileSync(file, 'utf8')).toContain('fail: true')
+})
+
+it('reports a saved entry and the need for review when the final selection acknowledgement is lost', async () => {
+  const observations: PluginSelectionObservation[] = []
+  const { manager, dir } = await fixture('startup', false, (ctx) => {
+    ctx.provide('pluginManagementAuthorization', {
+      protectedModules: new Set<string>(), authorize: async () => {},
+      observeSelection: async (observation) => {
+        observations.push(observation)
+        if (observation.step === 'finish') throw new Error('acknowledgement lost')
+      },
+    })
+  }, { authorization: 'required' })
+  const id = (await manager.listPlugins()).find(row => row.patchId === 'managed')!.entryId
+  const result = await manager.setPluginEnabled(id, false)
+  expect(result).toMatchObject({ changed: true, application: 'restart-required', restartReason: 'no-hmr' })
+  expect(result.selectionUnconfirmed).toBe(true)
+  expect(result.warnings ?? []).toEqual([])
+  expect(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8')).toContain('disabled: true')
+  expect(observations[0]?.id).toBeTypeOf('string')
+  expect(observations).toEqual([
+    { step: 'begin', id: observations[0]!.id, state: { entries: [], bundles: ['core', 'extra'] } },
+    { step: 'finish', id: observations[0]!.id, outcome: 'restart-required',
+      state: { entries: [{ id: 'managed', disabled: true }], bundles: ['core', 'extra'] } },
+  ])
+})
+
 it('publishes a committed composition to the deployment state store', async () => {
   let stored = { revision: '3', state: null as PluginDesiredState | null }
   const published: Array<{ state: PluginDesiredState; baseRevision: string }> = []
@@ -1929,6 +2019,7 @@ it('seeds the publish base from the applied marker, not the store head, so a new
 })
 
 it('reports the saved profile separately when a conflict reload fails', async () => {
+  const observations: PluginSelectionObservation[] = []
   const stored = {
     revision: '2',
     state: { entries: [{ id: 'managed', disabled: true }], bundles: ['core'] } satisfies PluginDesiredState,
@@ -1936,6 +2027,7 @@ it('reports the saved profile separately when a conflict reload fails', async ()
   const { manager, dir } = await fixture('live', false, (ctx) => {
     ctx.provide('pluginManagementAuthorization', {
       protectedModules: new Set<string>(), authorize: async () => {},
+      observeSelection: async (observation: PluginSelectionObservation) => { observations.push(observation) },
       readDesiredState: async () => ({ revision: '1', state: null }),
       publishDesiredState: async () => ({ status: 'conflict' as const, current: stored }),
     })
@@ -1944,6 +2036,10 @@ it('reports the saved profile separately when a conflict reload fails', async ()
   reload.mockResolvedValueOnce({ warnings: [] }).mockRejectedValueOnce(new Error('7 entries did not activate'))
   const result = await manager.setBundleEnabled('extra', false)
   expect(reload).toHaveBeenCalledTimes(2)
+  expect(observations.slice(2)).toMatchObject([
+    { step: 'begin', replacing: '2', state: { bundles: ['core'] } },
+    { step: 'finish', id: observations[2]?.id, outcome: 'failed', state: stored.state },
+  ])
   expect(result).toMatchObject({
     changed: true, application: 'failed', error: { code: 'operation-error', diagnostic: '7 entries did not activate' },
   })

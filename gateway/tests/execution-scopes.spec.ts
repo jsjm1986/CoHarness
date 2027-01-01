@@ -142,6 +142,16 @@ describePg('current execution scopes', () => {
     expect(stopped.matches[0].report).toBe('historical')
     expect(stopped.matches[0]).not.toHaveProperty('restartNotice')
     expect(stopped.overview).toMatchObject({ currentReports: 0, pluginIssues: 0, restartNotices: 0 })
+    const holdId = randomUUID()
+    const before = createHash('sha256').update('old selection').digest('hex')
+    const after = createHash('sha256').update('new selection').digest('hex')
+    await pool.query('UPDATE harness.instances SET plugin_start_guard=$3 WHERE organization_id=$1 AND runtime_id=$2',
+      [organizationId, other.runtimeId, { id: holdId, phase: 'paused', source: 'admin', revision: '0',
+        before, after, reason: 'process-exited' }])
+    const held = await (await post(detail)).json()
+    expect(held.protection).toEqual({ phase: 'paused', reason: 'process-exited' })
+    expect(held).not.toHaveProperty('retry')
+    for (const internal of [holdId, before, after]) expect(JSON.stringify(held)).not.toContain(internal)
     state.mockImplementationOnce(async () => {
       await grant(false)
       return { revision: '0', appliedRevision: '0', generation: 1, state: null, observed: null }

@@ -2,7 +2,10 @@
 import { ChevronRight, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { compareProfile, type PluginDiagnosis, type ProfileComparison } from '../../../src/plugin-diagnostics.ts'
-import { pluginInventoryList, pluginManagementState, type PluginInventoryBundle, type PluginInventoryLocalizedText, type PluginInventoryPlugin, type PluginInventorySpaceRow, type PluginDesiredState } from '../api.ts'
+import {
+  pluginInventoryList, pluginManagementSaveState, pluginManagementState, type PluginDesiredState, type PluginInventoryBundle,
+  type PluginInventoryLocalizedText, type PluginInventoryPlugin, type PluginInventorySpaceRow,
+} from '../api.ts'
 import { Button, ErrorBanner, Section, StatusBadge } from '../components/ui.tsx'
 import { adminLanguage } from '../language.ts'
 import { packageText, resolveLocalized, rowText, type Translate } from './presentation.ts'
@@ -98,11 +101,28 @@ const profileLabels = {
   match: 'profileMatch', different: 'profileDifferent',
 } as const
 
-function Diagnosis({ row, diagnosis, t }: {
-  row: PluginInventorySpaceRow; diagnosis: PluginDiagnosis; t: Translate
+const protectionReasons = {
+  'readiness-timeout': 'protectionTimeout', 'process-exited': 'protectionExit', interrupted: 'protectionInterrupted',
+  cancelled: 'protectionHot', failed: 'protectionHot', 'profile-changed': 'protectionFiles',
+} as const
+
+function protectionAdvice(diagnosis: PluginDiagnosis): PluginManagerLocaleKey | undefined {
+  const guard = diagnosis.protection
+  if (!guard) return undefined
+  if (guard.phase === 'pending') return 'protectionPending'
+  if (guard.phase === 'testing') return 'protectionTesting'
+  if (guard.phase === 'editing' && diagnosis.observed === 'ready') return 'protectionEditing'
+  return guard.reason ? protectionReasons[guard.reason] : 'protectionAdvice'
+}
+
+type RetryAction = { disabled: boolean; saving: boolean; submit: () => Promise<void> }
+
+function Diagnosis({ row, diagnosis, t, retry }: {
+  row: PluginInventorySpaceRow; diagnosis: PluginDiagnosis; t: Translate; retry?: RetryAction
 }) {
   const { kind, id, runtimeId, steward } = row.target
   const [comparison, setComparison] = useState<ProfileComparison>()
+  const advice = protectionAdvice(diagnosis)
   const profile = steward ? 'profileFixed' : comparison ? profileLabels[comparison.profile] : 'profileCheck'
   const change = comparison?.switchChange
   useEffect(() => {
@@ -119,7 +139,7 @@ function Diagnosis({ row, diagnosis, t }: {
   const failed = row.inventory?.plugins.filter(entry => entry.fiberPhase === 'failed') ?? []
   const errors = row.inventory?.bundles.filter(bundle => bundle.error) ?? []
   return <div className="spaceDiagnosis">
-    {issue && <strong>{t(issues[issue][1])}</strong>}
+    {advice ? <strong>{t(advice)}</strong> : issue && <strong>{t(issues[issue][1])}</strong>}
     <div className="spaceFacts muted">
       <span>{t('spaceGeneration', { value: String(row.generation) })}</span>
       <span>{t(reportKey[report], { value: String(reportGeneration) })}</span>
@@ -129,13 +149,19 @@ function Diagnosis({ row, diagnosis, t }: {
     {change && <div>{t('switchChange', {
       id: change.id, saved: t(change.savedEnabled ? 'boolOn' : 'boolOff'), file: t(change.fileEnabled ? 'boolOn' : 'boolOff'),
     })}</div>}
+    {retry && comparison?.profile === 'match' && <div>
+      <Button type="button" disabled={retry.disabled} loading={retry.saving} onClick={() => void retry.submit()}>
+        {t('protectionRetry')}
+      </Button>
+    </div>}
     {report === 'current' && failed.length > 0 && <div>{t('failedEntries')} · {failed.map(entry => entry.entryId).join(', ')}</div>}
     {report === 'current' && errors.length > 0 && <div>{t('bundleErrors')} · {errors.map(bundle => bundle.name).join(', ')}</div>}
   </div>
 }
 
 /** One space's collapsible card: headline summary plus its bundle inventory or saved-state fallback. */
-function SpaceCard({ row, resolveText, t, onPick, focused }: {
+function SpaceCard({ row, resolveText, t, onPick, focused, retry }: {
+  readonly retry?: RetryAction
   readonly focused: boolean
   readonly row: PluginInventorySpaceRow
   readonly resolveText: ResolveInventoryText
@@ -145,6 +171,9 @@ function SpaceCard({ row, resolveText, t, onPick, focused }: {
   const inventory = row.inventory
   const d = row.diagnosis
   const issue = d?.issue
+  const phase = d?.protection?.phase
+  const awaiting = phase === 'pending' && (issue === 'pending' || (issue === 'runtime' && d?.observed === 'stopped'))
+  const paused = phase === 'paused' || phase === 'unknown' || (!row.live && phase === 'editing')
   const failed = d ? (d.report === 'current' ? d.failedEntries : 0) : inventory?.plugins.filter(plugin => plugin.fiberPhase === 'failed').length ?? 0
   const stateLabel = d?.observed === 'starting' ? 'spaceStarting' : d?.observed === 'stopping' ? 'spaceStopping'
     : d?.stopReason ? stopLabels[d.stopReason] : 'spaceStopped'
@@ -167,8 +196,8 @@ function SpaceCard({ row, resolveText, t, onPick, focused }: {
             : `${t('spacesBundles', { count: `${inventory.bundles.length}` })} · ${t('spacesEntries', { count: `${inventory.plugins.length}` })}${failed === 0 ? '' : ` · ${t('partsCountFailed', { count: `${failed}` })}`}`}
         </span>
         <span className="spaceSignals">
-          {issue && <StatusBadge tone={issue === 'pending' ? 'info' : issue === 'runtime' ? 'danger' : 'warning'}>
-            {t(issues[issue][0])}
+          {issue && <StatusBadge tone={awaiting || issue === 'pending' ? 'info' : issue === 'runtime' ? 'danger' : 'warning'}>
+            {t(paused ? 'protectionPaused' : awaiting ? 'protectionAwaiting' : issues[issue][0])}
           </StatusBadge>}
           {row.live ? <StatusBadge tone="success">{t('spaceRunning')}</StatusBadge> : <StatusBadge>{t(stateLabel)}</StatusBadge>}
           {row.reportedAt === null ? null : <time className="muted spaceCardTime" dateTime={row.reportedAt}>{new Date(row.reportedAt).toLocaleString(adminLanguage(), { dateStyle: 'short', timeStyle: 'short' })}</time>}
@@ -179,7 +208,7 @@ function SpaceCard({ row, resolveText, t, onPick, focused }: {
       </Button>}
     </div>
     <div className="spaceCardBody" id={contentId} hidden={!expanded}>
-      {expanded && d && <Diagnosis row={row} diagnosis={d} t={t} />}
+      {expanded && d && <Diagnosis row={row} diagnosis={d} t={t} retry={retry} />}
       {expanded && (inventory === null
         ? (row.desired === null ? <p className="muted">{t('spacesNoReport')}</p> : <SavedComposition desired={row.desired} t={t} />)
         : <>
@@ -235,6 +264,8 @@ export function SpacesInventory({ t, onPick }: { readonly t: Translate; readonly
   const [focused, setFocused] = useState(() => new URLSearchParams(location.search).get('runtime'))
   const [filter, setFilter] = useState('')
   const [attention, setAttention] = useState(false)
+  // Keep the write outcome across card collapse and filtering until a new inventory replaces it.
+  const [submission, setSubmission] = useState<{ row: PluginInventorySpaceRow; status: 'saving' | 'unknown' }>()
   const [reload, setReload] = useState(0)
   const language = adminLanguage()
   useEffect(() => {
@@ -253,11 +284,33 @@ export function SpacesInventory({ t, onPick }: { readonly t: Translate; readonly
       : (!attention || row.diagnosis?.issue) && (!needle || spaceMatches(row, needle, resolveText))) ?? [],
     [rows, focused, attention, needle, resolveText],
   )
-  const reloadRows = () => { setRows(null); setError(''); setReload(value => value + 1) }
-  const refresh = <Button type="button" icon={RefreshCw} onClick={reloadRows}>{t('refresh')}</Button>
+  const reloadRows = () => { setRows(null); setSubmission(undefined); setError(''); setReload(value => value + 1) }
+  const retryFor = (row: PluginInventorySpaceRow): RetryAction | undefined => {
+    const { desired, diagnosis, retry, target: { kind, id, runtimeId, steward } } = row
+    if (steward || row.live || !runtimeId || !retry || !desired || diagnosis?.observed !== 'stopped'
+      || (diagnosis.protection?.phase !== 'paused' && diagnosis.protection?.phase !== 'editing')) return undefined
+    return {
+      disabled: submission !== undefined,
+      saving: submission?.row === row && submission.status === 'saving',
+      submit: async () => {
+        if (submission) return
+        setSubmission({ row, status: 'saving' })
+        try {
+          await pluginManagementSaveState({ target: { kind, id, runtimeId }, retry, revision: diagnosis.savedRevision, state: desired })
+        } catch {
+          // A lost response can follow a committed permission. Never resubmit the same inventory.
+          setSubmission({ row, status: 'unknown' })
+          return
+        }
+        reloadRows()
+      },
+    }
+  }
+  const refresh = <Button type="button" icon={RefreshCw} disabled={submission?.status === 'saving'} onClick={reloadRows}>{t('refresh')}</Button>
   if (error !== '') return <Section title={t('spacesTitle')} actions={refresh}><ErrorBanner message={error} /></Section>
   if (rows === null) return <Section title={t('spacesTitle')}><p role="status">{t('loading')}</p></Section>
   return <Section title={t('spacesTitle')} actions={refresh}>
+    {submission?.status === 'unknown' && <ErrorBanner message={t('protectionRetryError')} />}
     {focused ? <div className="spaceControls">
       <Button type="button" onClick={() => setFocused(null)}>{t('allSpaces')}</Button>
     </div> : <>
@@ -272,7 +325,8 @@ export function SpacesInventory({ t, onPick }: { readonly t: Translate; readonly
     {visible.length === 0
       ? <p className="muted">{rows.length === 0 ? t('spacesEmpty') : t('spacesFilterEmpty')}</p>
       : <div className="spaceList" role="region" aria-label={t('spacesTitle')}>
-          {visible.map(row => <SpaceCard key={`${row.target.kind}:${String(row.target.id)}:${row.target.runtimeId ?? ''}`} row={row} resolveText={resolveText} t={t} onPick={onPick} focused={Boolean(focused)} />)}
+          {visible.map(row => <SpaceCard key={`${row.target.kind}:${String(row.target.id)}:${row.target.runtimeId ?? ''}`}
+            row={row} resolveText={resolveText} t={t} onPick={onPick} focused={Boolean(focused)} retry={retryFor(row)} />)}
         </div>}
   </Section>
 }

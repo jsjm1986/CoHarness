@@ -40,7 +40,10 @@ import { shortName } from './presentation.ts'
 export type FailedAction = 'enable' | 'disable' | 'uninstall' | 'rowEnable' | 'rowDisable'
 
 /** What the last action left to say, shown as a toast; `seq` tells one showing from the next. */
-export type ManagerNotice =
+export type ManagerNotice = NoticeOutcome & { readonly selectionUnconfirmed?: true }
+
+type NoticeOutcome =
+  | { readonly kind: 'applied'; readonly selectionUnconfirmed: true; readonly seq: number }
   | { readonly kind: 'restart'; readonly packageName: string; readonly reason: RestartReason | undefined; readonly warnings?: readonly string[]; readonly seq: number }
   | { readonly kind: 'overridden'; readonly packageName: string; readonly seq: number }
   | { readonly kind: 'cancelled'; readonly seq: number }
@@ -231,6 +234,8 @@ export interface InstallState {
   readonly installedVersion: string | null
   /** Whether the finished run's bundle waits for the next start to load. */
   readonly restartRequired: boolean
+  /** The Host completed the operation without confirming the managed plugin selection. */
+  readonly selectionUnconfirmed?: true | undefined
   /** Why it waits, when the Host says. */
   readonly restartReason?: RestartReason
   /** Entries that could not be restored pending restart. */
@@ -430,6 +435,7 @@ type Answer<T> =
 class RemoteAnswerError extends Error {
   constructor(
     readonly reason: string, readonly code?: ManagementError['code'], readonly incompatible?: readonly IncompatiblePlugin[],
+    readonly selectionUnconfirmed?: true,
   ) {
     super(reason)
     this.name = 'RemoteAnswerError'
@@ -451,6 +457,10 @@ function failureOf(
   }
 }
 
+function selectionReview(selectionUnconfirmed?: true) {
+  return selectionUnconfirmed ? { selectionUnconfirmed: true as const } : {}
+}
+
 /** The notice a thrown failure becomes: a refusal keeps its code, anything else its words. */
 function failedNotice(error: unknown, subject: { action: FailedAction; packageName?: string }, seq: number): ManagerNotice {
   const code = error instanceof RemoteAnswerError ? error.code : undefined
@@ -458,6 +468,7 @@ function failedNotice(error: unknown, subject: { action: FailedAction; packageNa
   return {
     kind: 'failed', reason: reasonOf(error), ...code === undefined ? {} : { code },
     ...incompatible === undefined ? {} : { incompatible }, ...subject, seq,
+    ...error instanceof RemoteAnswerError ? selectionReview(error.selectionUnconfirmed) : {},
   }
 }
 
@@ -1036,7 +1047,7 @@ export class PluginManagerController {
     const controller = new AbortController()
     this.inspectAbort = controller
     this.patchInstall({
-      phase: 'checking', inputError: null, subject: catalogSubject ?? null, runs: [], detailsOpen: false, attempts: null, registryOpen: false,
+      phase: 'checking', selectionUnconfirmed: undefined, inputError: null, subject: catalogSubject ?? null, runs: [], detailsOpen: false, attempts: null, registryOpen: false,
       installed: null, installedVersion: null, restartRequired: false, failure: null, approvedBuilds: [],
     })
     const read = this.registryRead
@@ -1124,6 +1135,7 @@ export class PluginManagerController {
   }
 
   private settleInstall(result: ChangeResult): void {
+    const review = selectionReview(result.selectionUnconfirmed)
     const { runs, attempts } = this.getSnapshot().install
     this.request = undefined
     // The Host's answer names every registry it asked, whether or not each attempt's announcement arrived.
@@ -1131,13 +1143,13 @@ export class PluginManagerController {
       ? {}
       : { attempts: { registries: result.registries, total: Math.max(attempts?.total ?? 0, result.registries.length) } }
     if (result.application === 'cancelled') {
-      this.offerSpecAgain({ kind: 'cancelled', seq: ++this.noticeSeq })
+      this.offerSpecAgain({ kind: 'cancelled', seq: ++this.noticeSeq, ...review })
     } else if (result.application === 'failed') {
       const packages = result.packageResult
       this.patchInstall({
         phase: 'failed', runs: settledRuns(runs, packages?.exitCode ?? null),
         failure: failureOf(result.error, packages?.kind, result.pendingBuilds, result.failedAt),
-        ...asked,
+        ...asked, ...review,
       })
     } else {
       this.patchInstall({
@@ -1148,7 +1160,7 @@ export class PluginManagerController {
         restartWarnings: result.warnings ?? [],
         ...result.restartReason === undefined ? {} : { restartReason: result.restartReason },
         approvedBuilds: result.approvedBuilds ?? [],
-        ...asked,
+        ...asked, ...review,
       })
     }
     const completed = this.getSnapshot().install
@@ -1157,7 +1169,7 @@ export class PluginManagerController {
       this.patch({ highlight: result.bundle })
     }
     const phase = this.getSnapshot().install.phase
-    if (phase === 'done' || phase === 'failed') this.notifyHiddenInstall(phase)
+    if (phase === 'done' || phase === 'failed') this.notifyHiddenInstall(phase, result.selectionUnconfirmed)
     void this.load()
   }
 
@@ -1240,8 +1252,9 @@ export class PluginManagerController {
     }
   }
 
-  private notifyHiddenInstall(outcome: Extract<ManagerNotice, { kind: 'install' }>['outcome']): void {
-    if (!this.getSnapshot().install.open) this.patch({ notice: { kind: 'install', outcome, seq: ++this.noticeSeq } })
+  private notifyHiddenInstall(outcome: Extract<ManagerNotice, { kind: 'install' }>['outcome'], selectionUnconfirmed?: true): void {
+    if (this.getSnapshot().install.open) return
+    this.patch({ notice: { kind: 'install', outcome, seq: ++this.noticeSeq, ...selectionReview(selectionUnconfirmed) } })
   }
 
   /**
@@ -1307,22 +1320,24 @@ export class PluginManagerController {
   private applied(answer: Answer<ChangeResult>, packageName: string): void {
     if (!answer.ok) throw new RemoteAnswerError(answer.error.message)
     const result = answer.value
+    const review = selectionReview(result.selectionUnconfirmed)
     switch (result.application) {
       case 'failed':
-        throw new RemoteAnswerError(result.error?.diagnostic ?? '', result.error?.code, result.error?.incompatible)
+        throw new RemoteAnswerError(result.error?.diagnostic ?? '', result.error?.code, result.error?.incompatible, result.selectionUnconfirmed)
       case 'cancelled':
-        this.patch({ notice: { kind: 'cancelled', seq: ++this.noticeSeq } })
+        this.patch({ notice: { kind: 'cancelled', seq: ++this.noticeSeq, ...review } })
         return
       case 'restart-required':
         this.patch({ notice: {
-          kind: 'restart', packageName, reason: result.restartReason, seq: ++this.noticeSeq,
+          kind: 'restart', packageName, reason: result.restartReason, seq: ++this.noticeSeq, ...review,
           ...result.warnings?.length ? { warnings: result.warnings } : {},
         } })
         return
       case 'overridden':
-        this.patch({ notice: { kind: 'overridden', packageName, seq: ++this.noticeSeq } })
+        this.patch({ notice: { kind: 'overridden', packageName, seq: ++this.noticeSeq, ...review } })
         return
       case 'applied':
+        if (result.selectionUnconfirmed) this.patch({ notice: { kind: 'applied', selectionUnconfirmed: true, seq: ++this.noticeSeq } })
         return
     }
   }

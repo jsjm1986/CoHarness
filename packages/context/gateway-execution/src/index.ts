@@ -213,6 +213,7 @@ export class GatewayExecution extends ExecutionAuthority {
       // Desired-state sync is runtime-scoped, not caller-scoped: the profile's
       // composition is shared, so publish and read ride the runtime credential.
       readDesiredState: policy.readDesiredState?.bind(policy),
+      observeSelection: policy.observeSelection?.bind(policy),
       publishDesiredState: policy.publishDesiredState?.bind(policy),
       reportInventory: policy.reportInventory?.bind(policy),
       // Install sources are deployment policy, uniform for every caller.

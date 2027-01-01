@@ -9,6 +9,7 @@ import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import type { ConnectionHttpHandler } from '@deepseek-ai/dsh-client-connection'
 import UserQuestions, { type ProjectDecisionId } from '@deepseek-ai/dsh-user-questions'
 import type { GatewayRequestPrincipal, GatewayRuntimeRequestInit } from '@deepseek-ai/dsh-gateway-runtime'
+import type { PluginSelectionId } from '@deepseek-ai/dsh-plugin-manager/types'
 import type { ExecutionInputId, ExecutionQuestionId, ExecutionScopeId, ExecutionState } from '@deepseek-ai/dsh-execution-authority'
 import { createUserMessage, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { WebhookDeliveryId, WebhookRuleId, WebhookSourceId } from '@deepseek-ai/dsh-webhook'
@@ -1151,6 +1152,19 @@ describe('managed execution identity', () => {
     expect(() => executionScope({ parentSessionId: 'p', inputs: [], unverifiedHistory: false })).toThrow()
     expect(() => executionScope({ parentSessionId: 'p', inputs: [A], unverifiedHistory: false })).toThrow()
     expect(() => executionScope({ parentSessionId: 'p', inputs: [A, A], primaryActorUserId: 1, unverifiedHistory: false })).toThrow()
+  })
+
+  it.each(['user', 'project'] as const)('reports a %s Host selection without granting profile management', async (kind) => {
+    const f = await fixture({ kind })
+    const management = f.ctx.get('pluginManagementAuthorization')!
+    const selection = { step: 'begin' as const, id: '55004d0b-a8c0-4a2d-b987-ab61c55adddf' as PluginSelectionId,
+      state: { bundles: ['base'], entries: [] } }
+    f.responses.set('/plugin-state', async () => Response.json({ recorded: true }))
+    await management.observeSelection!(selection)
+    expect(f.request).toHaveBeenLastCalledWith('/internal/runtime/plugin-state', expect.objectContaining({
+      method: 'POST', principal: false, body: JSON.stringify({ selection }),
+    }))
+    await expect(management.authorize()).rejects.toMatchObject({ code: 'plugin-management/forbidden' })
   })
 
   it('rechecks interactive Full defaults and uses the actual Agent for background profile operations', async () => {

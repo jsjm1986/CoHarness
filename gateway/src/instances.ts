@@ -35,6 +35,8 @@ import { connect } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import type Database from 'better-sqlite3'
 import { RuntimeLaunchProgress, RuntimeLaunchTiming, type RuntimeLaunchFailure } from './runtime-launch-timing.ts'
+import type { PluginDesiredState, PostgresPluginState } from './plugin-state.ts'
+import type { PluginSelectionId, PluginStartGuard, PendingSelection } from './plugin-start-guard.ts'
 import { LocalRuntimeOwnerEvidenceMissingError, LocalRuntimeRebootRequiredError } from './local-runtime-control.ts'
 import type { RuntimeStartIntent, RuntimeTarget } from './runtime-instance-types.ts'
 import type { UserRow } from './auth.ts'
@@ -237,6 +239,7 @@ export class RuntimeLeaseUnavailableError extends Error {
 export interface RuntimeStartEligibility {
   /** A reserved allocation cannot be started or attached as a managed chat. */
   steward?: true
+  selection?: PendingSelection | 'held'
   stopReason: RuntimeStopReason | null
   port?: number
   state?: string
@@ -246,6 +249,9 @@ export interface RuntimeStartEligibility {
 
 /** Durable reason for a stopped runtime; a new runtime has no stop reason. */
 export type RuntimeStopReason = 'manual' | 'idle' | 'shutdown' | 'failed' | 'access-change'
+
+/** Uncertain startup after a managed selection. Cancellation and admission failures leave the selection pending. */
+export type SelectionFailure = 'profile-changed' | 'readiness-timeout' | 'process-exited' | 'ignore'
 /** Administrator stop or restart, or quiescence for data-changing work. */
 export type RuntimeStopPurpose = 'control' | 'restart' | 'destructive' | 'content-publication'
 /** One deduplicated start with separate bounded admission and readiness results. */
@@ -272,18 +278,20 @@ interface PreparationReceipt {
 export class RuntimeStartBlockedError extends Error {
   readonly code: 'INSTANCE_STOPPED' | 'INSTANCE_UNAVAILABLE'
   /**
-   * @param reason - durable stop, maintenance, or unavailable-assignment decision.
+   * @param reason - durable stop, plugin review, maintenance or unavailable assignment.
    * @param message - actionable recovery instructions when availability requires process reconciliation.
    * @param options - underlying failure retained for server diagnostics.
    */
-  constructor(readonly reason: RuntimeStopReason | 'maintenance' | 'stale-epoch' | 'unavailable' | null, message?: string, options?: ErrorOptions) {
-    super(message ?? (reason === 'unavailable'
+  constructor(readonly reason: RuntimeStopReason | 'plugin-review' | 'maintenance' | 'stale-epoch' | 'unavailable' | null, message?: string, options?: ErrorOptions) {
+    super(message ?? (reason === 'plugin-review'
+      ? 'Plugin changes require review before startup. Ask an administrator to check this space’s plugins. / 启动已暂停，请联系管理员检查此空间的插件设置。'
+      : reason === 'unavailable'
       ? 'Runtime start is unavailable. Check the owner status, membership and instance assignment.'
       : reason === 'maintenance' || reason === 'stale-epoch'
       ? 'Runtime start is unavailable during maintenance or after a database restore.'
       : 'The runtime requires an explicit start by an authorized user.'), options)
     this.name = 'RuntimeStartBlockedError'
-    this.code = reason === 'maintenance' || reason === 'stale-epoch' || reason === 'unavailable' ? 'INSTANCE_UNAVAILABLE' : 'INSTANCE_STOPPED'
+    this.code = reason === 'plugin-review' || reason === 'maintenance' || reason === 'stale-epoch' || reason === 'unavailable' ? 'INSTANCE_UNAVAILABLE' : 'INSTANCE_STOPPED'
   }
 }
 
@@ -467,9 +475,30 @@ export interface InstanceRepository {
    * @param recordActivity - false requires a recoverable infrastructure stop and keeps `last_activity_at` unchanged during unattended warmup; true by default.
    * @param launchStamp - content-addressed launch identity recorded with the generation; omission stores NULL, fencing the row as a pre-stamp legacy.
    * @param bootId - host boot identity persisted with the generation, or null when the launcher provides no boot identity.
+   * @param selectionId - candidate admitted before the capacity wait. Omission requires an unguarded assignment.
    * @returns the claimed generation.
    */
-  beginStart(target: RuntimeTarget, at: number, runtimeTokenHash: Buffer, intent?: RuntimeStartIntent, administratorUserId?: number, recordActivity?: boolean, launchStamp?: string, bootId?: string | null): Promise<number>
+  beginStart(target: RuntimeTarget, at: number, runtimeTokenHash: Buffer, intent?: RuntimeStartIntent, administratorUserId?: number, recordActivity?: boolean, launchStamp?: string, bootId?: string | null, selectionId?: PluginSelectionId): Promise<number>
+  /**
+   * Bind an admitted allocation to the exact pending selection before creating a process.
+   * @param target - assignment admitted to start.
+   * @param generation - current startup generation.
+   * @param selectionId - candidate from the generation claim.
+   */
+  markPluginAttempt?(target: RuntimeTarget, generation: number, selectionId: PluginSelectionId): Promise<void>
+  /** Release the tested selection only after the readiness update returned within the launch budget.
+   * @param target - claimed assignment.
+   * @param generation - authenticated generation.
+   * @param selectionId - candidate tested by that generation.
+   */
+  finishPluginAttempt?(target: RuntimeTarget, generation: number, selectionId: PluginSelectionId): Promise<void>
+  /** Restore an unconfirmed attempt before terminating a process whose readiness receipt arrived late.
+   * @param target - claimed assignment.
+   * @param generation - generation whose receipt failed.
+   * @param selection - candidate whose process was allocated.
+   * @param failure - evidence to keep if another Gateway confirms the stop.
+   */
+  retainPluginAttempt?(target: RuntimeTarget, generation: number, selection: PendingSelection, failure?: SelectionFailure): Promise<void>
   markReady(target: RuntimeTarget, generation: number): Promise<void>
   idleTargets(cutoff: number): Promise<RuntimeTarget[]>
   /** Re-check one idle candidate without rescanning the whole instance table. */
@@ -522,9 +551,12 @@ export interface InstanceRepository {
    * @param target - assignment whose full process range stopped.
    * @param generation - confirmed generation; never a replacement.
    * @param reason - optional reason overriding a non-manual stop.
+   * @param failure - launch evidence for the admitted selection. Missing evidence during failed reconciliation requires review.
+   * @param released - selection whose final acknowledgement arrived too late for this start.
    * @returns whether the generation was published stopped; a replacement remains unchanged.
    */
-  markStopped(target: RuntimeTarget, generation: number, reason?: RuntimeStopReason): Promise<boolean>
+  markStopped(target: RuntimeTarget, generation: number, reason?: RuntimeStopReason, failure?: SelectionFailure,
+    released?: PendingSelection): Promise<boolean>
   /**
    * Claim a distributed stop operation before cancelling starts; absent only for local test repositories.
    * @param target - current assignment on this node.
@@ -782,6 +814,8 @@ export class InstanceManager {
   private readonly addressQueue = new Map<string, Promise<void>>()
   private readonly procs = new Map<string, InstanceProc>()
   private readonly procGenerations = new WeakMap<InstanceProc, number>()
+  // An exit callback can finish a failed launch when the first termination or publication failed.
+  private readonly unconfirmedSelections = new WeakMap<InstanceProc, { released: PendingSelection; failure?: SelectionFailure }>()
   private readonly procTokens = new WeakMap<InstanceProc, string>()
   private readonly wsRefs = new Map<string, number>()
   /** Aggregate WebSocket leases by runtime, independent of generation. */
@@ -799,15 +833,18 @@ export class InstanceManager {
   /** Consecutive-failure backoff per target; a sustained ready observation clears the streak. */
   private readonly reconcileRecovery = new Map<string, { failures: number; retryAt: number; readySince?: number }>()
   private readonly launchFailures = new Map<string, RuntimeLaunchFailure>()
+  /** Registered by the Gateway's trusted protection plugin. */
+  startGuard?: Pick<PluginStartGuard, 'matches'> & Pick<PostgresPluginState, 'bindNodeProjection'>
   /** Gateway maintenance admission and writer accounting around the complete start operation. */
   startAdmission?: (operation: () => Promise<RuntimeEndpoint>) => Promise<RuntimeEndpoint>
 
   /**
    * Materialize directory grants and plugin policy before launch or stopped recovery inspection.
    * Recovery inspection leaves applied revisions unchanged because no process
-   * has consumed the projection.
+   * has consumed the projection. A node-content launch binds its unapplied revision before writing files.
    */
-  beforeStart?: (runtime: RuntimeLaunchContext, purpose: 'launch' | 'recovery-inspection') => void | Promise<void>
+  beforeStart?: (runtime: RuntimeLaunchContext, purpose: 'launch' | 'recovery-inspection',
+    bindNodeProjection?: (projection: { revision: string; state: PluginDesiredState }) => Promise<void>) => void | Promise<void>
   /** Verify disaster recovery approval after ordinary policy projection and before allocating a process. */
   prepareRecovery?: (runtime: RuntimeLaunchContext) => Promise<RuntimeRecoveryPolicy | undefined>
   /** Refresh versioned policy projections before a ready runtime serves work. */
@@ -1563,6 +1600,7 @@ export class InstanceManager {
           }
         }
         if (alive) {
+          if (live && this.unconfirmedSelections.has(live)) throw new RuntimeStartBlockedError('plugin-review')
           const syncLive = live === proc && live?.isAlive === undefined
           const generation = syncLive && eligibility.generation !== undefined
             ? eligibility.generation : await this.repository.generationOf(target)
@@ -1600,7 +1638,8 @@ export class InstanceManager {
           if (generation === undefined) throw new Error(`Runtime ${targetKey(target)} has no confirmed process generation`)
           if (administratorUserId !== undefined) await this.repository.authorizeAdministrator(administratorUserId)
           await live.terminate(STOP_GRACE_MS)
-          await this.publishQuiescence(target, generation, 'failed')
+          const unconfirmed = this.unconfirmedSelections.get(live)
+          await this.publishQuiescence(target, generation, 'failed', unconfirmed?.failure, unconfirmed?.released)
         }
         this.procs.delete(targetKey(target))
         this.releaseResident(targetKey(target))
@@ -1627,6 +1666,11 @@ export class InstanceManager {
           }
         }
       }
+      const { selection } = eligibility
+      if (selection === 'held' || (selection && (!this.startGuard || !this.repository.markPluginAttempt
+        || !this.repository.finishPluginAttempt || !this.repository.retainPluginAttempt))) {
+        throw new RuntimeStartBlockedError('plugin-review')
+      }
       const progress = timing ?? new RuntimeLaunchProgress()
       progress.mark('capacityRequested')
       let reserved = false
@@ -1643,7 +1687,7 @@ export class InstanceManager {
           if (administratorUserId !== undefined) await this.repository.authorizeAdministrator(administratorUserId)
           const descriptor = await this.launchContext(subject, port)
           progress.mark('contextReady')
-          return this.start(descriptor, intent, signal, progress, administratorUserId, recordActivity)
+          return this.start(descriptor, intent, signal, progress, selection, administratorUserId, recordActivity)
         }
         const result = await (this.startAdmission === undefined ? start() : this.startAdmission(start))
         lease.ready()
@@ -1905,6 +1949,7 @@ export class InstanceManager {
     intent: RuntimeStartIntent,
     signal: AbortSignal,
     progress: RuntimeLaunchProgress,
+    selection: PendingSelection | undefined,
     administratorUserId?: number,
     recordActivity = true,
   ): Promise<RuntimeEndpoint> {
@@ -1941,12 +1986,23 @@ export class InstanceManager {
       recordActivity,
       launchStamp,
       bootId,
+      selection?.id,
     )
     const runtime: RuntimeLaunchContext = { ...descriptor, port: claimedPort, generation }
     progress.generation = generation
     progress.mark('generationClaimed')
     const key = targetKey(runtime.target)
     let proc: InstanceProc | undefined
+    let profileChanged = false
+    let released: PendingSelection | undefined
+    const verifySelection = async (projected: boolean) => {
+      if (!selection) return
+      if (!this.startGuard) throw new RuntimeStartBlockedError('plugin-review')
+      if (!await this.startGuard.matches(runtime.dshHome, selection, projected)) {
+        profileChanged = true
+        throw new RuntimeStartBlockedError('plugin-review', 'Plugin files require review. Ask an administrator to check this space’s plugins. / 请联系管理员检查此空间的插件设置。')
+      }
+    }
     try {
       if (runtime.kind === 'project' && this.cfg.launcher === 'systemd') {
         await prepareProjectRuntimeData(this.cfg, runtime.ownerId, runtime.systemUser, INSTANCE_PROFILE, signal,runtime.dshHome)
@@ -1954,7 +2010,21 @@ export class InstanceManager {
       }
       this.prepareRuntimeProfile(runtime)
       progress.mark('profileReady')
-      await this.beforeStart?.(runtime, 'launch')
+      if (selection) await verifySelection(false)
+      if (verifyPreparedStorage && this.startGuard) {
+        const guard = this.startGuard
+        await this.beforeStart?.(runtime, 'launch', async projection => {
+          const candidate = await guard.bindNodeProjection(runtime.target, generation, runtime.dshHome, projection, selection)
+          if (candidate === 'held') {
+            profileChanged = true
+            throw new RuntimeStartBlockedError('plugin-review')
+          }
+          if (!selection) {
+            selection = candidate
+            await verifySelection(false)
+          }
+        })
+      } else await this.beforeStart?.(runtime, 'launch')
       if (this.beforeStart !== undefined) progress.mark('policiesReady')
       const recoveryPolicy = await this.prepareRecovery?.(runtime)
       if (this.prepareRecovery !== undefined) progress.mark('recoveryReady')
@@ -1991,6 +2061,11 @@ export class InstanceManager {
             }
           } else if (administratorUserId !== undefined) await this.repository.authorizeAdministrator(administratorUserId)
           if (signal.aborted) throw new RuntimeCapacityError('cancelled')
+          if (selection) {
+            await verifySelection(true)
+            await this.repository.markPluginAttempt!(runtime.target, generation, selection.id)
+            if (signal.aborted) throw new RuntimeCapacityError('cancelled')
+          }
           progress.mark('allocationAuthorized')
         },
       }
@@ -2076,6 +2151,11 @@ export class InstanceManager {
             await this.repository.markReady(runtime.target, generation)
             progress.mark('readyPublished')
             if (!withinDeadline()) break
+            if (selection) {
+              released = selection
+              await this.repository.finishPluginAttempt!(runtime.target, generation, selection.id)
+              if (!withinDeadline()) break
+            }
             return { port: claimedPort, generation, ...(runtime.target.runtimeId === undefined ? {} : { runtimeId: runtime.target.runtimeId }) }
           }
         }
@@ -2094,15 +2174,24 @@ export class InstanceManager {
     } catch (error) {
       // A failed post-beginStart path must never strand the durable row in
       // `starting`; terminate the child first, then publish the stopped state.
+      const failure = signal.aborted || (error instanceof RuntimeCapacityError && error.reason === 'cancelled')
+        ? 'ignore' : profileChanged ? 'profile-changed' : progress.readinessFailure
       let terminated = proc === undefined
       if (proc !== undefined) {
+        if (selection && (released || failure !== 'ignore')) {
+          this.unconfirmedSelections.set(proc, { released: selection, failure })
+          try { await this.repository.retainPluginAttempt!(runtime.target, generation, selection, failure) }
+          catch (recordError: unknown) {
+            console.error(`[gateway] failed to persist an unconfirmed selection for ${key}:`, recordError)
+          }
+        }
         try { await proc.terminate(STOP_GRACE_MS); terminated = true } catch (cleanupError: unknown) {
           console.error(`[gateway] failed to terminate instance ${key}:`, cleanupError)
         }
       }
       if (terminated) {
         try {
-          await this.publishQuiescence(runtime.target, generation, 'failed')
+          await this.publishQuiescence(runtime.target, generation, 'failed', failure, released)
           if (this.procs.get(key) === proc) this.procs.delete(key)
         } catch (cleanupError: unknown) {
           console.error(`[gateway] failed to roll back instance ${key}:`, cleanupError)
@@ -2602,7 +2691,10 @@ export class InstanceManager {
     }
     drain?.terminated(shutdownOutcome)
     await this.resources?.stopped(target, generation, 'retain')
-    const published = current && (holdStopping || await this.repository.markStopped(target, generation))
+    const unconfirmed = proc && this.unconfirmedSelections.get(proc)
+    const published = current && (holdStopping || (unconfirmed
+      ? await this.repository.markStopped(target, generation, reason, unconfirmed.failure, unconfirmed.released)
+      : await this.repository.markStopped(target, generation)))
     if (drain !== undefined && !published) throw new RuntimeGenerationConflictError()
     if (!holdStopping) await this.resources?.stopped(target, generation)
     if (this.procs.get(key) === proc || !this.procs.has(key)) {
@@ -2640,10 +2732,11 @@ export class InstanceManager {
   }
 
   /** Deny new work before freeing credits, then wake queues again after the stopped row commits. */
-  private async publishQuiescence(target: RuntimeTarget, generation: number, reason: RuntimeStopReason): Promise<void> {
+  private async publishQuiescence(target: RuntimeTarget, generation: number, reason: RuntimeStopReason,
+    failure?: SelectionFailure, released?: PendingSelection): Promise<void> {
     await this.repository.markStopping(target, generation, reason)
     await this.resources?.stopped(target, generation, 'retain')
-    await this.repository.markStopped(target, generation, reason)
+    await this.repository.markStopped(target, generation, reason, failure, released)
     await this.resources?.stopped(target, generation)
   }
 

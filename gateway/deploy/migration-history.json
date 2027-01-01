@@ -194,5 +194,6 @@
   ["postgres", 173, "173_artifact_shares.sql", "ca8446d1115eb18da711393654f5f57fa09ab526ab5a45902791e2d5e4631a99"],
   ["postgres", 174, "174_external_users.sql", "e8e742a1af7f8b01bf5f8398bb95a6c8f47dd5a94117727dbcba0200103c3d0c"],
   ["postgres", 175, "175_download_controls.sql", "84d5740f6f30e38e8f9ae9c728b74ebd81057373f1689440f5111e807708cf97"],
-  ["postgres", 176, "176_follow_artifacts.sql", "b5a30c9728205e22b7588071d439a35d6e959e12c615181534f704fc834ee24f"]
+  ["postgres", 176, "176_follow_artifacts.sql", "b5a30c9728205e22b7588071d439a35d6e959e12c615181534f704fc834ee24f"],
+  ["postgres", 177, "177_plugin_start_guard.sql", "234c06e33eb8bebb577f6018a6b43f7cd5dfbeff86dc8319d53ea0768d54078d"]
 ]

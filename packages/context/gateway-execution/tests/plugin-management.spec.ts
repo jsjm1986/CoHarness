@@ -2,7 +2,7 @@
 import { expect, it, vi } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { GatewayRequestPrincipal } from '@deepseek-ai/dsh-gateway-runtime'
-import type { PluginEntryId, PluginInventoryReport } from '@deepseek-ai/dsh-plugin-manager/types'
+import type { PluginEntryId, PluginInventoryReport, PluginSelectionId } from '@deepseek-ai/dsh-plugin-manager/types'
 import { gatewayPluginManagementAuthorization, parseInstallSourcePolicy, verifyGatewayProjectProfile } from '../src/plugin-management.ts'
 
 function fixture() {
@@ -56,6 +56,29 @@ it.each(['absent', 'expired', 'scoped'] as const)('refuses %s authority before c
   expect(request).not.toHaveBeenCalled()
 })
 
+it('records a switch using only the Runtime credential and rejects a missing selection acknowledgement', async () => {
+  const { request, lifetime, policy } = fixture()
+  const selection = { step: 'begin' as const, id: brandString<PluginSelectionId>('af4ec0dd-0482-490a-8474-10c33bc53993'),
+    state: { entries: [], bundles: ['core'] } }
+  request.mockResolvedValueOnce(Response.json({ recorded: true }))
+  await policy.observeSelection!(selection)
+  expect(request).toHaveBeenCalledWith('/internal/runtime/plugin-state', {
+    method: 'POST', principal: false, signal: lifetime.signal, headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ selection }),
+  })
+  request.mockResolvedValueOnce(Response.json({ revision: '4' }))
+  await expect(policy.observeSelection!(selection)).rejects.toMatchObject({ code: 'plugin-management/forbidden' })
+  const finish = { ...selection, step: 'finish' as const, outcome: 'failed' as const }
+  request.mockResolvedValueOnce(Response.json({}, { status: 409 }))
+  await expect(policy.observeSelection!(finish)).rejects.toMatchObject({ code: 'plugin-management/forbidden' })
+  expect(request).toHaveBeenLastCalledWith('/internal/runtime/plugin-state', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ selection: finish }),
+  }))
+  lifetime.abort(new Error('provider stopped'))
+  await expect(policy.observeSelection!(selection)).rejects.toThrow('provider stopped')
+  expect(request).toHaveBeenCalledTimes(3)
+})
+
 it('opens reads to every caller while manage still asks the Gateway', async () => {
   const { current, request, policy } = fixture()
   await policy.authorize('read')
@@ -80,6 +103,15 @@ it('reads and publishes the runtime desired state through the plugin-state path'
   request.mockResolvedValueOnce(new Response('{}', { status: 503 }))
   await expect(policy.publishDesiredState!({ entries: [], bundles: ['core'] }, '7')).rejects.toThrow('503')
 })
+
+it.each([{ error: 'Plugin selection requires review' }, { revision: '7' }, { state: null }, null])(
+  'rejects a 409 without a complete replacement snapshot when publishing plugin state (%j)', async (body) => {
+    const { request, policy } = fixture()
+    request.mockResolvedValueOnce(Response.json(body, { status: 409 }))
+    await expect(policy.publishDesiredState!({ entries: [], bundles: ['core'] }, '4')).rejects.toThrow('409')
+    expect(request).toHaveBeenCalledOnce()
+  },
+)
 
 it('posts the observed inventory through the plugin-inventory path', async () => {
   const { request, lifetime, policy } = fixture()

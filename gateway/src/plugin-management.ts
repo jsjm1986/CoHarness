@@ -6,6 +6,7 @@ import type { UserRow } from './auth.ts'
 import { RuntimeLeaseUnavailableError, type RuntimeTarget } from './instances.ts'
 import { PRINCIPAL_HEADER, type GatewayPrincipalSigner } from './principal.ts'
 import { INSTANCE_PROFILE, parseDesiredState, PluginStateError, type PluginDesiredState, type PluginStateOverviewRow } from './plugin-state.ts'
+import type { PluginSelectionId } from './plugin-start-guard.ts'
 import type { PluginInventorySpaceRow } from './plugin-inventory.ts'
 import { PluginStateMetaResolver, type PluginStateMetaIndex } from './plugin-meta.ts'
 import type { GatewayDeps } from './server.ts'
@@ -17,6 +18,7 @@ const stateWriteSchema = z.object({
   target: targetSchema,
   revision: z.string().regex(/^(0|[1-9][0-9]{0,18})$/u),
   state: z.unknown().nullable(),
+  retry: z.uuid().transform(value => value as PluginSelectionId).optional(),
 }).strict()
 const invocationSchema = z.object({
   target: targetSchema, nodeId: z.string().min(1), generation: z.number().int().positive(), rpcId: z.uuid(),
@@ -207,23 +209,26 @@ export class GatewayPluginManagement {
    * instances keep managing through invoke; this write applies on their next
    * start or reconciles through their next published change.
    * @param admin - current authenticated administrator.
-   * @param input - target, observed revision, and the complete desired state (null clears it).
+   * @param input - target, observed revision and desired state (null clears it). A retry also requires the exact Runtime and reviewed hold.
    * @returns the post-commit desired-state view.
    */
   async saveState(admin: UserRow, input: unknown): Promise<PluginManagementState> {
     const parsed = stateWriteSchema.safeParse(input)
     if (!parsed.success) throw new PluginManagementError(400, 'invalid plugin state request')
+    if (parsed.data.retry && !parsed.data.target.runtimeId) throw new PluginManagementError(400, 'Plugin retry requires the exact Runtime')
     await this.authorize(admin, parsed.data.target)
     const store = this.deps.pluginState
     if (store === undefined) throw new PluginManagementError(503, 'plugin state store unavailable')
     const state = parsed.data.state === null ? null : parseDesiredState(parsed.data.state)
     try {
-      await store.set(parsed.data.target, state, parsed.data.revision, admin.id)
+      const target = await this.deps.instances.resolveTarget?.(parsed.data.target) ?? parsed.data.target
+      const home = await this.dshHomeFor(target)
+      await store.set(target, state, parsed.data.revision, admin.id, { home, retry: parsed.data.retry })
+      return await this.state(admin, target)
     } catch (error) {
       if (error instanceof PluginStateError) throw new PluginManagementError(error.status === 500 ? 502 : error.status, error.message)
       throw error
     }
-    return this.state(admin, parsed.data.target)
   }
 
   /**

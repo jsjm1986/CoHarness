@@ -3130,6 +3130,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the store\'s current snapshot.',
       },
       {
+        signature: 'observeSelection?(selection: PluginSelectionObservation): Promise<void>',
+        description: 'Record a managed switch under the profile lock. Standalone profiles omit this hook.',
+        parameters: [{ name: 'selection', description: 'the managed entries and ordered bundles before or after the operation.' }],
+        returns: 'once recorded. A rejected begin prevents the edit. A rejected finish adds a review warning.',
+      },
+      {
         signature: 'publishDesiredState?(state: PluginDesiredState, baseRevision: string): Promise<PluginDesiredStatePublish>',
         description: 'Publish the profile\'s observed composition after a committed change.',
         parameters: [{ name: 'state', description: 'the managed rows and bundle selection the profile files now hold.' }, { name: 'baseRevision', description: 'the store revision the publisher last saw.' }],
@@ -7869,7 +7875,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ChangeResult',
-    declaration: 'export interface ChangeResult {\n    changed: boolean;\n    application: \'applied\' | \'restart-required\' | \'overridden\' | \'failed\' | \'cancelled\';\n    restartReason?: RestartReason;\n    stage: \'install\' | \'enable\' | \'remove\' | \'configure\';\n    target: string;\n    enabled?: boolean;\n    error?: ManagementError;\n    warnings?: string[];\n    packageResult?: PackageResult;\n    bundle?: string;\n    version?: string;\n    pendingBuilds?: string[];\n    approvedBuilds?: string[];\n    registries?: Registry[];\n    failedAt?: \'registry\' | \'spec-host\';\n}',
+    declaration: 'export interface ChangeResult {\n    changed: boolean;\n    application: \'applied\' | \'restart-required\' | \'overridden\' | \'failed\' | \'cancelled\';\n    restartReason?: RestartReason;\n    stage: \'install\' | \'enable\' | \'remove\' | \'configure\';\n    target: string;\n    enabled?: boolean;\n    error?: ManagementError;\n    selectionUnconfirmed?: true;\n    warnings?: string[];\n    packageResult?: PackageResult;\n    bundle?: string;\n    version?: string;\n    pendingBuilds?: string[];\n    approvedBuilds?: string[];\n    registries?: Registry[];\n    failedAt?: \'registry\' | \'spec-host\';\n}',
   },
   {
     name: 'ChatRoute',
@@ -10250,6 +10256,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PluginRegistries',
     declaration: 'export interface PluginRegistries {\n    readonly registry: Registry;\n    readonly fallbackRegistries: readonly string[];\n    readonly resolved: string | null;\n}',
+  },
+  {
+    name: 'PluginSelectionId',
+    declaration: 'export type PluginSelectionId = Branded<\'PluginSelectionId\'>;',
+  },
+  {
+    name: 'PluginSelectionObservation',
+    declaration: 'export type PluginSelectionObservation = {\n    id: PluginSelectionId;\n    state: PluginDesiredState;\n} & ({\n    step: \'begin\';\n    replacing?: string;\n} | {\n    step: \'finish\';\n    outcome: ChangeResult[\'application\'];\n});',
   },
   {
     name: 'PluginSpecInspection',

@@ -69,6 +69,8 @@ Gateway 数据库需要执行身份迁移 030、031 和[不可变执行范围迁
 
 启动凭据将 Gateway 的 `HGW_PLUGIN_INSTALL_SOURCES` 策略传给个人和项目 Runtime。提供方检查软件包规格及检查或安装所用的注册表。
 
+`observeSelection` 仅用 Runtime 凭据向 `POST /internal/runtime/plugin-state` 登记操作编号和受管插件选择。最终报告还包含激活结果。Gateway 在两次调用中都核对当前分配和启动代次。提供方要求收到 HTTP 200 且回执包含 `recorded: true`。回执不授予管理权限。
+
 <a id="revocation-and-cancellation"></a>
 ## 撤权与取消
 

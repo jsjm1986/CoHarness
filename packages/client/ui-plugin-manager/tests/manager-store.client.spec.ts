@@ -551,6 +551,38 @@ describe('PluginManagerController', () => {
     expect(state().status).toBe('ready')
   })
 
+  it.each(['applied', 'restart-required', 'overridden', 'failed', 'cancelled'] as const)(
+    'reports an unconfirmed selection alongside the %s outcome', async (application) => {
+      const result = application === 'failed' ? failed({ code: 'operation-error', diagnostic: 'write failed' }) : APPLIED
+      const { face, state } = bench({
+        setBundleEnabled: vi.fn().mockResolvedValue(ok({ ...result, application, selectionUnconfirmed: true })),
+      })
+      face.setEnabled(BUNDLE.name, true)
+      await vi.waitFor(() => {
+        expect(state().notice).toMatchObject({
+          kind: application === 'restart-required' ? 'restart' : application, selectionUnconfirmed: true,
+        })
+      })
+      if (application === 'failed') expect(state().notice).toMatchObject({ code: 'operation-error', reason: 'write failed' })
+    },
+  )
+
+  it.each(['done', 'failed'] as const)('reports an unconfirmed selection in a hidden %s install and its dialog', async (phase) => {
+    const pending = deferred<ReturnType<typeof ok<ChangeResult>>>()
+    const { face, state, controller, started } = bench({ installBundle: vi.fn().mockReturnValue(pending.promise) })
+    face.openInstall()
+    face.editInstallSpec('slow')
+    face.runInstall()
+    controller.installProgress({ requestId: await started(), phase: 'applying' })
+    face.closeInstall()
+    pending.resolve(ok({ ...(phase === 'done' ? APPLIED : failed()), selectionUnconfirmed: true }))
+    await vi.waitFor(() => {
+      expect(state().notice).toMatchObject({ kind: 'install', outcome: phase, selectionUnconfirmed: true })
+    })
+    face.openInstall()
+    expect(state().install).toMatchObject({ open: true, phase, selectionUnconfirmed: true })
+  })
+
   it('enables a bundle, marks it busy meanwhile, and says when a restart is needed or a layer overrides it', async () => {
     const gate = deferred<ReturnType<typeof ok<ChangeResult>>>()
     const { plugins, face, state, controller } = bench({
