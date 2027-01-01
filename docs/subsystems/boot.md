@@ -30,6 +30,8 @@ The [boot package group](../../packages/boot/README.md) owns launcher-provided p
 
 `PluginDesiredState` is the deployment's desired composition for one profile: verbatim patch `entries` whose keys stay within `id`, `name`, `disabled`, plus the ordered `bundles` selection. `PluginDesiredStateSnapshot` pairs a saved state with the store's optimistic-concurrency `revision` (`'0'` while none is saved), and `PluginDesiredStatePublish` answers `applied` with the new revision or `conflict` with the store's current snapshot.
 
+A deployment may receive a `PluginSelectionObservation` under the profile lock. The same `PluginSelectionId` binds the initial selection to the final selection and activation outcome. When applying a newer administrator selection, `replacing` identifies that revision. If the final acknowledgment is missing, `ChangeResult.selectionUnconfirmed` asks the operator to review the next start.
+
 ## Profile reconciliation
 
 <a id="profile-reconciliation"></a>
@@ -187,6 +189,13 @@ allowsInstallRegistry?(registry: string, configured: boolean): boolean
  * @returns the store's current snapshot.
  */
 readDesiredState?(): Promise<PluginDesiredStateSnapshot>
+
+/**
+ * Record a managed switch under the profile lock. Standalone profiles omit this hook.
+ * @param selection - the managed entries and ordered bundles before or after the operation.
+ * @returns once recorded. A rejected begin prevents the edit. A rejected finish adds a review warning.
+ */
+observeSelection?(selection: PluginSelectionObservation): Promise<void>
 
 /**
  * Publish the profile's observed composition after a committed change.

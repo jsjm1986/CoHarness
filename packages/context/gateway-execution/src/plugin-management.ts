@@ -120,6 +120,21 @@ export function gatewayPluginManagementAuthorization(
         throw new RemoteError('plugin-management/forbidden', 'The Gateway did not authorize profile management.', {})
       }
     },
+    async observeSelection(selection) {
+      signal.throwIfAborted()
+      const response = await runtime.request(pluginStatePath, {
+        method: 'POST', principal: false, signal, headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ selection }),
+      })
+      if (response.status === 200) {
+        const receipt = await readGatewayResponseJson(response, undefined, signal)
+        if (typeof receipt === 'object' && receipt !== null && 'recorded' in receipt && receipt.recorded === true) return
+      } else {
+        discardGatewayRead(response.body)
+      }
+      throw new RemoteError('plugin-management/forbidden',
+        'Could not confirm the plugin change. Ask an administrator to review it. / 无法确认插件变更，请管理员核对。', {})
+    },
     async readDesiredState(): Promise<PluginDesiredStateSnapshot> {
       signal.throwIfAborted()
       const response = await runtime.request(pluginStatePath, { method: 'GET', signal })
@@ -141,8 +156,13 @@ export function gatewayPluginManagementAuthorization(
         return { status: 'applied', revision: body.revision }
       }
       if (response.status === 409) {
-        const current = await readGatewayResponseJson(response, undefined, signal) as PluginDesiredStateSnapshot
-        return { status: 'conflict', current }
+        // A startup hold also returns 409. Only revision conflicts supply a composition to apply.
+        const current = await readGatewayResponseJson(response, undefined, signal)
+        if (typeof current !== 'object' || current === null || !('revision' in current)
+          || typeof current.revision !== 'string' || !('state' in current) || 'error' in current) {
+          throw new Error('Gateway rejected plugin-state publication (409). Review the plugin settings before another start.')
+        }
+        return { status: 'conflict', current: current as PluginDesiredStateSnapshot }
       }
       discardGatewayRead(response.body)
       throw new Error(`Gateway plugin-state publish failed: ${response.status}`)

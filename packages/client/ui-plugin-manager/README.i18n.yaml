@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-plugin-manager/README.md
 document:
-  en: 47bf444ec5becc5da777175541cee74b62c6780a
-  zh: e17d99e25f7a588e07d2e723566572c6f7aaf1da
+  en: a98c77a316e7875b1bbd2156b89644f48f9239db
+  zh: a9833b5293bfd70fab2e83bce67d8034310b515f
 /:
   en: 65c981be6a40344b
   zh: 468873de4e2db85f
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-client-ui-plugin-manager/use-this-package:
-  en: 2443bf5c84995b76
-  zh: 693c3d57afef6017
+  en: 420352e6470648b3
+  zh: c4b3f34c18e6787c
 /deepseek-ai-dsh-client-ui-plugin-manager/use-this-package/installing-a-bundle:
   en: b1839c060a95e09f
   zh: 6393527741fc14eb

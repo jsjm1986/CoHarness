@@ -1,9 +1,10 @@
 /** Comment-preserving profile plugin enablement edits. */
 import { readFile } from 'node:fs/promises'
-import { isMap, isSeq, parseDocument } from 'yaml'
+import { type Document, isMap, isSeq, parseDocument } from 'yaml'
 import { loadOptionalPatches } from '@deepseek-ai/dsh-app-boot'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { ManagementFailure } from './failure.ts'
+import { managedRow } from './desired-state.ts'
 
 function assertLiteralConfig(config: unknown): void {
   const pending = [config]
@@ -20,9 +21,12 @@ function assertLiteralConfig(config: unknown): void {
  * @param id Unique composition entry id.
  * @param name Module name used to match name-qualified overrides.
  * @param enabled Desired entry enablement.
+ * @param separateSwitch Keep managed switches independent of user configuration rows.
  * @returns Whether the file changed.
  */
-export async function writePluginEnabled(filename: string, id: string, name: string, enabled: boolean): Promise<boolean> {
+export async function writePluginEnabled(
+  filename: string, id: string, name: string, enabled: boolean, separateSwitch = false,
+): Promise<boolean> {
   let text: string
   try {
     text = await readFile(filename, 'utf8')
@@ -45,7 +49,9 @@ export async function writePluginEnabled(filename: string, id: string, name: str
   })
   if (isMap(target)) {
     if (document.getIn([items.indexOf(target), 'disabled']) === !enabled) return false
-    document.setIn([items.indexOf(target), 'disabled'], !enabled)
+    if (separateSwitch && !managedRow(target)) {
+      document.add({ id, ...(target.has('name') ? { name } : {}), disabled: !enabled })
+    } else document.setIn([items.indexOf(target), 'disabled'], !enabled)
   } else {
     document.add({ id, disabled: !enabled })
   }
@@ -60,10 +66,11 @@ export async function writePluginEnabled(filename: string, id: string, name: str
  * @param id Unique composition entry id.
  * @param name Module name used to match name-qualified overrides.
  * @param config Plain JSON-serializable configuration, or `null` to clear it.
+ * @param separateSwitch Preserve manager-owned switches when adding a configuration override.
  * @returns Whether the file changed.
  */
 export async function writePluginConfig(
-  filename: string, id: string, name: string, config: unknown,
+  filename: string, id: string, name: string, config: unknown, separateSwitch = false,
 ): Promise<boolean> {
   assertLiteralConfig(config)
   let text: string
@@ -73,7 +80,7 @@ export async function writePluginConfig(
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     text = '[]\n'
   }
-  const document = parseDocument(text, {
+  const document: Document = parseDocument(text, {
     customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }],
   })
   const error = document.errors[0]
@@ -97,9 +104,14 @@ export async function writePluginConfig(
     }
     if (!changed) return false
   } else {
-    const target = items.findLast(matches)
+    const target = items.findLast((item, index) => matches(item, index)
+      && (!separateSwitch || (isMap(item) && item.has('config'))))
     if (isMap(target)) document.setIn([items.indexOf(target), 'config'], config)
-    else document.add({ id, name, config })
+    else {
+      const row = separateSwitch ? items.findLastIndex(matches) : -1
+      if (row < 0) document.add({ id, name, config })
+      else items.splice(row, 0, document.createNode({ id, name, config }))
+    }
   }
   await writeFileAtomic(filename, String(document), { mode: 0o600 })
   return true

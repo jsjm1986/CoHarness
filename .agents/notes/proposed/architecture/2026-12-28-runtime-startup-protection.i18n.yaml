@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-12-28-runtime-startup-protection.md
 document:
-  en: 8f82b27508ba8d554b42ac27379081ea7192db87
-  zh: 262ca54f0d34c9f20a5a0b26324364ce36411778
+  en: 8e67c1cc2742eaa9f63b5d056c24bdf7fdc098f5
+  zh: 8a65318a269a833df84e77f1180c31a0af9ed868
 /agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes:
   en: da60295326ef38d7
   zh: 9a23afe46d73dc64
@@ -45,8 +45,8 @@ document:
   en: 1bfcf153348267b6
   zh: ed1a0fe5437992c6
 /agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/phase-one-delivery-order:
-  en: a78a58bc8bf16742
-  zh: 8227093d70f38b0c
+  en: aba160459662c611
+  zh: 563f83c812d1d664
 /agent-note-an-official-plugin-for-runtime-startup-protection-and-recovery-from-failed-plugin-changes/alternatives-considered:
   en: 828dc287b23b297f
   zh: db01271448ea947c

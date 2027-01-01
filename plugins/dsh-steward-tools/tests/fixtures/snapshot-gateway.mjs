@@ -20,6 +20,7 @@ export function apply(ctx) {
             reportedAt: '2026-12-28T01:57:00.000Z', observed: 'stopped', stopReason: 'failed', savedRevision: '5',
             appliedRevision: '5', reportGeneration: 2, report: 'historical', failedEntries: 1, bundleErrors: 0, issue: 'runtime',
             allocation: 'possible', readyRecorded: false, profile: 'match',
+            protection: { phase: 'paused', reason: 'process-exited' },
             launchFailure: { generation: 3, claimed: true, failedAt: '2026-12-28T02:03:00.000Z', lastCompleted: 'launcherReturned',
               readinessProbes: 0, reason: 'process-exited' } },
           { kind: 'project', id: 2, runtimeId: 'e14de221-16ca-42a6-a3a6-a52de573a8bb', steward: false, label: 'Reports',

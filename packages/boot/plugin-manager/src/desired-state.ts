@@ -18,8 +18,9 @@ const MANAGED_KEYS = new Set(['id', 'name', 'disabled'])
  * objects whose keys stay within {@link MANAGED_KEYS} with a string id; a
  * wider or differently-keyed row is a hand edit the projection never touches.
  * @param row - one parsed patch row.
+ * @returns a replaceable literal switch, or undefined for a declaration owned by the profile author.
  */
-function managedRow(row: unknown): PluginDesiredEntry | undefined {
+export function managedRow(row: unknown): PluginDesiredEntry | undefined {
   if (!isMap(row) || row.tag !== undefined || row.anchor !== undefined) return undefined
   const values = new Map<string, unknown>()
   for (const { key, value } of row.items) {

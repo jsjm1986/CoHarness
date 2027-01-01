@@ -1058,6 +1058,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   PluginManagementCatalog: 'boot.md',
   PluginManagementCapability: 'boot.md',
   PluginDesiredState: 'boot.md',
+  PluginSelectionObservation: 'boot.md',
   PluginDesiredStateSnapshot: 'boot.md',
   PluginDesiredStatePublish: 'boot.md',
 }

@@ -196,6 +196,7 @@ gateway/deploy/postgres/migrations/173_artifact_shares.sql
 gateway/deploy/postgres/migrations/174_external_users.sql
 gateway/deploy/postgres/migrations/175_download_controls.sql
 gateway/deploy/postgres/migrations/176_follow_artifacts.sql
+gateway/deploy/postgres/migrations/177_plugin_start_guard.sql
 gateway/deploy/windows/node-agent-task.ps1
 gateway/lib/access-invalidation.js
 gateway/lib/artifact-shares.js
@@ -225,6 +226,7 @@ gateway/lib/node-content-file-relocation.js
 gateway/lib/peer-btrfs-snapshot.js
 gateway/lib/peer-native-project-snapshots.js
 gateway/lib/plugin-diagnostics.js
+gateway/lib/plugin-start-guard.js
 gateway/lib/postgres/node-removal-bindings.js
 gateway/lib/postgres/resource-diagnostics.js
 gateway/lib/project-decision-account.js

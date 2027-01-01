@@ -406,6 +406,8 @@ A running space can have a failed plugin. An older report cannot explain a later
 
 If Steward is unavailable or you want to inspect the details yourself, open **Plugins → Spaces overview**, select **Needs attention only** and expand the space. **Refresh** checks again without starting the service.
 
+If Steward reports **Startup on hold**, ask which settings changed and whether the space is still serving work. Check the change before allowing another start. In **Plugins → Spaces overview**, a stopped space whose files match the saved settings offers **Allow one retry on next start**. This only permits the next start. It leaves the space stopped. If it fails again before readiness, review the new result.
+
 ### Constraints inside the space
 
 Online operations retain their existing approvals and audit trail. The computer keeps the independent conversation locally. Its rescue credential alone cannot authorize Gateway database writes.

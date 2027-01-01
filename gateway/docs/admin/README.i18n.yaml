@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/docs/admin/README.md
 document:
-  en: b2b52b7bb0f0666a487c605a783a8cc836c8a37b
-  zh: 3b216bd4f8c981bdfac67773254080219c9400e3
+  en: 9034131528842d01378eb0085668e2f1277cfc42
+  zh: 3b83b5b9c4e2d09f83398269284654e3cda5768f
 /:
   en: 7ef006df4ac0918d
   zh: 0806473b22b2c1e9
@@ -198,8 +198,8 @@ document:
   en: 55aa233ed61bc908
   zh: 4cc2ee618d70fe73
 /admin-console-user-guide/maintenance-space/check-plugin-failures-without-changing-anything:
-  en: 47c1a8e39e78acef
-  zh: 2e144670d1b6c085
+  en: 023829f4c85d4578
+  zh: 6fe999d79c6ce8a9
 /admin-console-user-guide/maintenance-space/constraints-inside-the-space:
   en: 43f202d0657fe68e
   zh: 1d80876ed17f38c9

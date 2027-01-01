@@ -17,7 +17,10 @@ type Identity = [domain: Domain, version: number, name: string, sha256: string]
 // Append a checkpoint after review. Replacing a checkpoint would allow rewriting a released prefix.
 const approved = {
   'node-content': [[20, '239fcf4279f07b3698a2e98794af6168d5a320284b36b8f628d1f1651d1d1ea3']],
-  postgres: [[176, '845e21d6e1b275005891594db3cd041e235126c9ea3d792cd55c875aaac16e61']],
+  postgres: [
+    [176, '845e21d6e1b275005891594db3cd041e235126c9ea3d792cd55c875aaac16e61'],
+    [177, '23e668f62a4f34b9e40ceaaff55d4b7b277762c4b3b0d0c8de15984b77133e64'],
+  ],
 } as const
 
 /**

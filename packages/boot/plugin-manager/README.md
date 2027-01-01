@@ -83,6 +83,8 @@ The same runtime reports its full observed inventory — the `listBundles` and `
 
 Administrative installation uses a request-scoped stream, with a bounded progress buffer and fresh authority checks. Duplicate active request ids are rejected. Disconnect cancels the installation and waits for its cleanup; clients must not automatically replay it. Ordinary Host event subscriptions never receive these logs.
 
+When the deployment provides `observeSelection`, Plugin Manager records managed switches and ordered bundles under the profile lock. It keeps configuration values separate from managed switch rows. Installation and removal report changes to the selection without storing package contents. Applying a concurrent administrator save checks its revision and reports activation failures too. It checks permission again before writing and reports the actual selection and outcome even if activation fails. Without the first acknowledgement the files stay unchanged. A missing final acknowledgement adds a warning to review the next start. Hot reload still manages the live entries.
+
 <a id="version-compatibility-and-exemptions"></a>
 ### Version compatibility and exemptions
 

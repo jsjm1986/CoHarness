@@ -71,6 +71,8 @@ Migration [172](migrations/172_temporary_browser.sql) binds a temporary browser 
 
 Migration [173](migrations/173_artifact_shares.sql) records independent published copies. [174](migrations/174_external_users.sql) separates external identities from internal membership. [175](migrations/175_download_controls.sql) adds download policy and admission records. [176](migrations/176_follow_artifacts.sql) allows publishers to opt into following a source file. Existing snapshots stay fixed.
 
+Migration [177](migrations/177_plugin_start_guard.sql) adds a nullable `plugin_start_guard` to each Runtime assignment. Existing rows start with SQL `NULL`. The JSON record tracks a managed plugin change through its first cold start. Its text representation is limited to 4,096 bytes. Governance rebuilds omit this node-local record and leave the Runtime stopped for review.
+
 The [migration history](../migration-history.json) records the domain, version, filename and SHA-256 of the original SQL bytes. Preserve each domain's accepted prefix, including line endings. Governance version [171](migrations/171_browser_queue_control.sql) belongs to browser queue control. Stop on a conflicting ledger and investigate its origin before upgrading.
 
 The applied checksum of [175](migrations/175_download_controls.sql) includes a final blank line. Git allows that line only at this path. Removing it fails the history check.

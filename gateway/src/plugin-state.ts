@@ -4,7 +4,8 @@ import type {NodeProjectFiles} from './node-content-files.ts'
 import {NodeContentUnavailable,type NodeContentBinding,type NodeContentStore} from './node-content-store.ts'
 import { mkdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { isMap, isSeq, parseDocument } from 'yaml'
+import { isDeepStrictEqual } from 'node:util'
+import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
 import { z } from 'zod'
 import type { QueryResult, QueryResultRow } from 'pg'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -12,6 +13,7 @@ import { transaction } from './postgres/database.ts'
 import type { PostgresRuntimeContext } from './postgres/runtime-context.ts'
 import type { RuntimeId } from './runtime-catalog.ts'
 import { lockAdministrator } from './postgres/administrator-authority.ts'
+import type { PendingSelection, PluginSelectionId, PluginStartGuard } from './plugin-start-guard.ts'
 import type { RuntimeTarget } from './instances.ts'
 
 /** One manager-owned patch row: literal enablement for one composition id. */
@@ -140,8 +142,12 @@ export function parseDesiredState(value: unknown): PluginDesiredState {
 function managedRow(document: ReturnType<typeof parseDocument>, index: number): boolean {
   if (!isSeq(document.contents)) return false
   const item = document.contents.items[index]
-  if (item === undefined || !isMap(item) || item.has('insert')) return false
-  if (item.items.some(pair => !['id', 'name', 'disabled'].includes(String(pair.key)))) return false
+  if (!isMap(item) || item.tag !== undefined || item.anchor !== undefined) return false
+  for (const { key, value } of item.items) {
+    if (!isScalar(key) || typeof key.value !== 'string' || !['id', 'name', 'disabled'].includes(key.value)
+      || key.tag !== undefined || key.anchor !== undefined
+      || !isScalar(value) || value.tag !== undefined || value.anchor !== undefined) return false
+  }
   const id = document.getIn([index, 'id'])
   const name = document.getIn([index, 'name'])
   return typeof id === 'string' && typeof document.getIn([index, 'disabled']) === 'boolean'
@@ -251,6 +257,29 @@ export async function projectDesiredState(profileDir: string, desired: PluginDes
 
 /** PostgreSQL-backed `harness.plugin_states` store keyed by the persistent Runtime identity. */
 export class PostgresPluginState {
+  /** A disposed node plugin must not silently downgrade a managed change. */
+  startGuard?: PluginStartGuard | null
+
+  private guard() {
+    if (this.startGuard === null) throw new PluginStateError(409, 'Plugin startup protection is unavailable')
+    return this.startGuard
+  }
+
+  /** Record an in-lock selection observation from this exact Host generation.
+   * @param subject - authenticated Runtime.
+   * @param change - pre-write or settled selection, never an exception or plugin configuration.
+   */
+  async observeSelection(subject: import('./runtime-api.ts').RuntimeCredentialSubject, change: unknown): Promise<void> {
+    const guard = this.guard()
+    if (!guard) throw new PluginStateError(409, 'Plugin startup protection is unavailable')
+    if (!subject.target.runtimeId) throw new PluginStateError(409, 'Plugin observations require an exact Runtime')
+    await transaction(this.context.pool, async client => {
+      const owner = await this.subjectOwner(subject, client, true)
+      await this.assertCompositionMutable(client, owner)
+      await guard.observe(client, owner, change)
+    })
+  }
+
   constructor(private readonly context: PostgresRuntimeContext,private readonly nodeContent?:Pick<NodeContentStore,'read'|'write'|'readVolume'>,private readonly files?:NodeProjectFiles) {}
 
   /** Verify the actual persisted composition before the Runtime reloads its plugins.
@@ -305,7 +334,7 @@ export class PostgresPluginState {
         JOIN harness.instances i ON i.organization_id=owner.organization_id AND i.${column}=owner.id
         WHERE owner.organization_id=$1 AND owner.public_id=$2 AND i.assigned_node_id=$3
           AND ($4::uuid IS NULL OR i.runtime_id=$4)
-          ${owner.kind === 'user' ? 'AND owner.deleted_at IS NULL' : ''} ORDER BY i.runtime_id LIMIT 2${lock ? ' FOR UPDATE OF owner,i' : ''}`,
+          ${owner.kind === 'user' ? 'AND owner.deleted_at IS NULL' : ''} ORDER BY i.runtime_id LIMIT 2${lock ? ' FOR SHARE OF owner FOR UPDATE OF i' : ''}`,
       [this.context.organizationId, owner.id, this.context.nodeId, owner.runtimeId ?? null])
     const row = result.rows[0]
     if (row === undefined) throw new PluginStateError(404, 'plugin Runtime not found on this computer')
@@ -409,9 +438,11 @@ export class PostgresPluginState {
    * @param state - the complete desired composition, or null to clear it.
    * @param revision - decimal revision the editor read; '0' requires an absent row.
    * @param actorUserId - current administrator retained through the configuration write.
+   * @param evidence - resolved profile home and optional reviewed hold. Required with startup protection enabled.
    * @returns the committed revision and state.
    */
-  async set(owner: RuntimeTarget, state: PluginDesiredState | null, revision: unknown, actorUserId?: number): Promise<PluginStateSnapshot> {
+  async set(owner: RuntimeTarget, state: PluginDesiredState | null, revision: unknown, actorUserId?: number,
+    evidence?: { home: string; retry?: PluginSelectionId }): Promise<PluginStateSnapshot> {
     if (typeof revision !== 'string' || !/^(0|[1-9][0-9]{0,18})$/u.test(revision)) {
       throw new PluginStateError(400, 'invalid plugin state revision')
     }
@@ -419,9 +450,23 @@ export class PostgresPluginState {
       if (actorUserId !== undefined) await lockAdministrator(client, this.context, actorUserId)
       const internal = await this.resolveOwner(owner, client, true)
       await this.assertCompositionMutable(client, internal)
+      const guard = this.guard()
+      if (guard && !evidence) throw new PluginStateError(409, 'Plugin changes require a resolved profile')
+      if (evidence?.retry) {
+        if (!guard || actorUserId === undefined || !owner.runtimeId) {
+          throw new PluginStateError(409, 'Retry requires an administrator and the exact Runtime')
+        }
+        const saved = await this.readRow(client, internal)
+        if (!saved.state || saved.revision !== revision || !isDeepStrictEqual(saved.state, state)) {
+          throw new PluginStateError(409, 'Saved plugin state changed. Reload before allowing a retry.')
+        }
+      }
+      const original = guard && evidence ? await this.observed(evidence.home) : undefined
+      const commit = await guard?.prepare(client, internal, 'admin', state, original, evidence?.retry)
       if (internal.binding) {
         const next=await this.replaceOnNode(internal.binding,revision,state)
         if (!next.changed) throw new PluginStateError(409,'plugin state changed; reload before saving')
+        await commit?.(next.current.revision)
         return next.current
       }
       const current = await client.query<{ revision: string }>(
@@ -430,6 +475,7 @@ export class PostgresPluginState {
       const currentRevision = current.rows[0]?.revision ?? '0'
       if (currentRevision !== revision) throw new PluginStateError(409, 'plugin state changed; reload before saving')
       if (state === null) {
+        await commit?.('0')
         if (current.rows.length === 0) return { revision: '0', state: null }
         // Older installations may have allocated revisions only on the override row.
         await client.query(`WITH cleared AS (
@@ -439,7 +485,9 @@ export class PostgresPluginState {
           FROM cleared WHERE organization_id=$1 AND runtime_id=$2`, [internal.organizationId, internal.runtimeId])
         return { revision: '0', state: null }
       }
-      return { revision: await this.writeCentral(client, internal, state, currentRevision), state }
+      const saved = await this.writeCentral(client, internal, state, currentRevision)
+      await commit?.(saved)
+      return { revision: saved, state }
     })
   }
 
@@ -530,8 +578,12 @@ export class PostgresPluginState {
       const internal = await this.subjectOwner(subject, client, true)
       await this.assertCompositionMutable(client, internal)
       if (internal.binding) {
+        const current = await this.readRow(client, internal)
+        if (current.revision !== baseRevision) return { status: 'conflict' as const, current }
+        const commit = await this.guard()?.prepare(client, internal, 'host', desired, current.state)
         const next=await this.replaceOnNode(internal.binding,baseRevision,desired,subject.generation)
         if (!next.changed) return {status:'conflict' as const,current:next.current}
+        await commit?.(next.current.revision)
         await client.query(`UPDATE harness.instances SET applied_policy_revision=$3,updated_at=now()
           WHERE organization_id=$1 AND runtime_id=$2 AND generation=$4 AND assigned_node_id=$5`,[internal.organizationId,internal.runtimeId,next.current.revision,subject.generation,this.context.nodeId])
         return {status:'applied' as const,revision:next.current.revision}
@@ -546,7 +598,9 @@ export class PostgresPluginState {
           current: row === undefined ? { revision: '0', state: null } : { revision: row.revision, state: parseState(row) },
         }
       }
+      const commit = await this.guard()?.prepare(client, internal, 'host', desired, row && parseState(row))
       const revision = await this.writeCentral(client, internal, desired, baseRevision)
+      await commit?.(revision)
       // The publisher's files are exactly what this revision stores: mark the
       // running generation so its next start skips re-projecting what it wrote.
       await client.query(
@@ -569,7 +623,9 @@ export class PostgresPluginState {
     if (internal.binding) {
       const current=await this.readRow(this.context.pool,internal)
       if (!current.state) return null
-      return BigInt(internal.applied??'0')>=BigInt(current.revision)?'current':{revision:current.revision,state:current.state}
+      if (BigInt(internal.applied ?? '0') >= BigInt(current.revision)) return 'current'
+      if (this.startGuard === null) throw new PluginStateError(409, 'Plugin startup protection is unavailable')
+      return { revision: current.revision, state: current.state }
     }
     const result = await this.context.pool.query<{ entries: unknown; bundles: unknown; revision: string; applied: string }>(
       `SELECT s.entries,s.bundles,s.revision::text,COALESCE(i.applied_policy_revision,0)::text applied
@@ -582,6 +638,39 @@ export class PostgresPluginState {
     if (row === undefined) return null
     if (BigInt(row.applied) >= BigInt(row.revision)) return 'current'
     return { revision: row.revision, state: parseState(row) }
+  }
+
+  /**
+   * A node-content transaction can commit before the corresponding governance update. Only the
+   * claimed generation may add missing evidence, after rechecking the node revision under the assignment lock.
+   * @param target - exact project on this computer.
+   * @param generation - generation that has claimed startup.
+   * @param home - profile resolved for this assignment.
+   * @param projection - unapplied node revision read for startup.
+   * @param pending - candidate admitted with the generation, absent for an unguarded assignment.
+   * @returns the bound candidate, or a hold when a different revision was admitted.
+   */
+  async bindNodeProjection(target: RuntimeTarget, generation: number, home: string,
+    projection: { revision: string; state: PluginDesiredState }, pending: PendingSelection | undefined): Promise<PendingSelection | 'held'> {
+    const guard = this.guard()
+    if (!guard || target.kind !== 'project' || !target.runtimeId) throw new PluginStateError(409, 'Plugin projection requires an exact project')
+    if (pending) return guard.nodeCandidate(projection, home, pending)
+    return transaction(this.context.pool, async client => {
+      const owner = await this.resolveOwner(target, client, true)
+      if (!owner.binding || owner.binding.runtimeId !== target.runtimeId || !isDeepStrictEqual(await this.readRow(client, owner), projection)) {
+        throw new PluginStateError(409, 'The node plugin selection changed before projection')
+      }
+      const candidate = await guard.nodeCandidate(projection, home, undefined)
+      if (candidate === 'held') return candidate
+      const result = await client.query(`UPDATE harness.instances SET plugin_start_guard=$5
+        WHERE organization_id=$1 AND assigned_node_id=$2 AND runtime_id=$3 AND generation=$4
+          AND plugin_start_guard IS NULL AND observed_state='starting' AND desired_state='running' AND stop_reason IS NULL
+          AND applied_policy_revision<$6::bigint
+          AND harness.runtime_node_execution_allowed(organization_id,assigned_node_id,node_connection_id,node_connection_epoch)`,
+      [owner.organizationId, this.context.nodeId, owner.runtimeId, generation, candidate, projection.revision])
+      if (result.rowCount !== 1) throw new PluginStateError(409, 'Plugin projection requires the claimed Runtime generation')
+      return candidate
+    })
   }
 
   /**

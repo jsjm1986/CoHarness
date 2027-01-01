@@ -238,8 +238,9 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
       if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
       if (!answer.ok) { setError(answer.error.message || t('wireUnconfirmed')); return }
       const result = answer.value
-      if (result.application === 'failed') { setError(result.error?.diagnostic || t('wireUnconfirmed')); return }
-      if (result.application === 'cancelled') { setNotice(t('installCancelledShort')); return }
+      const feedback = (outcome: string) => result.selectionUnconfirmed ? `${t('selectionUnconfirmed')} ${outcome}` : outcome
+      if (result.application === 'failed') { setError(feedback(result.error?.diagnostic || t('wireUnconfirmed'))); return }
+      if (result.application === 'cancelled') { setNotice(feedback(t('installCancelledShort'))); return }
       const hadDraft = dirty
       // A saved change may still be pending restart or overridden by other configuration.
       const read = ++stateRead.current
@@ -253,18 +254,21 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
       if (result.application === 'applied') setDraft(null)
       await liveRefreshRef.current?.()
       if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
-      if (result.application === 'restart-required') setNotice(t('restartNotice'))
-      else if (result.application === 'overridden') setNotice(t('overriddenNotice', { name: result.target }))
-      else if (result.application === 'applied') setNotice(hadDraft ? t('compositionAppliedReset') : t('compositionApplied'))
+      if (result.application === 'restart-required') setNotice(feedback(t('restartNotice')))
+      else if (result.application === 'overridden') setNotice(feedback(t('overriddenNotice', { name: result.target })))
+      else if (result.selectionUnconfirmed) setNotice(feedback(t(hadDraft ? 'selectionAppliedReset' : 'selectionApplied')))
+      else setNotice(t(hadDraft ? 'compositionAppliedReset' : 'compositionApplied'))
     } finally { if (lifetime === lifetimeRef.current && !lifetime.signal.aborted) setBusyRow('') }
   }
 
   const save = async (state: PluginDesiredState | null) => {
     const lifetime = lifetimeRef.current
     if (view === null || lifetime === null || lifetime.signal.aborted) return
+    const revision = edit?.revision ?? view.revision
     setBusy(true)
+    setNotice('')
     try {
-      const next = await pluginManagementSaveState({ target: { kind, id, runtimeId }, revision: edit?.revision ?? view.revision, state })
+      const next = await pluginManagementSaveState({ target: { kind, id, runtimeId }, revision, state })
       if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
       stateRead.current++
       setView(next); setDraft(null); setError('')
@@ -275,8 +279,15 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
         const read = ++stateRead.current
         const latest = await readState(lifetime.signal).catch(() => null)
         if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
-        if (latest !== null && read === stateRead.current) { setView(latest); setDraft(null) }
-        setError(t('compositionConflict'))
+        if (latest !== null && read === stateRead.current) {
+          setView(latest)
+          if (latest.revision !== revision) {
+            setDraft(null)
+            setError(t('compositionConflict'))
+            return
+          }
+        }
+        setError(t('compositionReview'))
       } else setError(String(cause))
     } finally { if (lifetime === lifetimeRef.current && !lifetime.signal.aborted) setBusy(false) }
   }

@@ -13,7 +13,8 @@ const rebuild = 'gateway/src/peer-governance-rebuild-manifest.ts'
 const pg = 'gateway/deploy/postgres/migrations/'
 const content = 'gateway/deploy/node-content/migrations/'
 const browser = '171_browser_queue_control.sql'
-const last = '176_follow_artifacts.sql'
+const follow = '176_follow_artifacts.sql'
+const last = '177_plugin_start_guard.sql'
 
 function replace(files: Map<string, Buffer>, path: string, from: string, to: string) {
   const text = files.get(path)!.toString()
@@ -26,25 +27,25 @@ it('preserves both streams of the PR base even when the candidate agrees with it
   const base = new Map(files)
   base.delete(history)
   base.delete(pg + last)
-  expect(verifyMigrationSources(files, base)).toEqual({ 'node-content': 20, postgres: 176 })
-  for (const path of [pg + browser, content + '001_content.sql']) {
+  expect(verifyMigrationSources(files, base)).toEqual({ 'node-content': 20, postgres: 177 })
+  for (const path of [pg + browser, pg + follow, content + '001_content.sql']) {
     const changed = new Map(base).set(path, Buffer.from('SELECT 2;'))
     expect(() => verifyMigrationSources(files, changed)).toThrow(path)
   }
   expect(() => verifyMigrationSources(files, new Map())).toThrow(/base/u)
 })
 
-it('accepts CRLF declarations, but preserves the SQL bytes even when history is edited with them', () => {
+it.each([browser, follow, last])('accepts CRLF declarations but rejects changed %s bytes even with matching history', (name) => {
   const files = readMigrationSources(root)
   for (const path of [history, required]) files.set(path, Buffer.from(files.get(path)!.toString().replace(/\r?\n/gu, '\r\n')))
-  expect(verifyMigrationSources(files)).toEqual({ 'node-content': 20, postgres: 176 })
-  const sql = files.get(pg + browser)!
+  expect(verifyMigrationSources(files)).toEqual({ 'node-content': 20, postgres: 177 })
+  const sql = files.get(pg + name)!
   const changed = Buffer.from(sql.toString().replaceAll('\n', '\r\n'))
-  files.set(pg + browser, changed)
-  expect(() => verifyMigrationSources(files)).toThrow(browser)
+  files.set(pg + name, changed)
+  expect(() => verifyMigrationSources(files)).toThrow(name)
   const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
   replace(files, history, sha(sql), sha(changed))
-  expect(() => verifyMigrationSources(files)).toThrow(/approved postgres/u)
+  expect(() => verifyMigrationSources(files)).toThrow(`approved postgres history through ${name === last ? 177 : 176}`)
 })
 
 it('rejects a self-consistent replacement at the occupied 171 and a shortened history', () => {
@@ -64,7 +65,7 @@ it('rejects a self-consistent replacement at the occupied 171 and a shortened hi
   expect(() => verifyMigrationSources(short)).toThrow(/approved postgres/u)
 })
 
-it.each(['173_artifact_shares.sql', '174_external_users.sql', '175_download_controls.sql', last, '001_content.sql'])(
+it.each([browser, '173_artifact_shares.sql', '174_external_users.sql', '175_download_controls.sql', follow, last, '001_content.sql'])(
   'rejects the single missing release entry %s', (name) => {
     const files = readMigrationSources(root)
     const path = (name.startsWith('001') ? content : pg) + name
@@ -91,9 +92,9 @@ it('rejects reordered or split migration blocks and a stale or commented-out reb
     replace(broken, required, first.join('\n'), block.join('\n'))
     expect(() => verifyMigrationSources(broken)).toThrow(/release/u)
   }
-  for (const value of ['175', '176 + 1', '0 /* export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 176 */']) {
+  for (const value of ['175', '176', '176 + 1', '0 /* export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 177 */']) {
     const broken = new Map(files)
-    replace(broken, rebuild, 'GOVERNANCE_REBUILD_SCHEMA_VERSION = 176', `GOVERNANCE_REBUILD_SCHEMA_VERSION = ${value}`)
+    replace(broken, rebuild, 'GOVERNANCE_REBUILD_SCHEMA_VERSION = 177', `GOVERNANCE_REBUILD_SCHEMA_VERSION = ${value}`)
     expect(() => verifyMigrationSources(broken)).toThrow(/GOVERNANCE_REBUILD_SCHEMA_VERSION/u)
   }
 })
@@ -120,7 +121,7 @@ it('fails on an empty domain, a gap, invalid SQL, invalid history and unreviewed
 })
 
 it('checks additions, edits and deletions by path, including the gate itself', () => {
-  for (const path of [required, history, rebuild, pg + browser, content + '001_content.sql', 'scripts/run-gates.ts',
+  for (const path of [required, history, rebuild, pg + browser, pg + last, content + '001_content.sql', 'scripts/run-gates.ts',
     'package.json', 'lefthook.yml', '.gitattributes', '.github/workflows/ci.yml', 'scripts/pr-preflight.ts', 'scripts/verify-release-migrations.ts',
     'gateway/src/release-admission.ts', 'gateway/deploy/verify-installed.sh', 'scripts/coharness-release.ts',
     'scripts/release-compiler.ts', 'scripts/build-production.ts', '.github/workflows/coharness-release.yml',

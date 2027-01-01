@@ -4,7 +4,8 @@ import { z } from 'zod'
 import type { ProjectNameKeyring } from './project-name-keyring.ts'
 import { RESOURCE_160, VERIFICATION_160 } from './postgres/migration-160.ts'
 
-export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 176
+export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 177
+const PLUGIN_START_GUARD_177_CHECKSUM = '234c06e33eb8bebb577f6018a6b43f7cd5dfbeff86dc8319d53ea0768d54078d'
 const FOLLOW_ARTIFACTS_176_CHECKSUM = 'b5a30c9728205e22b7588071d439a35d6e959e12c615181534f704fc834ee24f'
 const DOWNLOAD_CONTROLS_175_CHECKSUM = '84d5740f6f30e38e8f9ae9c728b74ebd81057373f1689440f5111e807708cf97'
 const EXTERNAL_USERS_174_CHECKSUM = 'e8e742a1af7f8b01bf5f8398bb95a6c8f47dd5a94117727dbcba0200103c3d0c'
@@ -306,7 +307,7 @@ const schema169Tables = {
   thread_message_runtime_preferences: columns({ safe: 'organization_id,user_id,runtime_id,enabled,cross_project,collaborators,max_rounds,allow_extension' }),
   thread_message_project_limits: columns({ safe: 'organization_id,project_id,enabled,cross_project,collaborators,max_rounds,allow_extension' }),
 } as const
-function withColumn(table: readonly GovernanceRebuildColumn[], name: string, disposition: 'safe' | 'ephemeral' = 'safe') {
+function withColumn(table: readonly GovernanceRebuildColumn[], name: string, disposition: keyof typeof dispositions = 'safe') {
   return [...table, ...columns({ [disposition]: name })].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 }
 const schema170Tables = {
@@ -341,10 +342,14 @@ const schema175Tables = {
   session_share_policies: withColumn(schema174Tables.session_share_policies, 'allow_downloads', 'safe'),
   file_downloads: columns({ ephemeral: 'id,organization_id,requested_at,finished_at,viewer_kind,viewer_id,username,source,resource,node_id,runtime_id,scope,session_id,share_id,revision,client_ip,status,http_status' }),
 } as const
-export const governanceRebuildTables = {
+const schema176Tables = {
   ...schema175Tables,
   artifact_shares: [...schema175Tables.artifact_shares, ...columns({ ephemeral: 'follow_source,sync_issue' })],
   session_share_guests: withColumn(schema175Tables.session_share_guests, 'viewer_disabled', 'ephemeral'),
+} as const
+export const governanceRebuildTables = {
+  ...schema176Tables,
+  instances: withColumn(schema176Tables.instances, 'plugin_start_guard', 'reset'),
 } as const
 export type GovernanceRebuildTable = keyof typeof governanceRebuildTables
 type GovernanceInventoryTables = Partial<Record<GovernanceRebuildTable,readonly GovernanceRebuildColumn[]>>
@@ -376,6 +381,7 @@ const schema172Inventory=inventory(schema172Tables)
 const schema173Inventory=inventory(schema173Tables)
 const schema174Inventory=inventory(schema174Tables)
 const schema175Inventory=inventory(schema175Tables)
+const schema176Inventory=inventory(schema176Tables)
 const currentInventory=inventory(governanceRebuildTables)
 /** Resolve only reviewed immutable payload inventories; no newer-schema fallback is permitted.
  * @param version - final migration version sealed into the source package.
@@ -409,7 +415,8 @@ export function governanceRebuildInventory(version:number,checksum?:string){
     :version===173&&(checksum===undefined||checksum===ARTIFACT_SHARES_173_CHECKSUM)?schema173Inventory
     :version===174&&(checksum===undefined||checksum===EXTERNAL_USERS_174_CHECKSUM)?schema174Inventory
     :version===175&&(checksum===undefined||checksum===DOWNLOAD_CONTROLS_175_CHECKSUM)?schema175Inventory
-    :version===176&&(checksum===undefined||checksum===FOLLOW_ARTIFACTS_176_CHECKSUM)?currentInventory:undefined
+    :version===176&&(checksum===undefined||checksum===FOLLOW_ARTIFACTS_176_CHECKSUM)?schema176Inventory
+    :version===177&&(checksum===undefined||checksum===PLUGIN_START_GUARD_177_CHECKSUM)?currentInventory:undefined
 }
 /** Stable per-column decisions also accompany the encrypted package for administrator review. */
 export const governanceRebuildDispositions = currentInventory.dispositions

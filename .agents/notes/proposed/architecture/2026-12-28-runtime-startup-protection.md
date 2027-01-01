@@ -147,7 +147,7 @@ When the Host is unavailable, inspect and deselect a failed composition from exi
 ## Phase one delivery order
 
 1. **Make failures inspectable.** [The inventory and Steward tool](../../implemented/feature/2026-11-17-admin-cross-space-plugin-inventory.md) identify failures and automatically compare one failed Runtime’s settings even when its Host is offline. Admin works independently of Steward. A Gateway outage still requires the deployment rescue procedure.
-2. **Prevent repeated failures.** Record selection fingerprints before and after each change and retain hot reload recovery. Hold a failed cold start for administrator review. Persisting this state requires a separately reviewed database migration.
+2. **Prevent repeated failures.** The [managed selection guard](../../implemented/architecture/2026-12-28-plugin-start-guard.md) records selection fingerprints, preserves existing hot reload recovery and holds failed cold starts for administrator review.
 3. **Enable one automatic restoration last.** Verify the acceptance criteria below. Enable only paths with demonstrable cause, reversible scope, confirmed termination and current authority. Protection needs no organization market, new review workflow or model decision.
 
 Later coverage of code updates requires the previous verified immutable plugin artifact, resolved dependencies and necessary configuration retained by version reference, sharing unchanged files. Prepare replacements separately and switch after verification. Show “Previous version unavailable for automatic recovery” for mutable workspace links, removed packages, missing dependencies or a lockfile alone. Never download a namesake from the network during recovery. Data migrations need their own compatibility and recovery plan.

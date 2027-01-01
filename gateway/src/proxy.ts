@@ -423,7 +423,7 @@ export function createProxyHandlers(
 
   // Grants handoff is intrinsic to starting an instance: the manager calls this
   // just before every spawn, so the child always reads the current grants.
-  instances.beforeStart = async (runtime, purpose): Promise<void> => {
+  instances.beforeStart = async (runtime, purpose, bindNodeProjection): Promise<void> => {
     const { governance, pluginState } = deps
     const { dshHome, user, project } = runtime
     const retained = runtime.retainedData ? { existingHome: true as const } : undefined
@@ -455,6 +455,7 @@ export function createProxyHandlers(
     if (projection.status === 'rejected') throw projection.reason
     const pending = projection.value
     if (pluginState === undefined || pending === undefined || pending === null || pending === 'current') return
+    if (bindNodeProjection) await bindNodeProjection(pending)
     await pluginState.project(dshHome, pending.state)
     if (purpose === 'launch') await pluginState.markApplied(runtime.target, pending.revision, runtime.generation)
   }

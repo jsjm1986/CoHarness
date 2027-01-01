@@ -32,6 +32,21 @@ it('reviews the latest bundled PostgreSQL migration before exporting a recovery 
   expect(governanceRebuildInventory(171, '25ef4a26f77ca67b26fe99f6154c22390d293594fc0e7da78e84cf19881c6473')).toBeUndefined()
 })
 
+it('resets the assignment-local plugin start guard without changing the 176 recovery inventory', () => {
+  const previous = governanceRebuildInventory(176)!
+  const current = governanceRebuildInventory(177)!
+  const guard = { name: 'plugin_start_guard', disposition: 'reset-and-review' }
+  expect(previous.tables.instances).not.toContainEqual(expect.objectContaining({ name: guard.name }))
+  expect(current.tables.instances).toContainEqual(guard)
+  expect(governanceRebuildSafeColumns('instances', 177)).toEqual(governanceRebuildSafeColumns('instances', 176))
+  const instance = row('instances')
+  for (const version of [176, 177]) {
+    expect(parseGovernanceRebuildRecord({ table: 'instances', row: instance }, org, version).row).toEqual(instance)
+    const forged = { ...instance, plugin_start_guard: { phase: 'pending' } }
+    expect(() => parseGovernanceRebuildRecord({ table: 'instances', row: forged }, org, version)).toThrow('governance-rebuild-invalid')
+  }
+})
+
 it('keeps canonical verification at 161 and restores coding view preferences only from 162', () => {
   const coding = '4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
   const verification = 'a1faedd67c4d3bdb5667cb81bb3e0ed6702cce5e25820dfebb3a008874acd4dd'

@@ -1,6 +1,7 @@
 /** Durable observed plugin inventory: each Runtime reports its loaded composition and administrators read one row per space. */
 import { NodeContentUnavailable, type NodeContentBinding, type NodeContentStore } from './node-content-store.ts'
 import type { PostgresRuntimeContext } from './postgres/runtime-context.ts'
+import { protectionSummary, type PluginSelectionId } from './plugin-start-guard.ts'
 import type { PluginDiagnosis } from './plugin-diagnostics.ts'
 import type { RuntimeId } from './runtime-catalog.ts'
 import type { InstanceManager, RuntimeTarget } from './instances.ts'
@@ -70,6 +71,8 @@ export interface PluginInventoryReport {
 /** One space's inventory row as the administrator's cross-space list returns it. */
 export interface PluginInventorySpaceRow {
   target: RuntimeTarget & { label: string; steward: boolean }
+  /** Identity required for a one-time administrator retry. Excluded from Steward output. */
+  retry?: PluginSelectionId
   diagnosis: PluginDiagnosis & { launchFailure?: RuntimeLaunchFailure }
   live: boolean
   generation: number | null
@@ -85,6 +88,7 @@ const priorities = { runtime: 0, plugin: 1, unconfirmed: 2, pending: 3, none: 4 
 
 interface InstanceObservation {
   observed_state: PluginDiagnosis['observed']
+  plugin_start_guard: unknown
   observed_generation: string
   allocation_state: PluginDiagnosis['allocation']
   desired_state: 'running' | 'stopped'
@@ -111,13 +115,16 @@ function spaceRow(target: PluginInventorySpaceRow['target'], instance: InstanceO
   const failedEntries = inventory?.plugins.filter(entry => entry.fiberPhase === 'failed').length ?? 0
   const bundleErrors = inventory?.bundles.filter(bundle => bundle.error !== undefined).length ?? 0
   const savedRevision = snapshot.saved_revision ?? '0'
-  const issue = instance.stop_reason === 'failed' || instance.observed_state === 'failed' ? 'runtime'
+  const { protection, retry } = protectionSummary(instance.plugin_start_guard)
+  const issue = protection?.phase === 'paused' || protection?.phase === 'unknown' || (!live && protection?.phase === 'editing') ? 'runtime'
+    : instance.stop_reason === 'failed' || instance.observed_state === 'failed' ? 'runtime'
     : report === 'current' && (failedEntries || bundleErrors) ? 'plugin'
     : (live && report !== 'current') || report === 'unreadable' || (savedRevision !== '0' && desired === null) ? 'unconfirmed'
-    : BigInt(savedRevision) > BigInt(instance.applied_revision) ? 'pending' : null
+    : protection || BigInt(savedRevision) > BigInt(instance.applied_revision) ? 'pending' : null
   return {
-    target, live, generation: Number(instance.generation), reportedAt: snapshot.reported_at, inventory, desired,
+    target, live, retry: instance.observed_state === 'stopped' ? retry : undefined, generation: Number(instance.generation), reportedAt: snapshot.reported_at, inventory, desired,
     diagnosis: {
+      protection,
       readyRecorded: instance.observed_generation === instance.generation && instance.generation !== '0',
       allocation: instance.allocation_state,
       observed: instance.observed_state, stopReason: instance.stop_reason, savedRevision, appliedRevision: instance.applied_revision,
@@ -353,7 +360,7 @@ export class PostgresPluginInventory {
         inv.payload,inv.updated_at::text reported_at,inv.generation::text report_generation,
         s.entries state_entries,s.bundles state_bundles,s.revision::text saved_revision,
         i.stop_reason,i.desired_state,i.observed_state,i.generation::text,
-        i.observed_generation::text,i.allocation_state,i.applied_policy_revision::text applied_revision
+        i.plugin_start_guard,i.observed_generation::text,i.allocation_state,i.applied_policy_revision::text applied_revision
        FROM harness.instances i
        LEFT JOIN harness.users u ON u.organization_id=i.organization_id AND u.id=i.user_id AND u.deleted_at IS NULL
        LEFT JOIN harness.projects p ON p.organization_id=i.organization_id AND p.id=i.project_id
@@ -378,7 +385,7 @@ export class PostgresPluginInventory {
     }>(
       `SELECT harness.project_content_key(p.organization_id,p.id) binding,p.public_id::text pid,p.kind,
         i.stop_reason,i.desired_state,i.observed_state,i.generation::text,
-        i.observed_generation::text,i.allocation_state,i.applied_policy_revision::text applied_revision
+        i.plugin_start_guard,i.observed_generation::text,i.allocation_state,i.applied_policy_revision::text applied_revision
        FROM harness.project_content_placement b JOIN harness.projects p ON (p.organization_id,p.id)=(b.organization_id,b.project_id) AND p.status='active'
        JOIN harness.instances i ON (i.organization_id,i.runtime_id)=(b.organization_id,b.runtime_id)
        WHERE b.organization_id=$1 AND b.node_id=$2`,

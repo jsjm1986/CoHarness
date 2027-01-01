@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-11-coharness-product-releases.md
 document:
-  en: fe9189bf9278d16dc123e37845ca04b977394031
-  zh: 591c8e790728a707cff44eaedeb235f5298b7089
+  en: 4cc7b19c0410c76918f2060d43ed298e7b75da1c
+  zh: 4a14f71469424d7bcf62aca7dc2c37e57957a168
 /agent-note-coharness-product-releases:
   en: 5759c116adfc67ad
   zh: 646440bfa96a2c69
@@ -12,8 +12,8 @@ document:
   en: e36e0330661c9a18
   zh: 9a63ab04c6a23baa
 /agent-note-coharness-product-releases/decision:
-  en: 70f0fbebe5a6d643
-  zh: 767c243c85acde28
+  en: e56c9e56df972911
+  zh: 325ee7479bb67975
 /agent-note-coharness-product-releases/alternatives-considered:
   en: 7b28c0204c7f07ca
   zh: 9863cfeb2ddec164

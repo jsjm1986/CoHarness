@@ -30,6 +30,8 @@
 
 `PluginDesiredState` 是部署对一个 profile 的期望组成：键集限于 `id`、`name`、`disabled` 的逐字 patch `entries`，加上有序的 `bundles` 选择。`PluginDesiredStateSnapshot` 将已存状态与存储的乐观并发 `revision` 配对（未保存时为 `'0'`），`PluginDesiredStatePublish` 以新 revision 应答 `applied`，或以存储当前快照应答 `conflict`。
 
+部署可在文件锁内接收 `PluginSelectionObservation`。一次操作使用相同的 `PluginSelectionId` 登记写入前的组合、写入后的组合和激活结果。应用管理员新配置时，`replacing` 指明目标修订。若最终登记缺少确认，`ChangeResult.selectionUnconfirmed` 提醒操作者在下次启动前复核。
+
 ## Profile 重新组合
 
 <a id="profile-reconciliation"></a>
@@ -187,6 +189,13 @@ allowsInstallRegistry?(registry: string, configured: boolean): boolean
  * @returns the store's current snapshot.
  */
 readDesiredState?(): Promise<PluginDesiredStateSnapshot>
+
+/**
+ * Record a managed switch under the profile lock. Standalone profiles omit this hook.
+ * @param selection - the managed entries and ordered bundles before or after the operation.
+ * @returns once recorded. A rejected begin prevents the edit. A rejected finish adds a review warning.
+ */
+observeSelection?(selection: PluginSelectionObservation): Promise<void>
 
 /**
  * Publish the profile's observed composition after a committed change.

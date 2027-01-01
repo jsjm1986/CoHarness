@@ -71,6 +71,8 @@ npm run pg:check
 
 迁移 [173](migrations/173_artifact_shares.sql) 记录独立的发布副本。[174](migrations/174_external_users.sql) 将外部身份与内部成员资格分开。[175](migrations/175_download_controls.sql) 新增下载策略和准入记录。[176](migrations/176_follow_artifacts.sql) 允许发布者主动选择跟随源文件更新。已有快照保持不变。
 
+迁移 [177](migrations/177_plugin_start_guard.sql) 为每条 Runtime 分配记录新增可为空的 `plugin_start_guard` 字段。已有记录的初值为 SQL `NULL`。该 JSON 记录跟踪受管插件变更及其首次冷启动，文本表示最多占 4,096 字节。治理重建不导入这条节点本地记录，Runtime 保持停止，等待复核。
+
 [迁移历史](../migration-history.json) 记录数据库域、版本、文件名和原始 SQL 字节的 SHA-256。各域已接受的历史前缀连同换行符一起保留。治理库的 [171](migrations/171_browser_queue_control.sql) 属于浏览器队列控制。遇到冲突台账时暂停升级，先查明来源。
 
 [175](migrations/175_download_controls.sql) 已生效的校验值包含文件末尾的空行。Git 仅对此路径允许末尾空行，删除该空行会使历史检查失败。

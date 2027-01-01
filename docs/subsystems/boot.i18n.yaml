@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/boot.md
 document:
-  en: 3d90cedd7c8a9f554d99f618c51d7ff43b8bfc60
-  zh: 7f0e3d59b8f4cbefa8b7e1c39f0f34008697e230
+  en: 1e8da8f29f29bb484ccc163291e261cebd8570b3
+  zh: f234cab46862f9c87913d38f1bb5c845634a119b
 /profile-management:
   en: 962b4398c9052959
   zh: 14471c340a9f6e60
 /profile-management/management-records:
-  en: 2cb9da2894fbc92e
-  zh: 1da6fb75143585e8
+  en: 98e175d71a689d65
+  zh: a633a02e9f964d11
 /profile-management/profile-reconciliation:
   en: 42a093314af774d4
   zh: 7c1784a3af02b31c

@@ -18,6 +18,7 @@ import { loadManagedNodeEnvironment, NodeConfigurationStore } from './node-confi
 import { DesktopAccess } from './desktop-access.ts'
 import { MemoryAccess } from './memory-access.ts'
 import { PluginAccess } from './plugin-access.ts'
+import { pluginStartProtection } from './plugin-start-guard.ts'
 import { PostgresPluginState } from './plugin-state.ts'
 import { PostgresPluginInventory } from './plugin-inventory.ts'
 import { VerificationHosts } from './postgres/verification-host-service.ts'
@@ -552,6 +553,13 @@ const tunnelAccess = new GatewayTunnelAccess({
   envBinaryPath: cfg.cloudflaredBin,
 })
 const pluginState = new PostgresPluginState(context, contentVolume, nodeFiles)
+const protection = new Context()
+pluginState.startGuard = null
+try {
+  await protection.plugin(pluginStartProtection(pluginState, instances))
+} catch (error) {
+  console.error('[gateway] Plugin changes and unverified starts blocked. / 插件变更和未验证的启动已暂停。', error)
+}
 const pluginInventory = new PostgresPluginInventory(context, contentVolume, instances)
 const stewardStatementPool = createPostgresPool(databaseUrl, {
   max: 4,
@@ -1455,6 +1463,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   await settle([() => accessMonitor.close()])
   await settle([() => closeListeningServer(server), () => closeListeningServer(intake)])
   await settle([() => waitForWriters()])
+  await settle([() => protection.fiber.dispose()])
   await settle([() => localDrafts.close(), () => personalIndex.close()])
   await settle([() => heartbeatInFlight])
   await settle([() => closeGatewayPools(), () => contentVolume.close()])

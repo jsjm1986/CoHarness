@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/event-producer-consumer.md
 document:
-  en: 9050e24591a914fabd1a6e12e659cb2a41288741
-  zh: 202567f8cdbe569fda42861934e4cab79646619c
+  en: 4242a3ffcfdea2aaad0ff37ca6eaa94e7c21ea4e
+  zh: 130521882dee5a8b320acd2ad7a0aeb5e8fa0c6f
 /:
   en: 41d772192075e133
   zh: dda91c6c670cfd9d

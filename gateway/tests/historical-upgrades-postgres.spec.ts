@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Pool } from 'pg'
 import { describe, expect, it } from 'vitest'
-import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
+import { createPostgresPool, runMigrations, transaction, verifyReleaseMigrationLedger } from '../src/postgres/database.ts'
 import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
@@ -14,7 +14,7 @@ const describePg = databaseUrl === undefined ? describe.skip : describe
 
 async function fromVersion(
   version: number,
-  check: (db: Pool, org: string, user: string, node: string) => Promise<void>,
+  check: (db: Pool, org: string, user: string, node: string, previous: string) => Promise<void>,
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'hgw-retained-upgrade-'))
   const database = await provisionPostgresTestDatabase(databaseUrl!)
@@ -26,7 +26,7 @@ async function fromVersion(
     const org = (await db.query("INSERT INTO harness.organizations(slug,display_name) VALUES('retained','Retained') RETURNING id")).rows[0].id
     const owner = (await db.query("INSERT INTO harness.users(organization_id,username,display_name,home_path) VALUES($1,'owner','Owner','/owner') RETURNING id", [org])).rows[0].id
     const node = (await db.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'first') RETURNING id", [org])).rows[0].id
-    await check(db, org, owner, node)
+    await check(db, org, owner, node, root)
   } finally {
     await db.end()
     await database.drop()
@@ -35,6 +35,31 @@ async function fromVersion(
 }
 
 describePg('retained account upgrades', () => {
+  it('adds an empty plugin start guard to retained assignments and rejects a 176 fallback', async () => {
+    await fromVersion(176, async (db, org, user, node, previous) => {
+      const { rows: [assignment] } = await db.query<{ runtime_id: string }>(`
+        INSERT INTO harness.instances(organization_id,user_id,assigned_node_id,port)
+        VALUES($1,$2,$3,48000) RETURNING runtime_id`, [org, user, node])
+      expect(await verifyReleaseMigrationLedger(db, previous, true)).toBe(true)
+      expect(await verifyReleaseMigrationLedger(db, migrations, true)).toBe(false)
+      expect((await runMigrations(db, migrations)).applied[0]).toBe(177)
+      expect(await verifyReleaseMigrationLedger(db, migrations, true)).toBe(true)
+      expect(await verifyReleaseMigrationLedger(db, previous, true)).toBe(false)
+      const id = assignment!.runtime_id
+      expect((await db.query('SELECT plugin_start_guard FROM harness.instances WHERE organization_id=$1 AND runtime_id=$2', [org, id])).rows)
+        .toEqual([{ plugin_start_guard: null }])
+      const save = (value: string | null) => db.query(
+        'UPDATE harness.instances SET plugin_start_guard=$3 WHERE organization_id=$1 AND runtime_id=$2', [org, id, value])
+      for (const phase of ['editing', 'pending', 'testing', 'paused']) {
+        expect((await save(JSON.stringify({ phase }))).rowCount).toBe(1)
+      }
+      for (const invalid of [null, [], {}, { phase: null }, { phase: 'unknown' }, { phase: 'paused', data: '界'.repeat(1400) }]) {
+        await expect(save(JSON.stringify(invalid))).rejects.toMatchObject({ code: '23514' })
+      }
+      expect((await save(null)).rowCount).toBe(1)
+    })
+  })
+
   it.each([81, 158])('recovers desktop owner generations when upgrading from v%s', async (version) => {
     await fromVersion(version, async (db, org, user, node) => {
       await db.query(`INSERT INTO harness.instances(organization_id,user_id,assigned_node_id,port,generation)

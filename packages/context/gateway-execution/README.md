@@ -69,6 +69,8 @@ This provider owns `pluginManagementAuthorization` and `permissionPresetAuthoriz
 
 The launch credential carries the Gateway’s `HGW_PLUGIN_INSTALL_SOURCES` policy to personal and project Runtimes. The provider checks the package spec and the registry selected for inspection or installation.
 
+`observeSelection` uses only the Runtime credential to send the operation ID and managed selection to `POST /internal/runtime/plugin-state`. The final report also includes the activation outcome. Gateway checks the assignment and generation on both calls. The provider requires HTTP 200 with `recorded: true`. This receipt grants no administrator permission.
+
 <a id="revocation-and-cancellation"></a>
 ## Revocation and cancellation
 

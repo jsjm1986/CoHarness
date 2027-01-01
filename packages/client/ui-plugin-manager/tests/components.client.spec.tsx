@@ -2248,6 +2248,17 @@ describe('PluginManagerPage', () => {
     expect(actions.confirm).toHaveBeenCalledTimes(1)
   })
 
+  it('shows a selection review request alongside the live outcome and inside the install dialog', () => {
+    const { set } = renderTab({ notice: { kind: 'applied', selectionUnconfirmed: true, seq: 1 } })
+    expect(screen.getByRole('alert').textContent).toContain(en.selectionApplied)
+    expect(screen.getByRole('alert').textContent).toContain(en.selectionUnconfirmed)
+    set({ notice: { kind: 'failed', action: 'enable', reason: 'write failed', selectionUnconfirmed: true, seq: 2 } })
+    expect(screen.getByRole('alert').textContent).toContain('write failed')
+    expect(screen.getByRole('alert').textContent).toContain(en.selectionUnconfirmed)
+    set({ notice: null, install: { ...IDLE_INSTALL, open: true, phase: 'done', selectionUnconfirmed: true } })
+    expect(screen.getByRole('dialog').textContent).toContain(en.selectionUnconfirmed)
+  })
+
   it('words every notice as a toast that dismisses itself', () => {
     vi.useFakeTimers()
     try {

@@ -20,6 +20,8 @@ The last launch milestone belongs to the most recent failed attempt retained by 
 
 The plugin attaches the calling session and its execution scope to `POST /internal/runtime/steward/diagnostics`. Gateway checks the current Steward generation and one verified administrator with computer access and a Steward grant before reading and again before releasing the result. The response omits configuration bodies, package metadata, install paths and exception text. The check never starts a Runtime or invokes the SQL tool.
 
+`protection` describes the next start. A live Host can still serve work while a change awaits review. For a paused start, report the reason, whether files match and what remains unknown. Only an administrator can authorize one retry after reviewing the stopped Runtime’s settings. Diagnostics exclude the retry identifier and file fingerprints. Steward must never change startup protection through SQL.
+
 ## Audited SQL
 
 - Registers `steward_query`: runs one SQL statement through `POST /internal/runtime/steward/query` on the runtime's own loopback credential (no token material enters the tool surface).

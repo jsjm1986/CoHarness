@@ -1,5 +1,15 @@
 /** Shared evidence for the administrator inventory and the scoped Steward tool. */
+import type { Branded } from '@deepseek-ai/dsh-brand'
+
+/** One Host switch or saved selection. Each new saved revision receives a fresh identity. */
+export type PluginSelectionId = Branded<'PluginSelectionId'>
+
 export interface PluginDiagnosis {
+  /** A pause protects this selection only. It never establishes which plugin caused a failure. */
+  protection?: {
+    phase: 'editing' | 'pending' | 'testing' | 'paused' | 'unknown'
+    reason?: 'process-exited' | 'readiness-timeout' | 'interrupted' | 'failed' | 'cancelled' | 'profile-changed'
+  }
   observed: 'stopped' | 'starting' | 'ready' | 'stopping' | 'failed'
   /** True only when this generation published ready, even if it has since stopped. */
   readyRecorded: boolean
