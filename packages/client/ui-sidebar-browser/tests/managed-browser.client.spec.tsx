@@ -512,7 +512,12 @@ describe('Managed browser profiles client & sidebar UI', () => {
     })
     const body = mountBody()
     await screen.findByRole('button', { name: '释放占用' })
-    await act(async () => { FakeWebSocket.instances[0]?.emitClose() })
+    const stream = await waitFor(() => {
+      const socket = FakeWebSocket.instances[0]
+      if (!socket?.onclose) throw new Error('Managed browser stream has no close handler')
+      return socket
+    })
+    await act(async () => { stream.emitClose() })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新连接' })) })
     expect(attempts[1]).toMatchObject({ leaseId: acquired.lease.id })
     expect(screen.queryByTestId('managed-browser-stage')).toBeNull()
