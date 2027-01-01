@@ -89,6 +89,7 @@ function fixture(failing: readonly string[]) {
     localDocuments: { dispose: asynchronous('documents') }, topology: { dispose: asynchronous('topology') }, accessMonitor: { close: asynchronous('access') },
     server, intake, closeListeningServer: async (listener: unknown) => { operation(listener === server ? 'server' : 'intake')() },
     waitForWriters: asynchronous('writers'), heartbeatInFlight: Promise.resolve(),
+    protection: { fiber: { dispose: asynchronous('plugin-protection') } },
     localDrafts: { close: asynchronous('drafts') }, personalIndex: { close: asynchronous('index') },
     deps: {}, gatewayPools: POOL_CLEANUP_ORDER.map(name => ({ end: asynchronous(name) })), poolClosure: undefined,
     contentVolume: { close: asynchronous('volume') },
@@ -100,10 +101,10 @@ function fixture(failing: readonly string[]) {
 
 const CLEANUP_ORDER = ['abort-publication', 'peer-backups', 'relay', 'release-assets', 'progress', 'model-budget', 'pressure', 'tunnel', 'reaper', 'archives',
   'retention', 'publication', 'desktop', 'browser-sweep', 'progress-sweep', 'read-cache', 'proxy', 'desktop-broker', 'browser-profiles', 'desktop-credentials', 'instances', 'channels', 'services',
-  'documents', 'topology', 'access', 'server', 'intake', 'writers', 'drafts', 'index', ...POOL_CLEANUP_ORDER, 'volume', 'performance', 'control-release']
+  'documents', 'topology', 'access', 'server', 'intake', 'writers', 'plugin-protection', 'drafts', 'index', ...POOL_CLEANUP_ORDER, 'volume', 'performance', 'control-release']
 
 it.each(['peer-backups', 'relay', 'release-assets', 'progress', 'reaper', 'channels', 'services', 'proxy', 'documents', 'topology', 'access', 'server',
-  'drafts', 'index', 'desktop-broker', 'desktop-credentials', 'instances', 'volume', 'performance',
+  'plugin-protection', 'drafts', 'index', 'desktop-broker', 'desktop-credentials', 'instances', 'volume', 'performance',
   'publication', 'browser-sweep', 'browser-profiles', 'control-release'])(
   'continues later shutdown stages after %s fails', async (failing) => {
     const f = fixture([failing])
@@ -117,6 +118,34 @@ it.each(['peer-backups', 'relay', 'release-assets', 'progress', 'reaper', 'chann
     expect(f.clearTimeout).toHaveBeenCalledExactlyOnceWith(f.timer)
   },
 )
+
+it('keeps plugin protection active until writers drain and awaits its disposal before closing stores', async () => {
+  const f = fixture([])
+  const waiting = deferred(), writers = deferred(), disposing = deferred(), disposed = deferred()
+  const dispose = vi.fn(async () => { disposing.resolve(); await disposed.promise })
+  const shutdown = loadShutdown({
+    ...f.sandbox,
+    waitForWriters: () => { waiting.resolve(); return writers.promise },
+    protection: { fiber: { dispose } },
+  })
+  const completion = shutdown('SIGTERM')
+  try {
+    await Promise.race([waiting.promise, completion])
+    expect(dispose).not.toHaveBeenCalled()
+    writers.resolve()
+    await Promise.race([disposing.promise, completion])
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(f.calls).not.toContain('drafts')
+    expect(f.calls).not.toContain('pool')
+    expect(f.exit).not.toHaveBeenCalled()
+  } finally {
+    writers.resolve()
+    disposed.resolve()
+    await completion
+  }
+  expect(f.calls).toContain('pool')
+  expect(f.exit).toHaveBeenCalledExactlyOnceWith(0)
+})
 
 it('preserves failures from independent shutdown stages', async () => {
   const failures = ['progress', 'instances', 'documents', 'server']
@@ -170,6 +199,7 @@ const proxyHandlers = { close }, localDocuments = { dispose: close }, topology =
 const remoteDesktopBroker = undefined, desktopCredentialFiber = undefined;
 const server = {}, intake = {}, closeListeningServer = close;
 const waitForWriters = close, heartbeatInFlight = Promise.resolve();
+const protection = { fiber: { dispose: close } };
 const localDrafts = { close }, personalIndex = { close };
 const deps = {}, gatewayPools = [{ end: () => new Promise(() => {}) }];
 let poolClosure;
@@ -277,6 +307,7 @@ it('cancels accepted tunnel startup before waiting for its HTTP writer to drain'
     governanceRebuildLifetime: { abort: () => {} }, governanceRebuildTimer: undefined, governanceRebuildTask: undefined,
     closeModelGovernanceRefresh: close, runtimeAssets: { close }, releaseAssets: { close },
     waitForWriters: () => { waiting.resolve(); return writers.promise }, heartbeatInFlight: Promise.resolve(), tunnelAccess,
+    protection: { fiber: { dispose: close } },
     localDrafts: { close }, personalIndex: { close },
     deps: {}, gatewayPools: [{ end: close }], poolClosure: undefined, contentVolume: { close },
     performanceObserver: { dispose: () => {} },

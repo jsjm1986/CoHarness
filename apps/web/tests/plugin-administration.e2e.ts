@@ -6,6 +6,8 @@ import { spawn } from 'node:child_process'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises'
 import { parse as parseYaml } from 'yaml'
+import { z } from 'zod'
+import { isDeepStrictEqual } from 'node:util'
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
@@ -26,7 +28,7 @@ import { AuditService } from '../../../gateway/src/audit.ts'
 import { InstanceManager } from '../../../gateway/src/instances.ts'
 import { GatewayPrincipalSigner, PRINCIPAL_HEADER } from '../../../gateway/src/principal.ts'
 import { GatewayPluginManagement } from '../../../gateway/src/plugin-management.ts'
-import { PluginStateError, readObservedState } from '../../../gateway/src/plugin-state.ts'
+import { parseDesiredState, PluginStateError, readObservedState } from '../../../gateway/src/plugin-state.ts'
 import { INSTANCE_PROFILE } from '../../../gateway/src/instances.ts'
 import { createGatewayServer, type GatewayDeps } from '../../../gateway/src/server.ts'
 import { createAdminApiHandler } from '../../../gateway/src/admin-api.ts'
@@ -142,6 +144,16 @@ it('installs a local bundle through the built Admin workflow and verifies the re
       async get(owner: unknown) { return { ...(owner as object), enabled: true, revision: '0' } },
       async set(owner: unknown, enabled: unknown) { return { ...(owner as object), enabled, revision: '1' } },
     } as never
+    // This single-Runtime fixture accepts a receipt only for the profile actually written by the CLI.
+    const selectionReport = z.strictObject({
+      selection: z.discriminatedUnion('step', [
+        z.strictObject({ step: z.literal('begin'), id: z.uuid(), state: z.record(z.string(), z.unknown()) }),
+        z.strictObject({ step: z.literal('finish'), id: z.uuid(), state: z.record(z.string(), z.unknown()),
+          outcome: z.enum(['applied', 'restart-required', 'overridden', 'failed', 'cancelled']) }),
+      ]),
+    })
+    let editing: string | undefined
+    const completed = new Map<string, boolean>()
     const fixtureStateRead = () => fixturePluginState.readForSubject({})
     const fixtureStatePublish = async (state: unknown, baseRevision: unknown) =>
       await fixturePluginState.publishForSubject({}, state, baseRevision)
@@ -181,7 +193,23 @@ it('installs a local bundle through the built Admin workflow and verifies the re
           if (req.method === 'GET') return reply(200, await fixtureStateRead())
           if (req.method === 'POST') {
             try {
-              const payload = JSON.parse(body) as { state?: unknown; baseRevision?: unknown }
+              const payload = JSON.parse(body) as { state?: unknown; baseRevision?: unknown; selection?: unknown }
+              if ('selection' in payload) {
+                const { selection } = selectionReport.parse(payload)
+                const observed = await fixturePluginState.observed(home)
+                if (!observed || !isDeepStrictEqual(parseDesiredState(selection.state), observed)) {
+                  return reply(409, { error: 'selection does not match the profile' })
+                }
+                if (selection.step === 'begin') {
+                  if (editing || completed.has(selection.id)) return reply(409, { error: 'unexpected plugin edit' })
+                  editing = selection.id
+                } else {
+                  if (editing !== selection.id) return reply(409, { error: 'unmatched plugin edit' })
+                  completed.set(selection.id, observed.bundles.includes('@fixture/admin-install'))
+                  editing = undefined
+                }
+                return reply(200, { recorded: true })
+              }
               const outcome = await fixtureStatePublish(payload.state, payload.baseRevision)
               if (outcome.status === 'conflict') return reply(409, outcome.current)
               return reply(200, { revision: outcome.revision })
@@ -352,6 +380,9 @@ it('installs a local bundle through the built Admin workflow and verifies the re
       // pnpm drops the whole dependencies object once its last entry is gone.
       await expect.poll(async () => (JSON.parse(await readFile(join(home, 'profiles/web/package.json'), 'utf8')) as { dependencies?: Record<string, string> })
         .dependencies?.['@fixture/admin-install'], { timeout: 60000 }).toBeUndefined()
+      // pnpm can update the manifest while the Host is still completing the removal.
+      await expect.poll(() => [...completed.values()]).toEqual([false, true, false])
+      expect(editing).toBeUndefined()
       await page.getByRole('button', { name: '查看 @fixture/admin-install', exact: true }).waitFor({ state: 'hidden' })
       await auditAdminState(page, 'plugins-uninstalled', page.locator('main'))
       expect(errors).toEqual([])
