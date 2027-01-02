@@ -12,9 +12,10 @@ function children(pid: number): number[] {
   for (let capacity = 32; ; capacity *= 2) {
     const data = Buffer.alloc(capacity * 4)
     koffi.errno(0)
-    const length: number = list(PROC_PPID_ONLY, pid, data, data.length)
+    const length: unknown = list(PROC_PPID_ONLY, pid, data, data.length)
     const errno = koffi.errno()
-    if (length < 0 || (length === 0 && errno !== 0) || length > data.length || length % 4 !== 0) {
+    if (typeof length !== 'number' || !Number.isSafeInteger(length)
+      || length < 0 || (length === 0 && errno !== 0) || length > data.length || length % 4 !== 0) {
       throw new Error('Cannot enumerate terminal descendants')
     }
     if (length === data.length) continue

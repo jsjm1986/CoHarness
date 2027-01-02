@@ -418,7 +418,10 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   }
 
   private signalShell(signal: 'SIGTERM' | 'SIGKILL'): void {
-    if (!this.inspector.requireVerifiedRoot) return this.terminal.kill(signal)
+    if (!this.inspector.requireVerifiedRoot) {
+      this.terminal.kill(signal)
+      return
+    }
     if (this.rootIdentity && this.verifiesTerminalRoot?.()) this.inspector.signalProcess(this.rootIdentity, signal)
   }
 
