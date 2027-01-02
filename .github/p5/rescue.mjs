@@ -89,7 +89,9 @@ const staging = join(temp, 'carrier')
 const out = join(temp, 'rescue-out')
 const fresh = join(temp, 'sv')
 for (const path of [stage, out, fresh]) mkdirSync(path, { mode: 0o700 })
-await deployLockedPackage({ root, project: join(root, 'python/sdk-runtime'), staging, run })
+// A hard link back to a compiler input would change the link count on the verified primary.
+const runCopy = args => run([...args, '--config.package-import-method=copy'])
+await deployLockedPackage({ root, project: join(root, 'python/sdk-runtime'), staging, run: runCopy })
 verifyPending()
 // The rescue service launches Node directly. Package manager command shims are installation-local.
 function copyTree(from, to) {
