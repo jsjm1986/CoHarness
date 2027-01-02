@@ -160,7 +160,90 @@ function verifyMarker(pending, path, data) {
   pending.delete(path)
 }
 
+function nativeFiles(base, build, lock) {
+  // The byte offsets refer to the marker suffix inside the original NUL-terminated library strings.
+  const reviewed = [
+    {
+      target: 'darwin-arm64', owner: '@deepseek-ai/libreoffice-kit@0.2.5',
+      name: '@deepseek-ai/libreoffice-kit-darwin-arm64', version: '0.2.4',
+      file: 'bin/dsoffice', size: 148186144, offsets: [125222471, 125222497],
+      integrity: 'sha512-j7ubpGbUrLvQailTkV4c4mwuMweStBsqW//BkIfD65ytW2rLrfRGhzHIO2wcg9Vq4kB+xv2VgQATc+mOVO0DjQ==',
+      sha256: 'bb41073dd48e5821ef6007d57104481f3756d36926ca1454dd2bf1f386d90d99',
+    },
+    {
+      target: 'linux-x64', owner: '@deepseek-ai/libreoffice-kit@0.2.5',
+      name: '@deepseek-ai/libreoffice-kit-linux-x64-glibc', version: '0.2.4',
+      file: 'bin/dsoffice', size: 239473192, offsets: [147777200, 147777226],
+      integrity: 'sha512-2OYMgjmWevHh1YcMVAVRkJ2wYfhI0w3raBuUUTWZvNzFcdfTOTVUwzhsaGeUfKh+VRKzvTrsDeBm1yuL0vQGBA==',
+      sha256: '9b4fcfbb3e10e7f64d339f988a7be0bd4531724405de8d0842716f452bdf2859',
+    },
+    {
+      target: 'win32-x64', owner: '@deepseek-ai/libreoffice-kit@0.2.5',
+      name: '@deepseek-ai/libreoffice-kit-win32-x64', version: '0.2.4',
+      file: 'bin/dsoffice.exe', size: 185900032, offsets: [152898129, 152898155],
+      integrity: 'sha512-EbiIjU6pJGO+q2AlVved985IenoPCkIzcM8850nmxarq3BuY8TBAIVUaHlP1cypaQd+mJ3H8gTvANF6Wdptwpg==',
+      sha256: '4b6532654685229c61f54d843ed80f6c1736bce053aed4761a8bd10b2e2c6ef3',
+    },
+    {
+      target: 'darwin-arm64', owner: 'sharp@0.35.5(@types/node@22.20.0)',
+      name: '@img/sharp-libvips-darwin-arm64', version: '1.3.4',
+      file: 'lib/libvips-cpp.8.18.7.dylib', size: 18231688, offsets: [15177090, 15177173],
+      integrity: 'sha512-5R89nBYiRdUlSWJxPhO+GVtaXzXSxKnRu/xqMn3KTA3L9EB9Oy/P+Nn2f2vlhPuUdy/Zusb2DarbyTpGCfEDuw==',
+      sha256: 'c1a5b5633b21aeb8a229abf7d062e07e4d778c0b44ed43cd1f93362bda58c322',
+    },
+  ]
+  const target = build.platform + '-' + build.arch
+  const files = new Map()
+  for (const rule of reviewed) {
+    if (rule.target !== target) continue
+    const id = rule.name + '@' + rule.version
+    const entry = lock.packages[id]
+    assert.equal(lock.snapshots[rule.owner].optionalDependencies[rule.name], rule.version)
+    assert.deepEqual(entry.cpu, [build.arch])
+    assert.deepEqual(entry.os, [build.platform])
+    assert.equal(entry.resolution.integrity, rule.integrity)
+    const dir = 'node_modules/' + rule.name
+    const manifest = join(base, dir, 'package.json')
+    assert.ok(lstatSync(manifest).isFile())
+    const pkg = JSON.parse(readFileSync(manifest, 'utf8'))
+    assert.equal(pkg.name, rule.name)
+    assert.equal(pkg.version, rule.version)
+    const path = dir + '/' + rule.file
+    assert.ok(!files.has(path))
+    files.set(path, rule)
+  }
+  assert.equal(files.size, target === 'darwin-arm64' ? 2 : 1)
+  return files
+}
+
+function checkFile(pending, native, path, data) {
+  const rule = native.get(path)
+  if (!rule) return verifyMarker(pending, path, data)
+  assert.equal(data.length, rule.size, 'Native size mismatch in ' + path)
+  assert.equal(digest(data), rule.sha256, 'Native digest mismatch in ' + path)
+  const marker = 'PRIVATE KEY-----'
+  let start = 0
+  for (const offset of rule.offsets) {
+    assert.equal(data.indexOf(marker, start), offset, 'Wrong native marker offset in ' + path)
+    start = offset + marker.length
+    assert.equal(data[start], 0, 'Unterminated native marker in ' + path)
+  }
+  assert.equal(data.indexOf(marker, start), -1, 'Additional native marker in ' + path)
+  native.delete(path)
+}
+
+function verifyNativeRejections(rule, path, data) {
+  const tryRule = (expected, name = path) => checkFile(new Map(), new Map([[path, expected]]), name, data)
+  assert.throws(() => tryRule(rule, path + '.copy'), /Private key material/u)
+  assert.throws(() => tryRule({ ...rule, sha256: '0'.repeat(64) }), /Native digest mismatch/u)
+  const offsets = [rule.offsets[0] + 1, rule.offsets[1]]
+  assert.throws(() => tryRule({ ...rule, offsets }), /Wrong native marker offset/u)
+  assert.throws(() => tryRule({ ...rule, offsets: [rule.offsets[0]] }), /Additional native marker/u)
+}
+
 function inventory(base) {
+  const lock = requireRoot('js-yaml').load(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'))
+  const native = nativeFiles(base, build, lock)
   const pending = approvedMatchers(base)
   const records = []
   function walk(dir) {
@@ -174,7 +257,11 @@ function inventory(base) {
       else {
         assert.ok(stat.isFile(), path)
         const data = readFileSync(file)
-        verifyMarker(pending, path, data)
+        if (native.has(path)) {
+          assert.equal(stat.nlink, 1, 'Linked native file in ' + path)
+          if (base === stage) verifyNativeRejections(native.get(path), path, data)
+        }
+        checkFile(pending, native, path, data)
         if (path.includes('/.bin/')) {
           for (const dir of [root, stage, temp, staging, checkout]) assert.ok(!data.includes(dir) && !data.includes(dir.split(sep).join('/')), 'External shim: ' + path)
         }
@@ -183,6 +270,7 @@ function inventory(base) {
     }
   }
   walk(base)
+  assert.equal(native.size, 0, 'Missing native file')
   assert.equal(pending.size, 0, 'Missing public scanner or parser code')
   return records
 }
