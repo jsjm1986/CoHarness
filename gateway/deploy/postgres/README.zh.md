@@ -6,30 +6,31 @@
 
 ## 本机启动
 
-```bash
-cd gateway/deploy/postgres
-mkdir -p secrets "$HOME/harness-postgres-backups"
-openssl rand -hex 32 > secrets/postgres_password
-chmod 600 secrets/postgres_password
-cp .env.example .env
-set -a; . ./.env; set +a
+以下步骤仅用于全新本机节点。先确认没有同名容器或数据卷，且备份与私有目录在源码和发行目录之外。已有部署须保留原凭据。更改挂载路径不会重置库内密码。
 
+```bash
+(
+set -eu
+umask 077
+cd gateway/deploy/postgres
+node_dir="$HOME/.config/harness-postgres"
+mkdir -p "$HOME/.config" "$HOME/harness-postgres-backups"
+mkdir "$node_dir" "$node_dir/private"
+export HGW_POSTGRES_PASSWORD_FILE="$node_dir/private/postgres_password"
+export HGW_DATABASE_URL_FILE="$node_dir/private/database-url"
+openssl rand -hex 32 > "$HGW_POSTGRES_PASSWORD_FILE"
 docker compose up -d --wait
-PASSWORD="$(cat secrets/postgres_password)"
-ENCODED="$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$PASSWORD")"
-mkdir -p "$HOME/.config/harness-gateway"
-printf 'postgresql://harness_owner:%s@127.0.0.1:%s/harness\n' "$ENCODED" "${HGW_POSTGRES_PORT:-5432}" \
-  > "$HOME/.config/harness-gateway/database-url"
-chmod 600 "$HOME/.config/harness-gateway/database-url"
-export HGW_DATABASE_URL_FILE="$HOME/.config/harness-gateway/database-url"
+printf 'postgresql://harness_owner:%s@127.0.0.1:%s/harness\n' "$(cat "$HGW_POSTGRES_PASSWORD_FILE")" "${HGW_POSTGRES_PORT:-5432}" \
+  > "$HGW_DATABASE_URL_FILE"
 cd ../..
 npm run pg:migrate
 npm run pg:check
+)
 ```
 
-加载 `.env` 前，先在其中调整宿主机备份目录与端口。
+在每次调用 Compose、`pg:backup` 或 `pg:restore-check` 的环境中设置 `HGW_POSTGRES_PASSWORD_FILE`，指向节点私有密码文件的绝对路径。父目录权限为 `0700`，文件权限为 `0600`。路径未设置或为空时 Compose 会拒绝解析。Gateway 需单独设置 `HGW_DATABASE_URL_FILE`。可提前导出 `HGW_POSTGRES_PORT` 和 `HGW_POSTGRES_BACKUP_DIR`，将相同设置传给定时任务。
 
-镜像同时钉死 tag 与 digest。PostgreSQL 只绑定回环地址，数据放在 Docker named volume `harness_postgres_data` 中。`secrets/postgres_password` 与 `.env` 均被 Git 忽略。
+镜像同时钉死 tag 与 digest。PostgreSQL 只绑定回环地址，数据放在 Docker named volume `harness_postgres_data` 中。
 
 ## Schema 与会话数据
 

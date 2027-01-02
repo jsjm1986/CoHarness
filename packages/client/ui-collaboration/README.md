@@ -15,6 +15,8 @@ A qualified administrator’s configured `rescueUrl` opens the [independent main
 
 Only `independentSteward` mounts the bilingual login page at `/` and the constant public `GET /rescue/status` response. The plugin finishes activation after it loads the local key and registers the routes. An invalid key fails activation. A same-origin HTTPS form submits the local `DSH_HOME/rescue.key` to `POST /login`. Connection owns browser admission and cookies. The main Gateway has no role in this exchange. Keep the home private and use separate keys per computer.
 
+The independent sign-in service publishes a separate receipt marker derived from the current rescue key generation. A key rotation invalidates marked requests from older pages, even after another tab signs in again. The marker grants no access. After rotation, reopen rescue and check the conversation history before deciding whether to send another command. The guard returns a non-cacheable 403. Only a stale prompt POST with a valid document marker and a valid attempt ID receives that ID back in the refusal header.
+
 With `managementUrl`, `/rescue/credentials` accepts only that Admin origin and a trusted Host. A locally installed `DSH_HOME/rescue-admin.pub` enables one-use signed approvals. A successful rotation atomically replaces the owner-private key and changes the Connection cookie scope on every entry. Login and conversation access remain independent of online approvals.
 
 A scope change checks both the current composers and input held by an unfinished conversation navigation. Unconfirmed node writes and offline text keep the leave warning active in the owning tab.

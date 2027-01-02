@@ -265,7 +265,7 @@ export class SessionManager {
     restoredSelection?: SessionId,
     restoredAddress?: SubagentAddress,
     private readonly conversation?: ConversationRuntime,
-    private readonly admission?: (forRecovery?: boolean) => import('../prepare-runtime.ts').PreparedSessionApi | undefined,
+    private readonly admission?: (forRecovery?: boolean) => import('../rescue-admission.ts').PromptAdmission | undefined,
     readingScope?: () => string | undefined,
   ) {
     this.reading = new SessionReading(readingScope)

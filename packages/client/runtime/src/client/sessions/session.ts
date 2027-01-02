@@ -13,7 +13,9 @@ import type {
   RpcId, RpcResponse, RpcResult, SessionAssistantStreamBaseline, SessionAssistantStreamFrame, SessionId,
   SubagentAddress, SubagentPromptRequestId, ToolEventView,
 } from '@deepseek-ai/dsh-api-remotes/client'
-import { PromptTargetUnverified, type PreparedSessionApi } from '../prepare-runtime.ts'
+import { PromptTargetUnverified } from '../prepare-runtime.ts'
+import { ApiTransportError } from '@deepseek-ai/dsh-host-apiproxy/client'
+import type { PromptAdmission } from '../rescue-admission.ts'
 import type { RequestPayload, SessionProjectionsBlock } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { transportError } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type {
@@ -78,8 +80,8 @@ interface HistoryPage {
 
 /** Manager-owned observers of a Session object's local state edges. */
 export interface SessionOptions {
-  /** Exact, currently verified node admission transport for a managed root Session. */
-  admission?: (forRecovery?: boolean) => PreparedSessionApi | undefined
+  /** Current managed or independent rescue admission transport for a root Session. */
+  admission?: (forRecovery?: boolean) => PromptAdmission | undefined
   /** Catalog-discovered address selecting non-activating subagent transport. */
   address?: SubagentAddress
   /** Whether the exact direct parent Agent was live at the latest catalog read. */
@@ -429,10 +431,10 @@ export class Session implements SessionFace {
 
   private prepareEmptyReceipt(): void {
     if (!this.stageActive || this.disposed || this.address || this.recovery || this.stagedReceipt || !PromptRecovery.canPrepareEmpty) return
-    let source: PreparedSessionApi | undefined
+    let source: PromptAdmission | undefined
     try { source = this.options.admission?.() }
     catch { return } // A Session can open before its managed account policy is available.
-    if (!source) return
+    if (!source || 'rescueScope' in source) return
     const journal = new PromptRecovery(source.recoveryKey(this.sessionId), source.receiptHandoffTimeoutMs)
     if (journal.prepareEmpty()) this.stagedReceipt = { journal, node: source.receiptNode }
   }
@@ -567,7 +569,7 @@ export class Session implements SessionFace {
   private async admit(
     payload: RequestPayload<'session.prompt'>,
     inputKey: string,
-    source: PreparedSessionApi | undefined,
+    source: PromptAdmission | undefined,
     callerSignal?: AbortSignal,
   ): Promise<RpcResult<{ accepted: true }>> {
     const echoId = payload.requestId
@@ -575,35 +577,41 @@ export class Session implements SessionFace {
     const lifetime = this.lifetime.signal
     const signal = callerSignal === undefined ? lifetime : AbortSignal.any([lifetime, callerSignal])
     const namespace = source.recoveryKey(this.sessionId)
-    const automatic = payload.mode === 'queue' && source.receiptNode !== null
+    const rescueScope = 'rescueScope' in source ? source.rescueScope : undefined
+    const managed = 'rescueScope' in source ? undefined : source
+    const automatic = payload.mode === 'queue' && managed !== undefined && managed.receiptNode !== null
     const verify = (active: AbortSignal): boolean => {
       active.throwIfAborted()
-      let current: PreparedSessionApi | undefined
+      let current: PromptAdmission | undefined
       try { current = this.options.admission?.() }
       catch (error) { if (!(error instanceof PromptTargetUnverified)) throw error }
       if (current === undefined) return false
-      if (current.recoveryKey(this.sessionId) !== namespace || current.receiptNode !== source.receiptNode) {
+      if (current.recoveryKey(this.sessionId) !== namespace || current.receiptNode !== source.receiptNode
+        || ('rescueScope' in current ? current.rescueScope : undefined) !== rescueScope) {
         throw new Error('The message account, computer or Runtime changed.')
       }
       return true
     }
     if (!verify(signal)) throw new PromptTargetUnverified('Cannot verify the original account and Runtime for this draft.')
-    if (this.recovery && this.recovery.key !== namespace) throw new Error('This draft belongs to another account or Runtime.')
+    if (this.recovery && (this.recovery.key !== namespace || this.recovery.rescueScope !== rescueScope)) {
+      throw new Error('This draft belongs to another account or Runtime.')
+    }
     const staged = this.stagedReceipt
     this.stagedReceipt = undefined
     if (staged) {
-      if (!this.recovery && staged.journal.key === namespace && staged.node === source.receiptNode) this.recovery = staged.journal
+      if (!this.recovery && staged.journal.key === namespace && staged.node === source.receiptNode
+        && staged.journal.rescueScope === rescueScope) this.recovery = staged.journal
       else staged.journal.close()
     }
-    const recovery = this.recovery ??= new PromptRecovery(namespace, source.receiptHandoffTimeoutMs)
+    const recovery = this.recovery ??= new PromptRecovery(namespace, source.receiptHandoffTimeoutMs, rescueScope)
     const prior = await recovery.pending(source.receiptNode, signal)
     const status = async (requestId: RpcId, proof: string, active: AbortSignal) => {
       if (!verify(active)) return undefined
-      let response: Awaited<ReturnType<PreparedSessionApi['status']>>['result']
+      let response: Awaited<ReturnType<PromptAdmission['status']>>['result']
       try { response = (await source.status({ sessionId: this.sessionId, requestId, confirmInput: true }, active, automatic)).result }
       catch (error) {
         active.throwIfAborted()
-        if (automatic && source.isPromptConnectionPending(error)) return undefined
+        if (automatic && managed.isPromptConnectionPending(error)) return undefined
         throw error
       }
       const verified = verify(active)
@@ -628,7 +636,7 @@ export class Session implements SessionFace {
       const original: RequestPayload<'session.prompt'> = prior.zone === null ? input : { ...input, clientTimeZone: prior.zone }
       const matches = promptInputProof(prior.id, original) === prior.proof
       const receipt = automatic
-        ? await source.recoverPrompt(signal, active => status(prior.id, prior.proof, active))
+        ? await managed.recoverPrompt(signal, active => status(prior.id, prior.proof, active))
         : await status(prior.id, prior.proof, signal)
       if (receipt === undefined) return unconfirmed()
       if (!receipt.ok) return receipt
@@ -655,11 +663,25 @@ export class Session implements SessionFace {
       let received: RpcResult<{ accepted: true }>
       const input = { ...payload, requestId: id }
       try {
-        const response = await (afterReconnect ? source.replayPrompt(input, active) : source.sessions.prompt(input, active))
+        const response = await (afterReconnect && 'replayPrompt' in source
+          ? source.replayPrompt(input, active)
+          : source.sessions.prompt(input, active))
         received = response.result
       }
       catch (error) {
         active.throwIfAborted()
+        if ('rescueScope' in source) {
+          // Separately bundled clients may have their own ApiTransportError constructor.
+          const stale = error instanceof Error && error.name === 'ApiTransportError'
+            && 'status' in error && error.status === 403
+            && 'rescuePromptNotDispatched' in error && error.rescuePromptNotDispatched === true
+          // Refusing this attempt cannot settle an earlier ambiguous submission.
+          if (stale || error instanceof ApiTransportError && error.status === 413) {
+            if (!replay && verify(active)) confirmed(id)
+            throw error
+          }
+          return undefined
+        }
         if (source.isPromptConnectionPending(error)) return undefined
         throw error
       }
@@ -671,6 +693,7 @@ export class Session implements SessionFace {
         else this.markSubmissionReceived(echoId)
         return received
       }
+      if ('rescueScope' in source && (received.error.code === 'internal' || received.error.code === 'cancelled')) return undefined
       if (received.error.code !== 'prompt-durability-unavailable') {
         // A refused replay cannot disprove an earlier in-flight submission.
         if (!replay && verified) confirmed(id)
@@ -691,7 +714,7 @@ export class Session implements SessionFace {
       }
       return automatic ? send(active, true, true) : undefined
     }
-    const settled = automatic ? await source.recoverPrompt(signal, reconcile) : await reconcile(signal)
+    const settled = automatic ? await managed.recoverPrompt(signal, reconcile) : await reconcile(signal)
     return settled ?? unconfirmed()
   }
 

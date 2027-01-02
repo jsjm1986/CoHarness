@@ -688,8 +688,12 @@ describe.skipIf(!controlUrl || !contentUrl || !pgdata || !restic)('operator-appr
           'UPDATE harness.computer_use_permissions SET enabled=$4 WHERE organization_id=$1 AND user_id=$2 AND node_id=$3',
           [org, user, b.nodeId, enabled],
         )
+        // With a separate repository, the reader must still own the recovery before the project lock.
+        const expectedOwnerDenial = thirdNode
+          ? { status: 403, code: 'peer-backup/recovery-reader-owner-unavailable' }
+          : { status: 409, code: 'peer-backup/project-owner-unavailable' }
         await ownerGrant(false)
-        await expect(projectA.retireSource(id, admin.id, manager)).rejects.toMatchObject({ code: 'peer-backup/project-owner-unavailable' })
+        await expect(projectA.retireSource(id, admin.id, manager)).rejects.toMatchObject(expectedOwnerDenial)
         await expect(old.read(project, async () => true)).resolves.toBe(true)
         await ownerGrant(true)
         await projectA.retireSource(id, admin.id, manager)
@@ -698,11 +702,11 @@ describe.skipIf(!controlUrl || !contentUrl || !pgdata || !restic)('operator-appr
         })
         await expect(old.write(project, async () => true)).rejects.toThrow()
         await ownerGrant(false)
-        await expect(projectA.activate(admin.id, id)).rejects.toMatchObject({ code: 'peer-backup/project-owner-unavailable' })
+        await expect(projectA.activate(admin.id, id)).rejects.toMatchObject(expectedOwnerDenial)
         await ownerGrant(true)
         await projectA.activate(admin.id, id)
         await ownerGrant(false)
-        await expect(projectB.activateTarget(id)).rejects.toMatchObject({ code: 'peer-backup/project-owner-unavailable' })
+        await expect(projectB.activateTarget(id)).rejects.toMatchObject(expectedOwnerDenial)
         await ownerGrant(true)
         await projectB.activateTarget(id)
         const restored = recoveryBinding(op, 'target')

@@ -188,7 +188,7 @@ import type {} from '@deepseek-ai/dsh-goal'
 // Type-only: resolves `ctx.get('workingDirectory')` — optional in host compositions.
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { approvalResponsePayloadSchema } from './api/approvals.schema.ts'
-import { promptInputJson, promptProofJson } from './api/prompt-wire.ts'
+import { isPromptRequestId, promptInputJson, promptProofJson } from './api/prompt-wire.ts'
 import type { ResponseValue } from './api/rpc-map.ts'
 import { PromptWatches } from './prompt-watches.ts'
 import { promptFingerprint, promptReceipt, promptReceiptKey, promptReceiptProjection, unenteredGatewayClaim } from './prompt-receipts.ts'
@@ -1666,6 +1666,8 @@ export interface ApiProxyDefaults {
   openTextFile?: (path: string, signal: AbortSignal) => Promise<void>
   /** Maximum Host time to check an archived input receipt. */
   promptReceiptLookupTimeoutMs?: number
+  /** Persist ordinary prompt submissions that carry a stable client request ID. */
+  durablePromptIds?: boolean
   /** Validated DEFLATE level for session-log ZIP entries; defaults to 6. */
   sessionExportCompressionLevel?: SessionLogCompressionLevel
   /** Byte limit for ordinary cold probes. Zero disables all probes, including draft verification. */
@@ -6038,6 +6040,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         if (authorized.authority?.participant.share !== undefined && content.some(part => part.type === 'document')) {
           return err(request, collaborationRefusal(new CollaborationError('forbidden'), 'write', sessionId))
         }
+        if (defaults.durablePromptIds && requestId !== undefined && !isPromptRequestId(requestId)) {
+          return err(request, {
+            code: 'bad-request',
+            message: 'A prompt request ID must contain 1 to 256 characters.',
+            details: { issues: [] },
+          })
+        }
         // A consultation may resume after archiving. Check receipts first so a retry stays archived.
         const archived = archivedInputError(sessionId)
         if (archived !== undefined && !consultFrom) return err(request, archived)
@@ -6056,7 +6065,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const agent = resolved.agent
         // Request identity and optional browser zone ride the exact durable user message.
         const participant = messageParticipant(authorized.authority)
-        const receipt = request.payload.durable === true && requestId !== undefined
+        const receipt = (request.payload.durable === true || defaults.durablePromptIds === true) && requestId !== undefined
           ? {
             key: promptReceiptKey(sessionId, projectParticipant(authorized.authority)?.userId, requestId),
             digest: promptFingerprint(promptInputJson(mode, canonicalTimeZone ?? null, content)),

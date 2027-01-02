@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2027-01-02-independent-rescue-prompt-receipts.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2027-01-02-independent-rescue-prompt-receipts.md
+document:
+  en: c80f8c7c16236d6f3a3714e2d2c2a2fdbee796d6
+  zh: 3539ca1f55a012af4a1cc9fa1fdf2f0f7a81257f
+/agent-note-preserve-independent-rescue-requests-across-an-uncertain-delivery:
+  en: 729e065f89ddc9f4
+  zh: cdf530b8a4f55190
+/agent-note-preserve-independent-rescue-requests-across-an-uncertain-delivery/problem:
+  en: 5db0983da222f69c
+  zh: ff583677cd1cc7c6
+/agent-note-preserve-independent-rescue-requests-across-an-uncertain-delivery/decision:
+  en: 356cc5e9d8b92985
+  zh: da1666e4843d11c2
+/agent-note-preserve-independent-rescue-requests-across-an-uncertain-delivery/alternatives-considered:
+  en: f83b4954c79df94a
+  zh: 3b66ccc196a1cc26
+/agent-note-preserve-independent-rescue-requests-across-an-uncertain-delivery/consequences:
+  en: 8f6c199b70ef1484
+  zh: 2e2bc6440468ac7c

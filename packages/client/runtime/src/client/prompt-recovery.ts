@@ -24,6 +24,7 @@ interface PendingPrompt {
   proof: string
   zone: string | null
   handoff?: true
+  rescueScope?: string
 }
 
 function inaccessible(): Error {
@@ -40,6 +41,7 @@ function parse(raw: string | null): PendingPrompt | undefined {
     || !('proof' in row) || typeof row.proof !== 'string' || !hex.test(row.proof)
     || !('zone' in row) || !(row.zone === null || typeof row.zone === 'string' && row.zone.length <= 128)
     || !('document' in row) || typeof row.document !== 'number' || !Number.isFinite(row.document)
+    || ('rescueScope' in row && (typeof row.rescueScope !== 'string' || !hex.test(row.rescueScope)))
     || ('handoff' in row && row.handoff !== true)) {
     throw inaccessible()
   }
@@ -71,7 +73,7 @@ export class PromptRecovery {
   private closed = false
   private suspended = false
 
-  constructor(readonly key: string, private readonly handoffTimeoutMs: number) {}
+  constructor(readonly key: string, private readonly handoffTimeoutMs: number, readonly rescueScope?: string) {}
 
   /**
    * Check this tab's pending slot without creating or claiming one.
@@ -168,6 +170,9 @@ export class PromptRecovery {
     const row = parse(raw)
     if (row) {
       if (emptyOnly) throw inaccessible()
+      if (row.rescueScope !== this.rescueScope) {
+        throw new Error('This pending message belongs to an earlier rescue key. Review its history before sending.')
+      }
       const navigation = browser.performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined
       const newDocument = row.document !== this.document
       const newNavigation = newDocument && navigation?.type === 'navigate'
@@ -182,7 +187,9 @@ export class PromptRecovery {
         const { handoff: _handoff, ...owned } = row
         this.write(store, { ...owned, document: this.document })
       } else {
-        if (!copied && !newNavigation) throw new Error('The previous tab is still confirming this message. Retry after it finishes.')
+        if (row.rescueScope !== undefined || !copied && !newNavigation) {
+          throw new Error('The previous tab is still confirming this message. Retry after it finishes.')
+        }
         if (store.getItem(this.key) !== raw) throw inaccessible()
         store.removeItem(this.key)
         if (!await this.take(this.tab)) throw inaccessible()
@@ -230,7 +237,7 @@ export class PromptRecovery {
       this.release()
       return this.pending(node, signal)
     }
-    if (row && row.tab !== this.tab) throw inaccessible()
+    if (row && (row.tab !== this.tab || row.rescueScope !== this.rescueScope)) throw inaccessible()
     if (row && node !== undefined && row.node !== null && row.node !== node) {
       throw new Error('This message receipt belongs to another computer.')
     }
@@ -247,10 +254,12 @@ export class PromptRecovery {
     if (!isPromptRequestId(id)) throw inaccessible()
     const store = this.storage()
     const prior = parse(store.getItem(this.key))
-    if (prior && (prior.tab !== this.tab || prior.document !== this.document || prior.id !== id)) {
+    if (prior && (prior.tab !== this.tab || prior.document !== this.document
+      || prior.id !== id || prior.rescueScope !== this.rescueScope)) {
       throw new Error('Another submission in this tab is unconfirmed.')
     }
-    this.write(store, { node, tab: this.tab, document: this.document, id, proof, zone: zone ?? null })
+    this.write(store, { node, tab: this.tab, document: this.document, id, proof, zone: zone ?? null,
+      ...(this.rescueScope === undefined ? {} : { rescueScope: this.rescueScope }) })
   }
 
   /** Remove this document's completed receipt without clearing another document's pointer.
@@ -260,7 +269,7 @@ export class PromptRecovery {
     const store = this.storage()
     const raw = store.getItem(this.key)
     const row = parse(raw)
-    if (row?.tab !== this.tab || row.id !== id || row.document !== this.document) return
+    if (row?.tab !== this.tab || row.id !== id || row.document !== this.document || row.rescueScope !== this.rescueScope) return
     store.removeItem(this.key)
     if (store.getItem(this.key) === raw) throw inaccessible()
   }

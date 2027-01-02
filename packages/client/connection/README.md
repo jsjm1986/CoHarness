@@ -11,6 +11,8 @@ Wire consumer layer: the client plugin's apply mounts `ctx.connection` (shared a
 
 `ConnectionHandle.forTarget(target)` creates a separate browser API and stream owner for an authenticated Gateway runtime target. The target is carried as a server-validated `dshTarget` selector on HTTP, WebSocket, and generic RPC requests; callers must still obtain a target from the account catalog and the Gateway rechecks membership before issuing its principal.
 
+On an independent rescue page, the Web transport adds the document’s `x-dsh-rescue-receipts` marker only to same-origin `session.prompt` and `session.promptStatus` requests. Both calls still require normal browser admission and Session authorization. Each prompt POST carries a fresh `x-dsh-rescue-attempt`. Only an unredirected 403 from the requested URL or its default personal target with the same `x-dsh-rescue-not-dispatched` value identifies a refusal before dispatch.
+
 A target handle retains its identity when its stream closes. A subsequent owner can reopen it; an earlier owner’s disposer or identity callback cannot stop the replacement stream.
 
 The client handle also exposes an observable connection state and an immediate `reconnect()` action. The WebSocket downlink heartbeat permits two missed Pongs before scheduling termination, which tolerates one busy event-loop interval while still recovering a stalled host.

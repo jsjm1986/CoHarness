@@ -144,6 +144,8 @@ Mux 与 Host stream 仅合并尚未完成的授权请求。每批发布都会复
 
 `session.fork` 将可选事件锚点映射到该锚点处或其后的首个 `turn/end`，使消息操作可包含该消息所在的完整轮次。锚点省略或超过末尾时，选择最后一个已完成轮次；若锚点已在日志中，而其所在轮次仍开放，则返回 `fork-unavailable`，不会向较早位置裁剪。发布后的子会话会先继承源会话的种子历史、cwd、日志中最新的 `ModelSelection` 及谱系，再加入源 Workspace。在协作授权下，Host 会在返回前刷盘子会话持久化以保证随后的读取可见已持久化行，并在挂载 `ctx.sessionProjections` 时随响应携带子会话的列表级 `projections` 块，使客户端无需竞态等待 mux 帧即可识别 `sideConversation` 等子会话投影。如果附加到 Workspace 失败，`workspace-attach-failed` 会携带已发布的子会话 id，供客户端对账。[SessionStore fork 决策](../../../.agents/notes/implemented/feature/2026-06-30-session-store-fork-api.zh.md)记录了为何锚点要映射到该 `turn/end`。
 
+独立救援配置启用默认关闭的 `durablePromptIds`。普通 `session.prompt` 携带有效 `requestId` 时，Host 在授权后按会话、参与者和请求编号查验持久回执。重试时客户端必须保留编号、投递模式、时区和有序内容。若响应丢失后无法取得原编号，须先核对会话历史与任务结果再决定是否重新提交。主动续问使用新编号。回执仅确认输入已持久接收，执行结果另查会话历史。省略编号的旧请求沿用原有语义。
+
 Host 用 `promptReceiptLookupTimeoutMs`（默认 30,000 毫秒）限制 `session.promptStatus` 对归档回执的扫描时间。存储未在该时限内返回时，响应为 `prompt-durability-unavailable`。只有扫描到归档输入历史末尾时才返回 `unknown`。
 
 在 `session.promptStatus` 中传入 `watch` 可凭原参与人的回执观察已确认的活动跨对话任务。宿主在返回状态和游标前再次核验读取权限和提交者身份。只有指定的项目账号能看到待处理的私有审批。观察任务不读取归档历史、不重复刷盘、不启动智能体。只有实际消费该任务的轮次才能将它标记为完成。内存中没有对应回执时返回 `unknown`，先前已持久化的受理记录不受影响。任务自入队起跟踪，回执确认前发生的取消仍会生效。重试同一回执不会重新创建已回收的状态。

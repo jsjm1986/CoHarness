@@ -6,30 +6,31 @@ This directory runs the Gateway PostgreSQL control plane. It uses one PostgreSQL
 
 ## Start locally
 
-```bash
-cd gateway/deploy/postgres
-mkdir -p secrets "$HOME/harness-postgres-backups"
-openssl rand -hex 32 > secrets/postgres_password
-chmod 600 secrets/postgres_password
-cp .env.example .env
-set -a; . ./.env; set +a
+Use these steps only on a fresh local node. Confirm that no container or volume already uses these names and keep the backup and private directories outside source and release trees. Preserve existing credentials on an established node. Changing the mount path leaves the database password unchanged.
 
+```bash
+(
+set -eu
+umask 077
+cd gateway/deploy/postgres
+node_dir="$HOME/.config/harness-postgres"
+mkdir -p "$HOME/.config" "$HOME/harness-postgres-backups"
+mkdir "$node_dir" "$node_dir/private"
+export HGW_POSTGRES_PASSWORD_FILE="$node_dir/private/postgres_password"
+export HGW_DATABASE_URL_FILE="$node_dir/private/database-url"
+openssl rand -hex 32 > "$HGW_POSTGRES_PASSWORD_FILE"
 docker compose up -d --wait
-PASSWORD="$(cat secrets/postgres_password)"
-ENCODED="$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$PASSWORD")"
-mkdir -p "$HOME/.config/harness-gateway"
-printf 'postgresql://harness_owner:%s@127.0.0.1:%s/harness\n' "$ENCODED" "${HGW_POSTGRES_PORT:-5432}" \
-  > "$HOME/.config/harness-gateway/database-url"
-chmod 600 "$HOME/.config/harness-gateway/database-url"
-export HGW_DATABASE_URL_FILE="$HOME/.config/harness-gateway/database-url"
+printf 'postgresql://harness_owner:%s@127.0.0.1:%s/harness\n' "$(cat "$HGW_POSTGRES_PASSWORD_FILE")" "${HGW_POSTGRES_PORT:-5432}" \
+  > "$HGW_DATABASE_URL_FILE"
 cd ../..
 npm run pg:migrate
 npm run pg:check
+)
 ```
 
-Adjust the host backup directory and port in `.env` before sourcing it.
+Set `HGW_POSTGRES_PASSWORD_FILE` to the absolute path of the node’s private password file for every Compose, `pg:backup` and `pg:restore-check` invocation. Use mode `0700` for its directory and `0600` for the file. Compose rejects a missing or empty setting. Set `HGW_DATABASE_URL_FILE` separately for the Gateway. Export `HGW_POSTGRES_PORT` and `HGW_POSTGRES_BACKUP_DIR` in advance for custom settings and pass the same settings to scheduled jobs.
 
-The image is pinned by tag and digest. PostgreSQL binds to loopback only and stores its data in the `harness_postgres_data` Docker named volume. `secrets/postgres_password` and `.env` are ignored by Git.
+The image is pinned by tag and digest. PostgreSQL binds to loopback only and stores its data in the `harness_postgres_data` Docker named volume.
 
 ## Schema and conversation data
 

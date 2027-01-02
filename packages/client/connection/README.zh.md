@@ -11,6 +11,8 @@ kind: "package-reference"
 
 `ConnectionHandle.forTarget(target)` 会为经过认证的 Gateway 运行时目标创建独立的浏览器 API 和流所有者。目标会作为 `dshTarget` 选择器附在 HTTP、WebSocket 和通用 RPC 请求上；调用方仍必须从账户目录取得目标，Gateway 会在签发 principal 前重新校验成员关系。
 
+在独立救援页面中，Web 传输层仅为同源的 `session.prompt` 和 `session.promptStatus` 请求附加当前文档的 `x-dsh-rescue-receipts` 标记。两项调用仍须通过原有浏览器准入与会话授权。每次提交指令时，客户端都生成新的 `x-dsh-rescue-attempt`。只有请求原址或身份层绑定的默认个人目标直接返回 403，且 `x-dsh-rescue-not-dispatched` 与本次编号一致时，客户端才认定请求在分发前被拒绝。
+
 目标句柄在流关闭后保留身份，后续所有者可以重新打开；较早所有者的清理器或身份回调不能停止替代它的新流。
 
 客户端 handle 还暴露可观察的连接状态与立即 `reconnect()` 操作。WebSocket 下行心跳允许连续两次 Pong 丢失后再安排终止，在保持卡顿主机可恢复的同时容忍一次繁忙事件循环。

@@ -214,6 +214,8 @@ An optimistic echo shows that a submission is in progress until a Host inbox obs
 
 In a managed conversation with an exact computer, a queued send can wait across a temporary disconnect. The tab keeps the original draft and the full [prompt request ID](../../host/apiproxy/README.md), including any plugin-supplied target. Once the owning Runtime confirms acceptance, the tab clears only that receipt so the next command can proceed. Recovery reads the durable receipt before each replay and checks the account, computer, Runtime and Session again. A different target, a definitive refusal or an elapsed recovery deadline returns control to the composer with its draft. Automatic replay applies to queued input.
 
+Independent rescue uses the same tab’s pending receipt for an unallocated personal Session. If a response is lost, the client asks the authenticated Host to confirm the exact input. An unknown receipt requires an explicit retry of that input with the original ID. A confirmed receipt releases the slot, so sending identical text again starts a new request. Keep the original tab and origin until confirmation. A new origin cannot inherit this receipt. After key rotation, a verified refusal before the first dispatch releases that request ID and leaves the draft in the old page. Copy the draft before reloading. An ordinary 403 or a refused replay leaves the earlier receipt pending.
+
 <a id="conversation-assembly"></a>
 ## Conversation assembly
 

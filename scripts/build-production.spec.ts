@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { readMigrationSources } from './verify-release-migrations.ts'
-import { productionMigrations } from './build-production.ts'
+import { finalizeProductionBuild, productionMigrations, verifyProductionPayload } from './build-production.ts'
+import { ensureGatewayRuntimePackages, GATEWAY_RUNTIME_PACKAGES } from './gateway-runtime-packages.ts'
 import { runtimeTreeDigest } from '../gateway/src/runtime-dependency-fingerprint.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -63,4 +64,61 @@ it('requires a clean, complete Git index for tagged inputs even if disk contents
   git('add', file)
   unlinkSync(join(dir, file))
   expect(() => productionMigrations(dir, 'HEAD')).toThrow(/count|176/u)
+})
+
+function assembledPayload(dir: string): void {
+  function put(path: string, value: string | Buffer = 'fixture\n'): void {
+    const file = join(dir, path)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, value)
+  }
+  for (const path of readFileSync(join(dir, list), 'utf8').trim().split(/\r?\n/u)) {
+    if (path !== fingerprint && !existsSync(join(dir, path))) put(path)
+  }
+  for (const assets of ['apps/web/dist/assets', 'gateway/public/admin/assets']) {
+    put(assets + '/asset.js')
+    put(assets + '/asset.css')
+  }
+  for (const { directory, entry } of GATEWAY_RUNTIME_PACKAGES) {
+    put(directory + '/package.json', readFileSync(join(root, directory, 'package.json')))
+    put(directory + '/' + entry)
+  }
+  for (const name of ['cli', 'web']) {
+    put('apps/' + name + '/package.json', JSON.stringify({ name, files: ['lib', 'dist'] }))
+  }
+  if (process.platform === 'linux') {
+    for (const path of ['gateway/libexec/hgw-btrfs-witness', 'gateway/libexec/hgw-runtime-supervisor']) {
+      put(path)
+      chmodSync(join(dir, path), 0o755)
+    }
+  }
+  ensureGatewayRuntimePackages(dir)
+}
+
+const fingerprint = 'gateway/lib/runtime-dependencies.json'
+
+it('seals a clean build and rejects missing or changed Runtime bytes during read-only verification', ({ onTestFinished }) => {
+  const dir = fixture()
+  onTestFinished(() => { rmSync(dir, { recursive: true, force: true }) })
+  assembledPayload(dir)
+  const file = join(dir, fingerprint)
+  expect(() => { verifyProductionPayload(dir) }).toThrow(/runtime-dependencies\.json/u)
+  expect(existsSync(file)).toBe(false)
+  finalizeProductionBuild(dir)
+  verifyProductionPayload(dir)
+  const first = readFileSync(file)
+  writeFileSync(join(dir, 'apps/cli/lib/bin.js'), 'changed\n')
+  expect(() => { verifyProductionPayload(dir) }).toThrow(/differ from the built fingerprint/u)
+  expect(readFileSync(file)).toEqual(first)
+  finalizeProductionBuild(dir)
+  expect(readFileSync(file)).not.toEqual(first)
+  const complete = readFileSync(file)
+  writeFileSync(join(dir, 'apps/cli/lib/bin.js'), 'incomplete build\n')
+  unlinkSync(join(dir, 'gateway/lib/config.js'))
+  expect(() => { verifyProductionPayload(dir) }).toThrow(/config\.js/u)
+  expect(() => { finalizeProductionBuild(dir) }).toThrow(/config\.js/u)
+  expect(readFileSync(file)).toEqual(complete)
+  unlinkSync(file)
+  expect(() => { finalizeProductionBuild(dir) }).toThrow(/config\.js/u)
+  expect(existsSync(file)).toBe(false)
 })

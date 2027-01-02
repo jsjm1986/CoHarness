@@ -35,3 +35,11 @@
 - id: ui-collaboration
   config:
     independentSteward: true
+
+- id: subprocess
+  config:
+    nativeDarwinTerminalQueries: true
+
+- id: api-gateway
+  config:
+    durablePromptIds: true

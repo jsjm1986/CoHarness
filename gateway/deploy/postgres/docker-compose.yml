@@ -24,7 +24,7 @@ services:
 
 secrets:
   postgres_password:
-    file: ./secrets/postgres_password
+    file: "${HGW_POSTGRES_PASSWORD_FILE:?require a private node-owned PostgreSQL password file}"
 
 volumes:
   harness_postgres_data:

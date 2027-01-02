@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2027-01-02-independent-rescue-recovery.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/bug-fix/2027-01-02-independent-rescue-recovery.md
+document:
+  en: c90573bb49371e30cb50deb30fa74d4b95b49406
+  zh: 940059f5010f800d28bd0a9cf000513235a3f84e
+/agent-note-independent-rescue-terminal-ownership-and-prompt-receipts:
+  en: 5f137096ca3da895
+  zh: 80e411b5bf735111
+/agent-note-independent-rescue-terminal-ownership-and-prompt-receipts/problem:
+  en: f4d2af7c6c11f3f8
+  zh: 67667f261a42a2b7
+/agent-note-independent-rescue-terminal-ownership-and-prompt-receipts/proposal:
+  en: bac660c6d643acb9
+  zh: 2ba01727a7868765
+/agent-note-independent-rescue-terminal-ownership-and-prompt-receipts/alternatives-considered:
+  en: bf0d82a80faa6170
+  zh: 83cb7a7b5287a378
+/agent-note-independent-rescue-terminal-ownership-and-prompt-receipts/acceptance-criteria:
+  en: f04d4d24dfcbb1c8
+  zh: a6675a37b7039343
+/agent-note-independent-rescue-terminal-ownership-and-prompt-receipts/risks:
+  en: 7e46b11a9696c0ac
+  zh: d61f17872b8cd989

@@ -30,6 +30,7 @@ import type { SessionListEntry } from './lineage.ts'
 import type { PendingInteractionStatus } from './pending.ts'
 import { SessionProvideChannel } from './provide.ts'
 import { PAGE_MESSAGES, type Session } from './session.ts'
+import { rescueAdmission } from '../rescue-admission.ts'
 import { PreparedSessionApi, PromptTargetUnverified } from '../prepare-runtime.ts'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 
@@ -475,7 +476,13 @@ export class SessionRuntime implements ISessions {
         if (!forRecovery && remoteStartup && connection?.hostDescription.getSnapshot() === undefined) {
           throw new PromptTargetUnverified('Cannot verify this conversation’s account and Runtime')
         }
-        if (!managed && !forRecovery) return undefined
+        if (!managed && !forRecovery) {
+          const scope: unknown = Reflect.get(globalThis, '__DSH_RESCUE_RECEIPTS__')
+          if (scope === undefined || !connection || remoteStartup || options.runtimeTarget) return undefined
+          const personal = this.runtimeTarget
+          if (personal && (personal.kind !== 'personal' || personal.runtimeId !== undefined || personal.nodeId !== undefined)) return undefined
+          return rescueAdmission(api, connection.metadataTiming.requestTimeoutMs, scope)
+        }
         const account = this.rootCtx.get('projectUiPolicy')?.getSnapshot().verifiedAccountId
         const target = this.runtimeTarget ?? options.runtimeTarget ?? options.hostDescription?.getSnapshot()?.runtimeTarget
         if (account === undefined || connection === undefined || target?.runtimeId === undefined) {

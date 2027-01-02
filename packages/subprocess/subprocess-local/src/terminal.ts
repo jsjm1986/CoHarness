@@ -308,7 +308,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       }
       return
     }
-    if (this.initialRootFailure !== undefined) return
+    if (this.initialRootFailure !== undefined || this.inspector.requireVerifiedRoot) return
     try {
       this.terminal.kill(this.platform === 'win32' ? undefined : 'SIGKILL')
     } catch (_unidentifiedShellExitedDuringHostExit) {
@@ -417,6 +417,11 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     return this.survivors(this.unionMembers(survivors, this.descendants(observed)), observed)
   }
 
+  private signalShell(signal: 'SIGTERM' | 'SIGKILL'): void {
+    if (!this.inspector.requireVerifiedRoot) return this.terminal.kill(signal)
+    if (this.rootIdentity && this.verifiesTerminalRoot?.()) this.inspector.signalProcess(this.rootIdentity, signal)
+  }
+
   private async stopShell(): Promise<void> {
     if (this.platform === 'win32') {
       await this.stopShellWindows()
@@ -424,7 +429,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     }
     if (!this.exited) {
       try {
-        this.terminal.kill('SIGTERM')
+        this.signalShell('SIGTERM')
       } catch (_topLevelAlreadyExitedDuringTerm) {
         // The exit callback is authoritative.
       }
@@ -432,7 +437,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     }
     if (!this.exited) {
       try {
-        this.terminal.kill('SIGKILL')
+        this.signalShell('SIGKILL')
       } catch (_topLevelAlreadyExitedDuringKill) {
         // The exit callback is authoritative.
       }

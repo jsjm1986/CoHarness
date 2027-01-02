@@ -1,7 +1,9 @@
 /** Browser API carrier: HTTP upstream plus one bounded WebSocket downlink per event stream. */
 
 import type { ApiProxy, ConnectionInteractions, HostDescription, HostFrame, MuxFrame, RpcRequest, ServerRequest } from './api.ts'
-import { AbstractApiClient } from './api.ts'
+import { AbstractApiClient, ApiTransportError } from './api.ts'
+import { randomUuid } from './random-uuid.ts'
+import { addressRuntimeUrl, INTERACTIONS_QUERY } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { hostFrameSchema, muxFrameSchema } from '@deepseek-ai/dsh-host-apiproxy/api/events.schema'
 import { serverRequestSchema } from '@deepseek-ai/dsh-host-apiproxy/api/rpc.schema'
 import { HOST_EVENTS_PATH, MUX_EVENTS_PATH } from '../api-path.ts'
@@ -70,6 +72,20 @@ class SocketQueue<F> {
   }
 }
 
+function matchesRescuePrompt(input: URL, response: Response): boolean {
+  if (response.status !== 403 || response.redirected) return false
+  for (const key of input.searchParams.keys()) {
+    if (key !== INTERACTIONS_QUERY && key !== 'dshTarget') return false
+  }
+  const targets = input.searchParams.getAll('dshTarget')
+  if (targets.length > 1 || targets.length === 1 && targets[0] !== 'personal') return false
+  if (response.url === input.href) return true
+  // The document identity fence may bind the base connection to the Host's personal target.
+  const personal = new URL(input.href)
+  addressRuntimeUrl(personal, { kind: 'personal' })
+  return response.url === personal.href
+}
+
 /** Browser unary calls use fetch. Cancelling a downlink ends its reader and requests WebSocket closure. */
 export class WebApiClient extends AbstractApiClient {
   /**
@@ -98,6 +114,24 @@ export class WebApiClient extends AbstractApiClient {
   }
 
   protected doFetch(input: URL, init?: RequestInit): Promise<Response> {
+    const scope: unknown = Reflect.get(globalThis, '__DSH_RESCUE_RECEIPTS__')
+    if (typeof scope === 'string' && typeof location !== 'undefined' && input.origin === location.origin
+      && (input.pathname === '/api/session.prompt' || input.pathname === '/api/session.promptStatus')) {
+      const headers = new Headers(init?.headers)
+      headers.set('x-dsh-rescue-receipts', scope)
+      if (input.pathname !== '/api/session.prompt' || init?.method !== 'POST' || !/^[a-f0-9]{64}$/u.test(scope)) {
+        return globalThis.fetch(input, { ...init, headers })
+      }
+      // A retry can carry the same durable request ID. Correlate refusals with one HTTP attempt only.
+      const attempt = randomUuid()
+      headers.set('x-dsh-rescue-attempt', attempt)
+      return globalThis.fetch(input, { ...init, headers }).then((response) => {
+        if (!matchesRescuePrompt(input, response)
+          || response.headers.get('x-dsh-rescue-not-dispatched') !== attempt) return response
+        void response.body?.cancel().catch(() => { /* An already closed error body needs no further cleanup. */ })
+        throw Object.assign(new ApiTransportError(403, input.pathname), { rescuePromptNotDispatched: true })
+      })
+    }
     return globalThis.fetch(input, init)
   }
 

@@ -2,7 +2,7 @@
  * Local Service Provider for the subprocess capability seam. Each spawn owns a
  * platform-selected managed range with the spec's per-stream stdio dispositions.
  * Normal disposal terminates and joins live ranges; Node's synchronous exit
- * phase force-stops any ranges the service still owns. It has no config: every
+ * phase force-stops any ranges the service still owns. Each
  * disposition and limit arrives on the spec, so deployment-varying choices
  * stay with the caller's config (the bash executor's, the LSP host's, …).
  * @module @deepseek-ai/dsh-subprocess-local
@@ -47,7 +47,7 @@ import { LinuxScopeSelector } from './linux-scope-selector.ts'
 import type { LinuxScopeDecision } from './linux-scope-selector.ts'
 import { launchWindowsJob, probeWindowsJob } from './windows-job.ts'
 import { targetEnvironment } from './runner-launch.ts'
-import { createProcessInspector } from './process-inspector.ts'
+import { createNativeTerminalInspector, createProcessInspector } from './process-inspector.ts'
 import type { ProcessInspector } from './process-inspector.ts'
 import { LocalTerminalHandle } from './terminal.ts'
 import { prepareShellActivity } from './shell-activity.ts'
@@ -75,6 +75,7 @@ function loadNodePty(): typeof NodePty {
  * JavaScript-observable host exit also performs synchronous final termination.
  */
 export class LocalSubprocessRuntime extends SubprocessRuntime {
+  private readonly nativeDarwinTerminalQueries: boolean
   /** Live handles retained for normal disposal and synchronous host-exit finalization. */
   private live = new Set<LocalSubprocessHandle>()
   /** Live terminals retained through normal quiescence or host-exit finalization. */
@@ -104,8 +105,16 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
   /** Test hook for platform process inspection; production resolves lazily on terminal spawn. */
   terminalInspector: ProcessInspector | undefined
 
-  constructor(ctx: Context) {
+  /**
+   * @param ctx - local execution context.
+   * @param config - opt in to owner-scoped terminal queries for an isolated macOS deployment.
+   */
+  constructor(ctx: Context, config: { nativeDarwinTerminalQueries?: boolean } = {}) {
     super(ctx)
+    if (config.nativeDarwinTerminalQueries !== undefined && typeof config.nativeDarwinTerminalQueries !== 'boolean') {
+      throw new TypeError('nativeDarwinTerminalQueries must be boolean')
+    }
+    this.nativeDarwinTerminalQueries = process.platform === 'darwin' && config.nativeDarwinTerminalQueries === true
     ctx.effect(() => async () => {
       this.retiring = true
       try { await this.disposeManagedProcesses() }
@@ -330,7 +339,8 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
       this.rejectAfterCleanup(new SubprocessError('subprocess-local: terminal argv must contain a program', 'SUBPROCESS_INVALID_ARGV'))
     }
     spec.signal?.throwIfAborted()
-    const inspector = this.terminalInspector ?? createProcessInspector(spec.graceMs)
+    const inspector = this.terminalInspector ?? (this.nativeDarwinTerminalQueries
+      ? createNativeTerminalInspector(spec.graceMs) : createProcessInspector(spec.graceMs))
     const containmentMode = this.selectContainmentMode('terminal')
     let env: Record<string, string>
     try { env = targetEnvironment(spec) } catch (error) { this.rejectAfterCleanup(error) }

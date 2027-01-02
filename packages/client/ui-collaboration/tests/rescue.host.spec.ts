@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, FiberState } from '@deepseek-ai/cordis'
 import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
-import type { WebRequestGuard, WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
+import type { IndexInjection, WebRequestGuard, WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as collaboration from '../src/index.ts'
 import { mountRescueAdmin } from '../src/rescue-admin.ts'
@@ -134,6 +134,14 @@ async function setup({ deferConnection = false } = {}) {
   }
 }
 
+function receiptScope(ctx: Context): unknown {
+  const rows: IndexInjection[] = []
+  ctx.emit('webserver/index-inject', rows)
+  const scopes = rows.filter(row => row.kind === 'global' && row.name === '__DSH_RESCUE_RECEIPTS__')
+  expect(scopes.length).toBeLessThanOrEqual(1)
+  return scopes[0]?.kind === 'global' ? scopes[0].value : undefined
+}
+
 describe('independent maintenance entry', () => {
   it('keeps ordinary Web free of rescue credentials and routes', async () => {
     const { ctx, keyFile, routes, guards } = await setup()
@@ -142,6 +150,7 @@ describe('independent maintenance entry', () => {
     expect(routes.size).toBe(0)
     expect(guards.size).toBe(0)
     expect(ctx.bail('connection/browser-cookie-scope')).toBeUndefined()
+    expect(receiptScope(ctx)).toBeUndefined()
     await expect(lstat(keyFile)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
@@ -213,7 +222,11 @@ describe('independent maintenance entry', () => {
     if (process.platform !== 'win32') expect((await lstat(keyFile)).mode & 0o777).toBe(0o600)
     const before = ctx.bail('connection/browser-cookie-scope')
     expect(before).toMatch(/^[a-f0-9]{64}$/u)
+    const receipts = receiptScope(ctx)
+    expect(receipts).toMatch(/^[a-f0-9]{64}$/u)
+    expect(receipts).not.toBe(before)
     await first.dispose()
+    expect(receiptScope(ctx)).toBeUndefined()
     expect(routes.size).toBe(0)
     expect(guards.size).toBe(0)
     expect(ctx.bail('connection/browser-cookie-scope')).toBeUndefined()
@@ -222,6 +235,7 @@ describe('independent maintenance entry', () => {
     expect(guards.size).toBe(1)
     expect(await readFile(keyFile, 'utf8')).toBe(key)
     expect(ctx.bail('connection/browser-cookie-scope')).toBe(before)
+    expect(receiptScope(ctx)).toBe(receipts)
   })
 
   it('publishes a constant status only for GET on a trusted host', async () => {
@@ -453,17 +467,21 @@ describe('local approval of maintenance actions', () => {
   })
 
   it('consumes each approval once and invalidates outstanding logins and cookie scope only on rotation', async () => {
-    const { ctx, keyFile, trustFile, routes, discover, submit, login, authorizeIndex } = await setup()
+    const { ctx, keyFile, trustFile, routes, discover, submit, login, authorizeIndex, navigate } = await setup()
     const audit = vi.spyOn(console, 'info').mockImplementation(() => {})
     const signer = await installApprover(trustFile)
     await mountRescueLogin(ctx, site + '/')
     const old = (await readFile(keyFile, 'utf8')).trim()
     const scope = ctx.bail('connection/browser-cookie-scope')
+    const receipts = receiptScope(ctx)
+    const previousDocument = { 'x-dsh-rescue-receipts': String(receipts) }
+    expect(navigate('/api/session.prompt', previousDocument, 'POST').proceed).toBe(true)
     const view = signed(signer, JSON.stringify(claims(await discover(), 'view')))
     const viewed = await submit(view)
     expect(viewed.statusCode).toBe(200)
     expect(JSON.parse(viewed.body)).toEqual({ key: old })
     expect(ctx.bail('connection/browser-cookie-scope')).toBe(scope)
+    expect(receiptScope(ctx)).toBe(receipts)
     expect((await submit(view)).statusCode).toBe(403)
 
     const rotate = signed(signer, JSON.stringify(claims(await discover(), 'rotate')))
@@ -481,6 +499,37 @@ describe('local approval of maintenance actions', () => {
       expect(next).not.toBe(old)
       expect(JSON.parse(rotated.body)).toEqual({ key: next })
       expect(ctx.bail('connection/browser-cookie-scope')).not.toBe(scope)
+      expect(receiptScope(ctx)).toMatch(/^[a-f0-9]{64}$/u)
+      expect(receiptScope(ctx)).not.toBe(receipts)
+      for (const path of ['/api/session.prompt', '/api/session.promptStatus']) {
+        const denied = navigate(path, previousDocument, 'POST')
+        expect(denied.proceed).toBe(false)
+        expect(denied.res.statusCode).toBe(403)
+        expect(navigate(path, { 'x-dsh-rescue-receipts': String(receiptScope(ctx)) }, 'POST').proceed).toBe(true)
+      }
+      const attempt = '7832da24-f500-4829-8c5f-086a9a200ad4'
+      const header = 'x-dsh-rescue-not-dispatched'
+      const post = '/api/session.prompt?interactions=answer&dshTarget=personal'
+      const stale = { ...previousDocument, 'x-dsh-rescue-attempt': attempt }
+      const refusal = navigate(post, stale, 'POST')
+      expect(refusal.proceed).toBe(false)
+      expect(refusal.res.statusCode).toBe(403)
+      expect(refusal.res.getHeader('cache-control')).toBe('no-store')
+      expect(refusal.res.getHeader(header)).toBe(attempt)
+      for (const other of [
+        navigate(post, stale, 'GET'),
+        navigate(post, previousDocument, 'POST'),
+        navigate('/api/session.promptStatus', stale, 'POST'),
+        navigate(post, { ...stale, 'x-dsh-rescue-attempt': 'invalid' }, 'POST'),
+        navigate(post, { ...stale, 'x-dsh-rescue-receipts': 'invalid' }, 'POST'),
+      ]) {
+        expect(other.proceed).toBe(false)
+        expect(other.res.statusCode).toBe(403)
+        expect(other.res.getHeader(header)).toBeUndefined()
+      }
+      const fresh = navigate(post, { ...stale, 'x-dsh-rescue-receipts': String(receiptScope(ctx)) }, 'POST')
+      expect(fresh.proceed).toBe(true)
+      expect(fresh.res.getHeader(header)).toBeUndefined()
       expect((await submit(rotate)).statusCode).toBe(403)
       expect((await login(old)).statusCode).toBe(401)
       expect((await login(next)).statusCode).toBe(303)

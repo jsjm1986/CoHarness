@@ -3,6 +3,7 @@
 import { closeSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { constants } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import type { SubprocessTerminalSignal } from '@deepseek-ai/dsh-subprocess'
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
 import { createWindowsProcessInspector } from './windows-inspector.ts'
@@ -60,6 +61,8 @@ export interface ProcessSnapshot {
 
 /** Injectable OS process operations used by one local PTY session. */
 export interface ProcessInspector {
+  /** Require a verified root before signalling the shell, including during synchronous Host exit. */
+  readonly requireVerifiedRoot?: boolean
   foregroundPgid(shellPid: number): number | undefined
   /**
    * Capture an independent start identity while the backend still owns the newly spawned root.
@@ -121,7 +124,7 @@ export interface ProcessInspectorInternals {
   exec(file: string, args: string[]): string
   kill(pid: number, signal: NodeJS.Signals): void
   /** A native process record, undefined on ESRCH. Other inspection failures throw. */
-  readMacProcess?: (pid: number) => { parentPid: number; started: string; zombie: boolean } | undefined
+  readMacProcess?: (pid: number) => { parentPid: number; started: string; zombie: boolean; foreground?: number } | undefined
 }
 
 const requireKoffi = createLazyRequire<typeof import('koffi')['default']>('koffi', import.meta.url)
@@ -142,8 +145,11 @@ function defaultProcessInspectorInternals(commandTimeoutMs: number, platform: No
   }
 }
 
-/** The SDK's 64-bit `proc_bsdinfo` layout is shared by arm64 and x64 macOS. */
-function macProcessReader(): NonNullable<ProcessInspectorInternals['readMacProcess']> {
+/**
+ * Read the macOS SDK's 64-bit proc_bsdinfo layout, shared by arm64 and x64.
+ * @returns a reader that returns undefined on ESRCH and throws for an unreadable identity.
+ */
+export function macProcessReader(): NonNullable<ProcessInspectorInternals['readMacProcess']> {
   type ProcPidInfo = (pid: number, flavor: number, arg: bigint, buffer: Buffer, size: number) => number
   const PROC_PIDTBSDINFO = 3
   const SZOMB = 5
@@ -167,6 +173,7 @@ function macProcessReader(): NonNullable<ProcessInspectorInternals['readMacProce
       parentPid: record.readUInt32LE(16),
       started: `${record.readBigUInt64LE(120)}:${record.readBigUInt64LE(128)}`,
       zombie: record.readUInt32LE(4) === SZOMB,
+      ...record.readInt32LE(112) > 0 ? { foreground: record.readInt32LE(112) } : {},
     }
   }
 }
@@ -591,4 +598,95 @@ export function createProcessInspector(
   if (platform === 'darwin') return new MacProcessInspector(internals)
   if (platform === 'win32') return createWindowsProcessInspector(commandTimeoutMs)
   throw new Error(`subprocess-local: terminal inspection is unsupported on platform ${platform}`)
+}
+
+type TreeRow = ProcessTreeEntry & ProcessIdentity
+
+function readTreeResult(value: unknown, root: ProcessIdentity): TreeRow[] {
+  if (!Array.isArray(value)) throw new Error('Invalid terminal query result')
+  const rows: TreeRow[] = []
+  const seen = new Set<number>()
+  for (const item of value as unknown[]) {
+    if (!item || typeof item !== 'object'
+      || !('pid' in item) || typeof item.pid !== 'number' || !Number.isSafeInteger(item.pid) || item.pid <= 1
+      || !('parentPid' in item) || typeof item.parentPid !== 'number' || !Number.isSafeInteger(item.parentPid)
+      || !('started' in item) || typeof item.started !== 'string' || !/^\d+:\d+$/u.test(item.started)
+      || seen.has(item.pid)) throw new Error('Malformed terminal process identity')
+    if (rows.length === 0
+      ? item.pid !== root.pid || item.started !== root.started || item.parentPid !== process.pid
+      : !seen.has(item.parentPid)) throw new Error('Unowned terminal process')
+    seen.add(item.pid)
+    rows.push({ pid: item.pid, parentPid: item.parentPid, started: item.started })
+  }
+  return rows
+}
+
+/** One instance per local terminal. Its root identity cannot be reassigned to another shell. */
+class NativeTerminalInspector extends MacProcessInspector {
+  readonly requireVerifiedRoot = true
+  private root: ProcessIdentity | undefined
+
+  constructor(private readonly timeoutMs: number) {
+    super(defaultProcessInspectorInternals(timeoutMs, 'darwin'))
+  }
+
+  override captureTerminalRoot(pid: number): (() => boolean) | undefined {
+    if (this.root !== undefined) throw new Error('Terminal root already captured')
+    const row = macProcessRow(this.internals, pid)
+    if (!row || row.parentPid !== process.pid || quiescent(row.state)) return undefined
+    const { started } = row
+    this.root = { pid, started }
+    return () => {
+      const current = macProcessRow(this.internals, pid)
+      return current?.parentPid === process.pid && current.started === started && !quiescent(current.state)
+    }
+  }
+
+  override foregroundPgid(pid: number): number | undefined {
+    if (pid !== this.root?.pid) return undefined
+    const row = this.internals.readMacProcess?.(pid)
+    if (!row || row.started !== this.root.started || row.parentPid !== process.pid || row.zombie) return undefined
+    return row.foreground
+  }
+
+  override snapshot(): ProcessSnapshot {
+    const root = this.root
+    if (!root) throw new Error('Terminal root could not be verified')
+    const source = import.meta.url.endsWith('.ts')
+    const entry = fileURLToPath(new URL(source ? './runner-darwin-tree.ts' : './runner-darwin-tree.js', import.meta.url))
+    const loader = source ? ['--import', import.meta.resolve('tsx/esm')] : []
+    const args = [...loader, entry, String(root.pid), root.started]
+    const raw = execFileSync(process.execPath, args, {
+      encoding: 'utf8', env: { NODE_DISABLE_COMPILE_CACHE: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'], timeout: Math.ceil(this.timeoutMs), killSignal: 'SIGKILL',
+    })
+    const rows = readTreeResult(JSON.parse(raw), root)
+    if (rows.length === 0 && this.isAlive(root)) throw new Error('Live terminal root missing from query')
+    for (const entry of rows) {
+      const current = macProcessRow(this.internals, entry.pid)
+      if (!current || current.started !== entry.started || current.parentPid !== entry.parentPid) {
+        throw new Error('Terminal identity changed during query')
+      }
+    }
+    const members = processTree(rows, root.pid, entry => entry.started)
+    return {
+      complete: true,
+      tree: pid => pid === root.pid ? members : [],
+      session: () => [],
+      // Check previously captured identities even after a child has changed parents.
+      alive: identity => this.isAlive(identity),
+    }
+  }
+}
+
+/**
+ * Allocate an inspector for one rescue shell on macOS, with a bounded native helper.
+ * @param timeoutMs - maximum time per tree query, including helper startup.
+ * @returns a terminal-scoped inspector that rejects failed or partial observations.
+ */
+export function createNativeTerminalInspector(timeoutMs: number): ProcessInspector {
+  if (process.platform !== 'darwin' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new Error('Native terminal queries require macOS and a positive deadline')
+  }
+  return new NativeTerminalInspector(timeoutMs)
 }

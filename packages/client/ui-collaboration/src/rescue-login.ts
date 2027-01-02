@@ -52,6 +52,11 @@ export async function mountRescueLogin(ctx: Context, managementUrl?: string): Pr
   let key = await localKey(path)
   let generation = createHash('sha256').update(key).digest('hex')
   ctx.on('connection/browser-cookie-scope', () => generation)
+  // Distinct from cookie scope, this document marker can only restrict requests.
+  const receiptScope = () => createHash('sha256').update('rescue-prompt-receipts-v1:').update(generation).digest('hex')
+  ctx.on('webserver/index-inject', (table) => {
+    table.push({ kind: 'global', name: '__DSH_RESCUE_RECEIPTS__', value: receiptScope() })
+  })
   if (managementUrl) mountRescueAdmin(ctx, home, new URL(managementUrl).origin, async (rotate) => {
     if (rotate) {
       const next = generateKey()
@@ -75,6 +80,19 @@ export async function mountRescueLogin(ctx: Context, managementUrl?: string): Pr
     },
   }), 'maintenance: public reachability')
   ctx.effect(() => webServer.registerRequestGuard((req, res) => {
+    const scope = req.headers['x-dsh-rescue-receipts']
+    if (scope !== undefined && scope !== receiptScope()) {
+      req.resume()
+      // Only this guard knows that the prompt never reached the dispatcher.
+      const attempt = req.headers['x-dsh-rescue-attempt']
+      if (req.method === 'POST' && req.url?.split('?', 1)[0] === '/api/session.prompt'
+        && typeof scope === 'string' && /^[a-f0-9]{64}$/u.test(scope)
+        && typeof attempt === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(attempt)) {
+        res.setHeader('x-dsh-rescue-not-dispatched', attempt)
+      }
+      res.writeHead(403, { 'cache-control': 'no-store' }).end()
+      return false
+    }
     if (req.method !== 'GET' || (req.url !== '/' && !req.url?.startsWith('/?'))
       || !req.headers.accept?.includes('text/html')) return true
     const query = new URLSearchParams(req.url.slice(2))

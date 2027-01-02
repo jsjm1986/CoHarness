@@ -97,6 +97,8 @@ export interface Config {
   workspaceFileMaxLines?: number
   /** Maximum Host time to scan archived input receipts, in milliseconds. */
   promptReceiptLookupTimeoutMs?: number
+  /** Persist ordinary prompt submissions that carry a stable client request ID. */
+  durablePromptIds?: boolean
   /** Maximum direct children returned by one remote Workspace listing. */
   workspaceFileMaxEntries?: number
   /** Maximum concurrent metadata reads for one directory listing. */
@@ -120,6 +122,7 @@ export class ApiProxyService extends Service implements ApiProxy {
 
   static Config: z<Config> = z.object({
     nativeOpen: z.boolean(),
+    durablePromptIds: z.boolean().default(false),
     promptReceiptLookupTimeoutMs: z.natural().min(1).max(2_147_483_647).default(DEFAULT_PROMPT_RECEIPT_LOOKUP_TIMEOUT_MS),
     sessionExportCompressionLevel: z.number().step(1).min(0).max(9)
       .default(DEFAULT_SESSION_LOG_COMPRESSION_LEVEL) as z<SessionLogCompressionLevel>,
@@ -166,6 +169,7 @@ export class ApiProxyService extends Service implements ApiProxy {
       defaultModelSelection: () => ctx.agentDefaultModel.currentSelection(),
       saveDefaultModelSelection: selection => ctx.agentDefaultModel.saveSelection(selection),
       cwd: process.cwd(),
+      durablePromptIds: config.durablePromptIds === true,
       ...(config.promptReceiptLookupTimeoutMs === undefined ? {} : { promptReceiptLookupTimeoutMs: config.promptReceiptLookupTimeoutMs }),
       ...config.nativeOpen === undefined ? {} : { canOpenPath: () => config.nativeOpen as boolean },
       ...(config.sessionExportCompressionLevel === undefined
