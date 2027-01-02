@@ -17,12 +17,13 @@ const checkout = realpathSync(process.cwd())
 const temp = realpathSync(env.RUNNER_TEMP)
 const source = name => import(pathToFileURL(join(checkout, name)).href)
 const root = join(temp, 'p5-input')
-const tar = createRequire(join(checkout, 'package.json'))('tar')
+const requireRoot = createRequire(join(checkout, 'package.json'))
+const tar = requireRoot('tar')
 const { deployLockedPackage, pnpmInvocation } = await source('scripts/executable-packaging.ts')
 const { verifyRuntimeClosure, verifyInstalledRuntimeClosure } = await source('scripts/verify-runtime-closure.ts')
 const { validateStewardRescueDeployment } = await source('gateway/src/steward-rescue-files.ts')
 const { archiveCompilerEvidence, readVerifiedTar } = await source('scripts/release-compiler.ts')
-const { coharnessPackageSchema } = await source('gateway/src/coharness-release.ts')
+const { coharnessPackageSchema, readCoHarnessRelease } = await source('gateway/src/coharness-release.ts')
 const { readReleaseRuntimeDigest } = await source('gateway/src/runtime-dependency-fingerprint.ts')
 const { ensureGatewayRuntimePackages } = await source('scripts/gateway-runtime-packages.ts')
 const { verifyProductionPayload } = await source('scripts/build-production.ts')
@@ -40,14 +41,27 @@ assert.equal(build.commit, env.COHARNESS_COMMIT)
 assert.equal(build.migrations.governance.latest, 176)
 assert.equal(build.migrations.nodeContent.latest, 20)
 assert.equal(payload.file, build.releaseId + '.tar.gz')
+assert.equal(payload.sha256, {
+  darwin: '6a740243e3a010ced46adb7c20610175e303af6ea38d835d5425ca23a6ce86a5',
+  linux: '197846b7f627be67f4fc0b0c13ca83823b1f512f6a89aad5656788604720488b',
+  win32: '670276609bc299981aef524eaabb9be976b9d295f7458155b29e038f4c66f737',
+}[build.platform])
 assert.deepEqual(readdirSync(original).sort(), [build.releaseId + '.json', payload.file].sort())
 const bundle = join(original, payload.file)
-assert.ok(lstatSync(bundle).isFile() && lstatSync(bundle).size === payload.bytes && payload.bytes <= 2 * 1024 ** 3)
+assert.ok(lstatSync(bundle).isFile() && lstatSync(bundle).nlink === 1 && lstatSync(bundle).size === payload.bytes && payload.bytes <= 2 * 1024 ** 3)
 const proof = await archiveCompilerEvidence(bundle, payload.sha256, build)
 assert.equal(proof.inputsSha256, env.COHARNESS_INPUTS)
 mkdirSync(root, { mode: 0o700 })
+const initial = lstatSync(root, { bigint: true })
+function verifyPending() {
+  const now = lstatSync(root, { bigint: true })
+  assert.ok(now.isDirectory() && now.dev === initial.dev && now.ino === initial.ino && realpathSync(root) === root)
+  const release = readCoHarnessRelease(root, build.releaseId)
+  assert.deepEqual(release.build, build)
+  assert.equal(release.installation, null)
+  proof.verifyInputs(root, build)
+}
 await readVerifiedTar(bundle, payload.sha256, tar.extract({ cwd: root, strict: true }))
-proof.verifyInputs(root, build)
 const run = args => {
   const [bin, params] = pnpmInvocation(args)
   const allowed = new Set([
@@ -58,8 +72,11 @@ const run = args => {
   isolated.GIT_CEILING_DIRECTORIES = temp
   execFileSync(bin, params, { cwd: root, env: isolated, stdio: 'inherit' })
 }
+verifyPending()
 run(['install', '--frozen-lockfile'])
+verifyPending()
 run(['--dir', 'gateway', 'install', '--frozen-lockfile'])
+verifyPending()
 ensureGatewayRuntimePackages(root)
 proof.verifyOutputs(root, build)
 verifyProductionPayload(root)
@@ -73,6 +90,7 @@ const out = join(temp, 'rescue-out')
 const fresh = join(temp, 'sv')
 for (const path of [stage, out, fresh]) mkdirSync(path, { mode: 0o700 })
 await deployLockedPackage({ root, project: join(root, 'python/sdk-runtime'), staging, run })
+verifyPending()
 // The rescue service launches Node directly. Package manager command shims are installation-local.
 function copyTree(from, to) {
   cpSync(from, to, { recursive: true, filter: file => !file.endsWith(sep + 'node_modules' + sep + '.bin') })
@@ -95,7 +113,53 @@ for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) copyFileSync(join(root
 cpSync(join(root, 'apps/web/dist'), join(stage, 'apps/web/dist'), { recursive: true })
 const digest = data => createHash('sha256').update(data).digest('hex')
 const blocked = /^(?:\.env(?:\..*)?|\.git|\.npmrc|\.pnpmfile\.cjs|secrets|postgres_password|id_rsa|id_ed25519|.*\.(?:key|p12|pfx))$/iu
+// Pin the public scanner and parser code to the original build and the exact production lock.
+function approvedMatchers(base) {
+  const script = 'dist/assets/seed-EqvfDiAV.js'
+  const asset = 'apps/web/' + script
+  const frontend = 'node_modules/@deepseek-ai/dsh-web-frontend'
+  const webScript = frontend + '/' + script
+  const jose = 'node_modules/jose'
+  const fileHash = path => digest(readFileSync(join(root, path)))
+  assert.equal(fileHash('packages/client/ui-primitives/src/credential-scanner.ts'), '1be70435f325617b25e7ab180374dba433e767c261885fda4f04a2f5330b78bb')
+  assert.equal(fileHash('packages/client/ui-primitives/lib/index.js'), 'db01785b2c88c0abbea447276df40aa5e48f4e6ec075602bf8635f06c3d62e9c')
+  const js = 'f0977857d7a65c20cad91ee818b64a73481d6f265fce44ef6b92b000a90f9be6'
+  const map = build.platform === 'win32'
+    ? '5315796b5d10348a010cefdc6542feac8f52310a69401a1867ccc46ef9d5289b'
+    : 'd7a6688b7c887de2f9ce2da0e83d4726c3af60eecada2c1668b080c7c61c2b72'
+  assert.equal(fileHash(asset), js)
+  assert.equal(fileHash(asset + '.map'), map)
+  for (const [dir, version] of [[frontend, '0.3.0-rc.4'], [jose, '6.2.12']]) {
+    const pkg = JSON.parse(readFileSync(join(base, dir, 'package.json'), 'utf8'))
+    assert.equal('node_modules/' + pkg.name, dir)
+    assert.equal(pkg.version, version)
+  }
+  const lock = requireRoot('js-yaml').load(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'))
+  assert.equal(lock.packages['jose@6.2.12'].resolution.integrity, 'sha512-9NiFmJEex0sy2Dk58j2UGBSHgUs2ypF9eZSu4L6vjOX3Dp96Sw1F3uL+H+D1sx02jZZdzUT0HgvCy59CuvXcWw==')
+  const approved = new Map([
+    [asset, js], [asset + '.map', map], [webScript, js],
+    [jose + '/dist/webapi/lib/asn1.js', '4945afdb21c49efc7fa703a2e1cde94b8a1d28f13416aafd26128453472903c5'],
+    [jose + '/dist/webapi/key/import.js', 'ab2f57a9db99e8d48451a8d0a8adf75379381f65b0e3e28ba6c02aa5bb3ee5fa'],
+  ])
+  const mapFile = webScript + '.map'
+  if (existsSync(join(staging, mapFile))) {
+    assert.equal(digest(readFileSync(join(staging, mapFile))), map)
+    approved.set(mapFile, map)
+  }
+  return approved
+}
+
+function verifyMarker(pending, path, data) {
+  if (!pending.has(path)) {
+    assert.ok(!data.includes('PRIVATE KEY-----'), 'Private key material in ' + path)
+    return
+  }
+  assert.equal(digest(data), pending.get(path), 'Public code mismatch in ' + path)
+  pending.delete(path)
+}
+
 function inventory(base) {
+  const pending = approvedMatchers(base)
   const records = []
   function walk(dir) {
     for (const name of readdirSync(dir).sort()) {
@@ -108,7 +172,7 @@ function inventory(base) {
       else {
         assert.ok(stat.isFile(), path)
         const data = readFileSync(file)
-        assert.ok(!data.includes('PRIVATE KEY-----'), 'Private key material in ' + path)
+        verifyMarker(pending, path, data)
         if (path.includes('/.bin/')) {
           for (const dir of [root, stage, temp, staging, checkout]) assert.ok(!data.includes(dir) && !data.includes(dir.split(sep).join('/')), 'External shim: ' + path)
         }
@@ -117,8 +181,14 @@ function inventory(base) {
     }
   }
   walk(base)
+  assert.equal(pending.size, 0, 'Missing public scanner or parser code')
   return records
 }
+const samples = approvedMatchers(stage)
+const samplePath = 'apps/web/dist/assets/seed-EqvfDiAV.js'
+const sample = readFileSync(join(stage, samplePath))
+assert.throws(() => verifyMarker(new Map(samples), samplePath + '.extra', sample), /Private key material/u)
+assert.throws(() => verifyMarker(new Map(samples), samplePath, Buffer.concat([sample, Buffer.from('PRIVATE KEY-----')])), /Public code mismatch/u)
 const files = inventory(stage)
 assert.ok(files.length > 0)
 const name = build.releaseId + '-rescue.tar.gz'
@@ -154,6 +224,7 @@ const dump = execFileSync(command.executable, [...command.args.slice(0, 5), '--d
 for (const key of ['independentSteward', 'nativeDarwinTerminalQueries', 'durablePromptIds']) {
   assert.ok(patch.includes(key + ': true') && dump.includes(key + ': true'), key)
 }
+verifyPending()
 proof.verifyOutputs(root, build)
 assert.equal(digest(JSON.stringify(inventory(fresh))), contents)
 const hash = createHash('sha256')
