@@ -289,11 +289,6 @@ const contents = digest(JSON.stringify(files))
 assert.equal(digest(JSON.stringify(inventory(fresh))), contents)
 const cli = join(fresh, 'apps/cli')
 await verifyInstalledRuntimeClosure(fresh)
-const resolver = createRequire(join(cli, 'package.json'))
-const web = createRequire(resolver.resolve('@deepseek-ai/dsh-web-app'))
-const dist = join(web.resolve('@deepseek-ai/dsh-web-frontend/package.json'), '../dist/index.html')
-assert.ok(realpathSync(dist).startsWith(fresh + sep))
-assert.deepEqual(readFileSync(dist), readFileSync(join(fresh, 'apps/web/dist/index.html')))
 const stateRoot = join(temp, 'p5-state')
 const operatorHome = join(temp, 'p5-operator')
 const config = {
@@ -306,6 +301,42 @@ const { command } = await validateStewardRescueDeployment(config)
 await assert.rejects(validateStewardRescueDeployment({ ...config, managedRoots: [fresh] }), /separate/u)
 assert.equal(command.env.HGW_RELEASE_AUTHORITY, undefined)
 for (const path of [command.cwd, operatorHome, command.env.DSH_HOME, command.env.TMPDIR]) mkdirSync(path, { recursive: true, mode: 0o700 })
+// Resolve with the deployed service process so tsx cannot redirect package names into the source checkout.
+const webProbe = `
+  import assert from 'node:assert/strict'
+  import { realpathSync, statSync } from 'node:fs'
+  import { createRequire } from 'node:module'
+  import { join, sep } from 'node:path'
+
+  const [base, cli, entry] = process.argv.slice(1)
+  function localFile(path) {
+    const actual = realpathSync(path)
+    assert.ok(actual.startsWith(base + sep), 'Web path outside rescue installation')
+    assert.ok(statSync(actual).isFile())
+    return actual
+  }
+  localFile(process.execPath)
+  const resolver = createRequire(localFile(join(cli, 'package.json')))
+  const app = localFile(resolver.resolve('@deepseek-ai/dsh-web-app'))
+  assert.equal(localFile(createRequire(localFile(entry)).resolve('@deepseek-ai/dsh-web-app')), app)
+  const web = createRequire(app)
+  const frontend = localFile(web.resolve('@deepseek-ai/dsh-web-frontend/package.json'))
+  const index = localFile(join(frontend, '../dist/index.html'))
+  assert.throws(() => localFile(process.cwd()), /outside rescue installation/u)
+  assert.throws(() => localFile(join(index, '..', 'index.html.p5-missing')), { code: 'ENOENT' })
+  process.stdout.write(JSON.stringify(index))
+`
+assert.equal(command.env.NODE_OPTIONS, undefined)
+assert.equal(command.env.NODE_PATH, undefined)
+assert.equal(realpathSync(command.executable), realpathSync(join(fresh, 'tools', node)))
+const dist = JSON.parse(execFileSync(command.executable, [
+  '--no-global-search-paths', '--input-type=module', '--eval', webProbe, fresh, cli, command.args[0],
+], {
+  cwd: command.cwd, env: command.env, encoding: 'utf8', timeout: 30000, stdio: 'pipe',
+}))
+assert.ok(realpathSync(dist).startsWith(fresh + sep))
+assert.deepEqual(readFileSync(dist), readFileSync(join(fresh, 'apps/web/dist/index.html')))
+console.log('Verified Web entry from packaged Node and isolated service environment')
 const patch = readFileSync(command.args[4], 'utf8')
 assert.equal(patch, readFileSync(join(root, relative(fresh, command.args[4])), 'utf8'))
 const dump = execFileSync(command.executable, [...command.args.slice(0, 5), '--dump-config'], {
