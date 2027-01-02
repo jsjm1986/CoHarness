@@ -379,10 +379,17 @@ describe('hmr node half', () => {
     const clientModuleHost = fakeClientModuleHost(new Map([['pkg-a', bundle]]))
     const fiber = await mount(clientModuleHost, fakeHttpServer([]))
     try {
-      await expect.poll(() => Date.now()).toBeGreaterThan(Math.ceil(baseline.ctimeMs))
+      // The wall clock can advance before the filesystem records a new ctime.
+      const clock = join(dir, 'clock')
+      await expect.poll(() => {
+        writeFileSync(clock, 'tick')
+        return statSync(clock).ctimeMs
+      }).toBeGreaterThan(baseline.ctimeMs)
       writeFileSync(bundle, 'next')
       utimesSync(bundle, fixedTime, fixedTime)
-      expect(statSync(bundle)).toMatchObject({ mtimeMs: baseline.mtimeMs, size: baseline.size })
+      const rewritten = statSync(bundle)
+      expect(rewritten).toMatchObject({ mtimeMs: baseline.mtimeMs, size: baseline.size })
+      expect(rewritten.ctimeMs).not.toBe(baseline.ctimeMs)
       await vi.waitFor(() => { expect(clientModuleHost.rebuiltCalls).toEqual(['pkg-a']) }, { timeout: 3_000 })
     } finally {
       await fiber.dispose()

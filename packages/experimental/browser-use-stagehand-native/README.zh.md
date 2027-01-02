@@ -55,7 +55,7 @@ kind: "package-reference"
 |---|---|---|
 | `mode` | `launch` | 启动独立浏览器，或以 `attach` 连接现有浏览器。 |
 | `cdpEndpoint` | `attach` 必填 | 由 profile 选择的 HTTP 或 WebSocket 调试端点。 |
-| `extensionId` | 加载内置扩展 | 在现有浏览器中使用的已安装 Stagehand 扩展。 |
+| `extensionId` | 自动发现 | 连接前检查唯一启用的 Stagehand 扩展是否与该 ID 匹配。 |
 | `executablePath` | 已安装的稳定版 Chrome | Chrome 或 Chromium 可执行程序，仅适用于 `launch`。 |
 | `headless` | `true` | 隐藏启动的浏览器窗口。 |
 | `operationTimeoutMs` | `30000` | Chromium 启动和每次浏览器操作的超时时间，包括模型容量等待。 |
@@ -68,7 +68,7 @@ kind: "package-reference"
 
 `launch` 模式将 CDP 绑定到随机回环端口，放行随 SDK 安装的 Stagehand 扩展来源。本地 `attach` 使用独立浏览器配置目录。先加载匹配的 Stagehand 扩展，在 `chrome://extensions` 开启开发者模式并查看扩展 ID。用该配置目录启动 Chromium，传入 `--remote-debugging-address=127.0.0.1`、`--remote-debugging-port=0`、`--enable-unsafe-extension-debugging` 和 `--remote-allow-origins=chrome-extension://<extension-id>`，再将 `cdpEndpoint` 设为 Chrome 报告的端点。
 
-连接模式同时只允许一个确切的活动 Agent。其他 Session 会收到占用错误，直到所有者释放。连接由 profile 配置决定；工具参数不能切换端点或模型。释放连接运行时后，外部所有的浏览器继续运行。省略 `extensionId` 时，提供方通过 CDP 读取已安装扩展信息，并复用唯一启用的 Stagehand 扩展。仅在未安装时加载扩展；禁用或存在多个启用实例时拒绝附加。SDK 检查运行时兼容性。
+连接模式同时只允许一个确切的活动 Agent。其他 Session 会收到占用错误，直到所有者释放。连接由 profile 配置决定；工具参数不能切换端点或模型。释放连接运行时后，外部所有的浏览器继续运行。提供方通过 CDP 检查已安装的扩展。指定 `extensionId` 后，运行时缺失或 ID 不匹配都会阻止连接。SDK 自动发现唯一启用的运行时并检查兼容性。只有在未指定 ID 且没有安装运行时时，SDK 才能加载内置扩展。已安装的运行时均被禁用或同时启用多个运行时，都会阻止连接。
 
 ### 验证
 

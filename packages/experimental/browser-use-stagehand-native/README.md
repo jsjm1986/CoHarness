@@ -55,7 +55,7 @@ Install a Chrome or Chromium executable that supports the pinned Stagehand SDK. 
 |---|---|---|
 | `mode` | `launch` | Start a fresh browser or `attach` to an existing browser. |
 | `cdpEndpoint` | Required for `attach` | HTTP or WebSocket debugging endpoint selected by the profile. |
-| `extensionId` | Load bundled extension | Installed Stagehand extension to use in an existing browser. |
+| `extensionId` | Automatic discovery | Require the sole enabled Stagehand extension to match this ID before attachment. |
 | `executablePath` | Installed stable Chrome | Chrome or Chromium executable, for `launch` only. |
 | `headless` | `true` | Hide a launched browser's window. |
 | `operationTimeoutMs` | `30000` | Deadline for Chromium startup and each browser operation, including model-capacity waiting. |
@@ -68,7 +68,7 @@ Install a Chrome or Chromium executable that supports the pinned Stagehand SDK. 
 
 In `launch` mode, the provider binds CDP to a random loopback port and allows the origin of its bundled Stagehand extension. For local `attach`, use a dedicated browser profile. Load the matching Stagehand extension and find its ID in `chrome://extensions` with Developer mode enabled. Start Chromium with that profile, `--remote-debugging-address=127.0.0.1`, `--remote-debugging-port=0`, `--enable-unsafe-extension-debugging` and `--remote-allow-origins=chrome-extension://<extension-id>`. Set `cdpEndpoint` to the endpoint reported by Chrome.
 
-Attachment allows one exact live Agent at a time. Another Session receives a reservation error until the owner is disposed. Profile configuration selects the connection; tool arguments cannot switch endpoints or models. Disposing an attached runtime leaves the externally owned browser running. When `extensionId` is omitted, the provider reads installed-extension metadata over CDP and reuses the sole enabled Stagehand extension. It installs only when none is present; disabled or ambiguous installations reject attachment. The SDK checks runtime compatibility.
+Attachment allows one exact live Agent at a time. Another Session receives a reservation error until the owner is disposed. Profile configuration selects the connection; tool arguments cannot switch endpoints or models. Disposing an attached runtime leaves the externally owned browser running. The provider checks installed extensions over CDP. With `extensionId` set, a missing or mismatched runtime prevents attachment. The SDK discovers the sole enabled runtime and checks compatibility. It can load the bundled extension only when none is installed and no ID is required. Attachment fails if all installed runtimes are disabled or more than one is enabled.
 
 ### Verification
 

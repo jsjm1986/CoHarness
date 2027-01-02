@@ -56,12 +56,19 @@ it('reports initialization failure without closing an external browser', async (
   expect(fixture.browsers[0]?.closed).toBe(false)
 })
 
-it('attaches to the extension selected by the host', async () => {
+it('checks the configured extension ID before the SDK discovers the runtime', async () => {
   const { fixture, peer } = await prepare({ mode: 'attach', cdpEndpoint: 'http://fixture', extensionId: 'fixture-extension' })
   await import('../src/worker.ts')
   await request(peer, 'ready')
-  expect(fixture.browsers[0]?.options).toEqual({ cdpUrl: 'http://fixture', extensionId: 'fixture-extension' })
+  expect(fixture.browsers[0]?.options).toEqual({ cdpUrl: 'http://fixture' })
   await request(peer, 'close')
+})
+
+it('rejects a mismatched extension ID before connecting Stagehand', async () => {
+  const { fixture, peer } = await prepare({ mode: 'attach', cdpEndpoint: 'http://fixture', extensionId: 'different-extension' })
+  await import('../src/worker.ts')
+  await expect(request(peer, 'ready')).rejects.toThrow('extensionId')
+  expect(fixture.browsers).toHaveLength(0)
 })
 
 it('requires the host to supply the endpoint of a launched browser', async () => {
