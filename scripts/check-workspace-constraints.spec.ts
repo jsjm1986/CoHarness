@@ -110,6 +110,16 @@ describe('workspace dependency ranges', () => {
     }
   })
 
+  it('requires the shared local process inspector and rejects unrelated chunks', () => {
+    const dir = 'packages/subprocess/subprocess-local'
+    const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
+    expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
+    for (const files of [manifest.files!.filter(file => file !== 'lib/process-inspector-*.js'), [...manifest.files!, 'lib/unowned.js']]) {
+      expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
+        .toEqual([expect.stringContaining('package.json files must be')])
+    }
+  })
+
   it('publishes the standalone resource wire bundle and rejects its omission', () => {
     const dir = 'packages/context/resource-budget'
     const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']

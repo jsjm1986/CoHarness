@@ -277,6 +277,7 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-subprocess-local': [
     'lib/runner.js',
     'lib/runner-*.js',
+    'lib/process-inspector-*.js',
     'lib/output.js',
     'lib/output-*.js',
     'scripts/ensure-spawn-helper.mjs',

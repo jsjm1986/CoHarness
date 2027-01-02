@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resolveOxlintInvocation } from './run-oxlint.ts'
 import { gatesForMode } from './run-gates.ts'
 import { planPrPreflight, runPrPreflight, type PrPreflightReport } from './pr-preflight.ts'
 
@@ -11,7 +12,10 @@ const repository = resolve(import.meta.dirname, '..')
 const cli = resolve(import.meta.dirname, 'pr-preflight.ts')
 const tsx = createRequire(import.meta.url).resolve('tsx/cli')
 const roots: string[] = []
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
 
 function write(root: string, path: string, data: unknown): void {
   mkdirSync(dirname(join(root, path)), { recursive: true })
@@ -369,7 +373,8 @@ describe('local PR preflight', () => {
     expect(existsSync(join(root, '.product-check-ran'))).toBe(false)
   })
 
-  it('plans all CI-isomorphic generators and executes mechanical checks with filtered typed-lint targets', { timeout: 120_000 }, () => {
+  it.each([undefined, 'true', '1'])('runs mechanical checks with filtered typed-lint targets when CI=%s', { timeout: 120_000 }, (ci) => {
+    vi.stubEnv('CI', ci)
     const { root } = fixture()
     symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
     write(root, 'packages/client/ui-sample/src/index.ts', 'export const sample = 1\n')
@@ -399,7 +404,11 @@ describe('local PR preflight', () => {
       'coverage-exclusions', 'test-honesty', 'agent-note-format', 'agent-note-classification',
     ]))
     const lintArgs = JSON.parse(readFileSync(join(root, '.oxlint-args.json'), 'utf8')) as string[]
-    expect(lintArgs[0]).toBe('--report-unused-disable-directives-severity=error')
+    const severity = '--report-unused-disable-directives-severity=error'
+    if (ci === undefined) expect(lintArgs[0]).toBe(severity)
+    else expect(lintArgs).not.toContain(severity)
+    const resolved = resolveOxlintInvocation(lintArgs, { CI: ci })
+    expect(resolved.args.filter(arg => arg.startsWith('--report-unused-disable-directives'))).toEqual([severity])
     expect(lintArgs).toContain('packages/client/ui-sample/src/index.ts')
     expect(lintArgs).toContain('packages/client/ui-sample/tests/sample.spec.ts')
     expect(lintArgs).not.toContain('vendor/cordis/src/fiber.ts')

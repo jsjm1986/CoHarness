@@ -11,6 +11,7 @@ interface RescueAdmission {
   recoveryKey(session: string): string
 }
 
+/** A verified managed Session or the authenticated rescue connection that owns a prompt receipt. */
 export type PromptAdmission = PreparedSessionApi | RescueAdmission
 
 /**

@@ -6,6 +6,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { load as parseYaml } from 'js-yaml'
+import { isOxlintCI } from './run-oxlint.ts'
 import { readChangeScope, type ChangeScopeReport } from './change-scope.ts'
 import { SCOPED_BASE_ENV, SCOPED_PACKAGES_ENV } from './coverage-scoped.ts'
 import { coverageInputs, resolveCiPrScopePlans, type CiPrScope, type CiPrScopePlans } from './ci-pr-scope.ts'
@@ -378,7 +379,7 @@ function mechanicalChecks(report: PrPreflightReport): MechanicalCheck[] {
     checks.push({
       id: 'typed-lint',
       script: 'scripts/run-oxlint.ts',
-      args: ['--report-unused-disable-directives-severity=error', ...lintTargets],
+      args: isOxlintCI(process.env) ? lintTargets : ['--report-unused-disable-directives-severity=error', ...lintTargets],
     })
   }
   if (report.paths.some(isUnknownCastTarget)) {

@@ -28,6 +28,15 @@ export interface OxlintInvocation {
 }
 
 /**
+ * Determine whether the CI launcher supplies the unused-directive severity.
+ * @param env - environment inherited by the lint command.
+ * @returns true when the launcher enforces CI verification.
+ */
+export function isOxlintCI(env: NodeJS.ProcessEnv): boolean {
+  return env.CI === 'true' || env.CI === '1'
+}
+
+/**
  * Apply the repository worker bound to both Oxlint backends.
  * `DSH_OXLINT_THREADS` selects the bound; without it, CI keeps Oxlint's own default and other runs use the
  * [local worker budget](./parallelism.ts). A caller's own `--threads` without `DSH_OXLINT_THREADS` passes through.
@@ -42,7 +51,7 @@ export function resolveOxlintInvocation(
   cpus: number = availableParallelism(),
 ): OxlintInvocation {
   const resolvedArgs = [...args]
-  const ci = env.CI === 'true' || env.CI === '1'
+  const ci = isOxlintCI(env)
   if (ci && !isFixInvocation(args)) {
     if (args.some(arg => arg.startsWith('--report-unused-disable-directives'))) {
       throw new Error('run-oxlint: CI verification owns unused-disable severity; remove the direct override.')

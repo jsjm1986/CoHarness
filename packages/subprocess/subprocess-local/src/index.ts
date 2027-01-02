@@ -67,6 +67,11 @@ function loadNodePty(): typeof NodePty {
   }
 }
 
+interface LocalSubprocessConfig {
+  /** Query terminal descendants through the macOS process API in independent rescue. */
+  nativeDarwinTerminalQueries?: boolean
+}
+
 /**
  * Local subprocess service: platform-selected managed ranges, Node-shaped stdio
  * dispositions (raw pipes, inherit, bounded tail-keep collection with spill
@@ -109,7 +114,7 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
    * @param ctx - local execution context.
    * @param config - opt in to owner-scoped terminal queries for an isolated macOS deployment.
    */
-  constructor(ctx: Context, config: { nativeDarwinTerminalQueries?: boolean } = {}) {
+  constructor(ctx: Context, config: LocalSubprocessConfig = {}) {
     super(ctx)
     if (config.nativeDarwinTerminalQueries !== undefined && typeof config.nativeDarwinTerminalQueries !== 'boolean') {
       throw new TypeError('nativeDarwinTerminalQueries must be boolean')
