@@ -30,7 +30,7 @@ def verify(temp):
             require(target in targets and target not in seen, "wrong or duplicate platform")
             seen.add(target)
             require((build["commit"], build["version"]) == (commit, version), "wrong candidate")
-            require(build["workflowRun"] == os.environ["GITHUB_RUN_ID"], "wrong workflow")
+            require(build["workflowRun"] == "53258993664", "wrong workflow")
             require(build["releaseId"] not in ids, "duplicate package")
             ids.add(build["releaseId"])
             history = build["migrations"]
@@ -41,6 +41,9 @@ def verify(temp):
             root = temp / "inputs" / ("rescue-" + target)
             receipt = json.loads((root / "rescue.json").read_bytes())
             require(receipt["build"] == build and receipt["count"] > 0, "rescue origin mismatch")
+            require(receipt["rescueRun"] == os.environ["GITHUB_RUN_ID"], "wrong rescue run")
+            require(receipt["rescueCommit"] == os.environ["GITHUB_SHA"], "wrong rescue driver")
+            require(receipt["primaryArchive"] == package["archive"], "wrong parent archive")
             filename = build["releaseId"] + "-rescue.tar.gz"
             require(set(p.name for p in root.iterdir()) == {filename, "rescue.json"}, "unexpected rescue artifact")
             archive = root / filename

@@ -1,4 +1,4 @@
-name: P5 schema 176 isolation
+name: P5 schema 176 rescue and manifests
 on:
   push:
     branches: ['ci/isolate-176-p5-o0uzddys']
@@ -41,24 +41,84 @@ jobs:
         run: pnpm run pr:preflight --base 19141e20a52f60c145c6d6477af3cf02d327cfb3 --check
 
 
-  pack:
+  assemble:
     needs: gate
-    name: ${{ matrix.slot }} on ${{ matrix.target }}
+    name: Assemble six accepted schema 176 packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: '53258993664'
+          artifact-ids: '18450187910,18450574284,18450752422,18451046578,18451063328,18452140275'
+          merge-multiple: false
+          digest-mismatch: error
+          path: ${{ runner.temp }}/inputs
+      - name: Assemble original primary and standby archives
+        run: |
+          set -euo pipefail
+          cp .github/p5/pin.mjs "$RUNNER_TEMP/"
+          mkdir "$RUNNER_TEMP/reports"
+          for slot in reserve primary; do
+            git checkout --detach "$GITHUB_SHA"
+            node "$RUNNER_TEMP/pin.mjs" "$slot" assemble
+            if test "$slot" = reserve; then
+              pnpm install --frozen-lockfile --ignore-scripts
+              pnpm --dir gateway install --frozen-lockfile --ignore-scripts
+            fi
+            packages="$RUNNER_TEMP/$slot"
+            mkdir "$packages"
+            for target in darwin-arm64 linux-x64 win32-x64; do
+              mv "$RUNNER_TEMP/inputs/$slot-coharness-$target" "$packages/coharness-$target"
+            done
+            export COHARNESS_INPUTS=9c96f21d585820be9110c3d1e2079965c535ceaadeb2fc043566a3ac62f76328
+            pnpm exec tsx scripts/coharness-release.ts assemble "$packages" "$RUNNER_TEMP/reports/$slot.json" \
+              "coharness-v$(cat VERSION)" "$(git rev-parse HEAD)" "$GITHUB_REPOSITORY" "53258993664"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source-manifests
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: error
+          retention-days: 1
+
+  rescue:
+    needs: gate
+    name: Relocate rescue on ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 100
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        slot: [primary, reserve]
-        target: [linux-x64, darwin-arm64, win32-x64]
         include:
           - target: darwin-arm64
             runner: macos-15
+            artifact: '18451046578'
           - target: linux-x64
             runner: ubuntu-24.04
+            artifact: '18450752422'
           - target: win32-x64
             runner: windows-2025
+            artifact: '18450187910'
     env:
       COHARNESS_TARGET: ${{ matrix.target }}
       DSH_BUILD_CLIENT_PROFILE: coharness
@@ -77,52 +137,29 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Select the pinned source and runner-local annotation
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: '53258993664'
+          artifact-ids: ${{ matrix.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/coharness-package
+      - name: Select the original primary tree and verify its migration inputs
         run: |
           Copy-Item .github/p5/rescue.mjs $env:RUNNER_TEMP
           Copy-Item .github/p5/pin.mjs $env:RUNNER_TEMP
-          node (Join-Path $env:RUNNER_TEMP 'pin.mjs') ${{ matrix.slot }} pack
-      - name: Install pinned dependencies
+          node (Join-Path $env:RUNNER_TEMP 'pin.mjs') primary assemble
+      - name: Prepare frozen verification tools
         run: |
-          $actual = node -p "process.platform + '-' + process.arch"
-          if ($actual -ne $env:COHARNESS_TARGET) { throw "Expected $env:COHARNESS_TARGET, got $actual" }
-          if ((git rev-parse HEAD) -ne $env:COHARNESS_COMMIT) { throw 'Unexpected release commit' }
-          $identity = node --input-type=module -e 'import { readReleaseInputs, verifyReleaseMigrations } from "./gateway/src/release-migrations.ts"; console.log(verifyReleaseMigrations(readReleaseInputs(process.cwd())).inputsSha256)'
-          if ($LASTEXITCODE -or $identity -cne $env:COHARNESS_INPUTS) { throw 'Unexpected release SQL inputs' }
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --ignore-scripts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          pnpm --dir gateway install --frozen-lockfile
+          pnpm --dir gateway install --frozen-lockfile --ignore-scripts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm ci --prefix gateway/admin-ui
-      - name: Build the complete CoHarness payload
-        run: |
-          pnpm run build:production
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          pnpm exec tsx scripts/build-production.ts --verify-only
-      - name: Package and install the candidate in an empty release directory
-        run: |
-          $output = Join-Path $env:RUNNER_TEMP 'coharness-package'
-          pnpm exec tsx scripts/coharness-release.ts pack $env:COHARNESS_TAG $env:GITHUB_REPOSITORY $env:GITHUB_RUN_ID $output
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $record = @(Get-ChildItem -LiteralPath $output -Filter '*.json')
-          if ($record.Length -ne 1) { throw 'Expected one archive record' }
-          $payload = Get-Content -LiteralPath $record[0].FullName -Raw | ConvertFrom-Json
-          $manifest = Join-Path $env:RUNNER_TEMP 'coharness-platform.json'
-          @{ packages = @($payload) } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
-          $releases = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'coharness-stage')
-          pnpm exec tsx scripts/coharness-release.ts stage-ci $manifest (Join-Path $output $payload.archive.file) $releases.FullName
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.slot }}-coharness-${{ matrix.target }}
-          path: ${{ runner.temp }}/coharness-package
-          retention-days: 1
-          if-no-files-found: error
-          compression-level: 0
-      - name: Build, relocate and exercise the standalone rescue CLI
-        if: matrix.slot == 'primary'
+          pnpm run verify-runtime-closure
+      - name: Verify the original build and relocate rescue without rebuilding
         run: pnpm exec tsx (Join-Path $env:RUNNER_TEMP 'rescue.mjs')
       - uses: actions/upload-artifact@v7
-        if: matrix.slot == 'primary'
         with:
           name: rescue-${{ matrix.target }}
           path: ${{ runner.temp }}/rescue-out
@@ -130,49 +167,28 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  assemble:
-    needs: pack
-    name: Verify both three-platform manifests and rescue receipts
+  pair:
+    needs: [assemble, rescue]
+    name: Check nine original and rescue packages together
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@v6.1.1
-        with:
-          dest: ${{ runner.temp }}/setup-pnpm
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          package-manager-cache: false
       - uses: actions/download-artifact@v8
         with:
-          path: ${{ runner.temp }}/inputs
+          name: source-manifests
+          digest-mismatch: error
+          path: ${{ runner.temp }}/reports
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: rescue-*
           merge-multiple: false
-      - name: Verify all nine bundles without publishing
-        run: |
-          set -euo pipefail
-          cp .github/p5/{pin.mjs,pair.py} "$RUNNER_TEMP/"
-          mkdir "$RUNNER_TEMP/reports"
-          for slot in reserve primary; do
-            git checkout --detach "$GITHUB_SHA"
-            node "$RUNNER_TEMP/pin.mjs" "$slot" assemble
-            if test "$slot" = reserve; then
-              pnpm install --frozen-lockfile --ignore-scripts
-              pnpm --dir gateway install --frozen-lockfile --ignore-scripts
-            fi
-            packages="$RUNNER_TEMP/$slot"
-            mkdir "$packages"
-            for target in darwin-arm64 linux-x64 win32-x64; do
-              mv "$RUNNER_TEMP/inputs/$slot-coharness-$target" "$packages/coharness-$target"
-            done
-            export COHARNESS_INPUTS=9c96f21d585820be9110c3d1e2079965c535ceaadeb2fc043566a3ac62f76328
-            pnpm exec tsx scripts/coharness-release.ts assemble "$packages" "$RUNNER_TEMP/reports/$slot.json" \
-              "coharness-v$(cat VERSION)" "$(git rev-parse HEAD)" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
-          done
-          python3 "$RUNNER_TEMP/pair.py"
+          digest-mismatch: error
+          path: ${{ runner.temp }}/inputs
+      - run: python3 .github/p5/pair.py
       - uses: actions/upload-artifact@v7
         with:
           name: p5-verified-manifests

@@ -1,8 +1,8 @@
-// Run only on a fresh hosted runner after the candidate passes stage-ci.
+// Run only on a fresh hosted runner with the exact primary artifact previously accepted by stage-ci.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, cpSync, createReadStream, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { userInfo } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
@@ -13,33 +13,84 @@ assert.equal(env.GITHUB_ACTIONS, 'true')
 assert.equal(env.HGW_RELEASE_AUTHORITY, undefined)
 assert.equal(env.COHARNESS_TARGET, process.platform + '-' + process.arch)
 assert.equal(env.COHARNESS_TAG, 'coharness-v0.4.0-rc.17602')
-const root = realpathSync(process.cwd())
+const checkout = realpathSync(process.cwd())
 const temp = realpathSync(env.RUNNER_TEMP)
-const source = name => import(pathToFileURL(join(root, name)).href)
-const tar = createRequire(join(root, 'package.json'))('tar')
+const source = name => import(pathToFileURL(join(checkout, name)).href)
+const root = join(temp, 'p5-input')
+const tar = createRequire(join(checkout, 'package.json'))('tar')
 const { deployLockedPackage, pnpmInvocation } = await source('scripts/executable-packaging.ts')
-const { verifyInstalledRuntimeClosure } = await source('scripts/verify-runtime-closure.ts')
+const { verifyRuntimeClosure, verifyInstalledRuntimeClosure } = await source('scripts/verify-runtime-closure.ts')
 const { validateStewardRescueDeployment } = await source('gateway/src/steward-rescue-files.ts')
-const [record] = readdirSync(join(temp, 'coharness-package')).filter(name => name.endsWith('.json'))
-const { build } = JSON.parse(readFileSync(join(temp, 'coharness-package', record), 'utf8'))
+const { archiveCompilerEvidence, readVerifiedTar } = await source('scripts/release-compiler.ts')
+const { coharnessPackageSchema } = await source('gateway/src/coharness-release.ts')
+const { readReleaseRuntimeDigest } = await source('gateway/src/runtime-dependency-fingerprint.ts')
+const { ensureGatewayRuntimePackages } = await source('scripts/gateway-runtime-packages.ts')
+const { verifyProductionPayload } = await source('scripts/build-production.ts')
+const original = join(temp, 'coharness-package')
+const records = readdirSync(original).filter(name => name.endsWith('.json'))
+assert.equal(records.length, 1)
+const raw = JSON.parse(readFileSync(join(original, records[0]), 'utf8'))
+const { build, archive: payload } = coharnessPackageSchema.parse(raw)
+assert.deepEqual(raw, { build, archive: payload })
+assert.equal(build.workflowRun, '53258993664')
+assert.equal(build.repository, env.GITHUB_REPOSITORY)
+assert.equal(build.tag, env.COHARNESS_TAG)
+assert.equal(build.platform + '-' + build.arch, env.COHARNESS_TARGET)
 assert.equal(build.commit, env.COHARNESS_COMMIT)
 assert.equal(build.migrations.governance.latest, 176)
 assert.equal(build.migrations.nodeContent.latest, 20)
+assert.equal(payload.file, build.releaseId + '.tar.gz')
+assert.deepEqual(readdirSync(original).sort(), [build.releaseId + '.json', payload.file].sort())
+const bundle = join(original, payload.file)
+assert.ok(lstatSync(bundle).isFile() && lstatSync(bundle).size === payload.bytes && payload.bytes <= 2 * 1024 ** 3)
+const proof = await archiveCompilerEvidence(bundle, payload.sha256, build)
+assert.equal(proof.inputsSha256, env.COHARNESS_INPUTS)
+mkdirSync(root, { mode: 0o700 })
+await readVerifiedTar(bundle, payload.sha256, tar.extract({ cwd: root, strict: true }))
+proof.verifyInputs(root, build)
+const run = args => {
+  const [bin, params] = pnpmInvocation(args)
+  const allowed = new Set([
+    'path', 'home', 'userprofile', 'appdata', 'localappdata', 'systemroot', 'windir', 'comspec', 'pathext',
+    'temp', 'tmp', 'tmpdir', 'lang', 'lc_all', 'pnpm_home', 'xdg_cache_home', 'xdg_data_home', 'ci',
+  ])
+  const isolated = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.has(key.toLowerCase())))
+  isolated.GIT_CEILING_DIRECTORIES = temp
+  execFileSync(bin, params, { cwd: root, env: isolated, stdio: 'inherit' })
+}
+run(['install', '--frozen-lockfile'])
+run(['--dir', 'gateway', 'install', '--frozen-lockfile'])
+ensureGatewayRuntimePackages(root)
+proof.verifyOutputs(root, build)
+verifyProductionPayload(root)
+assert.equal(readReleaseRuntimeDigest(root), build.runtimeSha256)
+const closure = await verifyRuntimeClosure(root)
+assert.ok(closure.workspacePackageCount > 0 && closure.presetCount > 0)
+assert.deepEqual(closure.failures, [])
 const stage = join(temp, 'sr')
-const staging = join(stage, 'apps', 'cli')
+const staging = join(temp, 'carrier')
 const out = join(temp, 'rescue-out')
 const fresh = join(temp, 'sv')
 for (const path of [stage, out, fresh]) mkdirSync(path, { mode: 0o700 })
-const run = args => {
-  const [bin, params] = pnpmInvocation(args)
-  execFileSync(bin, params, { cwd: root, stdio: 'inherit' })
+await deployLockedPackage({ root, project: join(root, 'python/sdk-runtime'), staging, run })
+// The rescue service launches Node directly. Package manager command shims are installation-local.
+function copyTree(from, to) {
+  cpSync(from, to, { recursive: true, filter: file => !file.endsWith(sep + 'node_modules' + sep + '.bin') })
 }
-await deployLockedPackage({ root, project: join(root, 'apps/cli'), staging, run })
+copyFileSync(join(staging, 'package.json'), join(stage, 'package.json'))
+copyTree(join(staging, 'node_modules'), join(stage, 'node_modules'))
+const deployedCli = join(stage, 'node_modules/@deepseek-ai/dsh')
+assert.equal(JSON.parse(readFileSync(join(deployedCli, 'package.json'), 'utf8')).name, '@deepseek-ai/dsh')
+copyTree(deployedCli, join(stage, 'apps/cli'))
+assert.deepEqual(readFileSync(join(stage, 'apps/cli/lib/bin.js')), readFileSync(join(root, 'apps/cli/lib/bin.js')))
+await verifyInstalledRuntimeClosure(stage)
 const node = process.platform === 'win32' ? 'node.exe' : 'node'
 mkdirSync(join(stage, 'tools'))
 copyFileSync(process.execPath, join(stage, 'tools', node))
 const nodeLicense = resolve(process.execPath, process.platform === 'win32' ? '../LICENSE' : '../../LICENSE')
-copyFileSync(nodeLicense, join(stage, 'tools', 'LICENSE'))
+const license = [nodeLicense, nodeLicense + '.txt', nodeLicense + '.md'].find(file => existsSync(file))
+assert.ok(license)
+copyFileSync(license, join(stage, 'tools', 'LICENSE'))
 for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) copyFileSync(join(root, name), join(stage, name))
 cpSync(join(root, 'apps/web/dist'), join(stage, 'apps/web/dist'), { recursive: true })
 const digest = data => createHash('sha256').update(data).digest('hex')
@@ -59,7 +110,7 @@ function inventory(base) {
         const data = readFileSync(file)
         assert.ok(!data.includes('PRIVATE KEY-----'), 'Private key material in ' + path)
         if (path.includes('/.bin/')) {
-          for (const dir of [root, stage, temp]) assert.ok(!data.includes(dir) && !data.includes(dir.split(sep).join('/')), 'External shim: ' + path)
+          for (const dir of [root, stage, temp, staging, checkout]) assert.ok(!data.includes(dir) && !data.includes(dir.split(sep).join('/')), 'External shim: ' + path)
         }
         records.push([path, stat.size, process.platform === 'win32' ? 0 : stat.mode & 0o111, digest(data)])
       }
@@ -77,7 +128,7 @@ await tar.extract({ file: archive, cwd: fresh, strict: true })
 const contents = digest(JSON.stringify(files))
 assert.equal(digest(JSON.stringify(inventory(fresh))), contents)
 const cli = join(fresh, 'apps/cli')
-await verifyInstalledRuntimeClosure(cli)
+await verifyInstalledRuntimeClosure(fresh)
 const resolver = createRequire(join(cli, 'package.json'))
 const web = createRequire(resolver.resolve('@deepseek-ai/dsh-web-app'))
 const dist = join(web.resolve('@deepseek-ai/dsh-web-frontend/package.json'), '../dist/index.html')
@@ -86,12 +137,13 @@ assert.deepEqual(readFileSync(dist), readFileSync(join(fresh, 'apps/web/dist/ind
 const stateRoot = join(temp, 'p5-state')
 const operatorHome = join(temp, 'p5-operator')
 const config = {
-  nodeKey: 'p5-ci', platform: process.platform, installationRoot: fresh, managedRoots: [join(temp, 'coharness-stage')],
+  nodeKey: 'p5-ci', platform: process.platform, installationRoot: fresh, managedRoots: [root, checkout, staging, stage],
   nodeBinary: join(fresh, 'tools', node), stateRoot, operatorHome, serviceUser: userInfo().username,
   toolPath: join(fresh, 'tools'), publicUrl: 'https://rescue.example.test/', port: 19099,
   ...process.platform === 'win32' ? { windowsSystemRoot: env.SystemRoot } : {},
 }
 const { command } = await validateStewardRescueDeployment(config)
+await assert.rejects(validateStewardRescueDeployment({ ...config, managedRoots: [fresh] }), /separate/u)
 assert.equal(command.env.HGW_RELEASE_AUTHORITY, undefined)
 for (const path of [command.cwd, operatorHome, command.env.DSH_HOME, command.env.TMPDIR]) mkdirSync(path, { recursive: true, mode: 0o700 })
 const patch = readFileSync(command.args[4], 'utf8')
@@ -102,8 +154,10 @@ const dump = execFileSync(command.executable, [...command.args.slice(0, 5), '--d
 for (const key of ['independentSteward', 'nativeDarwinTerminalQueries', 'durablePromptIds']) {
   assert.ok(patch.includes(key + ': true') && dump.includes(key + ': true'), key)
 }
+proof.verifyOutputs(root, build)
+assert.equal(digest(JSON.stringify(inventory(fresh))), contents)
 const hash = createHash('sha256')
 for await (const chunk of createReadStream(archive)) hash.update(chunk)
-const receipt = { build, contents, count: files.length, node: process.version, archive: { file: name, bytes: lstatSync(archive).size, sha256: hash.digest('hex') } }
+const receipt = { build, primaryArchive: payload, rescueRun: env.GITHUB_RUN_ID, rescueCommit: env.GITHUB_SHA, contents, count: files.length, node: process.version, archive: { file: name, bytes: lstatSync(archive).size, sha256: hash.digest('hex') } }
 writeFileSync(join(out, 'rescue.json'), JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx' })
 console.log('Verified relocated independent rescue installation', receipt)

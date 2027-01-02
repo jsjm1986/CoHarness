@@ -17,6 +17,7 @@ assert.equal(env.GITHUB_REF, 'refs/heads/ci/isolate-176-p5-o0uzddys')
 assert.equal(env.GITHUB_EVENT_NAME, 'push')
 assert.equal(env.HGW_RELEASE_AUTHORITY, undefined)
 assert.equal(env.GITHUB_SHA, rev('HEAD'))
+assert.equal(rev('HEAD^'), '02f0c05cfc0ac4ab8433e74ee05735002a95c7f6')
 assert.equal(rev(slots.reserve[0] + '^'), 'b85cc69809adb7b4ea42d2b32b6617e37ad0af8c')
 git('merge-base', '--is-ancestor', '19141e20a52f60c145c6d6477af3cf02d327cfb3', slots.reserve[0])
 assert.equal(rev(slots.primary[0] + '^'), slots.reserve[0])
@@ -28,7 +29,7 @@ for (const [commit, tree, version] of Object.values(slots)) {
 }
 const [slot, mode] = process.argv.slice(2)
 assert.ok(Object.hasOwn(slots, slot))
-assert.ok(['gate', 'pack', 'assemble'].includes(mode))
+assert.ok(['gate', 'assemble'].includes(mode))
 const [commit, , version] = slots[slot]
 if (mode !== 'gate') git('checkout', '--detach', commit)
 else assert.ok(git('diff', '--name-only', commit, 'HEAD').split('\n').every(p => p.startsWith('.github/p5/') || p === '.github/workflows/p5-176.yml'))
@@ -43,9 +44,6 @@ assert.equal(proof.inputsSha256, '9c96f21d585820be9110c3d1e2079965c535ceaadeb2fc
 console.log(slot, commit, version, proof.versions, proof.inputsSha256)
 if (mode !== 'gate') {
   assert.equal(rev('HEAD'), commit)
-  if (mode === 'pack') {
-    assert.equal(process.platform + '-' + process.arch, env.COHARNESS_TARGET)
-    git('-c', 'user.name=Isolated CI', '-c', 'user.email=ci@example.invalid', 'tag', '-a', tag, commit, '-m', 'Runner-local rehearsal only')
-  }
+  if (env.COHARNESS_TARGET) assert.equal(process.platform + '-' + process.arch, env.COHARNESS_TARGET)
   appendFileSync(env.GITHUB_ENV, 'COHARNESS_TAG=' + tag + '\nCOHARNESS_COMMIT=' + commit + '\nCOHARNESS_INPUTS=' + proof.inputsSha256 + '\n')
 }
