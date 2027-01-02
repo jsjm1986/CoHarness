@@ -13,7 +13,7 @@ env:
 
 jobs:
   gate:
-    name: Mandatory full Host and Client typecheck
+    name: Mechanical preflight and full Host and Client typecheck
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -28,13 +28,19 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Verify source pair and check both compiler faces
+      - name: Verify both candidate trees and prepare frozen dependencies
+        id: prepared
         run: |
           set -euo pipefail
           node .github/p5/pin.mjs primary gate
           pnpm install --frozen-lockfile
           pnpm --dir gateway install --frozen-lockfile
-          pnpm run typecheck
+          npm ci --prefix gateway/admin-ui
+      - name: Mandatory mechanical preflight against the frozen schema 176 base
+        run: pnpm run pr:preflight --base 19141e20a52f60c145c6d6477af3cf02d327cfb3 --check
+      - name: Mandatory full Host and Client typecheck
+        if: "!cancelled() && steps.prepared.outcome == 'success'"
+        run: pnpm run typecheck
 
   pack:
     needs: gate
@@ -103,7 +109,7 @@ jobs:
           if ($record.Length -ne 1) { throw 'Expected one archive record' }
           $payload = Get-Content -LiteralPath $record[0].FullName -Raw | ConvertFrom-Json
           $manifest = Join-Path $env:RUNNER_TEMP 'coharness-platform.json'
-          ${{ packages = @($payload) } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
+          @{ packages = @($payload) } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
           $releases = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'coharness-stage')
           pnpm exec tsx scripts/coharness-release.ts stage-ci $manifest (Join-Path $output $payload.archive.file) $releases.FullName
       - uses: actions/upload-artifact@v7
@@ -164,7 +170,8 @@ jobs:
               mv "$RUNNER_TEMP/inputs/$slot-coharness-$target" "$packages/coharness-$target"
             done
             export COHARNESS_INPUTS=9c96f21d585820be9110c3d1e2079965c535ceaadeb2fc043566a3ac62f76328
-            pnpm exec tsx scripts/coharness-release.ts assemble "$packages" "$RUNNER_TEMP/reports/$slot.json"               "coharness-v$(cat VERSION)" "$(git rev-parse HEAD)" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            pnpm exec tsx scripts/coharness-release.ts assemble "$packages" "$RUNNER_TEMP/reports/$slot.json" \
+              "coharness-v$(cat VERSION)" "$(git rev-parse HEAD)" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
           done
           python3 "$RUNNER_TEMP/pair.py"
       - uses: actions/upload-artifact@v7
